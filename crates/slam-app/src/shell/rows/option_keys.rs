@@ -93,7 +93,6 @@ pub(super) fn rules_profile_key(profile: RulesProfile) -> &'static str {
 pub(super) fn pause_menu_style_key(style: PauseMenuStyle) -> &'static str {
     match style {
         PauseMenuStyle::Slam => "settings-option-pause-menu-style-slam",
-        PauseMenuStyle::Lazer => "settings-option-pause-menu-style-lazer",
         PauseMenuStyle::Stable => "settings-option-pause-menu-style-stable",
     }
 }

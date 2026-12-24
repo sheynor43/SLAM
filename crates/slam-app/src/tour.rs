@@ -278,7 +278,7 @@ pub const LOOKS: &[(u64, Step)] = &[
     (12_550, PRESS),
     (12_600, LIFT),
     (13_500, Step::Capture("h-features")),
-    (13_600, Step::Move(1330.0, 325.0)),
+    (13_600, Step::Move(800.0, 356.0)),
     (13_650, PRESS),
     (13_700, LIFT),
     (14_400, Step::Capture("h-builder")),

@@ -4,7 +4,7 @@
 //! effects every amount jumps to its target.
 
 use super::footer::{FooterButton, FooterButtons, MAX_PRESETS};
-use crate::anim::{ease_in_cubic, ease_out_quint, progress};
+use crate::anim::{Glide, GlideTimes};
 use crate::theme::Theme;
 
 /// Buttons that have a hover and a press amount: Back, Mods, Random, Options, the presets,
@@ -133,59 +133,28 @@ impl FooterAnim {
     }
 }
 
-/// Where the footer bar is between its place and under the window. It goes on from where it
-/// was last seen, however often the player turns back between the menu and the song select:
-/// a storyboard turned back starts from its middle, which showed the bar at once.
-#[derive(Clone, Copy, Debug)]
-pub struct FooterSlide {
-    from: f32,
-    down: bool,
-    since_ns: u64,
-    seen: Option<(u64, f32)>,
-}
-
-impl Default for FooterSlide {
-    fn default() -> Self {
-        FooterSlide {
-            from: 1.0,
-            down: true,
-            since_ns: 0,
-            seen: None,
-        }
-    }
-}
+/// Where the footer bar is between its place and under the window.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FooterSlide(Glide);
 
 /// The way down, as a part of `Theme::footer_slide_ms`: as long as the other parts leave.
 const DOWN: f32 = 0.7;
+/// The bar waits as long, as a part of the same: the menu's tile of links, which stands where
+/// it comes, is gone by then.
+const WAIT: f32 = 0.32;
 
 impl FooterSlide {
     /// How far down the bar is at `now_ns`: 0 in its place, 1 out of sight. `leaving`: the
     /// screen goes back to the menu. Call once a frame while the screen is drawn.
     pub fn step(&mut self, leaving: bool, now_ns: u64, theme: &Theme) -> f32 {
+        let ms = theme.footer_slide_ms;
+        let times = GlideTimes {
+            leave_ms: ms * DOWN,
+            enter_ms: ms,
+            wait_ms: ms * WAIT,
+        };
         let away = Theme::ns(theme.song_footer_away_ms);
-        let last = match self.seen {
-            Some((seen_ns, down)) if now_ns.saturating_sub(seen_ns) <= away => down,
-            // The screen was away: the bar comes from under the window.
-            _ => {
-                (self.down, self.from) = (true, 1.0);
-                1.0
-            }
-        };
-        if leaving != self.down {
-            self.down = leaving;
-            self.from = last;
-            self.since_ns = now_ns;
-        }
-        let ms = theme.footer_slide_ms.max(0.0);
-        let down = if leaving {
-            let t = progress(self.since_ns, now_ns, Theme::ns(ms * DOWN));
-            self.from + (1.0 - self.from) * ease_in_cubic(t)
-        } else {
-            let t = progress(self.since_ns, now_ns, Theme::ns(ms));
-            self.from * (1.0 - ease_out_quint(t))
-        };
-        self.seen = Some((now_ns, down));
-        down
+        self.0.step(leaving, now_ns, away, times)
     }
 }
 

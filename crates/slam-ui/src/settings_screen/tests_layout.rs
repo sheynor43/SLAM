@@ -353,7 +353,9 @@ fn a_slider_row_is_dense_and_nothing_in_it_overlaps() {
     // The line is drawn from the name's left edge to its mirror; the knob travels inside.
     let groove = layout.groove();
     assert_eq!(groove.x, label.x);
-    assert!(layout.track.x > groove.x);
+    // At either end the round knob is on the line's own end, which it covers.
+    let radius = theme.widget_knob_width / 2.0 * l.scale;
+    assert!((layout.track.x - radius - groove.x).abs() < 0.01);
     let left = layout.track.x - groove.x;
     let right = groove.x + groove.width - (layout.track.x + layout.track.width);
     assert!((left - right).abs() < 0.01, "{left} {right}");

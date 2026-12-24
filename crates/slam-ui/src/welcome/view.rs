@@ -7,7 +7,7 @@ use slam_render::sprite::SpriteBatch;
 use slam_text::GlyphCache;
 
 use super::compose::{Ink, Piece, WelcomeContent};
-use super::{Camera, Hit, Scene, WHOLE, WelcomeFrame};
+use super::{Camera, Hit, Scene, Swapped, WHOLE, WelcomeFrame};
 use crate::menu::Rect;
 use crate::menu::view::{LogoArt, push_whole};
 use crate::text::{push_icon, push_text};
@@ -27,6 +27,8 @@ const RISE: f32 = 14.0;
 const WINDOW_RISE: f32 = 26.0;
 /// How far a stepper's options slide past each other.
 const SWAP: f32 = 46.0;
+/// How far what a list shows slides out of the way of the next, up or down.
+const WORDS: f32 = 26.0;
 /// How much of the guide's picture is left of its light beside the place it shows.
 const DARK: f32 = 0.36;
 /// How much closer than the whole the camera is once only the picture for near shows.
@@ -133,10 +135,35 @@ impl WelcomeView {
                 pens.part(before, &part.piece, part.alpha, place, false);
             }
         }
+        // What the list shows beside it: the one before goes the way the list does, the new one
+        // follows.
+        let words = match frame.swap {
+            Some((Swapped::Words, t, way)) => content.words_block().map(|block| (block, t, way)),
+            _ => None,
+        };
+        if let (Some((_, t, way)), Some(before)) = (words, swapped) {
+            let gone = (1.0 - 1.6 * t).max(0.0);
+            let place = Place {
+                shift: [0.0, rise - way * moved(WORDS) * t],
+                alpha: open * gone,
+            };
+            let block = before.words_block();
+            for part in before.parts.iter().filter(|p| p.block == block) {
+                pens.part(before, &part.piece, part.alpha, place, false);
+            }
+        }
         for part in &content.parts {
             let Some(block) = part.block else {
                 continue;
             };
+            if let Some((_, t, way)) = words.filter(|(own, ..)| *own == block) {
+                let place = Place {
+                    shift: [0.0, rise + way * moved(WORDS) * (1.0 - t)],
+                    alpha: open * t,
+                };
+                pens.part(content, &part.piece, part.alpha, place, true);
+                continue;
+            }
             let come = frame.blocks[usize::from(block).min(frame.blocks.len() - 1)];
             if come <= 0.0 {
                 continue;
@@ -385,6 +412,17 @@ impl Pens<'_> {
                     self.outline(&rect, radius, 2.0 * unit, faded(ink(Ink::Primary), on));
                 }
             }
+            Piece::Picked {
+                first,
+                pitch,
+                radius,
+                control,
+            } => {
+                let mut rect = moved(first, shift);
+                rect.y += pitch * self.control(content, control, live);
+                self.plate(&rect, radius, faded(theme.primary, 0.13 * alpha));
+                self.outline(&rect, radius, 2.0 * unit, ink(Ink::Primary));
+            }
             Piece::Paint {
                 rect,
                 radius,
@@ -463,23 +501,14 @@ impl Pens<'_> {
                 rect,
                 radius,
                 scene,
-                from,
-                part,
             } => {
                 if let Some(picture) = (self.pictures)(scene, false) {
                     let rect = moved(rect, shift);
-                    let whole = picture.uv;
-                    let tall = whole.v1 - whole.v0;
-                    let uv = UvRect {
-                        v0: whole.v0 + tall * from,
-                        v1: whole.v0 + tall * (from + part),
-                        ..whole
-                    };
                     self.shapes.push_shape(&Shape {
                         radius,
                         ..Shape::new(
                             picture.texture,
-                            uv,
+                            picture.uv,
                             [rect.x, rect.y],
                             [rect.width, rect.height],
                             faded(Color::WHITE, alpha),
@@ -530,7 +559,8 @@ impl Pens<'_> {
                 }
             }
             Piece::Option { id, line, at } => {
-                let swap = self.frame.swap.filter(|(other, ..)| live && *other == id);
+                let this = Swapped::Option(id);
+                let swap = self.frame.swap.filter(|(what, ..)| live && *what == this);
                 let (t, way) = swap.map_or((1.0, 0.0), |(_, t, way)| (t, way));
                 let mut push = |layout, [x, y]: [f32; 2], dx: f32, strength: f32| {
                     let at = [x + shift[0] + dx * unit, y + shift[1]];

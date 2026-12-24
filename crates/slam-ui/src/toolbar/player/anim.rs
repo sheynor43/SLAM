@@ -109,14 +109,11 @@ pub(super) fn popup_step(level: f32, opening: bool, dt: u64, theme: &Theme) -> f
 }
 
 pub(super) fn popup_shown(level: f32) -> f32 {
-    ease_in_out(level)
+    crate::popup_motion::shown(level)
 }
 
-/// Geometry follows a slow-fast-slow curve, while opacity appears on ease-out.
 pub(super) fn popup_pose(theme: &Theme, level: f32, scale: f32) -> crate::popup_motion::Pose {
-    let mut pose = crate::popup_motion::Pose::at(theme, popup_shown(level), scale);
-    pose.alpha = crate::anim::ease_out_cubic(level);
-    pose
+    crate::popup_motion::Pose::at(theme, popup_shown(level), scale)
 }
 
 /// The text widths the chip's and the pill's layout is given, easing to the widths of the

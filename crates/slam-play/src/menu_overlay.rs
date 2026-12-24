@@ -1,13 +1,12 @@
 //! The pause and fail menus: lazer's `GameplayMenuOverlay` with its `PauseOverlay` and
-//! `FailOverlay` (ADR-0052), drawn in one of three styles (ADR-0122): SLAM's rounded shapes,
-//! lazer's, or stable's from the skin.
+//! `FailOverlay` (ADR-0052) in how they work, drawn in one of two styles (ADR-0122,
+//! ADR-0283): SLAM's rounded shapes, or stable's from the skin.
 //!
 //! The update side ([`GameplayMenu`]) belongs to the play session: which menu shows, which
 //! button is selected, and what the keys and the mouse do to them. It goes to the draw side
 //! as a fixed-size [`MenuSnapshot`]; [`MenuView`] draws it over the play.
 //!
-//! The buttons are plain rectangles: no shear, glow, flash on click or text scale of lazer's
-//! `DialogButton`, only its width on selection. The fail menu's footer holds the button that
+//! The fail menu's footer holds the button that
 //! saves the failed attempt's replay (ADR-0084), labelled rather than an icon. The menus'
 //! sounds (ADR-0157): the session plays the `pause-loop` ([`crate::pause_loop`]); the button
 //! sounds go to the host as [`MenuCues`].
@@ -24,25 +23,24 @@ use slam_render::atlas::AtlasRegion;
 use slam_render::shape::ShapeBatch;
 use slam_render::sprite::{Sprite, SpriteBatch};
 use slam_text::{
-    FamilyId, FontRegistry, GlyphCache, GlyphKey, HEADING_FAMILY, Layout, LayoutContext, TextStats,
-    TextStyle, UI_FAMILY, push_layout,
+    FamilyId, FontRegistry, GlyphCache, GlyphKey, Layout, LayoutContext, TextStats, TextStyle,
+    UI_FAMILY, push_layout,
 };
 use slam_ui::hud_layout::{ComponentKind, LayoutElement, SlotPlacement};
 use slam_ui::theme::{ColourScheme, Theme};
 use slam_ui::widgets::{Look, draw};
 
 use crate::hotkeys::MenuKey;
-use crate::hud::{NumberText, Template, format_accuracy, number_text};
+use crate::hud::{Template, format_accuracy, number_text};
 use crate::practice::BarLayout;
 use crate::session::PauseTextures;
 
 const NS_PER_MS: f64 = 1_000_000.0;
 
-// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/GameplayMenuOverlay.cs (TRANSITION_DURATION, button_height, background_alpha)
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/GameplayMenuOverlay.cs (TRANSITION_DURATION, button_height)
 /// How long the menu fades in and out, in nanoseconds.
 pub const TRANSITION_NS: u64 = 200_000_000;
 const BUTTON_HEIGHT: f32 = 80.0;
-pub const BACKGROUND_ALPHA: f32 = 0.75;
 /// Space between the buttons.
 const BUTTON_SPACING: f32 = 2.0;
 /// Space between the buttons and the window's sides.
@@ -62,11 +60,7 @@ const SAVE_HOVER_ALPHA: f32 = 0.1;
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/OsuColour.cs (Gray4, Gray9)
 const GRAY4: Color = hex(0x44, 0x44, 0x44);
 const GRAY9: Color = hex(0x99, 0x99, 0x99);
-const TITLE_SIZE: f32 = slam_ui::theme::typography::XXXL;
-const TITLE_WEIGHT: u16 = slam_ui::theme::typography::STRONG;
-const INFO_SIZE: f32 = slam_ui::theme::typography::BASE;
-// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/OsuFont.cs (GetFont)
-/// Lazer's default weight, medium.
+/// The weight of the texts that are not titles.
 const INFO_WEIGHT: u16 = slam_ui::theme::typography::BODY;
 const BOLD: u16 = slam_ui::theme::typography::STRONG;
 
@@ -76,7 +70,6 @@ const IDLE_WIDTH: f32 = 0.8;
 const HOVER_WIDTH: f32 = 0.9;
 /// How long a button widens when selected, in nanoseconds; it narrows in half the time.
 const HOVER_NS: u64 = 400_000_000;
-const BUTTON_TEXT_SIZE: f32 = slam_ui::theme::typography::BASE;
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/Containers/ScalingContainer.cs (ScalingContainerTargetDrawSize)
 /// The size the interface is laid out at; it scales to fit the window.
@@ -91,12 +84,8 @@ pub const MAX_MENU_SHAPES: usize = 160;
 mod slam;
 use slam::SlamView;
 
-// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/OsuColour.cs (Yellow, YellowDark, Green)
-const YELLOW: Color = hex(0xff, 0xcc, 0x22);
-const YELLOW_DARK: Color = hex(0xee, 0xaa, 0x00);
+// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/OsuColour.cs (Green)
 const GREEN: Color = hex(0x88, 0xb3, 0x00);
-// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/GameplayMenuOverlay.cs (AddButton for OnQuit)
-const QUIT_RED: Color = hex(170, 27, 39);
 
 const fn hex(r: u8, g: u8, b: u8) -> Color {
     Color::rgb(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0)
@@ -166,17 +155,6 @@ impl ReplaySave {
             ReplaySave::Available => 0,
             ReplaySave::Saved => 1,
             ReplaySave::Unavailable => 2,
-        }
-    }
-}
-
-impl MenuButton {
-    pub fn colour(self) -> Color {
-        match self {
-            MenuButton::Continue => GREEN,
-            MenuButton::Retry => YELLOW_DARK,
-            MenuButton::Quit => QUIT_RED,
-            MenuButton::SaveReplay | MenuButton::Practice => GRAY4,
         }
     }
 }
@@ -492,7 +470,7 @@ impl MenuLayout {
     }
 
     /// The layout of `menu` on a window of `width` × `height` units in its style: SLAM's
-    /// buttons are narrower and centred, the rest as lazer's.
+    /// buttons are narrower and centred, stable's as large as the skin's images.
     /// The layout's `pause` section then places the parts (ADR-0199).
     pub fn of(width: f32, height: f32, menu: &MenuSnapshot) -> MenuLayout {
         let mut layout = Self::styled(width, height, menu);
@@ -583,7 +561,6 @@ impl MenuLayout {
                     ..layout
                 }
             }
-            MenuStyle::Lazer => layout,
         }
     }
 
@@ -620,10 +597,8 @@ impl MenuLayout {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MenuStyle {
     /// SLAM's: narrower rounded buttons in the colour scheme's colours.
-    Slam,
-    /// Lazer's `GameplayMenuOverlay` (ADR-0052).
     #[default]
-    Lazer,
+    Slam,
     /// Stable's, from the skin's images.
     Stable,
 }
@@ -1195,8 +1170,6 @@ pub struct MenuLabels {
     pub replay_unavailable: String,
     /// The retry count, with [`crate::hud::OFFSET_PLACEHOLDER`] for the number.
     pub retry_count: String,
-    /// The song progress, with the placeholder for the percentage.
-    pub song_progress: String,
     /// The accuracy, with the placeholder for the percentage.
     pub accuracy: String,
     pub practice_button: String,
@@ -1238,35 +1211,19 @@ impl InfoLine {
     fn width(&self) -> f32 {
         self.prefix.width() + self.number.width() + self.suffix.width()
     }
-
-    fn height(&self) -> f32 {
-        self.prefix
-            .height()
-            .max(self.number.height())
-            .max(self.suffix.height())
-    }
 }
 
 /// The draw side of the menus.
 pub struct MenuView {
     registry: Arc<FontRegistry>,
     ui: FamilyId,
-    heading: FamilyId,
     context: LayoutContext,
     /// Window size and interface scale the texts are laid out for.
     frame: [f32; 3],
     /// The placement the texts are laid out for (their sizes follow its scales).
     placement: MenuPlacement,
-    /// The information the number layouts show, the accuracy as bits (NaN equals itself);
-    /// `None` lays them out on the next update.
-    info_shown: Option<(u32, u8, u64)>,
-    titles: [(String, Layout); 2],
-    /// Continue, retry, quit.
-    buttons: [(String, Layout); 3],
     /// The save button in each [`ReplaySave`].
     save: [(String, Layout); 3],
-    /// Retry count, song progress, accuracy.
-    info: [InfoLine; 3],
     slam: SlamView,
 }
 
@@ -1274,7 +1231,6 @@ impl std::fmt::Debug for MenuView {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MenuView")
             .field("frame", &self.frame)
-            .field("info_shown", &self.info_shown)
             .finish_non_exhaustive()
     }
 }
@@ -1283,66 +1239,33 @@ impl MenuView {
     /// The menus with fonts from `registry` and the localised `labels`. Lays out every text
     /// once, so that later layouts do not allocate: call it off the hot paths.
     pub fn new(registry: Arc<FontRegistry>, labels: &MenuLabels) -> MenuView {
-        // An unknown family lays out nothing; the built-in registry has both.
+        // An unknown family lays out nothing; the built-in registry has it.
         let ui = registry.family(UI_FAMILY).unwrap_or(FamilyId(u32::MAX));
-        let heading = registry.family(HEADING_FAMILY).unwrap_or(ui);
         let text = |s: &String| (s.clone(), Layout::new());
         let mut view = MenuView {
             slam: SlamView::new(registry.clone(), labels),
             registry,
             ui,
-            heading,
             context: LayoutContext::new(),
             frame: [0.0; 3],
             placement: MenuPlacement::default(),
-            info_shown: None,
-            titles: [text(&labels.paused), text(&labels.failed)],
-            buttons: [
-                text(&labels.continue_button),
-                text(&labels.retry_button),
-                text(&labels.quit_button),
-            ],
             save: [
                 text(&labels.save_replay),
                 text(&labels.replay_saved),
                 text(&labels.replay_unavailable),
             ],
-            info: [
-                InfoLine::new(&labels.retry_count),
-                InfoLine::new(&labels.song_progress),
-                InfoLine::new(&labels.accuracy),
-            ],
         };
         view.lay_out_texts(1.0, &MenuPlacement::default());
-        let bold = TextStyle::new(view.ui, BOLD, INFO_SIZE);
-        for line in &mut view.info {
-            view.context
-                .layout_into(&view.registry, WARM_NUMBER, &bold, &mut line.warm);
-            view.context
-                .layout_into(&view.registry, WARM_NUMBER, &bold, &mut line.number);
-        }
         view
     }
 
     /// A draw-side reservation for every possible menu text and icon, including metadata.
     pub fn max_glyphs(&self) -> usize {
-        self.slam.max_glyphs()
-            + self
-                .titles
-                .iter()
-                .chain(&self.buttons)
-                .chain(&self.save)
-                .map(|(text, _)| text.len())
-                .sum::<usize>()
-            + self
-                .info
-                .iter()
-                .map(|line| line.template.len() + WARM_NUMBER.len())
-                .sum::<usize>()
+        self.slam.max_glyphs() + self.save.iter().map(|(text, _)| text.len()).sum::<usize>()
     }
 
     /// How far SLAM's menu has gone after the player left the play, 0 to 1: each of its parts
-    /// leaves its own way. The other styles are faded by the scene.
+    /// leaves its own way. Stable's is faded by the scene.
     pub fn set_exit(&mut self, exit: f32) {
         self.slam.set_exit(exit);
     }
@@ -1356,39 +1279,10 @@ impl MenuView {
     /// placement's text scale.
     fn lay_out_texts(&mut self, scale: f32, placement: &MenuPlacement) {
         let size = |part: &SlotPlacement, size: f32| size * scale * text_scale(part);
-        let title = TextStyle::new(
-            self.heading,
-            TITLE_WEIGHT,
-            size(&placement.title, TITLE_SIZE),
-        );
-        for (text, layout) in &mut self.titles {
-            self.context
-                .layout_into(&self.registry, text, &title, layout);
-        }
-        let button = TextStyle::new(self.ui, BOLD, size(&placement.buttons, BUTTON_TEXT_SIZE));
-        for (text, layout) in &mut self.buttons {
-            self.context
-                .layout_into(&self.registry, text, &button, layout);
-        }
         let save = TextStyle::new(self.ui, BOLD, size(&placement.save, SAVE_TEXT_SIZE));
         for (text, layout) in &mut self.save {
             self.context
                 .layout_into(&self.registry, text, &save, layout);
-        }
-        let info = TextStyle::new(self.ui, INFO_WEIGHT, size(&placement.info, INFO_SIZE));
-        for line in &mut self.info {
-            self.context.layout_into(
-                &self.registry,
-                &line.template.prefix,
-                &info,
-                &mut line.prefix,
-            );
-            self.context.layout_into(
-                &self.registry,
-                &line.template.suffix,
-                &info,
-                &mut line.suffix,
-            );
         }
     }
 
@@ -1396,17 +1290,9 @@ impl MenuView {
     pub fn request_glyphs(&self, glyphs: &mut GlyphCache) -> usize {
         self.slam.request_glyphs(glyphs)
             + self
-                .titles
+                .save
                 .iter()
-                .chain(&self.buttons)
-                .chain(&self.save)
-                .map(|(_, layout)| layout)
-                .chain(
-                    self.info
-                        .iter()
-                        .flat_map(|line| [&line.prefix, &line.suffix, &line.warm]),
-                )
-                .flat_map(Layout::glyphs)
+                .flat_map(|(_, layout)| layout.glyphs())
                 .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), slam_text::Glyph::Pending))
                 .count()
     }
@@ -1421,28 +1307,7 @@ impl MenuView {
         if self.frame != [width, height, menu.ui_scale] || self.placement != menu.placement {
             self.frame = [width, height, menu.ui_scale];
             self.placement = menu.placement;
-            self.info_shown = None;
             self.lay_out_texts(scale, &menu.placement);
-        }
-        let info = menu.info;
-        let key = (info.retries, info.progress, info.accuracy.to_bits());
-        if self.info_shown == Some(key) {
-            return;
-        }
-        self.info_shown = Some(key);
-        let numbers: [NumberText; 3] = [
-            number_text(format_args!("{}", menu.info.retries)),
-            number_text(format_args!("{}%", menu.info.progress)),
-            format_accuracy(menu.info.accuracy),
-        ];
-        let bold = TextStyle::new(
-            self.ui,
-            BOLD,
-            INFO_SIZE * scale * text_scale(&menu.placement.info),
-        );
-        for (line, number) in self.info.iter_mut().zip(&numbers) {
-            self.context
-                .layout_into(&self.registry, number.as_str(), &bold, &mut line.number);
         }
     }
 
@@ -1464,7 +1329,6 @@ impl MenuView {
         let [width, height, _] = self.frame;
         let layout = MenuLayout::of(width, height, menu);
         match menu.style {
-            MenuStyle::Lazer => self.push_lazer(batch, menu, now_ns, white, alpha, &layout),
             MenuStyle::Slam => self
                 .slam
                 .push_shapes(batch, menu, now_ns, white, alpha, &layout),
@@ -1473,54 +1337,7 @@ impl MenuView {
             }
         }
         if menu.kind == MenuKind::Fail && menu.style == MenuStyle::Stable {
-            push_save_button(batch, menu, white, alpha, &layout, width, height, true);
-        }
-    }
-
-    /// Lazer's menu (ADR-0052): the dark background, the buttons and the fail footer.
-    fn push_lazer(
-        &self,
-        batch: &mut ShapeBatch,
-        menu: &MenuSnapshot,
-        now_ns: u64,
-        white: AtlasRegion,
-        alpha: f32,
-        layout: &MenuLayout,
-    ) {
-        let [width, height, _] = self.frame;
-        let mut rect = |position: [f32; 2], size: [f32; 2], colour: Color| {
-            let mut sprite = Sprite::new(white.texture, white.uv, position, size);
-            sprite.colour = colour;
-            batch.push(&sprite);
-        };
-        let dim = part_alpha(&layout.placement.background, alpha);
-        if dim > 0.0 {
-            rect(
-                [0.0, 0.0],
-                [width, height],
-                Color {
-                    a: BACKGROUND_ALPHA * dim,
-                    ..Color::BLACK
-                },
-            );
-        }
-        let buttons = menu.kind.buttons();
-        let button_alpha = part_alpha(&layout.placement.buttons, alpha);
-        for (index, button) in buttons.iter().enumerate().filter(|_| button_alpha > 0.0) {
-            let ([x, y], [w, h]) = layout.button(index);
-            let part = menu.widths[index].value_at(now_ns);
-            let coloured = w * part;
-            rect(
-                [x + (w - coloured) / 2.0, y],
-                [coloured, h],
-                Color {
-                    a: button_alpha,
-                    ..button.colour()
-                },
-            );
-        }
-        if menu.kind == MenuKind::Fail {
-            push_save_button(batch, menu, white, alpha, layout, width, height, false);
+            push_save_button(batch, menu, white, alpha, &layout, width, height);
         }
     }
 
@@ -1549,57 +1366,9 @@ impl MenuView {
                 &MenuLayout::of(width, height, menu),
             );
         }
-        let mut text = |layout: &Layout, position: [f32; 2], colour: Color| {
-            let s = push_layout(batch, layout, position, colour, glyphs);
-            stats.drawn += s.drawn;
-            stats.pending += s.pending;
-        };
-        let buttons = menu.kind.buttons();
-        let layout = MenuLayout::of(width, height, menu);
         // Stable's images carry their own words; only the save button is ours.
-        let stable = menu.style == MenuStyle::Stable;
-        let title = match menu.kind {
-            MenuKind::Pause => &self.titles[0].1,
-            MenuKind::Fail => &self.titles[1].1,
-        };
-        let title_colour = match menu.style {
-            MenuStyle::Slam => Theme::new(menu.scheme, 1.0).accent,
-            MenuStyle::Lazer | MenuStyle::Stable => YELLOW,
-        };
-        let placement = &layout.placement;
-        let title_at = layout.place_text(
-            &placement.title,
-            [width / 2.0, layout.title_y],
-            [title.width(), title.height()],
-        );
-        if let Some(at) = title_at.filter(|_| !stable) {
-            text(
-                title,
-                at,
-                Color {
-                    a: part_alpha(&placement.title, alpha),
-                    ..title_colour
-                },
-            );
-        }
-        let button_text = Color {
-            a: part_alpha(&placement.buttons, alpha),
-            ..Color::WHITE
-        };
-        let show_buttons = !stable && button_text.a > 0.0;
-        for (index, button) in buttons.iter().enumerate().filter(|_| show_buttons) {
-            let label = &self.buttons[*button as usize].1;
-            let ([x, y], [w, h]) = layout.button(index);
-            text(
-                label,
-                [
-                    x + (w - label.width()) / 2.0,
-                    y + (h - label.height()) / 2.0,
-                ],
-                button_text,
-            );
-        }
-        let save_alpha = part_alpha(&placement.save, alpha);
+        let layout = MenuLayout::of(width, height, menu);
+        let save_alpha = part_alpha(&layout.placement.save, alpha);
         if menu.kind == MenuKind::Fail && save_alpha > 0.0 {
             let label = &self.save[menu.replay_save.index()].1;
             let ([x, y], [w, h]) = layout.save_button(width);
@@ -1608,42 +1377,15 @@ impl MenuView {
                 ReplaySave::Unavailable => GRAY9,
                 ReplaySave::Available | ReplaySave::Saved => Color::WHITE,
             };
-            text(
-                label,
-                [
-                    x + (w - label.width()) / 2.0,
-                    y + (h - label.height()) / 2.0,
-                ],
-                Color {
-                    a: save_alpha,
-                    ..colour
-                },
-            );
-        }
-        // In practice the bar is there, with the progress on it.
-        if stable || menu.practising {
-            return stats;
-        }
-        let total: f32 = self.info.iter().map(InfoLine::height).sum();
-        let widest = self.info.iter().map(InfoLine::width).fold(0.0, f32::max);
-        let Some([left, mut y]) = layout.place_text(
-            &placement.info,
-            [width / 2.0, layout.info_y],
-            [widest, total],
-        ) else {
-            return stats;
-        };
-        let info = Color {
-            a: part_alpha(&placement.info, alpha),
-            ..Color::WHITE
-        };
-        for line in &self.info {
-            let mut x = left + (widest - line.width()) / 2.0;
-            for part in [&line.prefix, &line.number, &line.suffix] {
-                text(part, [x, y], info);
-                x += part.width();
-            }
-            y += line.height();
+            let at = [
+                x + (w - label.width()) / 2.0,
+                y + (h - label.height()) / 2.0,
+            ];
+            let colour = Color {
+                a: save_alpha,
+                ..colour
+            };
+            stats = push_layout(batch, label, at, colour, glyphs);
         }
         stats
     }
@@ -1729,9 +1471,7 @@ fn push_stable(
     }
 }
 
-/// The fail menu's footer and its button that saves the replay; `rounded` in SLAM's and
-/// stable's styles.
-#[allow(clippy::too_many_arguments)]
+/// The fail menu's footer and its button that saves the replay, in stable's style.
 fn push_save_button(
     batch: &mut ShapeBatch,
     menu: &MenuSnapshot,
@@ -1740,14 +1480,13 @@ fn push_save_button(
     layout: &MenuLayout,
     width: f32,
     height: f32,
-    rounded: bool,
 ) {
     let alpha = part_alpha(&layout.placement.save, alpha);
     if alpha <= 0.0 {
         return;
     }
     let theme = Theme::new(menu.scheme, 1.0);
-    let look = if rounded { Look::Round } else { Look::Plain };
+    let look = Look::Round;
     let footer = slam_ui::menu::Rect {
         x: 0.0,
         y: layout.footer_top,
@@ -1825,7 +1564,6 @@ pub(crate) mod tests {
             replay_saved: "Replay saved".into(),
             replay_unavailable: "Replay unavailable".into(),
             retry_count: format!("Retry count: {placeholder}"),
-            song_progress: format!("Song progress: {placeholder}"),
             accuracy: format!("Accuracy: {placeholder}"),
             practice_button: "Practise from here".into(),
             practice_hint: "Nothing is saved".into(),
@@ -1870,8 +1608,19 @@ pub(crate) mod tests {
     }
 
     fn centre(kind: MenuKind, index: usize) -> [f32; 2] {
-        let ([x, y], [w, h]) = MenuLayout::new(SIZE[0], SIZE[1], kind, 1.0).button(index);
+        let menu = snapshot(kind, MenuStyle::Stable, MenuPlacement::default());
+        let ([x, y], [w, h]) = MenuLayout::of(SIZE[0], SIZE[1], &menu).button(index);
         [x + w / 2.0, y + h / 2.0]
+    }
+
+    /// The sizes of a skin's buttons.
+    const IMAGES: [[f32; 2]; 3] = [[300.0, 90.0]; 3];
+
+    /// A menu that opens with nothing selected, as stable's does.
+    fn plain() -> GameplayMenu {
+        let mut menu = GameplayMenu::default();
+        menu.set_style(MenuStyle::Stable, ColourScheme::Slam, IMAGES);
+        menu
     }
 
     fn button(down: bool) -> InputKind {
@@ -1893,7 +1642,7 @@ pub(crate) mod tests {
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Tests/Visual/Gameplay/TestSceneGameplayMenuOverlay.cs (TestKeyboardSelection, TestKeyboardSelectionWithoutSelection)
     #[test]
     fn keys_cycle_from_the_ends() {
-        let mut menu = GameplayMenu::default();
+        let mut menu = plain();
         menu.show(MenuKind::Pause, info(), 0, SIZE);
         assert_eq!(menu.selected(), None);
         key(&mut menu, MenuKey::SelectNext, 1);
@@ -1915,7 +1664,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_new_selection_asks_for_the_hover_sound_and_presses_their_own() {
-        let mut menu = GameplayMenu::default();
+        let mut menu = plain();
         menu.show(MenuKind::Pause, info(), 0, SIZE);
         assert_eq!(
             menu.take_cues(),
@@ -1964,7 +1713,7 @@ pub(crate) mod tests {
 
     #[test]
     fn select_clicks_the_selected_button_only() {
-        let mut menu = GameplayMenu::default();
+        let mut menu = plain();
         menu.show(MenuKind::Pause, info(), 0, SIZE);
         assert_eq!(key(&mut menu, MenuKey::Select, 1), (None, true));
         key(&mut menu, MenuKey::SelectPrevious, 2);
@@ -1976,7 +1725,7 @@ pub(crate) mod tests {
 
     #[test]
     fn hidden_menu_takes_nothing() {
-        let mut menu = GameplayMenu::default();
+        let mut menu = plain();
         assert_eq!(key(&mut menu, MenuKey::Select, 0), (None, false));
         menu.show(MenuKind::Pause, info(), 0, SIZE);
         menu.hide(1);
@@ -1987,7 +1736,7 @@ pub(crate) mod tests {
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Tests/Visual/Gameplay/TestSceneGameplayMenuOverlay.cs (TestMouseSelectionAfterKeyboardSelection)
     #[test]
     fn moving_the_mouse_selects_and_leaving_deselects() {
-        let mut menu = GameplayMenu::default();
+        let mut menu = plain();
         move_to(&mut menu, centre(MenuKind::Pause, 1), 0);
         menu.show(MenuKind::Pause, info(), 1, SIZE);
         assert_eq!(menu.selected(), None, "hovering alone does not select");
@@ -2012,7 +1761,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_click_is_a_press_and_release_on_one_button() {
-        let mut menu = GameplayMenu::default();
+        let mut menu = plain();
         menu.show(MenuKind::Fail, info(), 0, SIZE);
         move_to(&mut menu, centre(MenuKind::Fail, 0), 1);
         assert_eq!(mouse(&mut menu, button(true), 2), (None, true));
@@ -2031,7 +1780,7 @@ pub(crate) mod tests {
 
     #[test]
     fn selection_widens_the_button() {
-        let mut menu = GameplayMenu::default();
+        let mut menu = plain();
         menu.show(MenuKind::Pause, info(), 0, SIZE);
         key(&mut menu, MenuKey::SelectNext, 0);
         let widths = menu.snapshot().widths;
@@ -2044,7 +1793,7 @@ pub(crate) mod tests {
 
     #[test]
     fn menu_fades_from_where_it_is() {
-        let mut menu = GameplayMenu::default();
+        let mut menu = plain();
         menu.show(MenuKind::Pause, info(), 1_000, SIZE);
         let alpha = menu.snapshot().alpha;
         assert_eq!(alpha.value_at(1_000), 0.0);
@@ -2117,7 +1866,7 @@ pub(crate) mod tests {
 
     #[test]
     fn f1_saves_only_in_the_fail_menu_while_it_can() {
-        let mut menu = GameplayMenu::default();
+        let mut menu = plain();
         menu.show(MenuKind::Pause, info(), 0, SIZE);
         assert_eq!(key(&mut menu, MenuKey::SaveReplay, 1), (None, false));
         menu.show(MenuKind::Fail, info(), 2, SIZE);
@@ -2139,7 +1888,7 @@ pub(crate) mod tests {
 
     #[test]
     fn slam_fail_rows_keep_the_saved_action_and_skip_unavailable_actions() {
-        let mut menu = GameplayMenu::default();
+        let mut menu = plain();
         menu.set_style(MenuStyle::Slam, ColourScheme::Slam, [[0.0; 2]; 3]);
         menu.set_practice_allowed(true);
         menu.show(MenuKind::Fail, info(), 0, SIZE);
@@ -2222,7 +1971,7 @@ pub(crate) mod tests {
 
     #[test]
     fn slam_press_fills_as_the_menu_hides_and_never_takes_more_input() {
-        let mut menu = GameplayMenu::default();
+        let mut menu = plain();
         menu.set_style(MenuStyle::Slam, ColourScheme::Slam, [[0.0; 2]; 3]);
         menu.show(MenuKind::Pause, info(), 0, SIZE);
         menu.note_press(MenuButton::Continue);
@@ -2241,7 +1990,7 @@ pub(crate) mod tests {
 
     #[test]
     fn slam_motion_and_appearance_survive_a_restart() {
-        let mut menu = GameplayMenu::default();
+        let mut menu = plain();
         menu.set_style(MenuStyle::Slam, ColourScheme::Blue, [[0.0; 2]; 3]);
         menu.set_motion(
             &Theme::default()
@@ -2256,6 +2005,10 @@ pub(crate) mod tests {
         assert!(!snapshot.hotkey_hints && !snapshot.full_motion);
         assert_eq!(snapshot.alpha.value_at(1), 1.0);
         assert_eq!(selection(&snapshot, 0, 1), 1.0);
+        // The style is kept, not put back to the default.
+        let mut menu = plain();
+        menu.reset();
+        assert_eq!(menu.snapshot().style, MenuStyle::Stable);
     }
 
     #[test]
@@ -2273,7 +2026,7 @@ pub(crate) mod tests {
 
     #[test]
     fn styles_lay_the_buttons_out_their_way() {
-        let mut menu = GameplayMenu::default();
+        let mut menu = plain();
         let sizes = [[300.0, 100.0], [280.0, 90.0], [260.0, 80.0]];
         menu.set_style(MenuStyle::Slam, ColourScheme::Pink, sizes);
         menu.show(
@@ -2326,24 +2079,11 @@ pub(crate) mod tests {
         assert_eq!(song_progress(1500.0, 1000.0, 1000.0), 0, "no length");
     }
 
-    #[test]
-    fn view_lays_out_the_information() {
-        let mut view = MenuView::new(Arc::new(FontRegistry::with_builtin()), &labels());
-        let mut menu = GameplayMenu::default();
-        menu.show(MenuKind::Pause, info(), 0, SIZE);
-        view.update(1280.0, 720.0, &menu.snapshot());
-        assert_eq!(view.info[0].number.glyphs().len(), 1);
-        assert_eq!(view.info[1].number.glyphs().len(), 3);
-        assert_eq!(view.info[2].number.glyphs().len(), 6);
-        assert!(view.info[0].prefix.width() > 0.0);
-        assert_eq!(view.info[0].suffix.glyphs().len(), 0);
-    }
-
     fn snapshot(kind: MenuKind, style: MenuStyle, placement: MenuPlacement) -> MenuSnapshot {
         MenuSnapshot {
             kind,
             style,
-            stable_sizes: [[300.0, 90.0]; 3],
+            stable_sizes: IMAGES,
             placement,
             ..MenuSnapshot::default()
         }
@@ -2354,7 +2094,7 @@ pub(crate) mod tests {
         for builtin in slam_ui::hud_layout::Builtin::ALL {
             let placement = MenuPlacement::from_section(&builtin.layout().pause);
             assert_eq!(placement, MenuPlacement::default());
-            for style in [MenuStyle::Slam, MenuStyle::Lazer, MenuStyle::Stable] {
+            for style in [MenuStyle::Slam, MenuStyle::Stable] {
                 for kind in [MenuKind::Pause, MenuKind::Fail] {
                     let menu = snapshot(kind, style, placement);
                     let styled = MenuLayout::styled(1280.0, 720.0, &menu);
@@ -2376,7 +2116,7 @@ pub(crate) mod tests {
             },
             ..MenuPlacement::default()
         };
-        for style in [MenuStyle::Slam, MenuStyle::Lazer, MenuStyle::Stable] {
+        for style in [MenuStyle::Slam, MenuStyle::Stable] {
             let menu = snapshot(MenuKind::Pause, style, MenuPlacement::default());
             let styled = MenuLayout::of(1280.0, 960.0, &menu);
             let placed = MenuLayout::of(1280.0, 960.0, &MenuSnapshot { placement, ..menu });
@@ -2406,7 +2146,7 @@ pub(crate) mod tests {
             save: hidden,
             ..MenuPlacement::default()
         };
-        let menu = snapshot(MenuKind::Fail, MenuStyle::Lazer, placement);
+        let menu = snapshot(MenuKind::Fail, MenuStyle::Stable, placement);
         let layout = MenuLayout::of(SIZE[0], SIZE[1], &menu);
         let ([x, y], [w, h]) = layout.button(0);
         assert_eq!(
@@ -2415,7 +2155,7 @@ pub(crate) mod tests {
         );
         let ([x, y], _) = layout.save_button(SIZE[0]);
         assert!(!layout.over_save_button(Vec2::new(x + 1.0, y + 1.0), SIZE[0]));
-        let mut gameplay = GameplayMenu::default();
+        let mut gameplay = plain();
         gameplay.set_placement(placement);
         gameplay.show(MenuKind::Fail, info(), 0, SIZE);
         assert_eq!(
@@ -2437,7 +2177,7 @@ pub(crate) mod tests {
             },
             ..MenuPlacement::default()
         };
-        let menu = snapshot(MenuKind::Fail, MenuStyle::Lazer, MenuPlacement::default());
+        let menu = snapshot(MenuKind::Fail, MenuStyle::Stable, MenuPlacement::default());
         let styled = MenuLayout::of(SIZE[0], SIZE[1], &menu);
         let placed = MenuLayout::of(SIZE[0], SIZE[1], &MenuSnapshot { placement, ..menu });
         let ([x0, y0], [w0, h0]) = styled.save_button(SIZE[0]);
@@ -2448,26 +2188,31 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn texts_take_their_part_s_scale_and_place() {
-        let registry = Arc::new(FontRegistry::with_builtin());
-        let mut view = MenuView::new(registry, &labels());
-        let mut menu = GameplayMenu::default();
-        menu.show(MenuKind::Pause, info(), 0, SIZE);
-        view.update(SIZE[0], SIZE[1], &menu.snapshot());
-        let title = view.titles[0].1.height();
-        let info_height = view.info[0].height();
-        let placement = MenuPlacement {
-            title: SlotPlacement {
+    fn the_save_button_s_text_follows_its_place_and_the_window() {
+        let mut view = MenuView::new(Arc::new(FontRegistry::with_builtin()), &labels());
+        let mut menu = plain();
+        menu.show(MenuKind::Fail, info(), 0, SIZE);
+        let mut height = |menu: &GameplayMenu, size: [f32; 2]| {
+            view.update(size[0], size[1], &menu.snapshot());
+            view.save[0].1.height()
+        };
+        let usual = height(&menu, SIZE);
+        let large = height(&menu, [2.0 * SIZE[0], 2.0 * SIZE[1]]);
+        assert!((large / usual - 2.0).abs() < 0.05, "{usual} {large}");
+        assert_eq!(height(&menu, SIZE), usual);
+        menu.set_placement(MenuPlacement {
+            save: SlotPlacement {
                 scale: [1.0, 2.0],
                 ..SlotPlacement::default()
             },
             ..MenuPlacement::default()
-        };
-        menu.set_placement(placement);
-        view.update(SIZE[0], SIZE[1], &menu.snapshot());
-        assert!((view.titles[0].1.height() / title - 2.0).abs() < 0.05);
-        assert_eq!(view.info[0].height(), info_height);
-        let layout = MenuLayout::of(SIZE[0], SIZE[1], &menu.snapshot());
+        });
+        assert!((height(&menu, SIZE) / usual - 2.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn texts_take_their_part_s_place() {
+        let layout = MenuLayout::of(SIZE[0], SIZE[1], &MenuSnapshot::default());
         let size = [100.0, 40.0];
         // A neutral part stays centred; a hidden one is not placed.
         assert_eq!(
@@ -2504,7 +2249,7 @@ mod practice_tests {
             [800.0, 600.0],
             [2560.0, 1080.0],
         ] {
-            for style in [MenuStyle::Slam, MenuStyle::Lazer, MenuStyle::Stable] {
+            for style in [MenuStyle::Slam, MenuStyle::Stable] {
                 for ui_scale in [1.0, 1.5] {
                     let menu = MenuSnapshot {
                         kind: MenuKind::Pause,

@@ -149,6 +149,87 @@ impl Towards {
     }
 }
 
+/// Something that leaves the window as its screen goes and comes back with it, and goes on
+/// from where it was last seen however often the player turns back: a storyboard turned back
+/// starts from its middle, where the thing would be there at once.
+#[derive(Clone, Copy, Debug)]
+pub struct Glide {
+    from: f32,
+    gone: bool,
+    since_ns: u64,
+    seen: Option<(u64, f32)>,
+}
+
+/// How a [`Glide`] goes, in ms: how long away it takes, how long back, and how long it waits
+/// out of sight before it comes back.
+#[derive(Clone, Copy, Debug)]
+pub struct GlideTimes {
+    pub leave_ms: f32,
+    pub enter_ms: f32,
+    pub wait_ms: f32,
+}
+
+impl Default for Glide {
+    /// Out of sight.
+    fn default() -> Self {
+        Glide {
+            from: 1.0,
+            gone: true,
+            since_ns: 0,
+            seen: None,
+        }
+    }
+}
+
+impl Glide {
+    /// Puts it in its place without a motion, unless it was seen within `away_ns`: for a
+    /// screen that comes without a storyboard.
+    pub fn rest_if_away(&mut self, now_ns: u64, away_ns: u64) {
+        let here = |(seen_ns, _): (u64, f32)| now_ns.saturating_sub(seen_ns) <= away_ns;
+        if !self.seen.is_some_and(here) {
+            *self = Glide {
+                from: 0.0,
+                gone: false,
+                since_ns: now_ns,
+                seen: Some((now_ns, 0.0)),
+            };
+        }
+    }
+
+    /// How far away it is at `now_ns`: 0 in its place, 1 out of sight. Call once a frame while
+    /// the screen is drawn; after `away_ns` without a call the screen was away, and it comes
+    /// from out of sight.
+    pub fn step(&mut self, leaving: bool, now_ns: u64, away_ns: u64, times: GlideTimes) -> f32 {
+        let last = match self.seen {
+            Some((seen_ns, gone)) if now_ns.saturating_sub(seen_ns) <= away_ns => gone,
+            _ => {
+                (self.gone, self.from) = (true, 1.0);
+                1.0
+            }
+        };
+        let ns = |ms: f32| (f64::from(ms.max(0.0)) * 1e6) as u64;
+        if leaving != self.gone {
+            self.gone = leaving;
+            self.from = last;
+            let wait = if !leaving && last >= 1.0 {
+                ns(times.wait_ms)
+            } else {
+                0
+            };
+            self.since_ns = now_ns.saturating_add(wait);
+        }
+        let gone = if leaving {
+            let t = progress(self.since_ns, now_ns, ns(times.leave_ms));
+            self.from + (1.0 - self.from) * ease_in_cubic(t)
+        } else {
+            let t = progress(self.since_ns, now_ns, ns(times.enter_ms));
+            self.from * (1.0 - ease_out_quint(t))
+        };
+        self.seen = Some((now_ns, gone));
+        gone
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,5 +300,39 @@ mod tests {
         assert_eq!(progress(100, 300, 200), 1.0);
         assert_eq!(progress(100, u64::MAX, 200), 1.0);
         assert_eq!(progress(100, 100, 0), 1.0);
+    }
+
+    #[test]
+    fn a_glide_waits_out_of_sight_and_never_jumps() {
+        const MS: u64 = 1_000_000;
+        let times = GlideTimes {
+            leave_ms: 130.0,
+            enter_ms: 400.0,
+            wait_ms: 200.0,
+        };
+        let away = 250 * MS;
+        let mut glide = Glide::default();
+        glide.rest_if_away(1_000 * MS, away);
+        assert_eq!(glide.step(false, 1_000 * MS, away, times), 0.0, "in place");
+        // It is gone soon, and waits before it comes back.
+        let mut now = 1_000 * MS;
+        let mut go = |leaving: bool, ms: u64| {
+            let mut last = f32::NAN;
+            for _ in 0..ms / 4 {
+                now += 4 * MS;
+                let gone = glide.step(leaving, now, away, times);
+                assert!(last.is_nan() || (gone - last).abs() < 0.1, "{last} {gone}");
+                last = gone;
+            }
+            last
+        };
+        assert_eq!(go(true, 140), 1.0);
+        assert_eq!(go(false, 196), 1.0);
+        assert!(go(false, 60) < 1.0);
+        // Turned back before it is there: from where it is, without the wait.
+        let half = go(true, 40);
+        assert!(half > 0.0 && half < 1.0);
+        assert!(go(false, 40) < half);
+        assert_eq!(go(false, 480), 0.0);
     }
 }

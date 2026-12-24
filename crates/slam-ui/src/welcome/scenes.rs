@@ -90,15 +90,4 @@ impl Scene {
             _ => &[],
         }
     }
-
-    /// The part of the picture a wide card shows is centred here, 0 its top and 1 its bottom.
-    pub(super) fn focus(self) -> f32 {
-        match self {
-            Scene::Practice => 1.0,
-            Scene::Pins => 0.0,
-            Scene::Presets => 0.75,
-            Scene::Builder | Scene::Hud => 0.35,
-            _ => 0.5,
-        }
-    }
 }

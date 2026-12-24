@@ -151,7 +151,7 @@ pub enum Block {
         text: Vec<(bool, String)>,
         open: (Id, String),
     },
-    /// The features and the picture of the chosen one.
+    /// The features, and which one's picture and words are shown.
     Features(Vec<Feature>, usize),
 }
 
@@ -235,8 +235,8 @@ pub struct WelcomeFrame {
     /// Where the rail's plate is, in steps.
     pub rail: f32,
     pub camera: Camera,
-    /// A stepper on its way to another option: which, how far, and which way it goes.
-    pub swap: Option<(Id, f32, f32)>,
+    /// What gives way to another in its place: which, how far, and which way it goes.
+    pub swap: Option<(Swapped, f32, f32)>,
     pub hover: Option<Hit>,
     /// The one pointed at before, and how lit both are.
     pub hovered: Option<Hit>,
@@ -273,7 +273,7 @@ const STAGGER_MS: f32 = 40.0;
 const BLOCK_MS: f32 = 260.0;
 const CONTROL_MS: f32 = 180.0;
 const LIGHT_MS: f32 = 120.0;
-/// A stepper's text gives way to the next.
+/// A stepper's option or a section's words give way to the next.
 const SWAP_MS: f32 = 240.0;
 /// The guide's picture goes to another place.
 const CAMERA_MS: f32 = 560.0;
@@ -287,11 +287,21 @@ fn along(track: &Rect, x: f32) -> f32 {
     ((x - track.x) / track.width.max(1.0)).clamp(0.0, 1.0)
 }
 
-/// A stepper that shows another option than before.
+/// What changes in its place while the page stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Swapped {
+    /// The option of a stepper, sideways.
+    Option(Id),
+    /// What a list shows beside it, down or up as the list goes: a document's words, a
+    /// feature's picture.
+    Words,
+}
+
+/// Something that shows another content than before.
 #[derive(Clone, Debug)]
 struct Swap {
-    id: Id,
-    /// The page with the option that goes.
+    what: Swapped,
+    /// The page with what goes.
     from: Arc<WelcomeContent>,
     since_ns: u64,
     way: f32,
@@ -413,7 +423,7 @@ impl Welcome {
         self.content.as_ref()
     }
 
-    /// The page with the stepper's option that goes, while it goes, for the draw side.
+    /// The page with the option or the words that go, while they go, for the draw side.
     pub fn swapped(&self, now_ns: u64, theme: &Theme) -> Option<&Arc<WelcomeContent>> {
         self.swapping(now_ns, theme).map(|swap| &swap.from)
     }
@@ -482,12 +492,17 @@ impl Welcome {
             }
             self.turned_ns = now_ns;
         } else if let Some(before) = &self.content {
-            if let Some(id) = content.stepped_from(before) {
+            let stepped = content.stepped_from(before);
+            let turned = content.section_from(before);
+            let swap = stepped
+                .map(|id| (Swapped::Option(id), self.way))
+                .or(turned.map(|way| (Swapped::Words, way)));
+            if let Some((what, way)) = swap {
                 self.swap = Some(Swap {
-                    id,
+                    what,
                     from: Arc::clone(before),
                     since_ns: now_ns,
-                    way: self.way,
+                    way,
                 });
             }
             for (i, since) in self.block_ns.iter_mut().enumerate() {
@@ -618,7 +633,7 @@ impl Welcome {
             swap: self.swapping(now_ns, theme).map(|swap| {
                 let t = progress(swap.since_ns, now_ns, Self::length(theme, SWAP_MS));
                 (
-                    swap.id,
+                    swap.what,
                     ease_out_cubic(t),
                     if full { swap.way } else { 0.0 },
                 )

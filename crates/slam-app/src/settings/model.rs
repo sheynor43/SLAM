@@ -1676,30 +1676,26 @@ pub enum PauseMenuStyle {
     /// SLAM's own look.
     #[default]
     Slam,
-    /// The menu of osu!lazer.
-    Lazer,
     /// The images of the skin, laid out as in stable.
     Stable,
 }
 
 impl PauseMenuStyle {
-    pub const ALL: [PauseMenuStyle; 3] = [
-        PauseMenuStyle::Slam,
-        PauseMenuStyle::Lazer,
-        PauseMenuStyle::Stable,
-    ];
+    pub const ALL: [PauseMenuStyle; 2] = [PauseMenuStyle::Slam, PauseMenuStyle::Stable];
 
     /// The name in the settings file.
     pub fn name(self) -> &'static str {
         match self {
             PauseMenuStyle::Slam => "slam",
-            PauseMenuStyle::Lazer => "lazer",
             PauseMenuStyle::Stable => "stable",
         }
     }
 
-    /// The value called `name`.
+    /// The value called `name`; lazer's menu of old files is SLAM's now (ADR-0283).
     pub fn from_name(name: &str) -> Option<PauseMenuStyle> {
+        if name == "lazer" {
+            return Some(PauseMenuStyle::Slam);
+        }
         PauseMenuStyle::ALL.into_iter().find(|s| s.name() == name)
     }
 }

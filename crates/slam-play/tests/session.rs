@@ -882,7 +882,6 @@ fn labels() -> HudLabels {
             replay_saved: "Реплей сохранён".to_owned(),
             replay_unavailable: "Реплей недоступен".to_owned(),
             retry_count: format!("Перезапусков: {OFFSET_PLACEHOLDER}"),
-            song_progress: format!("Прогресс песни: {OFFSET_PLACEHOLDER}"),
             accuracy: format!("Точность: {OFFSET_PLACEHOLDER}"),
             practice_button: "Смотреть реплей".into(),
             practice_hint: "Просмотр пока недоступен".into(),
@@ -1496,6 +1495,20 @@ struct Driver {
     cues: MenuCues,
 }
 
+/// The sizes of a skin's pause buttons.
+const PAUSE_BUTTONS: [[f32; 2]; 3] = [[300.0, 90.0]; 3];
+
+/// Where the menu `kind` has its parts in the driver's style on a window that large.
+fn menu_layout(width: f32, height: f32, kind: MenuKind) -> MenuLayout {
+    let menu = MenuSnapshot {
+        kind,
+        style: MenuStyle::Stable,
+        stable_sizes: PAUSE_BUTTONS,
+        ..MenuSnapshot::default()
+    };
+    MenuLayout::of(width, height, &menu)
+}
+
 impl Driver {
     /// A play of `map` with `mods`, ticked until the clock started.
     fn new(map: &Beatmap, mods: ModSet) -> Driver {
@@ -1516,7 +1529,7 @@ impl Driver {
         let mut track = Track::default();
         track.reserve(256);
         let (sounds, _) = hitsounds(map, &["normal-hitnormal.wav", "soft-hitnormal.wav"]);
-        let session = PlaySession::new(
+        let mut session = PlaySession::new(
             map,
             &mods,
             profile,
@@ -1534,6 +1547,9 @@ impl Driver {
                 ))),
             offsets,
         );
+        // Menus that open with nothing selected, as stable's do.
+        let scheme = slam_ui::theme::ColourScheme::default();
+        session.set_menu_style(MenuStyle::Stable, scheme, PAUSE_BUTTONS);
         let mut driver = Driver {
             session,
             track,
@@ -1623,7 +1639,7 @@ impl Driver {
     /// Moves the mouse to the middle of button `index` of menu `kind`.
     fn menu_mouse(&self, kind: MenuKind, index: usize) -> InputEvent {
         let [width, height] = layout().window_size();
-        let ([x, y], [w, h]) = MenuLayout::new(width, height, kind, 1.0).button(index);
+        let ([x, y], [w, h]) = menu_layout(width, height, kind).button(index);
         press(
             self.now,
             InputKind::MouseMove {
@@ -3185,7 +3201,7 @@ fn menu_frames_do_not_allocate() {
         images: [image; PAUSE_IMAGES.len()],
     };
     let mut menus = Vec::new();
-    for style in [MenuStyle::Lazer, MenuStyle::Slam, MenuStyle::Stable] {
+    for style in [MenuStyle::Slam, MenuStyle::Stable] {
         for (kind, retries, progress, accuracy) in [
             (MenuKind::Pause, 0, 0, 1.0),
             (MenuKind::Fail, 12_345, 100, 0.987_65),
@@ -3224,23 +3240,25 @@ fn menu_frames_do_not_allocate() {
         .map(|menu| MenuSnapshot { placement, ..*menu })
         .collect();
     assert_no_alloc(|| {
-        for (index, menu) in placed.iter().cycle().take(18).enumerate() {
-            let height = [720.0, 1080.0][index % 2];
-            view.update(1280.0, height, menu);
-            batch.clear();
-            text.clear();
-            view.push_shapes(&mut batch, menu, 100 * MS, WHITE, &pause);
-            view.push_text(&mut text, menu, 100 * MS, &mut glyphs);
+        for height in [720.0, 1080.0, 720.0] {
+            for menu in &placed {
+                view.update(1280.0, height, menu);
+                batch.clear();
+                text.clear();
+                view.push_shapes(&mut batch, menu, 100 * MS, WHITE, &pause);
+                view.push_text(&mut text, menu, 100 * MS, &mut glyphs);
+            }
         }
     });
     assert_no_alloc(|| {
-        for (index, menu) in menus.iter().cycle().take(36).enumerate() {
-            let height = [720.0, 1080.0, 1.0, 0.0][index % 4];
-            view.update(1280.0, height, menu);
-            batch.clear();
-            text.clear();
-            view.push_shapes(&mut batch, menu, 100 * MS, WHITE, &pause);
-            view.push_text(&mut text, menu, 100 * MS, &mut glyphs);
+        for height in [720.0, 1080.0, 1.0, 0.0, 720.0] {
+            for menu in &menus {
+                view.update(1280.0, height, menu);
+                batch.clear();
+                text.clear();
+                view.push_shapes(&mut batch, menu, 100 * MS, WHITE, &pause);
+                view.push_text(&mut text, menu, 100 * MS, &mut glyphs);
+            }
         }
     });
     let shapes = |view: &mut MenuView, batch: &mut ShapeBatch, menu: &MenuSnapshot| {
@@ -3249,15 +3267,13 @@ fn menu_frames_do_not_allocate() {
         view.push_shapes(batch, menu, 300 * MS, WHITE, &pause);
         batch.len()
     };
-    // Lazer: the background and a rectangle per button.
-    assert_eq!(shapes(&mut view, &mut batch, &menus[0]), 4);
     // SLAM: full overlay, stat chips, three cards with bands, and a progress bar.
-    let count = shapes(&mut view, &mut batch, &menus[3]);
+    let count = shapes(&mut view, &mut batch, &menus[0]);
     assert!((16..=slam_play::menu_overlay::MAX_MENU_SHAPES).contains(&count));
     // Stable: the dim, the overlay and the three buttons.
-    assert_eq!(shapes(&mut view, &mut batch, &menus[6]), 5);
+    assert_eq!(shapes(&mut view, &mut batch, &menus[3]), 5);
     // Stable's fail menu: no continue button, and the save footer.
-    assert_eq!(shapes(&mut view, &mut batch, &menus[7]), 4 + 2);
+    assert_eq!(shapes(&mut view, &mut batch, &menus[4]), 4 + 2);
 }
 
 #[test]
@@ -4219,6 +4235,23 @@ fn a_held_offset_key_repeats_its_step() {
     assert_eq!(d.session.beatmap_offset(), 3.0);
 }
 
+/// SLAM's menu opens on its first button: Enter goes on at once.
+#[test]
+fn slams_pause_menu_opens_on_continue() {
+    let map = beatmap();
+    let mut d = Driver::new(&map, ModSet::default());
+    let scheme = slam_ui::theme::ColourScheme::default();
+    d.session
+        .set_menu_style(MenuStyle::Slam, scheme, PAUSE_BUTTONS);
+    d.run_to(1500.0);
+    d.tap(ESCAPE);
+    assert_eq!(d.state(), PlayState::Paused);
+    d.run(500);
+    d.tap(ENTER);
+    d.run(500);
+    assert_eq!(d.state(), PlayState::Playing);
+}
+
 #[test]
 fn held_arrows_walk_the_pause_menu() {
     let map = beatmap();
@@ -4696,7 +4729,7 @@ fn the_menu_is_hit_in_the_units_of_the_input() {
     // Input in points on a window twice the default size.
     d.session.set_layout(PlayfieldLayout::new(1280.0, 960.0));
     d.run_until(10_000, |s| s.state == PlayState::Failed);
-    let ([x, y], [w, h]) = MenuLayout::new(1280.0, 960.0, MenuKind::Fail, 1.0).button(1);
+    let ([x, y], [w, h]) = menu_layout(1280.0, 960.0, MenuKind::Fail).button(1);
     let over = press(
         d.now,
         InputKind::MouseMove {
@@ -5136,7 +5169,7 @@ fn the_save_button_is_clicked_in_the_fail_menus_footer() {
     let mut d = Driver::new(&map, ModSet::default());
     d.run_until(10_000, |s| s.state == PlayState::Failed);
     let [width, height] = layout().window_size();
-    let ([x, y], [w, h]) = MenuLayout::new(width, height, MenuKind::Fail, 1.0).save_button(width);
+    let ([x, y], [w, h]) = menu_layout(width, height, MenuKind::Fail).save_button(width);
     let over = press(
         d.now,
         InputKind::MouseMove {
@@ -5199,7 +5232,7 @@ fn a_press_on_the_save_button_released_elsewhere_saves_nothing() {
     let mut d = Driver::new(&map, ModSet::default());
     d.run_until(10_000, |s| s.state == PlayState::Failed);
     let [width, height] = layout().window_size();
-    let ([x, y], [w, h]) = MenuLayout::new(width, height, MenuKind::Fail, 1.0).save_button(width);
+    let ([x, y], [w, h]) = menu_layout(width, height, MenuKind::Fail).save_button(width);
     let at = |d: &Driver, x: f32| press(d.now, InputKind::MouseMove { x, y: y + h / 2.0 });
     let left = |d: &Driver, down| {
         press(

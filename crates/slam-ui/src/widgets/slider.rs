@@ -231,9 +231,9 @@ impl SliderLayout {
         let value_width = value_width.min(bounds.width.max(0.0));
         let gap = theme.widget_value_gap * scale;
         let reach = (bounds.width - value_width - gap).max(0.0);
-        // The knob travels in from both ends by its radius and a little more, so that at
-        // the minimum or the maximum it is wholly inside the row's box.
-        let inset = (theme.widget_knob_width * 0.5 + KNOB_MARGIN) * scale;
+        // The knob travels in from both ends by its radius: at the minimum or the maximum it
+        // is inside the row's box and covers the end of the line, which it touches from within.
+        let inset = theme.widget_knob_width * 0.5 * scale;
         let track_width = (reach - 2.0 * inset).max(0.0);
         let thickness = theme.widget_track_height * scale;
         SliderLayout {
@@ -261,9 +261,6 @@ impl SliderLayout {
         }
     }
 }
-
-/// The room kept beside the knob at either end of the track, reference units.
-const KNOB_MARGIN: f32 = 2.0;
 
 /// The height of the chip the value sits in, in reference units.
 const CHIP_HEIGHT: f32 = 26.0;
@@ -1687,9 +1684,10 @@ mod rate_tests {
             };
             let l = SliderLayout::new(bounds, &theme, scale);
             let half = theme.widget_knob_width * scale / 2.0;
-            // The knob's centre is on the track's ends: its edges are in the row's box,
-            // a little in from it.
-            assert!(l.track.x - half >= bounds.x + 0.5 * scale, "{scale}");
+            // The knob's centre is on the track's ends: its edge is on the line's own end,
+            // which shows nothing past it, and in the row's box.
+            assert!((l.track.x - half - bounds.x).abs() < 1e-3, "{scale}");
+            assert_eq!(l.groove().x, bounds.x);
             assert!(l.track.x + l.track.width + half <= l.hit.x + l.hit.width + 1e-3);
             assert!(l.hit.x + l.hit.width <= l.value.x);
         }

@@ -785,7 +785,7 @@ fn the_interface_rows_edit_their_settings() {
     rows.apply(&mut s, index(Row::Rules), RowValue::Choice(1));
     assert_eq!(s.gameplay.rules, RulesProfile::Stable);
     assert_eq!(Row::Rules.section(), Row::Dim.section());
-    rows.apply(&mut s, index(Row::PauseMenuStyle), RowValue::Choice(2));
+    rows.apply(&mut s, index(Row::PauseMenuStyle), RowValue::Choice(1));
     assert_eq!(s.gameplay.pause_menu_style, PauseMenuStyle::Stable);
     rows.apply(&mut s, index(Row::SkipButton), RowValue::Choice(1));
     assert_eq!(s.gameplay.skip_button, SkipButtonStyle::Lazer);

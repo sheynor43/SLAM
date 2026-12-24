@@ -1,10 +1,11 @@
 //! The one motion of every toolbar popup (ADR-0233): the player's card and window, the
 //! queue and playlists panel, the pinned setting's window and the toolbar's dropdowns.
 //!
-//! Opening takes `toolbar_popup_open_ms` on `ease_out_quint`: opacity 0 to 1, size from
-//! `toolbar_popup_scale_from` to 1 about the anchor on the bar, `toolbar_popup_slide` of
-//! travel away from the bar. Closing runs it back in `toolbar_popup_close_ms` on
-//! `ease_in_cubic`. `animations = reduced` fades only, `off` is at once.
+//! Opening takes `toolbar_popup_open_ms`: size from `toolbar_popup_scale_from` to 1 about the
+//! anchor on the bar and `toolbar_popup_slide` of travel away from the bar, slow at first,
+//! fast in the middle and slow again (ADR-0283), while the opacity comes ahead of them, so
+//! that the slow start is seen. Closing runs it back in `toolbar_popup_close_ms`.
+//! `animations = reduced` fades only, `off` is at once.
 //!
 //! A popup keeps a linear level that moves with the clock (see [`step`]); [`shown`] turns
 //! it into the eased 0 to 1 the drawing uses, and [`Pose`] into the transform. Pure and
@@ -13,7 +14,7 @@
 use slam_render::shape::ShapeBatch;
 use slam_render::sprite::{Affine, SpriteBatch};
 
-use crate::anim::{ease_in_cubic, ease_out_quint};
+use crate::anim::{ease_in_out_cubic, ease_out_cubic};
 use crate::theme::{Animations, Theme};
 
 /// Frames further apart than this move the level as if they were this far apart.
@@ -47,14 +48,18 @@ pub fn step(level: f32, opening: bool, dt_ns: u64, theme: &Theme) -> f32 {
     }
 }
 
-/// The eased 0 to 1 for a linear `level` that is heading for open (`opening`) or closed:
-/// quint out on the way in, the reverse of cubic in on the way out.
-pub fn shown(level: f32, opening: bool) -> f32 {
-    let level = level.clamp(0.0, 1.0);
-    if opening {
-        ease_out_quint(level)
+/// The eased 0 to 1 for a linear `level`, the same both ways, so that a popup turned back
+/// halfway goes on from where it is.
+pub fn shown(level: f32) -> f32 {
+    ease_in_out_cubic(level)
+}
+
+/// The linear level that [`shown`] eased to `t`.
+fn level_of(t: f32) -> f32 {
+    if t < 0.5 {
+        (t / 4.0).cbrt()
     } else {
-        1.0 - ease_in_cubic(1.0 - level)
+        1.0 - ((1.0 - t) / 4.0).cbrt()
     }
 }
 
@@ -73,7 +78,7 @@ impl Pose {
         let t = shown.clamp(0.0, 1.0);
         if theme.animations == Animations::Full {
             Pose {
-                alpha: t,
+                alpha: ease_out_cubic(level_of(t)),
                 size: theme.toolbar_popup_scale_from + (1.0 - theme.toolbar_popup_scale_from) * t,
                 dy: (t - 1.0) * theme.toolbar_popup_slide * ui_scale,
             }
@@ -133,7 +138,7 @@ impl PopupMotion {
         let dt = self.last_ns.map_or(0, |last| now_ns.saturating_sub(last));
         self.last_ns = Some(now_ns);
         self.level = step(self.level, open, dt, theme);
-        shown(self.level, open)
+        shown(self.level)
     }
 
     /// Starts from closed again, as when another popup takes the place.
@@ -170,14 +175,15 @@ mod tests {
     }
 
     #[test]
-    fn opening_is_quint_out_and_closing_is_cubic_in_reversed() {
-        assert_eq!((shown(0.0, true), shown(1.0, true)), (0.0, 1.0));
-        assert_eq!((shown(0.0, false), shown(1.0, false)), (0.0, 1.0));
-        // Quint out is far ahead of linear early; the closing curve is ahead of linear
-        // late (its start is slow: the popup leaves gently).
-        assert!(shown(0.2, true) > 0.6);
-        assert!((shown(0.5, false) - 0.875).abs() < 1e-6);
-        assert!(shown(0.9, false) > 0.99);
+    fn it_starts_and_ends_slowly_and_is_seen_early() {
+        assert_eq!((shown(0.0), shown(1.0)), (0.0, 1.0));
+        assert!(shown(0.2) < 0.05 && shown(0.8) > 0.95);
+        assert!(shown(0.6) - shown(0.4) > 0.4, "fast in the middle");
+        for level in [0.0, 0.1, 0.5, 0.7, 1.0] {
+            assert!((level_of(shown(level)) - level).abs() < 1e-3, "{level}");
+        }
+        let early = Pose::at(&Theme::default(), shown(0.2), 1.0);
+        assert!(early.alpha > 0.45, "{early:?}");
     }
 
     #[test]

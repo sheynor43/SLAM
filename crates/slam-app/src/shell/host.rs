@@ -124,7 +124,6 @@ pub(super) fn menu_style(
     use slam_play::menu_overlay::MenuStyle;
     match style {
         PauseMenuStyle::Slam => MenuStyle::Slam,
-        PauseMenuStyle::Lazer => MenuStyle::Lazer,
         PauseMenuStyle::Stable if stable_pause => MenuStyle::Stable,
         PauseMenuStyle::Stable => MenuStyle::Slam,
     }

@@ -418,7 +418,7 @@ fn a_steppers_next_option_slides_in_the_way_of_the_arrow() {
     );
     welcome.show(with("Two"), SECOND);
     let (id, t, way) = welcome.frame(SECOND, &theme).swap.unwrap();
-    assert_eq!((id, t, way), (10, 0.0, -1.0));
+    assert_eq!((id, t, way), (Swapped::Option(10), 0.0, -1.0));
     // The page laid out again for another reason does not begin it anew.
     welcome.show(with("Two"), SECOND + ns(100.0));
     let (_, t, _) = welcome.frame(SECOND + ns(100.0), &theme).swap.unwrap();
@@ -444,4 +444,42 @@ fn a_document_shows_its_sections_and_the_text_of_one() {
         assert_eq!(content.hit(content.place_of(hit).unwrap()), Some(hit));
     }
     assert!(content.text_bottom() < content.window().y + content.window().height);
+}
+
+#[test]
+fn only_the_words_change_from_section_to_section() {
+    let theme = Theme::default();
+    let at = |tab: usize, section: usize| {
+        let mut page = page(3);
+        page.blocks = vec![Block::Document {
+            tabs: vec!["Privacy".into(), "Agreement".into()],
+            tab,
+            sections: ["One", "Two", "Three"].map(|s| format!("{s} {tab}")).into(),
+            section,
+            text: vec![(false, format!("Words of {tab} {section}"))],
+            open: (77, "Open".into()),
+        }];
+        laid(&page, 1920.0, 1080.0)
+    };
+    let mut welcome = Welcome::default();
+    welcome.open(at(0, 0), 0, &theme);
+    welcome.show(at(0, 2), SECOND);
+    let start = welcome.frame(SECOND, &theme);
+    assert_eq!(start.blocks, [1.0; MAX_BLOCKS], "nothing comes in anew");
+    assert_eq!(start.swap, Some((Swapped::Words, 0.0, 1.0)));
+    // The frame of the one chosen is on its way there.
+    let (half, end) = (SECOND + ns(60.0), 2 * SECOND);
+    let picked = |frame: WelcomeFrame| frame.controls[1];
+    assert_eq!(picked(start), 0.0);
+    assert!(picked(welcome.frame(half, &theme)) > 0.0);
+    assert_eq!(picked(welcome.frame(end, &theme)), 2.0);
+    assert_eq!(welcome.frame(end, &theme).swap, None);
+    // Up the list it goes the other way; another document brings its own list.
+    welcome.show(at(0, 1), end);
+    let up = welcome.frame(end, &theme).swap.unwrap();
+    assert_eq!(up.2, -1.0);
+    welcome.show(at(1, 0), 3 * SECOND);
+    let other = welcome.frame(3 * SECOND, &theme);
+    assert_eq!((other.blocks[1], other.blocks[2]), (1.0, 0.0));
+    assert_eq!(other.swap, Some((Swapped::Words, 0.0, 1.0)));
 }

@@ -1987,11 +1987,15 @@ fn the_pause_menu_settings_default_and_read_by_name() {
     for style in PauseMenuStyle::ALL {
         assert_eq!(PauseMenuStyle::from_name(style.name()), Some(style));
     }
+    // Lazer's look is gone (ADR-0283): an old file has SLAM's, without a warning.
+    let old = file::from_toml_str("[gameplay]\npause_menu_style = \"lazer\"\n");
+    assert_eq!(old.status, LoadStatus::Ok);
+    assert_eq!(old.settings.gameplay.pause_menu_style, PauseMenuStyle::Slam);
     let mut settings = Settings::default();
-    settings.gameplay.pause_menu_style = PauseMenuStyle::Lazer;
+    settings.gameplay.pause_menu_style = PauseMenuStyle::Stable;
     settings.gameplay.pause_menu_scale = 0.75;
     let text = file::to_toml_string(&settings).unwrap();
-    assert!(text.contains("pause_menu_style = \"lazer\""), "{text}");
+    assert!(text.contains("pause_menu_style = \"stable\""), "{text}");
     assert!(text.contains("pause_menu_scale = 0.75\n"), "{text}");
     assert_eq!(file::from_toml_str(&text).settings, settings);
 }

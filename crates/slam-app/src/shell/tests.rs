@@ -3069,7 +3069,6 @@ fn stable_pause_menu_without_the_skins_buttons_is_slams() {
     for (setting, stable, shown) in [
         (PauseMenuStyle::Stable, true, MenuStyle::Stable),
         (PauseMenuStyle::Stable, false, MenuStyle::Slam),
-        (PauseMenuStyle::Lazer, false, MenuStyle::Lazer),
         (PauseMenuStyle::Slam, true, MenuStyle::Slam),
     ] {
         assert_eq!(menu_style(setting, stable), shown);

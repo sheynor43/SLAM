@@ -410,7 +410,6 @@ pub fn hud_labels(localizer: &Localizer) -> HudLabels {
             replay_saved: text("play-menu-replay-saved"),
             replay_unavailable: text("play-menu-replay-unavailable"),
             retry_count: text("play-menu-retry-count"),
-            song_progress: text("play-menu-song-progress"),
             accuracy: text("play-menu-accuracy"),
             practice_button: text("play-menu-practice"),
             practice_hint: text("play-menu-practice-hint"),

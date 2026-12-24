@@ -107,13 +107,11 @@ pub(super) enum Piece {
         count: usize,
         control: usize,
     },
-    /// A picture of the game: `part` of its height from `from`, both 0 to 1.
+    /// A picture of the game.
     Picture {
         rect: Rect,
         radius: f32,
         scene: Scene,
-        from: f32,
-        part: f32,
     },
     /// The guide's picture, by the camera, its place lit.
     Screen {
@@ -145,6 +143,13 @@ pub(super) enum Piece {
         at: [f32; 2],
         ink: Ink,
     },
+    /// The frame of the one chosen in a list, which slides between its rows.
+    Picked {
+        first: Rect,
+        pitch: f32,
+        radius: f32,
+        control: usize,
+    },
     /// The option of the stepper `id`: another takes its place with a slide.
     Option {
         id: Id,
@@ -175,6 +180,9 @@ pub struct WelcomeContent {
     hits: Vec<(Rect, Hit)>,
     controls: Vec<f32>,
     camera: Option<(Scene, Camera)>,
+    /// The block that slides when another of a list is chosen (a document's words, a feature's
+    /// picture), and which it is, in the list's order.
+    words: Option<(u8, usize)>,
     keys: [u64; MAX_BLOCKS],
 }
 
@@ -237,6 +245,7 @@ impl WelcomeContent {
             hits: Vec::with_capacity(48),
             controls: Vec::with_capacity(MAX_CONTROLS),
             camera: None,
+            words: None,
             block: None,
             alpha: 1.0,
         };
@@ -255,12 +264,19 @@ impl WelcomeContent {
         if let [Block::Guide { .. }] = page.blocks[..] {
             keys[2] = words_of_guide(&page.blocks[0]);
         }
+        // A document's list comes in anew with another document; its words change by a slide.
+        if let [Block::Document { tab, sections, .. }] = &page.blocks[..] {
+            let mut hasher = DefaultHasher::new();
+            (tab, sections).hash(&mut hasher);
+            keys[2] = hasher.finish();
+        }
         let Pen {
             parts,
             lines,
             hits,
             controls,
             camera,
+            words,
             ..
         } = pen;
         WelcomeContent {
@@ -273,6 +289,7 @@ impl WelcomeContent {
             hits,
             controls,
             camera,
+            words,
             keys,
         }
     }
@@ -296,6 +313,18 @@ impl WelcomeContent {
             let (_, old, _) = before.options().find(|(other, ..)| *other == id)?;
             (old != text).then_some(id)
         })
+    }
+
+    /// Which way the list goes from the one chosen in `before`: 1 down, -1 up; `None` when it
+    /// is the same one, or the page has no such list.
+    pub(super) fn section_from(&self, before: &WelcomeContent) -> Option<f32> {
+        let ((_, now), (_, was)) = (self.words?, before.words?);
+        (now != was).then_some(if now > was { 1.0 } else { -1.0 })
+    }
+
+    /// The block that slides when another of the list is chosen.
+    pub(super) fn words_block(&self) -> Option<u8> {
+        self.words.map(|(block, _)| block)
     }
 
     /// Every stepper's option: the text, and where it is.
@@ -388,13 +417,12 @@ fn texts_of(block: &Block) -> u64 {
         }
         // The picture stays as the player goes from place to place.
         Block::Guide { tab, tabs, .. } => (tab, tabs).hash(&mut h),
-        Block::Document {
-            tab, section, text, ..
-        } => (tab, section, text).hash(&mut h),
-        Block::Features(items, chosen) => {
-            chosen.hash(&mut h);
+        // The frame stays; what is in it changes by itself.
+        Block::Document { tabs, .. } => tabs.hash(&mut h),
+        // The list stays; the picture and the words of the one chosen slide in.
+        Block::Features(items, _) => {
             for f in items {
-                (&f.title, &f.note).hash(&mut h);
+                f.title.hash(&mut h);
             }
         }
     }
@@ -434,6 +462,7 @@ pub(super) struct Pen {
     hits: Vec<(Rect, Hit)>,
     controls: Vec<f32>,
     camera: Option<(Scene, Camera)>,
+    words: Option<(u8, usize)>,
     block: Option<u8>,
     alpha: f32,
 }
@@ -863,19 +892,15 @@ impl Pen {
         rows * (height + gap) - gap + 24.0
     }
 
-    /// The part of `scene`'s picture that fills `area`.
+    /// `scene`'s picture, whole, in `area`.
     fn picture(&mut self, scene: Scene, area: [f32; 4]) {
         // Until it is loaded.
         self.plate(area, 12.0, Ink::Sky, None);
-        let part = (area[2] / ASPECT).recip() * area[3];
-        let part = part.min(1.0);
         let rect = self.rect(area);
         self.put(Piece::Picture {
             rect,
             radius: 12.0 * self.unit,
             scene,
-            from: (1.0 - part) * scene.focus(),
-            part,
         });
     }
 
@@ -1294,17 +1319,22 @@ impl Pen {
         self.button(open, [x + room, y], 38.0, true, false, Hit::Control(*id));
         let top = y + 52.0;
         let (column, gap, row) = (244.0, 14.0, 44.0);
+        let left = x + column + gap;
+        let wide = room - column - gap;
+        self.plate([left, top, wide, bottom - top], 12.0, Ink::Bg(1), None);
+        let first = self.rect([x, top, column, row - 4.0]);
+        let control = self.control(*section as f32);
+        self.put(Piece::Picked {
+            first,
+            pitch: row * self.unit,
+            radius: 9.0 * self.unit,
+            control,
+        });
+        self.block = self.block.map(|block| block + 1);
         for (i, name) in sections.iter().enumerate() {
             let at = top + i as f32 * row;
             let area = [x, at, column, row - 4.0];
             self.plate(area, 9.0, Ink::Clear, Some(Hit::Place(i as u8)));
-            let control = self.control(f32::from(u8::from(i == *section)));
-            let rect = self.rect(area);
-            self.put(Piece::Chosen {
-                rect,
-                radius: 9.0 * self.unit,
-                control,
-            });
             let ink = if i == *section { Ink::Text } else { Ink::Dim };
             let (line, tall) = self.fitted(name, 14.5, strong, column - 28.0);
             let rect = self.rect([x + 14.0, at + (row - 4.0 - tall) / 2.0, 0.0, 0.0]);
@@ -1314,9 +1344,9 @@ impl Pen {
                 ink,
             });
         }
-        let left = x + column + gap;
-        let wide = room - column - gap;
-        self.plate([left, top, wide, bottom - top], 12.0, Ink::Bg(1), None);
+        self.block = self.block.map(|block| block + 1);
+        // The other document comes after all of this one.
+        self.words = self.block.map(|block| (block, tab * 1000 + section));
         let (inner, words) = (left + 22.0, wide - 44.0);
         let mut line = top + 18.0;
         if let Some(name) = sections.get(*section) {
@@ -1437,6 +1467,8 @@ impl Pen {
         bottom - y
     }
 
+    /// The features: their names in a column, beside it the picture of the one chosen, whole,
+    /// and what it is under the picture.
     fn features(
         &mut self,
         items: &[Feature],
@@ -1446,67 +1478,47 @@ impl Pen {
         bottom: f32,
     ) -> f32 {
         let (strong, body) = (self.strong, self.body);
-        let gap = 10.0;
-        let width = (room - gap) / 2.0;
-        let texts = width - 86.0;
-        let mut top = y;
-        for (row, pair) in items.chunks(2).enumerate() {
-            let before = self.lines.len();
-            let own: Vec<f32> = pair
-                .iter()
-                .map(|f| {
-                    self.measure(&f.title, 16.0, strong, texts).1
-                        + self.measure(&f.note, 13.5, body, texts).1
-                        + self.measure(&f.place, 12.8, strong, texts).1
-                        + 4.0
-                })
-                .collect();
-            let height = own.iter().copied().fold(0.0, f32::max) + 20.0;
-            self.lines.truncate(before);
-            for (i, (feature, own)) in pair.iter().zip(own).enumerate() {
-                let index = row * 2 + i;
-                let left = x + i as f32 * (width + gap);
-                let area = [left, top, width, height];
-                self.plate(area, 12.0, Ink::Bg(1), Some(Hit::Feature(index as u8)));
-                let control = self.control(f32::from(u8::from(index == chosen)));
-                let rect = self.rect(area);
-                self.put(Piece::Chosen {
-                    rect,
-                    radius: 12.0 * self.unit,
-                    control,
-                });
-                let middle = top + height / 2.0;
-                let square = [left + 14.0, middle - 21.0, 42.0, 42.0];
-                self.plate(square, 11.0, Ink::Bg(2), None);
-                self.icon(feature.icon, [left + 35.0, middle], 21.0, Ink::PrimaryLight);
-                let at = left + 70.0;
-                let mut line = middle - own / 2.0;
-                line +=
-                    self.paragraph(&feature.title, (16.0, strong), [at, line], texts, Ink::Text);
-                line += self.paragraph(
-                    &feature.note,
-                    (13.5, body),
-                    [at, line + 1.0],
-                    texts,
-                    Ink::Dim,
-                );
-                let place = [at, line + 4.0];
-                self.paragraph(
-                    &feature.place,
-                    (12.8, strong),
-                    place,
-                    texts,
-                    Ink::PrimaryLight,
-                );
-            }
-            top += height + gap;
+        let (column, gap, row) = (276.0, 14.0, 58.0);
+        let first = self.rect([x, y, column, row - 6.0]);
+        let control = self.control(chosen as f32);
+        self.put(Piece::Picked {
+            first,
+            pitch: row * self.unit,
+            radius: 11.0 * self.unit,
+            control,
+        });
+        for (i, feature) in items.iter().enumerate() {
+            let at = y + i as f32 * row;
+            let area = [x, at, column, row - 6.0];
+            self.plate(area, 11.0, Ink::Clear, Some(Hit::Feature(i as u8)));
+            let middle = at + (row - 6.0) / 2.0;
+            self.plate([x + 9.0, middle - 17.0, 34.0, 34.0], 9.0, Ink::Bg(2), None);
+            self.icon(feature.icon, [x + 26.0, middle], 18.0, Ink::PrimaryLight);
+            let ink = if i == chosen { Ink::Text } else { Ink::Dim };
+            let (line, tall) = self.fitted(&feature.title, 15.0, strong, column - 68.0);
+            let rect = self.rect([x + 55.0, middle - tall / 2.0, 0.0, 0.0]);
+            self.put(Piece::Text {
+                line,
+                at: [rect.x, rect.y],
+                ink,
+            });
         }
-        let picture = [x, top + 4.0, room, (bottom - top - 4.0).max(0.0)];
-        if let Some(feature) = items.get(chosen)
-            && picture[3] > 60.0
-        {
-            self.picture(feature.scene, picture);
-        }
+        self.block = self.block.map(|block| block + 1);
+        self.words = self.block.map(|block| (block, chosen));
+        let Some(feature) = items.get(chosen) else {
+            return bottom - y;
+        };
+        let left = x + column + gap;
+        let wide = room - column - gap;
+        let tall = wide / ASPECT;
+        self.picture(feature.scene, [left, y, wide, tall]);
+        let mut line = y + tall + 18.0;
+        let at = [left + 2.0, line];
+        line += self.paragraph(&feature.title, (20.0, strong), at, wide, Ink::Text) + 5.0;
+        let at = [left + 2.0, line];
+        line += self.paragraph(&feature.note, (15.5, body), at, wide, Ink::Dim) + 9.0;
+        let at = [left + 2.0, line];
+        self.paragraph(&feature.place, (14.5, strong), at, wide, Ink::PrimaryLight);
         bottom - y
     }
 }
