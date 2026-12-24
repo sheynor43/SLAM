@@ -2074,21 +2074,21 @@ pub struct Theme {
     /// The window of a skin change ([`crate::skin_osd`]): it fades in over
     /// `skin_osd_in_ms` rising `skin_osd_rise`, stays `skin_osd_hold_ms` from the last
     /// press and goes over `skin_osd_out_ms`; a new name takes the old one's place over
-    /// `skin_osd_slide_ms`, and the approach circle closes once per
-    /// `skin_osd_approach_ms`. `skin_osd_width` by `skin_osd_height` points, more when its
-    /// names wrap, corners `skin_osd_radius`, filled with the card's background at
-    /// `skin_osd_alpha`.
+    /// `skin_osd_slide_ms`. `skin_osd_width` by `skin_osd_height` points, more when its names
+    /// wrap, corners round or `skin_osd_radius` at most, filled with the panel's background
+    /// at `skin_osd_alpha`.
     pub skin_osd_in_ms: f32,
     pub skin_osd_hold_ms: f32,
     pub skin_osd_out_ms: f32,
     pub skin_osd_slide_ms: f32,
-    pub skin_osd_approach_ms: f32,
     pub skin_osd_rise: f32,
     pub skin_osd_width: f32,
     pub skin_osd_height: f32,
     pub skin_osd_radius: f32,
     pub skin_osd_alpha: f32,
     pub skin_osd_name_size: f32,
+    /// The neighbours' names.
+    pub skin_osd_side_size: f32,
     /// The main menu's tile of links: a link has `menu_links_period_ms`, the next takes
     /// its place over `menu_links_slide_ms`; under the pointer the tile lifts
     /// `menu_links_lift` over `menu_links_hover_ms`, and its faint logo goes round once
@@ -2923,13 +2923,13 @@ impl Theme {
             skin_osd_hold_ms: 1500.0,
             skin_osd_out_ms: 700.0,
             skin_osd_slide_ms: 250.0,
-            skin_osd_approach_ms: 900.0,
             skin_osd_rise: typography::units(14.0),
-            skin_osd_width: typography::units(460.0),
-            skin_osd_height: typography::units(150.0),
-            skin_osd_radius: typography::units(20.0),
-            skin_osd_alpha: 1.0,
-            skin_osd_name_size: typography::units(24.0),
+            skin_osd_width: typography::units(500.0),
+            skin_osd_height: typography::units(58.0),
+            skin_osd_radius: typography::units(29.0),
+            skin_osd_alpha: 0.7,
+            skin_osd_name_size: typography::units(21.0),
+            skin_osd_side_size: typography::units(16.0),
             menu_links_period_ms: 8000.0,
             menu_links_slide_ms: 500.0,
             menu_links_hover_ms: 220.0,

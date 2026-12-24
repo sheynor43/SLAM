@@ -1,12 +1,10 @@
-//! The window of a skin change (`skin-osd`), in the place of lazer's on-screen display: at
-//! the middle of the window, three quarters down, over every screen and a play, taking no
-//! input. It shows the new skin's hit circle with its approach circle closing in, the
-//! skin's place in the list, its name and its neighbours'.
+//! The line of a skin change (`skin-osd`), in the place of lazer's on-screen display: at the
+//! middle of the window, three quarters down, over every screen and a play, taking no
+//! input. A see-through pill with the new skin's name between its neighbours' in the list.
 //!
-//! [`SkinOsd`] is the update side: a press shows it or keeps it up, and the name steps to
-//! the side of the press. Nothing queues: the window always shows the last press.
-//! [`SkinOsdView`] draws a [`SkinOsdFrame`]; the circle is the caller's to draw, from the
-//! skin's images.
+//! [`SkinOsd`] is the update side: a press shows it or keeps it up, and the names step to
+//! the side of the press. Nothing queues: the line always shows the last press.
+//! [`SkinOsdView`] draws a [`SkinOsdFrame`].
 
 use std::sync::Arc;
 
@@ -20,41 +18,33 @@ use crate::anim::{ease_in_out_cubic, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::theme::{Animations, Theme, faded};
-use crate::toast::push_soft_shadow;
 use crate::widgets::{Look, draw, push_left};
 
-/// The window's sizes, in the menu's points (ADR-0214): the mockup's pixels at 1080p.
-const PAD: f32 = crate::theme::typography::units(26.0);
-const CIRCLE_BOX: f32 = crate::theme::typography::units(98.0);
-const CIRCLE: f32 = crate::theme::typography::units(66.0);
-const GAP: f32 = crate::theme::typography::units(22.0);
-const LINE_GAP: f32 = crate::theme::typography::units(5.0);
+/// The line's sizes, in the menu's points (ADR-0214): the mockup's pixels at 1080p.
+const PAD: f32 = crate::theme::typography::units(25.0);
+const PAD_Y: f32 = crate::theme::typography::units(10.0);
+const GAP: f32 = crate::theme::typography::units(16.0);
+/// How much of the room beside the name's column each neighbour takes.
+const SIDE_SHARE: f32 = 0.27;
 /// How far the names travel as one takes the other's place.
 const NAME_SLIDE: f32 = crate::theme::typography::units(28.0);
 /// Where its middle stands, a part of the window's height (lazer's on-screen display).
 const HEIGHT_AT: f32 = 0.75;
-/// The approach circle's size against the circle's, closing from and to.
-const APPROACH_FROM: f32 = 1.5;
-const APPROACH_TO: f32 = 1.0;
-/// The approach circle standing still, with the animations reduced or off.
-const APPROACH_STILL: f32 = 1.44;
-
 /// The texts of one skin; cloning shares them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SkinOsdWords {
-    /// «Skin · 4 of 48».
-    pub title: Arc<str>,
     pub name: Arc<str>,
-    /// The skins before and after it in the list.
-    pub neighbours: Arc<str>,
+    /// The skins before and after it in the list, with their arrows.
+    pub previous: Arc<str>,
+    pub next: Arc<str>,
 }
 
 /// The window on the update thread.
 #[derive(Clone, Debug, Default)]
 pub struct SkinOsd {
     words: SkinOsdWords,
-    /// The name it steps away from.
-    before: Arc<str>,
+    /// The names it steps away from.
+    before: SkinOsdWords,
     /// The last press, the change it shows, and how visible the window was then.
     pressed_ns: Option<u64>,
     from: f32,
@@ -66,7 +56,7 @@ pub struct SkinOsd {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SkinOsdFrame {
     pub words: SkinOsdWords,
-    pub before: Arc<str>,
+    pub before: SkinOsdWords,
     pub pressed_ns: Option<u64>,
     from: f32,
     /// -1 to the previous skin, 1 to the next, 0 from hidden.
@@ -103,7 +93,7 @@ impl SkinOsd {
         let from = self.opacity(now_ns, theme);
         // From hidden there is nothing to step away from.
         self.step = if from > 0.0 { step.signum() } else { 0 };
-        self.before = std::mem::replace(&mut self.words, words).name;
+        self.before = std::mem::replace(&mut self.words, words);
         self.from = from;
         self.pressed_ns = Some(now_ns);
         self.key = self.key.wrapping_add(1);
@@ -115,7 +105,7 @@ impl SkinOsd {
             .map_or(0.0, |at| opacity(at, self.from, now_ns, theme))
     }
 
-    /// Whether the window is on screen, or coming, at `now_ns`: its images are wanted.
+    /// Whether the window is on screen, or coming, at `now_ns`.
     pub fn visible(&self, now_ns: u64, theme: &Theme) -> bool {
         self.pressed_ns.is_some_and(|at| {
             now_ns
@@ -129,7 +119,7 @@ impl SkinOsd {
     pub fn frame(&self) -> SkinOsdFrame {
         SkinOsdFrame {
             words: self.words.clone(),
-            before: Arc::clone(&self.before),
+            before: self.before.clone(),
             pressed_ns: self.pressed_ns,
             from: self.from,
             step: self.step,
@@ -146,27 +136,35 @@ impl SkinOsdFrame {
     }
 }
 
-/// Where the circle of the new skin goes, for the caller to draw.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CirclePlace {
-    pub centre: [f32; 2],
-    pub diameter: f32,
-    /// The approach circle's size against the circle's, and its own opacity.
-    pub approach: f32,
-    pub approach_alpha: f32,
-    pub opacity: f32,
+/// The three names of one skin, laid out.
+struct Names {
+    /// The skin before, the skin, the skin after.
+    lines: [Line; 3],
+}
+
+impl Names {
+    fn new() -> Names {
+        Names {
+            lines: std::array::from_fn(|_| Line::new("")),
+        }
+    }
+
+    fn height(&self) -> f32 {
+        self.lines
+            .iter()
+            .map(|line| line.layout.height())
+            .fold(0.0, f32::max)
+    }
 }
 
 /// The draw side.
 pub struct SkinOsdView {
     theme: Theme,
     type_setter: Typesetter,
-    /// The press and scale laid out for.
-    laid: Option<(u64, f32)>,
-    title: Line,
-    name: Line,
-    before: Line,
-    neighbours: Line,
+    /// The press, the scale and the window's width laid out for.
+    laid: Option<(u64, f32, f32)>,
+    names: Names,
+    before: Names,
 }
 
 impl SkinOsdView {
@@ -175,10 +173,8 @@ impl SkinOsdView {
             theme,
             type_setter: Typesetter::new(registry, theme.font_weight),
             laid: None,
-            title: Line::new(""),
-            name: Line::new(""),
-            before: Line::new(""),
-            neighbours: Line::new(""),
+            names: Names::new(),
+            before: Names::new(),
         }
     }
 
@@ -186,11 +182,11 @@ impl SkinOsdView {
         self.theme.set_ui_scale(ui_scale);
     }
 
-    /// The window in a `width` × `height` window, `text_height` pixels of texts in it.
+    /// The line in a `width` × `height` window, `text_height` pixels of names in it.
     fn plate(&self, width: f32, height: f32, text_height: f32) -> Rect {
         let scale = self.theme.scale(height);
         let w = (self.theme.skin_osd_width * scale).min(width);
-        let h = (self.theme.skin_osd_height * scale).max(text_height + 2.0 * PAD * scale);
+        let h = (self.theme.skin_osd_height * scale).max(text_height + 2.0 * PAD_Y * scale);
         Rect {
             x: (width - w) / 2.0,
             y: height * HEIGHT_AT - h / 2.0,
@@ -199,33 +195,51 @@ impl SkinOsdView {
         }
     }
 
-    /// Lays the texts out when a press or the scale changed them. Allocates then.
+    /// The columns of the three names in `plate`.
+    fn columns(plate: &Rect, scale: f32) -> [Rect; 3] {
+        let (pad, gap) = (PAD * scale, GAP * scale);
+        let room = (plate.width - 2.0 * (pad + gap)).max(0.0);
+        let side = room * SIDE_SHARE;
+        let column = |x: f32, width: f32| Rect {
+            x: plate.x + x,
+            width,
+            ..*plate
+        };
+        [
+            column(pad, side),
+            column(pad + side + gap, room - 2.0 * side),
+            column(plate.width - pad - side, side),
+        ]
+    }
+
+    /// Lays the names out when a press or the window changed them. Allocates then.
     fn lay_out(&mut self, frame: &SkinOsdFrame, width: f32, height: f32) {
         let scale = self.theme.scale(height);
-        if self.laid == Some((frame.key, scale)) {
+        if self.laid == Some((frame.key, scale, width)) {
             return;
         }
-        self.laid = Some((frame.key, scale));
+        self.laid = Some((frame.key, scale, width));
         let theme = self.theme;
-        let room =
-            (theme.skin_osd_width * scale).min(width) - (2.0 * PAD + CIRCLE_BOX + GAP) * scale;
-        let title = theme.heading_face(theme.badge_text_size * scale);
+        let columns = Self::columns(&self.plate(width, height, 0.0), scale);
         let name = theme.heading_face(theme.skin_osd_name_size * scale);
-        let small = theme.regular_face(theme.note_size * scale);
-        for (line, text, face) in [
-            (&mut self.title, &frame.words.title, title),
-            (&mut self.name, &frame.words.name, name),
-            (&mut self.before, &frame.before, name),
-            (&mut self.neighbours, &frame.words.neighbours, small),
+        let side = theme.regular_face(theme.skin_osd_side_size * scale);
+        for (names, words) in [
+            (&mut self.names, &frame.words),
+            (&mut self.before, &frame.before),
         ] {
-            line.text.clear();
-            line.text.push_str(text);
-            // Long names wrap: no ellipsis (ADR-0221).
-            self.type_setter.lay_out_wrapped(line, face, room);
+            let texts = [&words.previous, &words.name, &words.next];
+            for (i, (line, text)) in names.lines.iter_mut().zip(texts).enumerate() {
+                line.text.clear();
+                line.text.push_str(text);
+                let face = if i == 1 { name } else { side };
+                // Long names wrap: no ellipsis (ADR-0221).
+                self.type_setter
+                    .lay_out_wrapped(line, face, columns[i].width);
+            }
         }
     }
 
-    /// Draws the window of `frame` at `now_ns`; `circle` draws the skin's circle in it.
+    /// Draws the line of `frame` at `now_ns`.
     #[allow(clippy::too_many_arguments)]
     pub fn push(
         &mut self,
@@ -237,7 +251,6 @@ impl SkinOsdView {
         height: f32,
         now_ns: u64,
         white: AtlasRegion,
-        circle: &mut dyn FnMut(&mut ShapeBatch, CirclePlace),
     ) {
         let theme = self.theme;
         let alpha = frame.opacity(now_ns, &theme);
@@ -246,41 +259,27 @@ impl SkinOsdView {
         };
         self.lay_out(frame, width, height);
         let scale = theme.scale(height);
-        let gap = LINE_GAP * scale;
-        let heights = [
-            self.title.layout.height(),
-            self.name.layout.height(),
-            self.neighbours.layout.height(),
-        ];
-        let text_height = heights.iter().sum::<f32>() + 2.0 * gap;
-        let plate = self.plate(width, height, text_height);
+        // The names take each other's place, from the side of the press.
+        let turn = if frame.step == 0 {
+            1.0
+        } else {
+            ease_in_out_cubic(progress(
+                pressed_ns,
+                now_ns,
+                Theme::ns(theme.skin_osd_slide_ms),
+            ))
+        };
+        let (from, to) = (self.before.height(), self.names.height());
+        let plate = self.plate(width, height, from + (to - from) * turn);
         let first = (shapes.len(), text.len());
-        // As opaque as a toast, and standing off the screen as it does: its soft shadow
-        // and a thin rim.
         let fill = Color {
             a: theme.skin_osd_alpha,
-            ..theme.bg[1]
+            ..theme.bg[0]
         };
-        let radius = theme.skin_osd_radius;
-        push_soft_shadow(
-            shapes,
-            white,
-            plate,
-            radius * scale,
-            theme.notice_toast_shadow,
-            &theme,
-            scale,
-            1.0,
-        );
-        draw(
-            shapes,
-            white,
-            &plate,
-            fill,
-            Look::Radius(radius),
-            &theme,
-            scale,
-        );
+        let radius = (plate.height / scale / 2.0).min(theme.skin_osd_radius);
+        let look = Look::Radius(radius);
+        draw(shapes, white, &plate, fill, look, &theme, scale);
+        // A thin rim, to stand off a dark screen.
         shapes.push_shape(&Shape {
             radius: radius * scale,
             outline: scale.max(1.0),
@@ -293,98 +292,33 @@ impl SkinOsdView {
             )
         });
         let moves = theme.animations == Animations::Full;
-        let approach_ns = Theme::ns(theme.skin_osd_approach_ms);
-        let phase = (now_ns.saturating_sub(pressed_ns) % approach_ns) as f32 / approach_ns as f32;
-        let (approach, approach_alpha) = if moves {
-            (
-                APPROACH_FROM + (APPROACH_TO - APPROACH_FROM) * phase,
-                (phase * 4.0).min(1.0),
-            )
-        } else {
-            (APPROACH_STILL, 1.0)
-        };
-        circle(
-            shapes,
-            CirclePlace {
-                centre: [
-                    plate.x + (PAD + CIRCLE_BOX / 2.0) * scale,
-                    plate.y + plate.height / 2.0,
-                ],
-                diameter: CIRCLE * scale,
-                approach,
-                approach_alpha,
-                opacity: 1.0,
-            },
-        );
-        let x = plate.x + (PAD + CIRCLE_BOX + GAP) * scale;
-        let mut y = plate.y + (plate.height - text_height) / 2.0;
-        let line_rect = |y: f32, height: f32| Rect {
-            x,
-            y,
-            width: (plate.x + plate.width - PAD * scale - x).max(0.0),
-            height,
-        };
-        push_left(
-            text,
-            &self.title,
-            &line_rect(y, heights[0]),
-            0.0,
-            faded(theme.text, 0.7),
-            glyphs,
-            &theme,
-        );
-        y += heights[0] + gap;
-        // The names take each other's place, from the side of the press.
-        let turn = if frame.step == 0 {
-            1.0
-        } else {
-            ease_in_out_cubic(progress(
-                pressed_ns,
-                now_ns,
-                Theme::ns(theme.skin_osd_slide_ms),
-            ))
-        };
         let slide = if moves {
             f32::from(frame.step) * NAME_SLIDE * scale
         } else {
             0.0
         };
-        let name = line_rect(y, heights[1]);
+        let columns = Self::columns(&plate, scale);
+        let mut row = |names: &Names, shift: f32, opacity: f32| {
+            if opacity <= 0.0 {
+                return;
+            }
+            for (i, (line, column)) in names.lines.iter().zip(&columns).enumerate() {
+                let free = (column.width - line.layout.width()).max(0.0);
+                // The neighbours keep to their sides, the name to the middle.
+                let inset = [0.0, free / 2.0, free][i];
+                let ink = faded(theme.text, opacity * if i == 1 { 1.0 } else { 0.72 });
+                push_left(text, line, column, inset + shift, ink, glyphs, &theme);
+            }
+        };
         if turn < 1.0 {
-            push_left(
-                text,
-                &self.before,
-                &name,
-                -slide * turn,
-                faded(theme.text, (1.0 - 2.0 * turn).max(0.0)),
-                glyphs,
-                &theme,
-            );
+            row(&self.before, -slide * turn, 1.0 - 2.0 * turn);
         }
         let came = if frame.step == 0 {
             1.0
         } else {
-            (2.0 * turn - 1.0).max(0.0)
+            2.0 * turn - 1.0
         };
-        push_left(
-            text,
-            &self.name,
-            &name,
-            slide * (1.0 - turn),
-            faded(theme.text, came),
-            glyphs,
-            &theme,
-        );
-        y += heights[1] + gap;
-        push_left(
-            text,
-            &self.neighbours,
-            &line_rect(y, heights[2]),
-            0.0,
-            theme.disabled_text,
-            glyphs,
-            &theme,
-        );
+        row(&self.names, slide * (1.0 - turn), came);
         // A light rise as it comes.
         let rise = if moves && now_ns < pressed_ns + Theme::ns(theme.skin_osd_in_ms) {
             theme.skin_osd_rise * scale * (1.0 - alpha)
@@ -406,9 +340,8 @@ mod tests {
 
     fn words(name: &str) -> SkinOsdWords {
         SkinOsdWords {
-            title: Arc::from("Skin"),
             name: Arc::from(name),
-            neighbours: Arc::from(""),
+            ..SkinOsdWords::default()
         }
     }
 
@@ -443,7 +376,7 @@ mod tests {
         osd.show(words("C"), -1, at + MS, &theme);
         let frame = osd.frame();
         assert_eq!(&*frame.words.name, "C");
-        assert_eq!(&*frame.before, "B");
+        assert_eq!(&*frame.before.name, "B");
         assert_eq!(frame.step, -1);
         assert_eq!(osd.opacity(at + MS, &theme), 1.0, "no blink");
         let hold = theme.skin_osd_hold_ms as u64 * MS;
@@ -463,5 +396,41 @@ mod tests {
         osd.show(words("A"), 1, 0, &theme);
         assert_eq!(osd.opacity(MS, &theme), 1.0);
         assert!(osd.visible(1000 * MS, &theme));
+    }
+
+    #[test]
+    fn the_names_keep_to_their_columns_inside_the_line() {
+        let theme = Theme::default();
+        let mut view = SkinOsdView::new(Arc::new(FontRegistry::with_builtin()), theme);
+        let mut osd = SkinOsd::default();
+        let long = "Seoul v11, a very long skin folder name that wraps onto more lines";
+        osd.show(
+            SkinOsdWords {
+                name: Arc::from(long),
+                previous: Arc::from(long),
+                next: Arc::from("Aristia"),
+            },
+            1,
+            0,
+            &theme,
+        );
+        let (width, height) = (1920.0, 1080.0);
+        view.lay_out(&osd.frame(), width, height);
+        let text_height = view.names.height();
+        let plate = view.plate(width, height, text_height);
+        assert!(
+            plate.height > view.plate(width, height, 0.0).height,
+            "it grows"
+        );
+        assert!(plate.height >= text_height);
+        let columns = SkinOsdView::columns(&plate, theme.scale(height));
+        for (line, column) in view.names.lines.iter().zip(&columns) {
+            assert!(line.layout.width() <= column.width + 0.5);
+            assert!(column.x >= plate.x);
+            assert!(column.x + column.width <= plate.x + plate.width + 0.01);
+        }
+        for pair in columns.windows(2) {
+            assert!(pair[0].x + pair[0].width < pair[1].x);
+        }
     }
 }

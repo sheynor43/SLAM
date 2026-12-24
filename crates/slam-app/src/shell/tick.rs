@@ -396,9 +396,8 @@ impl ShellState {
             }
             None => Default::default(),
         };
-        // The skin preview strip's images, while the settings panel is open (ADR-0210),
-        // and the circle of the window of a skin change while it shows.
-        let shows_skin = self.panel.is_some() || self.skin_osd.visible(now_ns, &self.theme);
+        // The skin preview strip's images, while the settings panel is open (ADR-0210).
+        let shows_skin = self.panel.is_some();
         let preview_wish = shows_skin.then(|| self.skin_preview_wish());
         snapshot.skin_osd = self.skin_osd.frame();
         snapshot.hints = self.hints_frame(now_ns);

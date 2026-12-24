@@ -1791,13 +1791,9 @@ fn the_window_of_a_skin_change_names_the_skin_and_follows_its_setting() {
     skin_key(&mut s, &mut snap, KEY_RIGHT, LATER);
     assert!(!snap.toast.visible, "no notification");
     assert_eq!(&*snap.skin_osd.words.name, "A");
-    let title = snap
-        .skin_osd
-        .words
-        .title
-        .replace(['\u{2068}', '\u{2069}'], "");
-    assert_eq!(title, "SKIN · 2 OF 3");
-    assert!(snap.skin_osd.words.neighbours.contains('B'));
+    let beside = |text: &str| text.replace(['\u{2068}', '\u{2069}'], "");
+    assert!(beside(&snap.skin_osd.words.previous).starts_with("← "));
+    assert_eq!(beside(&snap.skin_osd.words.next), "B →");
     // Several presses: only the last one shows.
     skin_key(&mut s, &mut snap, KEY_RIGHT, LATER + 1);
     skin_key(&mut s, &mut snap, KEY_RIGHT, LATER + 2);

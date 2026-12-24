@@ -1746,7 +1746,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             info.wait.woke_ns,
             r.white,
         );
-        // The window of a skin change, over every screen and the play.
+        // The line of a skin change, over every screen and the play.
         self.skin_osd.push(
             &mut self.shapes,
             &mut self.text,
@@ -1756,7 +1756,6 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             height,
             info.wait.woke_ns,
             r.white,
-            &mut |shapes, at| self.skin_preview.push_circle(shapes, &at),
         );
         self.fps.push(
             &mut self.shapes,
