@@ -2687,6 +2687,12 @@ impl SongSelectView {
 
     /// `room`, the footer's free part, without what the selected mods' signs took of it in
     /// the frame drawn last.
+    /// Whether any of the mod select panel still shows at `now_ns`, as the last frame drew
+    /// it: while it leaves, the key hints wait for it to be gone.
+    pub fn mods_panel_shown(&self, now_ns: u64) -> bool {
+        self.mods_slide.visibility(now_ns, 0.0, &self.theme) > 0.0
+    }
+
     pub fn after_signs(&self, room: Rect) -> Rect {
         let end = self.signs_end.get();
         let taken = if end > 0.0 {
@@ -3806,6 +3812,18 @@ pub(super) mod tests {
             .track(&list, Some((2, 0)), 1_000 * MS + 20 * MS, &theme)
             .of(Row::Set(1));
         assert!((before - after).abs() < 1e-4, "{before} -> {after}");
+    }
+
+    #[test]
+    fn the_mod_panel_shows_while_it_leaves_and_then_is_gone() {
+        let theme = Theme::default();
+        let mut slide = PanelSlide::default();
+        slide.follow(true, 0, &theme);
+        assert!(slide.visibility(0, 0.0, &theme) > 0.0);
+        slide.follow(false, 1_000 * MS, &theme);
+        // Closed a moment ago: still on its way out, over the footer's key hints.
+        assert!(slide.visibility(1_000 * MS + 10 * MS, 0.0, &theme) > 0.0);
+        assert_eq!(slide.visibility(1_000 * MS + 5_000 * MS, 0.0, &theme), 0.0);
     }
 
     #[test]
