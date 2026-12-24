@@ -9,6 +9,8 @@ pub enum Row {
     QuickSetup,
     /// Opens the game's data folder in the file manager.
     OpenDataFolder,
+    /// Moves the game's data to a folder the player picks (ADR-0270).
+    MoveDataFolder,
     /// Opens the log of this run, `logs/slam.log`, with the system's opener.
     OpenLogFile,
     MasterVolume,
@@ -325,9 +327,10 @@ pub enum Row {
 }
 
 impl Row {
-    pub const ALL: [Row; 196] = [
+    pub const ALL: [Row; 197] = [
         Row::QuickSetup,
         Row::OpenDataFolder,
+        Row::MoveDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
         Row::MusicVolume,
@@ -615,6 +618,7 @@ impl Row {
             | Row::ResetKeys
             | Row::QuickSetup
             | Row::OpenDataFolder
+            | Row::MoveDataFolder
             | Row::OpenLogFile
             | Row::UpdatesVersion
             | Row::UpdatesStatus
@@ -679,6 +683,7 @@ impl Row {
             Row::Effects => Some("settings-general-effects-hint"),
             Row::Animations => Some("settings-general-animations-hint"),
             Row::ShowHotkeyHints => Some("settings-general-show-hotkey-hints-hint"),
+            Row::MoveDataFolder => Some("settings-general-move-data-hint"),
             Row::MenuScale => Some("settings-general-menu-scale-hint"),
             Row::GameScale => Some("settings-general-game-scale-hint"),
             Row::MenuBackground => Some("settings-general-menu-background-hint"),
@@ -740,6 +745,7 @@ impl Row {
         let icon = match self {
             Row::OpenDataFolder | Row::SongsFolder => Icon::Library,
             Row::QuickSetup => Icon::Sliders,
+            Row::MoveDataFolder => Icon::Swap,
             Row::OpenLogFile => Icon::File,
             Row::ConfigureTablet => Icon::Tablet,
             Row::Design => Icon::Layout,
@@ -802,7 +808,9 @@ impl Row {
     /// another within their section in [`Row::ALL`].
     pub fn group(self) -> &'static str {
         match self {
-            Row::QuickSetup | Row::OpenDataFolder | Row::OpenLogFile => "settings-group-game",
+            Row::QuickSetup | Row::OpenDataFolder | Row::MoveDataFolder | Row::OpenLogFile => {
+                "settings-group-game"
+            }
             Row::ResetAll => "settings-group-danger-zone",
             Row::MasterVolume | Row::MusicVolume | Row::EffectsVolume | Row::HitsoundVolume => {
                 "settings-group-volume"
@@ -1162,6 +1170,7 @@ impl Row {
             | Row::RestartAnimation => section::GAMEPLAY,
             Row::QuickSetup
             | Row::OpenDataFolder
+            | Row::MoveDataFolder
             | Row::OpenLogFile
             | Row::ResetAll
             | Row::UpdatesCheck
@@ -1372,6 +1381,7 @@ impl Row {
             Row::UpdatesChannel => "settings-updates-channel",
             Row::UpdatesVersion => "settings-updates-version",
             Row::UpdatesStatus => "settings-updates-status-button",
+            Row::MoveDataFolder => "settings-general-move-data",
             Row::OpenLogFile => "settings-general-log-file",
             Row::ResetAll => "settings-general-reset-all",
             Row::UpdatesInstall => "settings-updates-install",

@@ -115,6 +115,8 @@ fn main() -> ExitCode {
 /// Runs the game with its log in `logs/slam.log` (ADR-0143). A panic of the main thread
 /// or an error that ends the game is shown in the error dialog.
 fn run_game(args: Vec<String>) -> ExitCode {
+    // Before the log and everything else is opened in the data folder.
+    slam_app::data_move::finish();
     let dirs = Dirs::detect();
     let log = logging::init_with_file(dirs.as_ref().map(logging::log_dir).as_deref());
     logging::install_panic_hook();

@@ -564,6 +564,26 @@ pub(super) fn run_with<B: render::Backend>(
                     }),
                 );
             }));
+            let (chosen_folder, folders) = std::sync::mpsc::channel();
+            let folder_picker = window.folder_dialog();
+            state = state.with_data_move(
+                Box::new(move || {
+                    let chosen = chosen_folder.clone();
+                    folder_picker.open(
+                        None,
+                        Box::new(move |pick| match pick {
+                            slam_input::FolderPick::Chosen(path) => {
+                                let _ = chosen.send(path);
+                            }
+                            slam_input::FolderPick::Cancelled => {}
+                            slam_input::FolderPick::Failed(e) => {
+                                tracing::warn!("data folder: no folder dialog: {e}");
+                            }
+                        }),
+                    );
+                }),
+                folders,
+            );
             let (chosen, images) = std::sync::mpsc::channel();
             let picker = window.folder_dialog();
             let (chosen_sound, sounds) = std::sync::mpsc::channel();

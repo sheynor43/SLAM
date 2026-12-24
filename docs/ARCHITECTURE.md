@@ -525,7 +525,7 @@ Semver; устаревшие функции работают одну мажор
 
 ## 17. Данные на диске
 
-Корень: Windows — `%APPDATA%\SLAM`; Linux — `$XDG_DATA_HOME/slam` (данные) и `$XDG_CONFIG_HOME/slam` (настройки). Портативный режим — файл `portable` рядом с исполняемым файлом.
+Корень: Windows — `%APPDATA%\SLAM`; Linux — `$XDG_DATA_HOME/slam` (данные) и `$XDG_CONFIG_HOME/slam` (настройки). Портативный режим — файл `portable` рядом с исполняемым файлом. Папку данных игрок может перенести кнопкой в настройках: `data-folder.txt` рядом с `slam.toml` указывает новое место ([ADR-0270](adr/0270-move-data-folder.md)).
 
 По настройке игра сама регистрирует ассоциации `.osk/.osz/.olz/.osr/.slamhud` (Windows — `HKCU\Software\Classes`, Linux — MIME и `.desktop` в `$XDG_DATA_HOME`) и переписывает их, если исполняемый файл переехал; второй экземпляр, запущенный с файлами, передаёт их первому через локальный канал, привязанный к папке данных, и завершается — [ADR-0204](adr/0204-file-associations.md).
 

@@ -1937,3 +1937,17 @@ welcome-feature-presets-place = F1 in the song select → Presets
 welcome-feature-sounds = Your own sounds
 welcome-feature-sounds-note = Every action of the interface has its sound, volume and pitch.
 welcome-feature-sounds-place = Settings → Audio → Sounds
+
+# Moving the game's folder (ADR-0270).
+settings-general-move-data = Place of the game folder
+settings-general-move-data-button = Move the game folder
+settings-general-move-data-hint = Scores, replays, layouts and screenshots go to another disk or folder. The game restarts once all is copied.
+data-move-started = Moving the game folder
+data-move-started-hint = You can play on. The game restarts once all is copied
+data-move-done = The game folder was moved
+data-move-failed = The game folder stays where it was
+data-move-missing = The game folder is not there; the usual one is used for now
+data-move-portable = This is the portable version: its data is beside the game, move the whole folder
+data-move-same = It is the same folder, or one inside it
+data-move-taken = There is a SLAM folder with files already
+data-move-name = The path has characters that cannot be saved

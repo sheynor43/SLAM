@@ -185,6 +185,7 @@ impl ShellState {
         self.tick_file_assoc(now_ns);
         self.tick_sounds_page(now_ns);
         self.tick_volume(now_ns, snapshot);
+        self.tick_data_move(now_ns);
         self.tick_welcome(now_ns, snapshot);
         self.tick_notifications(now_ns, snapshot);
         self.tick_toolbar(now_ns, snapshot);

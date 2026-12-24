@@ -104,6 +104,7 @@ impl Rows {
             Row::UpdatesStatus | Row::UpdatesInstall | Row::UpdatesRestart => RowKind::Primary,
             Row::QuickSetup
             | Row::OpenDataFolder
+            | Row::MoveDataFolder
             | Row::OpenLogFile
             | Row::SongsFolder
             | Row::UpdatesPage

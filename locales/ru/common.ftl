@@ -1953,3 +1953,17 @@ welcome-feature-presets-place = F1 в выборе карт → Пресеты
 welcome-feature-sounds = Свои звуки
 welcome-feature-sounds-note = У каждого действия интерфейса свой звук, громкость и тон.
 welcome-feature-sounds-place = Настройки → Звук → Звуки
+
+# Перенос папки игры (ADR-0270).
+settings-general-move-data = Место папки игры
+settings-general-move-data-button = Перенести папку игры
+settings-general-move-data-hint = Рекорды, реплеи, раскладки и снимки переедут на другой диск или в другую папку. Когда всё скопируется, игра перезапустится.
+data-move-started = Переносим папку игры
+data-move-started-hint = Можно играть дальше. Когда всё скопируется, игра перезапустится
+data-move-done = Папка игры перенесена
+data-move-failed = Папка игры осталась на месте
+data-move-missing = Папка игры не найдена, пока используется обычная
+data-move-portable = Это переносная версия: её данные лежат рядом с игрой, переместите всю папку
+data-move-same = Это та же папка или папка внутри неё
+data-move-taken = Там уже есть папка SLAM с файлами
+data-move-name = Путь к папке содержит символы, которые нельзя сохранить

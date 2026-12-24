@@ -1992,8 +1992,12 @@ fn the_log_file_button_follows_the_folder_button_and_reaches_the_open_call() {
     let mut snap = ShellSnapshot::default();
     s.tick(0, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
     s.tick(TRANSITION_NS, &[], &mut snap);
-    assert_eq!(Row::OpenLogFile as usize, Row::OpenDataFolder as usize + 1);
-    s.tick(LATER, &[key(KEY_DOWN), key(KEY_DOWN)], &mut snap);
+    assert_eq!(Row::OpenLogFile as usize, Row::OpenDataFolder as usize + 2);
+    s.tick(
+        LATER,
+        &[key(KEY_DOWN), key(KEY_DOWN), key(KEY_DOWN)],
+        &mut snap,
+    );
     assert_eq!(settings_screen(&s).focus(), Row::OpenLogFile as usize);
     // The open call is a no-op under test; pressing goes through it, with and without a
     // known data folder, and the screen stays open.
@@ -2004,7 +2008,7 @@ fn the_log_file_button_follows_the_folder_button_and_reaches_the_open_call() {
     none.tick(TRANSITION_NS, &[], &mut snap);
     none.tick(
         LATER,
-        &[key(KEY_DOWN), key(KEY_DOWN), key(KEY_ENTER)],
+        &[key(KEY_DOWN), key(KEY_DOWN), key(KEY_DOWN), key(KEY_ENTER)],
         &mut snap,
     );
     assert!(none.settings_open());

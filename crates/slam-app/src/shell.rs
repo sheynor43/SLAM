@@ -94,6 +94,7 @@ use crate::settings::{Combo, Dirs, InputSettings, KeySlot, MenuBackground, Mods,
 use crate::songs::{FolderChange, SongFiles, SongsLink};
 
 mod blur;
+mod data_move;
 mod draw_rate;
 mod file_assoc;
 mod host;
@@ -402,6 +403,8 @@ pub struct ShellState {
     /// The practice key while it is held over the play (ADR-0265).
     practice_key: Option<Input>,
     notifications: notifications::NotificationSide,
+    /// The data folder on its way to another place (ADR-0270).
+    data_move: data_move::DataMoveSide,
     /// The welcome window over the screens (ADR-0269).
     welcome: welcome::WelcomeSide,
     /// What the skin toast says, and the xorshift that picks the random skin (ADR-0201).
@@ -691,6 +694,7 @@ impl ShellState {
             practice_key: None,
             notifications: notifications::NotificationSide::default(),
             welcome: welcome::WelcomeSide::default(),
+            data_move: data_move::DataMoveSide::default(),
             toast_text: slam_ui::toast::ToastText::default(),
             skin_rng: now_ns() | 1,
             skin_osd: slam_ui::skin_osd::SkinOsd::default(),

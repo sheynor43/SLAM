@@ -5,6 +5,7 @@ pub mod backend;
 pub mod backgrounds;
 pub mod bench;
 pub mod click;
+pub mod data_move;
 pub mod default_skin;
 pub mod details;
 pub mod discord;

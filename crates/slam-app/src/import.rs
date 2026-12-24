@@ -418,6 +418,12 @@ pub fn toast_keys() -> &'static [(&'static str, Option<&'static str>)] {
         ("toast-preset-exists", None),
         // `TOAST_SOUND_REFUSED` (ADR-0255).
         ("toast-sound-refused", Some("toast-sound-refused-hint")),
+        // The data folder's (ADR-0270), `TOAST_DATA_*`; all but the first have the folder or
+        // the reason in the hint line, given when shown.
+        ("data-move-started", Some("data-move-started-hint")),
+        ("data-move-done", None),
+        ("data-move-failed", None),
+        ("data-move-missing", None),
     ]
 }
 
@@ -457,6 +463,11 @@ pub const TOAST_PRESET_SKIN: u8 = 25;
 pub const TOAST_PRESET_EXISTS: u8 = 26;
 /// The file chosen for an interface sound cannot be taken (ADR-0255).
 pub const TOAST_SOUND_REFUSED: u8 = 27;
+/// The data folder is being copied, was moved, was not, or is not there (ADR-0270).
+pub const TOAST_DATA_MOVING: u8 = 28;
+pub const TOAST_DATA_MOVED: u8 = 29;
+pub const TOAST_DATA_FAILED: u8 = 30;
+pub const TOAST_DATA_MISSING: u8 = 31;
 /// The toast of a failed import.
 pub const TOAST_IMPORT_FAILED: u8 = 4;
 
@@ -936,12 +947,12 @@ pub(crate) mod tests {
 
     #[test]
     fn every_variant_has_toast_keys() {
-        assert_eq!(toast_keys().len(), 28);
+        assert_eq!(toast_keys().len(), 32);
         assert_eq!(usize::from(TOAST_SKIN), 14);
         assert_eq!(usize::from(TOAST_ASSOC_FAILED), 18);
         assert_eq!(usize::from(TOAST_SKIN_FAILED), 24);
         assert_eq!(usize::from(TOAST_PRESET_SKIN), 25);
-        assert_eq!(usize::from(TOAST_SOUND_REFUSED), toast_keys().len() - 1);
+        assert_eq!(usize::from(TOAST_DATA_MISSING), toast_keys().len() - 1);
         assert_eq!(usize::from(TOAST_SCREENSHOT_UNSUPPORTED), 21);
         assert_eq!(
             toast_keys()[usize::from(TOAST_SKIN_EXPORTED)].0,

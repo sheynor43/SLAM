@@ -729,6 +729,12 @@ impl ShellState {
                 self.open_data_folder();
             }
             Some(SettingsAction::Pressed { row })
+                if Row::ALL.get(row) == Some(&Row::MoveDataFolder) =>
+            {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                self.data_move.pick();
+            }
+            Some(SettingsAction::Pressed { row })
                 if Row::ALL.get(row) == Some(&Row::OpenLogFile) =>
             {
                 self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);

@@ -317,6 +317,7 @@ impl Rows {
                     Row::MenuSoundsReset => text("settings-audio-menu-sounds-reset-button"),
                     Row::QuickSetup => text("settings-general-quick-setup-button"),
                     Row::OpenDataFolder => text("settings-general-data-folder-button"),
+                    Row::MoveDataFolder => text("settings-general-move-data-button"),
                     Row::OpenLogFile => text("settings-general-log-file-button"),
                     // The placeholder of an empty folder.
                     Row::SongsFolder => text("settings-library-songs-folder-none"),
