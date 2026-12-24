@@ -189,6 +189,7 @@ pub fn write_shortcut(data: &Path, path: &Path, exe: &Path, menu: Menu) -> io::R
     }
     write(&files(data).icon, ICON)?;
     write(path, entry_text(exe, false, Some(menu)).as_bytes())?;
+    touch_icons(data);
     fs::set_permissions(path, fs::Permissions::from_mode(0o755))
 }
 
@@ -222,7 +223,20 @@ fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
     crate::atomic_file::write(path, contents)
 }
 
+/// Makes the folder of the icons newer than its `icon-theme.cache`, if it has one: the icons
+/// are looked for in the cache alone until the folder is newer, and a change deeper in it
+/// does not make it so. `xdg-icon-resource` does the same.
+fn touch_icons(data: &Path) {
+    let folder = data.join("icons/hicolor");
+    let touched = fs::File::open(&folder)
+        .and_then(|folder| folder.set_modified(std::time::SystemTime::now()));
+    if let Err(e) = touched {
+        tracing::debug!("file associations: the icons' folder keeps its time: {e}");
+    }
+}
+
 fn refresh(data: &Path, runner: &mut dyn Runner) {
+    touch_icons(data);
     // Without types of the player's own it has nothing to do, and says so with an error.
     if data.join("mime/packages").is_dir() {
         runner.run(

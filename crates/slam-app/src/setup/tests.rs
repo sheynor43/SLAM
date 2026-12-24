@@ -333,6 +333,27 @@ mod linux {
     }
 
     #[test]
+    fn an_old_icon_cache_does_not_hide_the_icon() {
+        let temp = Temp::new("icon-cache");
+        let places = places(&temp);
+        let icons = places.data.join("icons/hicolor");
+        // The folders are there already, as on a desktop in use.
+        fs::create_dir_all(icons.join("256x256/apps")).unwrap();
+        let cache = icons.join("icon-theme.cache");
+        fs::write(&cache, b"").unwrap();
+        let time = |path: &Path| fs::metadata(path).unwrap().modified().unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
+        for path in [&cache, &icons] {
+            fs::File::open(path).unwrap().set_modified(old).unwrap();
+        }
+        for links in [ALL, Links::default()] {
+            apply(&places, &temp.0.join(EXE), links, &mut Quiet).unwrap();
+            assert!(time(&icons) > time(&cache));
+            fs::File::open(&icons).unwrap().set_modified(old).unwrap();
+        }
+    }
+
+    #[test]
     fn without_fuse_the_shortcut_has_the_game_unpack_itself() {
         let temp = Temp::new("no-fuse");
         let mut places = places(&temp);
