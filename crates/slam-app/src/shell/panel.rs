@@ -146,6 +146,11 @@ impl ShellState {
         self.panel.as_ref().is_some_and(|p| p.motion.is_open())
     }
 
+    /// The section of the settings the player is at.
+    pub(super) fn panel_section(&self) -> Option<usize> {
+        self.panel.as_ref().map(|p| p.screen.section())
+    }
+
     /// Whether `events` press the settings panel's hotkey.
     pub fn toggles_settings(&mut self, events: &[InputEvent]) -> bool {
         let mut modifiers = self.modifiers;

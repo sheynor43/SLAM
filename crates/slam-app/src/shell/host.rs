@@ -177,6 +177,9 @@ pub(super) struct PlayHost {
     pub(super) win_key: WinKeyBlock,
     /// The play showed its pause or fail menu at its last tick (ADR-0095).
     pub(super) menu_shown: bool,
+    /// The play's restarts and whether it is practice, for the Discord status.
+    pub(super) restarts: u32,
+    pub(super) practising: bool,
     pub(super) pending: Pending,
     pub(super) game: Option<Game>,
     /// The last snapshot of the play that ended, and until when it is still shown.
@@ -277,6 +280,23 @@ impl PlayHost {
         })
     }
 
+    /// The running play as it goes, for the Discord status.
+    pub(super) fn discord_run(&self) -> Option<crate::discord::Run> {
+        use crate::discord::How;
+        let game = self.game.as_ref()?;
+        Some(crate::discord::Run {
+            id: game.id,
+            restarts: self.restarts,
+            how: if game.watched {
+                How::Watch
+            } else if self.practising {
+                How::Practice
+            } else {
+                How::Play
+            },
+        })
+    }
+
     /// Whether the play shows its pause or fail menu, over which the settings panel may
     /// open (ADR-0095).
     pub(super) fn menu_shown(&self) -> bool {
@@ -285,6 +305,8 @@ impl PlayHost {
 
     /// Blocks the Windows key as the play's state asks.
     pub(super) fn follow_play(&mut self, snapshot: &PlaySnapshot) {
+        self.restarts = snapshot.restarts;
+        self.practising = snapshot.practice.used;
         self.menu_shown = match snapshot.state {
             PlayState::Paused | PlayState::Failed => true,
             // Left from its menu, which leaves with it.

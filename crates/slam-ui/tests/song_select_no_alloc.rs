@@ -1282,6 +1282,9 @@ fn the_footer_works_and_draws_without_allocating() {
     screen.mods_mut().set_active(0, 0, true);
     let layout = SongSelectLayout::new(1280.0, 720.0, &Theme::default());
     let buttons = screen.footer_buttons(&layout);
+    // The first input tells the screen its layout, and with it which rows are in view.
+    let [x, y] = buttons.back.centre();
+    screen.input(SongSelectInput::PointerMove { x, y }, &layout);
     let hovered = screen.snapshot();
     // Warm: the mods label, the slide, and the panel the Mods button opens.
     rig.now_ns = 1_000_000;

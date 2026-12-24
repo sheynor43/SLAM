@@ -185,16 +185,27 @@ impl Shell {
             return;
         };
         let menu_shown = self.host.as_ref().is_some_and(PlayHost::menu_shown);
+        let run = |id: u64| {
+            let run = self.host.as_ref().and_then(PlayHost::discord_run);
+            run.unwrap_or(crate::discord::Run {
+                id,
+                restarts: 0,
+                how: Default::default(),
+            })
+        };
         let scene = match self.state.stack.top() {
-            AppScreen::Menu(_)
-            | AppScreen::SkinBuilder(_)
-            | AppScreen::HudLayouts(_)
-            | AppScreen::HudEditor(_) => Scene::Menu,
-            AppScreen::SongSelect => Scene::SongSelect,
+            AppScreen::Play(id) if menu_shown => Scene::Paused(run(*id)),
+            AppScreen::Play(id) => Scene::Playing(run(*id)),
+            _ if self.state.welcome_open() => Scene::Welcome,
+            _ if self.state.settings_open() => match self.state.panel_section() {
+                Some(section) if section == Row::Skin.section() => Scene::SkinChoice,
+                _ => Scene::Settings,
+            },
+            AppScreen::Menu(_) => Scene::Menu,
+            AppScreen::SkinBuilder(_) => Scene::SkinBuilder,
+            AppScreen::HudLayouts(_) | AppScreen::HudEditor(_) => Scene::Hud,
+            AppScreen::SongSelect | AppScreen::Loader(_) => Scene::SongSelect,
             AppScreen::Results(_) => Scene::Results,
-            AppScreen::Loader(_) => Scene::SongSelect,
-            AppScreen::Play(id) if menu_shown => Scene::Paused(*id),
-            AppScreen::Play(id) => Scene::Playing(*id),
         };
         let host = self.host.as_ref();
         self.discord.follow(

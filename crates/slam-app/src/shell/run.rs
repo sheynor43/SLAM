@@ -804,6 +804,8 @@ pub(super) fn run_with<B: render::Backend>(
             previews: preview_tx,
             win_key: window.win_key_block(),
             menu_shown: false,
+            restarts: 0,
+            practising: false,
             pending: Pending::Idle,
             game: None,
             last_play: Box::default(),

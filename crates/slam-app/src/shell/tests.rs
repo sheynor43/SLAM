@@ -1037,6 +1037,8 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         previews: preview_tx,
         win_key: WinKeyBlock::default(),
         menu_shown: false,
+        restarts: 0,
+        practising: false,
         pending: Pending::Idle,
         game: None,
         retiring: None,
