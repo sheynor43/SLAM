@@ -2,7 +2,7 @@
 
 - Статус: Принято
 - Дата: 2026-12-24
-- Дополняет: [ADR-0068](0068-alpha-release-packaging.md), [ADR-0185](0185-self-update.md), [ADR-0204](0204-file-associations.md), [ADR-0270](0270-move-the-data-folder.md)
+- Дополняет: [ADR-0068](0068-alpha-release-packaging.md), [ADR-0185](0185-self-update.md), [ADR-0204](0204-file-associations.md), [ADR-0270](0270-move-data-folder.md)
 
 ## Контекст
 Поставить SLAM можно только руками: распаковать zip или сделать AppImage исполняемым, самому создать ярлык. В имени файла стоит версия, поэтому после скачивания новой ярлыки приходится править (#510).
