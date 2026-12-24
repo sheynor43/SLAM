@@ -1577,6 +1577,9 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             }
             ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);
             layers += 1;
+        } else {
+            // Not drawn now (a panel over it, a transition): it fades in when it returns.
+            self.key_hints.hide();
         }
         // The logo flying between screens, over both (ADR-0210): it beats with the music
         // of whichever of them has a logo, the song select's first.
