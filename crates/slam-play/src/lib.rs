@@ -31,6 +31,8 @@ pub mod kiai;
 pub mod legacy_hit_error;
 pub mod legacy_text;
 pub mod menu_overlay;
+pub mod metronome;
+pub mod metronome_view;
 pub mod offset;
 pub mod particles;
 pub mod pause_loop;

@@ -404,6 +404,9 @@ impl Update for Shell {
         let navigated = match &mut self.host {
             Some(host) if playing && !panel => {
                 let cues = host.tick_game(now, play_events, &mut snapshot.play);
+                if let Some(metronome) = host.take_metronome() {
+                    self.state.keep_metronome(metronome);
+                }
                 self.state.note_menu_cues(cues);
                 self.state.follow_pointer(events);
                 let held = self.state.practice_held();

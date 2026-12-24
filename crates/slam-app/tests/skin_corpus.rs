@@ -130,6 +130,7 @@ fn check_frames(
         pause: None,
         fail: false,
         practice: false,
+        metronome: false,
         language: "en".into(),
     };
     let frames = match render(&shots) {

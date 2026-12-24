@@ -108,6 +108,15 @@ impl PlaySession {
         let Some(practice) = &mut self.practice else {
             return false;
         };
+        let was_on = self.metronome.config().on;
+        if self.metronome.on_event(event, at, size) {
+            // Turned on, it is practice: it sounds in nothing else. Whatever else is done to
+            // it leaves the attempt as it is.
+            if self.metronome.config().on && !was_on {
+                self.begin_practice(time);
+            }
+            return true;
+        }
         let used = practice.is_used();
         let (taken, action) = practice.on_event(event, at, size, time);
         if !used && practice.is_used() {
@@ -122,10 +131,57 @@ impl PlaySession {
                 self.begin_practice(time);
                 self.set_practice_speed(speed);
             }
+            Some(PracticeAction::Metronome) => self.metronome.press_button(event.time_ns),
             Some(PracticeAction::End) => self.end_practice(),
             None => {}
         }
         taken
+    }
+
+    /// Sets the metronome as the settings have it.
+    pub fn set_metronome(&mut self, config: MetronomeConfig) {
+        self.metronome.set_config(config);
+    }
+
+    /// Opens the metronome's panel, as its button of the bar does. For screenshots.
+    pub fn open_metronome(&mut self, now_ns: u64) {
+        if !self.metronome.is_open() {
+            self.metronome.press_button(now_ns);
+        }
+    }
+
+    /// The metronome as the player just set it, for the settings.
+    pub fn take_metronome_changed(&mut self) -> Option<MetronomeConfig> {
+        self.metronome.take_changed()
+    }
+
+    /// The metronome with the bar shown or not (`bar`), the play at `time` (`None`: it stands
+    /// or seeks) and sounds heard `lead_ms` of the beatmap after they are sent.
+    pub(super) fn follow_metronome(
+        &mut self,
+        bar: bool,
+        time: Option<f64>,
+        lead_ms: f64,
+        now_ns: u64,
+        sink: &mut impl VoiceSink,
+    ) {
+        if !bar {
+            self.metronome.close(now_ns);
+        }
+        let size = self.input.layout().window_size();
+        self.metronome.follow(self.pointer, size);
+        match time.filter(|_| self.practising()) {
+            // The global offset makes up for a delay of the device's, which the click has too:
+            // it goes with the music, not with the play.
+            Some(time) => self.metronome.play(
+                &self.timing,
+                time - self.offsets.global_ms * self.speed.rate,
+                lead_ms,
+                now_ns,
+                sink,
+            ),
+            None => self.metronome.rest(),
+        }
     }
 
     /// Plays at `speed` times the mods' rate, the pitch kept; the clock takes it on its next

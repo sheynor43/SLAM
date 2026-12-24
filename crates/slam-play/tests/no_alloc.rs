@@ -204,6 +204,17 @@ fn the_practice_bar_does_not_allocate() {
         speed: "Скорость".into(),
         reset: "Сброс".into(),
         end: "Finish".into(),
+        metronome: slam_play::metronome_view::MetronomeLabels {
+            title: "Metronome".into(),
+            tempo: "From the map:".into(),
+            bpm: "BPM".into(),
+            volume: "Volume".into(),
+            division: "Clicks a beat".into(),
+            sound: "Sound".into(),
+            sounds: ["Click".into(), "Wood".into(), "Beep".into()],
+            accent: "Stress the first beat".into(),
+            accent_hint: "It sounds higher".into(),
+        },
     };
     let mut view = PracticeView::new(registry, &labels, PracticeStrip::new(&beatmap()));
     view.request_glyphs(&mut glyphs, 1920.0, 1080.0);
@@ -226,6 +237,22 @@ fn the_practice_bar_does_not_allocate() {
         range: (1_000.0, 700_000.0),
         open,
         open_since_ns: since,
+        // Its panel too, with every value of it changing.
+        metronome: slam_play::metronome::MetronomeState {
+            config: slam_play::metronome::MetronomeConfig {
+                on: since % 2_100_000_000 != 0,
+                volume: speed as f32 / 2.0,
+                division: slam_play::metronome::DIVISIONS[(speed * 20.0) as usize % 5],
+                ..Default::default()
+            },
+            open,
+            open_since_ns: since,
+            beat: (speed * 20.0) as u8 % 4,
+            beats: 4,
+            beat_ns: since + 1,
+            bpm: 100.0 + speed as f32 * 200.0,
+            ..Default::default()
+        },
         ..PracticeState::default()
     };
     // The first frame lays the texts out for the window.

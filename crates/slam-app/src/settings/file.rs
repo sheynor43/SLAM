@@ -1788,6 +1788,44 @@ fn from_table(mut table: Table) -> Loaded {
     );
     cx.unknown(&scaling, "scaling");
 
+    let mut metronome = cx.section(&mut table, "metronome");
+    let slot = &mut settings.metronome;
+    for (key, on) in [("on", &mut slot.on), ("accent", &mut slot.accent)] {
+        cx.field(&mut metronome, "metronome", key, on, |_| Ok(()));
+    }
+    let mut volume = f64::from(slot.volume);
+    cx.float(
+        &mut metronome,
+        "metronome",
+        "volume",
+        &mut volume,
+        0.0..=1.0,
+    );
+    slot.volume = ((volume * 100.0).round() / 100.0) as f32;
+    cx.field(
+        &mut metronome,
+        "metronome",
+        "division",
+        &mut slot.division,
+        |division| {
+            slam_play::metronome::DIVISIONS
+                .contains(division)
+                .then_some(())
+                .ok_or_else(|| "expected 1, 2, 3, 4 or 6".to_owned())
+        },
+    );
+    let mut sound: Option<String> = None;
+    cx.opt(&mut metronome, "metronome", "sound", &mut sound);
+    if let Some(name) = sound {
+        match slam_play::metronome::MetronomeSound::from_name(&name) {
+            Some(sound) => slot.sound = sound,
+            None => cx.warn(format!(
+                "metronome.sound: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
+    cx.unknown(&metronome, "metronome");
+
     cx.unknown(&table, "");
 
     let status = if cx.warnings.is_empty() {

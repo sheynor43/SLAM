@@ -300,6 +300,16 @@ impl ShellState {
         self.save_request = Some(Box::new(self.settings.clone()));
     }
 
+    /// Keeps the metronome as the player set it on the practice bar, and saves the settings.
+    /// Allocates for the save: a rare action of the player.
+    pub fn keep_metronome(&mut self, metronome: slam_play::metronome::MetronomeConfig) {
+        self.settings.metronome = metronome;
+        if let Some(editing) = &mut self.editing {
+            editing.metronome = metronome;
+        }
+        self.save_settings();
+    }
+
     /// Shows or hides the FPS counter and saves the settings, as lazer's
     /// `ToggleFPSDisplay`. An open settings screen shows the change. Allocates for the save:
     /// a rare action of the player, as navigation (ADR-0060).

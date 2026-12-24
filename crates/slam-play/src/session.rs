@@ -68,6 +68,7 @@ use crate::menu_overlay::{
     GameplayMenu, MenuButton, MenuCues, MenuInfo, MenuKind, MenuSnapshot, ReplaySave, SlamMenuInfo,
     song_progress,
 };
+use crate::metronome::{Metronome, MetronomeConfig};
 use crate::offset::{self, OffsetPanel};
 use crate::playfield::PlayfieldLayout;
 use crate::practice::{Practice, PracticeAction, PracticeState};
@@ -349,6 +350,8 @@ pub struct PlaySession {
     speed_set: bool,
     /// Practice under way (ADR-0262), whether it may start at all, and where it is to go.
     practice: Option<Practice>,
+    /// Sounds in the practice only (ADR-0268).
+    metronome: Metronome,
     /// Practice was used since the last restart: the attempt's hit errors tell nothing.
     practised: bool,
     /// The hit errors of the last attempt long enough to judge the timing by that this play
@@ -495,6 +498,7 @@ impl PlaySession {
             break_skips,
             skip_breaks: false,
             practice: None,
+            metronome: Metronome::new(),
             practised: false,
             timed: None,
             practice_allowed: false,
@@ -1033,14 +1037,22 @@ impl PlaySession {
             let size = self.input.layout().window_size();
             let standing = matches!(self.phase, Phase::Paused);
             let playing = matches!(self.phase, Phase::Playing | Phase::Paused | Phase::Resuming);
-            practice.follow(self.pointer, size, playing, standing, now_ns);
+            let busy = self.metronome.is_open();
+            practice.follow(self.pointer, size, playing, standing, busy, now_ns);
         }
         let bar = self.practice.as_ref().is_some_and(|p| p.state().open);
         self.menu.set_practising(bar);
+        let moving = self.phase == Phase::Playing && !seeking && !seek_sent;
+        // A click sent now is heard one output latency later.
+        let lead_ms = output.map_or(0.0, |o| o.latency_ns as f64 / 1e6) * self.speed.rate;
+        self.follow_metronome(bar, moving.then_some(current), lead_ms, now_ns, sink);
         snapshot.practice = self
             .practice
             .as_ref()
-            .map(Practice::state)
+            .map(|practice| PracticeState {
+                metronome: self.metronome.state(),
+                ..practice.state()
+            })
             .unwrap_or_default();
         snapshot.skip_available = self.phase == Phase::Playing
             && !seek_sent
@@ -1084,6 +1096,7 @@ impl PlaySession {
         if let Some(practice) = &mut self.practice {
             practice.let_go();
         }
+        self.metronome.let_go();
         for event in events {
             self.hotkeys.follow(event);
             self.menu.follow_pointer(event);

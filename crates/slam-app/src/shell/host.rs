@@ -221,6 +221,8 @@ pub(super) struct PlayHost {
     pub(super) hold_ns: u64,
     /// Practice mode may start (`gameplay.practice`, ADR-0262).
     pub(super) practice: bool,
+    /// The practice's metronome, for the next play (ADR-0268).
+    pub(super) metronome: slam_play::metronome::MetronomeConfig,
     /// `gameplay.restart_animation` (ADR-0164).
     pub(super) restart_animation: bool,
     /// A running play takes a look prepared again at once, not in its menu
@@ -354,6 +356,13 @@ impl PlayHost {
         snapshot.menu_cues
     }
 
+    /// The metronome as the player just set it on the practice bar, for the settings.
+    pub(super) fn take_metronome(&mut self) -> Option<slam_play::metronome::MetronomeConfig> {
+        let changed = self.game.as_mut()?.session.take_metronome_changed()?;
+        self.metronome = changed;
+        Some(changed)
+    }
+
     /// The practice key over the play goes down or up (ADR-0265).
     pub(super) fn hold_practice(&mut self, down: bool, now_ns: u64) {
         if let Some(game) = self
@@ -385,6 +394,7 @@ impl PlayHost {
         self.hold_ns = hold_ns(settings);
         self.restart_animation = settings.gameplay.restart_animation;
         self.practice = settings.gameplay.practice;
+        self.metronome = settings.metronome;
         self.reskin_now = settings.skin.apply_in_play == crate::settings::model::ReskinTiming::Now;
         if let Some(game) = &mut self.game {
             style_menu(&mut game.session, self.pause_menu, game.stable_pause);
@@ -393,6 +403,7 @@ impl PlayHost {
             game.session.set_restart_animation(self.restart_animation);
             game.session
                 .set_practice_allowed(self.practice && !game.watched);
+            game.session.set_metronome(self.metronome);
         }
         let audio = &mut self.audio;
         audio.volumes.sync(
@@ -860,6 +871,7 @@ impl PlayHost {
         // Autoplay is watched, not practised.
         let watched = mods.get("AT").is_some();
         session.set_practice_allowed(self.practice && !watched);
+        session.set_metronome(self.metronome);
         let replay_beatmap = Arc::new(ReplayBeatmap {
             hash: beatmap_hash,
             map: beatmap,

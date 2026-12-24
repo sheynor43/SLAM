@@ -71,6 +71,13 @@ fn round_trip_non_default() {
     s.audio.hitsound_delay = HitsoundDelay::Stable;
     s.audio.positional_hitsounds_level = 0.65;
     s.timing.global_offset_ms = -12.5;
+    s.metronome = slam_play::metronome::MetronomeConfig {
+        on: true,
+        volume: 0.35,
+        division: 3,
+        sound: slam_play::metronome::MetronomeSound::Wood,
+        accent: false,
+    };
     s.frame.update_hz = 2000.0;
     s.frame.draw = DrawRate::Hz(240.0);
     s.frame.menu_draw = DrawRate::Hz(60.0);

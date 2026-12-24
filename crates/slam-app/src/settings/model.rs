@@ -13,6 +13,7 @@ use slam_input::{
 };
 use slam_osu::replay::Actions;
 use slam_play::input::{Binding, Bindings, Input, MAX_BINDINGS};
+use slam_play::metronome::MetronomeConfig;
 use slam_play::{BackgroundSettings, FpsCorner, FpsMode};
 use slam_ui::cursor::CursorStyle;
 use slam_ui::song_select::{DifficultyInfo, GroupMode, SortMode};
@@ -2329,6 +2330,9 @@ pub struct Settings {
     pub hotkeys: Hotkeys,
     pub updates: Updates,
     pub scaling: Scaling,
+    /// The practice's metronome (ADR-0268), as the player left it on the bar.
+    #[serde(serialize_with = "serialize_metronome")]
+    pub metronome: MetronomeConfig,
 }
 
 /// What is drawn into a part of the window (ADR-0261).
@@ -2361,6 +2365,20 @@ impl ScalingMode {
     pub fn from_name(name: &str) -> Option<ScalingMode> {
         ScalingMode::ALL.into_iter().find(|m| m.name() == name)
     }
+}
+
+fn serialize_metronome<S: Serializer>(
+    metronome: &MetronomeConfig,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeStruct;
+    let mut table = serializer.serialize_struct("Metronome", 5)?;
+    table.serialize_field("on", &metronome.on)?;
+    table.serialize_field("volume", &metronome.volume)?;
+    table.serialize_field("division", &metronome.division)?;
+    table.serialize_field("sound", metronome.sound.name())?;
+    table.serialize_field("accent", &metronome.accent)?;
+    table.end()
 }
 
 /// Screen scaling (ADR-0261); the defaults and ranges are lazer's.

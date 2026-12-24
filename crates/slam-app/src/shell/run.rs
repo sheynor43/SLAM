@@ -820,6 +820,7 @@ pub(super) fn run_with<B: render::Backend>(
             hold_ns: hold_ns(&settings),
             restart_animation: settings.gameplay.restart_animation,
             practice: settings.gameplay.practice,
+            metronome: settings.metronome,
         }
     });
 

@@ -363,6 +363,18 @@ pub fn hud_labels(localizer: &Localizer) -> HudLabels {
             speed: text("play-practice-speed"),
             reset: text("play-practice-reset"),
             end: text("play-practice-end"),
+            metronome: slam_play::metronome_view::MetronomeLabels {
+                title: text("play-metronome"),
+                tempo: text("play-metronome-tempo"),
+                bpm: text("play-metronome-bpm"),
+                volume: text("play-metronome-volume"),
+                division: text("play-metronome-division"),
+                sound: text("play-metronome-sound"),
+                sounds: slam_play::metronome::MetronomeSound::ALL
+                    .map(|sound| text(&format!("play-metronome-sound-{}", sound.name()))),
+                accent: text("play-metronome-accent"),
+                accent_hint: text("play-metronome-accent-hint"),
+            },
         },
         skip: text("play-skip-button"),
         skip_hint: text("key-space"),

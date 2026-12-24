@@ -56,6 +56,10 @@ pub mod practice {
     pub const NOTE: f32 = 14.0;
     pub const BUTTON: f32 = 14.0;
     pub const TIME: f32 = 13.0;
+    /// The metronome's panel.
+    pub const PANEL_TITLE: f32 = 18.0;
+    pub const PANEL_LABEL: f32 = 15.0;
+    pub const PANEL_HINT: f32 = 13.5;
 }
 
 /// Display figures have their own sizes, independent of the menu's heading steps.

@@ -341,6 +341,17 @@ impl OfflinePlay {
         self.session.hold_practice(true, 0);
     }
 
+    /// Turns the metronome on and opens its panel over the practice bar (ADR-0268).
+    pub fn show_metronome(&mut self) {
+        self.session
+            .set_metronome(slam_play::metronome::MetronomeConfig {
+                on: true,
+                ..Default::default()
+            });
+        self.session.open_metronome(0);
+        self.session.seek_practice(self.session.start_time());
+    }
+
     /// Practises from the game time `time`.
     #[cfg(test)]
     pub fn practise_from(&mut self, time: f64) {

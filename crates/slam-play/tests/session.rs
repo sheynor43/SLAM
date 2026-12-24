@@ -1504,6 +1504,15 @@ impl Driver {
 
     /// [`Driver::new`] with the rules of `profile`.
     fn with_profile(map: &Beatmap, mods: ModSet, profile: RulesProfile) -> Driver {
+        Driver::with_offsets(map, mods, profile, Offsets::default())
+    }
+
+    fn with_offsets(
+        map: &Beatmap,
+        mods: ModSet,
+        profile: RulesProfile,
+        offsets: Offsets,
+    ) -> Driver {
         let mut track = Track::default();
         track.reserve(256);
         let (sounds, _) = hitsounds(map, &["normal-hitnormal.wav", "soft-hitnormal.wav"]);
@@ -1523,7 +1532,7 @@ impl Driver {
                 .with_pause_loop(Some(Arc::new(
                     Sample::from_interleaved(vec![0.3; 2 * 10], RATE, 2).unwrap(),
                 ))),
-            Offsets::default(),
+            offsets,
         );
         let mut driver = Driver {
             session,
@@ -3461,6 +3470,183 @@ fn practice_ended_at_the_end_of_the_beatmap_saves_nothing() {
     assert!(!d.snapshot.practice.used);
     assert!(d.snapshot.time < 0.0, "{}", d.snapshot.time);
     assert!(d.session.take_finished_attempt().is_none());
+}
+
+/// The metronome's panel opens from the bar and holds it open; turned on there, the attempt is
+/// practice and clicks go on in the next one, but never in a play that counts.
+#[test]
+fn the_metronome_turned_on_makes_practice_and_sounds_in_nothing_else() {
+    use slam_play::metronome::{MetronomeConfig, PanelLayout};
+    let map = beatmap();
+    let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+    d.session.set_practice_allowed(true);
+    d.run_to(500.0);
+    d.session.hold_practice(true, d.now);
+    d.run(5);
+    let bar = slam_play::practice::BarLayout::new(640.0, 480.0);
+    let click = |d: &mut Driver, [x, y, w, h]: [f32; 4]| {
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        let button = |down| InputKind::MouseButton {
+            button: MouseButton::Left,
+            down,
+        };
+        let now = d.now;
+        d.tick(&[
+            press(now, InputKind::MouseMove { x, y }),
+            press(now, button(true)),
+            press(now, button(false)),
+        ]);
+    };
+    click(&mut d, bar.buttons[3]);
+    d.session.hold_practice(false, d.now);
+    d.run(50);
+    assert!(d.snapshot.practice.metronome.open);
+    assert!(d.snapshot.practice.open, "the panel keeps the bar");
+    assert!(!d.session.is_practising());
+    click(&mut d, PanelLayout::new(640.0, 480.0).toggle);
+    assert!(d.session.is_practising());
+    let config = d.session.take_metronome_changed().unwrap();
+    assert!(config.on);
+    assert!(d.session.take_metronome_changed().is_none());
+    let before = d.sink.effects;
+    let from = d.snapshot.time;
+    d.run_to(from + 2_100.0);
+    assert!(d.sink.effects > before, "it clicks");
+    // A press beside the panel closes it, and the bar goes with nothing holding it.
+    click(&mut d, [0.0, 0.0, 4.0, 4.0]);
+    d.run(5);
+    assert!(!d.snapshot.practice.metronome.open);
+
+    // The next play, the metronome still on: quiet until it is practice.
+    let effects = |config: MetronomeConfig, practise: bool| {
+        let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+        d.session.set_practice_allowed(true);
+        d.session.set_metronome(config);
+        d.run_to(500.0);
+        if practise {
+            d.session.hold_practice(true, d.now);
+            d.session.seek_practice(500.0);
+        }
+        d.run_to(4_000.0);
+        d.sink.effects
+    };
+    let off = MetronomeConfig::default();
+    assert_eq!(effects(config, false), effects(off, false));
+    assert!(effects(config, true) > effects(off, true));
+
+    // Left on from before, its panel can be opened and touched in an attempt that counts:
+    // only turning it on makes that practice.
+    let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+    d.session.set_practice_allowed(true);
+    d.session.set_metronome(config);
+    d.run_to(500.0);
+    d.session.hold_practice(true, d.now);
+    d.run(5);
+    click(&mut d, bar.buttons[3]);
+    d.run(5);
+    let panel = PanelLayout::new(640.0, 480.0);
+    click(&mut d, [panel.plate[0], panel.plate[1], 4.0, 4.0]);
+    click(&mut d, PanelLayout::segment(panel.sounds, 1, 3));
+    assert!(d.session.take_metronome_changed().is_some());
+    assert!(!d.session.is_practising());
+}
+
+/// The clicks go with the music: the global offset, which moves the play against a device's
+/// delay, moves them by as much of the play's time, at the rate of the mods; a beatmap's own
+/// offset does not.
+#[test]
+fn the_metronome_follows_the_music_under_the_offsets() {
+    let map = beatmap();
+    let clicks = |global_ms: f64, beatmap_ms: f64| {
+        let offsets = Offsets {
+            global_ms,
+            beatmap_ms,
+        };
+        let mods = rate_mod("DT");
+        let mut d = Driver::with_offsets(&map, mods, RulesProfile::Lazer, offsets);
+        d.session.set_practice_allowed(true);
+        d.session
+            .set_metronome(slam_play::metronome::MetronomeConfig {
+                on: true,
+                ..Default::default()
+            });
+        d.run_to(300.0);
+        d.session.hold_practice(true, d.now);
+        d.session.seek_practice(300.0);
+        d.run(50);
+        let mut found = Vec::new();
+        while found.len() < 3 {
+            let before = d.sink.effects;
+            d.tick(&[]);
+            if d.sink.effects > before {
+                found.push(d.snapshot.time);
+            }
+            assert!(d.snapshot.time < 20_000.0, "{found:?}");
+        }
+        found
+    };
+    let plain = clicks(0.0, 0.0);
+    for (offsets, moved) in [
+        ((40.0, 0.0), 60.0),
+        ((-20.0, 0.0), -30.0),
+        ((0.0, 25.0), 0.0),
+    ] {
+        for (a, b) in plain.iter().zip(clicks(offsets.0, offsets.1)) {
+            assert!((b - a - moved).abs() < 4.0, "{offsets:?}: {a} -> {b}");
+        }
+    }
+}
+
+/// The application gives the play its settings with every tick: a volume being dragged
+/// outlives them and is handed over once, at its last place. Covered by the settings panel
+/// the drag ends there.
+#[test]
+fn the_metronomes_volume_dragged_over_several_ticks_is_kept() {
+    use slam_play::metronome::PanelLayout;
+    let map = beatmap();
+    let mut d = Driver::new(&map, ModSet::default());
+    d.session.set_practice_allowed(true);
+    d.run_to(500.0);
+    d.session.hold_practice(true, d.now);
+    d.session.open_metronome(d.now);
+    d.run(5);
+    let [x, y, w, h] = PanelLayout::new(640.0, 480.0).track;
+    let to = |share: f32| InputKind::MouseMove {
+        x: x + w * share,
+        y: y + h / 2.0,
+    };
+    let button = |down| InputKind::MouseButton {
+        button: MouseButton::Left,
+        down,
+    };
+    let mut settings = d.session.take_metronome_changed().unwrap_or_default();
+    let mut handed = 0;
+    let mut tick = |d: &mut Driver, kinds: &[InputKind]| {
+        let now = d.now;
+        let events: Vec<InputEvent> = kinds.iter().map(|&kind| press(now, kind)).collect();
+        d.tick(&events);
+        if let Some(changed) = d.session.take_metronome_changed() {
+            settings = changed;
+            handed += 1;
+        }
+        d.session.set_metronome(settings);
+        (settings.volume, handed)
+    };
+    tick(&mut d, &[to(0.2), button(true)]);
+    tick(&mut d, &[]);
+    tick(&mut d, &[to(0.35)]);
+    assert_eq!(tick(&mut d, &[]).1, 0, "not while it is held");
+    tick(&mut d, &[button(false)]);
+    let (volume, handed) = tick(&mut d, &[]);
+    assert!((volume - 0.35).abs() < 0.02, "{volume}");
+    assert_eq!(handed, 1);
+
+    tick(&mut d, &[to(0.5), button(true)]);
+    d.session.follow_covered(&[]);
+    tick(&mut d, &[]);
+    let (volume, handed) = tick(&mut d, &[to(0.9)]);
+    assert!((volume - 0.5).abs() < 0.02, "{volume}");
+    assert_eq!(handed, 2);
 }
 
 /// The bar brought out and put away changes nothing: the attempt passes and is kept. A press

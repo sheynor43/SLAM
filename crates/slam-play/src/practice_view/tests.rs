@@ -27,6 +27,17 @@ fn view(strip: PracticeStrip) -> PracticeView {
         speed: "Speed".into(),
         reset: "Reset".into(),
         end: "Finish".into(),
+        metronome: crate::metronome_view::MetronomeLabels {
+            title: "Metronome".into(),
+            tempo: "From the map:".into(),
+            bpm: "BPM".into(),
+            volume: "Volume".into(),
+            division: "Clicks a beat".into(),
+            sound: "Sound".into(),
+            sounds: ["Click".into(), "Wood".into(), "Beep".into()],
+            accent: "Stress the first beat".into(),
+            accent_hint: "It sounds higher".into(),
+        },
     };
     PracticeView::new(Arc::new(FontRegistry::with_builtin()), &labels, strip)
 }
@@ -110,4 +121,41 @@ fn put_away_it_is_not_there_and_out_it_is_the_whole_bar() {
     assert!(open > STRIP_BARS && open <= MAX_PRACTICE_SHAPES && top < 930.0);
     // Off, nothing.
     assert_eq!(shapes(&mut view, PracticeState::default()).0, 0);
+}
+
+/// The bar's row holds its title, what it is for and the buttons with their texts, in every
+/// language.
+#[test]
+fn the_texts_of_the_row_do_not_run_into_the_buttons() {
+    let localizer = slam_ui::i18n::Localizer::builtin().unwrap();
+    for language in ["en", "ru"] {
+        localizer.set_language(language).unwrap();
+        let text = |key: &str| localizer.format(key, None).into_owned();
+        let labels = PracticeLabels {
+            title: text("play-practice-title"),
+            note: text("play-practice-note"),
+            hint: text("play-practice-hint"),
+            back: text("play-practice-back"),
+            repeat: text("play-practice-repeat"),
+            speed: text("play-practice-speed"),
+            reset: text("play-practice-reset"),
+            end: text("play-practice-end"),
+            metronome: crate::metronome_view::MetronomeLabels {
+                title: text("play-metronome"),
+                ..Default::default()
+            },
+        };
+        let registry = Arc::new(FontRegistry::with_builtin());
+        let mut view = PracticeView::new(registry, &labels, PracticeStrip::default());
+        view.update(1920.0, 1080.0, &state(true, 0), 0.0, MOTION, MOTION);
+        let bar = BarLayout::new(1920.0, 1080.0);
+        let left = bar.plate[0] + PAD * bar.unit + view.title.width() + TITLE_GAP * bar.unit;
+        for note in &view.notes {
+            let end = left + note.width();
+            assert!(end + 10.0 < bar.buttons[0][0], "{language}: {end}");
+        }
+        for (button, layout) in bar.buttons.iter().zip(&view.buttons) {
+            assert!(layout.width() + 12.0 < button[2], "{language}");
+        }
+    }
 }
