@@ -33,6 +33,10 @@ pub enum Step {
     Builder,
     /// Saves the frame as `<name>.png`.
     Capture(&'static str),
+    /// Starts counting the frames drawn.
+    CountFrames,
+    /// Logs the frame rate since [`Step::CountFrames`].
+    ReportFrames,
     /// Closes the game.
     Exit,
 }
@@ -193,6 +197,20 @@ pub const EDITOR: &[(u64, Step)] = &[
     (22_000, Step::Exit),
 ];
 
+/// The frame rate of a play (`SLAM_TOUR_SCRIPT=frames`): Autoplay plays the only map of a
+/// library (`--songs`) for ten seconds and the log gets their mean rate. The settings are the
+/// player's: `intro = false`, an unlimited `draw` and the frame counter off measure the play.
+pub const FRAMES: &[(u64, Step)] = &[
+    (1_500, Step::Keys(&[KEY_P])),
+    (2_300, Step::Keys(&[KEY_P])),
+    (4_000, Step::Mod("AT")),
+    (4_300, Step::Keys(&[KEY_ENTER])),
+    (9_000, Step::CountFrames),
+    (19_000, Step::ReportFrames),
+    (19_100, Step::Capture("frames")),
+    (19_500, Step::Exit),
+];
+
 /// The update thread's side: where in the script it is.
 #[derive(Debug)]
 pub struct Tour {
@@ -202,6 +220,8 @@ pub struct Tour {
     /// Counts the captures asked for; the draw thread saves each new one.
     seq: u32,
     events: Vec<InputEvent>,
+    /// When [`Step::CountFrames`] came, and the frames drawn by then.
+    counted: Option<(u64, u64)>,
 }
 
 /// What the tour asks of this tick.
@@ -235,12 +255,14 @@ impl Tour {
                     Ok("layouts") => LAYOUTS,
                     Ok("editor") => EDITOR,
                     Ok("builder") => BUILDER,
+                    Ok("frames") => FRAMES,
                     _ => SCRIPT,
                 },
                 start_ns: None,
                 next: 0,
                 seq: 0,
                 events: Vec::new(),
+                counted: None,
             },
             Camera::new(dir),
         ))
@@ -259,8 +281,8 @@ impl Tour {
         (self.seq, name)
     }
 
-    /// The steps due at `now_ns`.
-    pub fn tick(&mut self, now_ns: u64) -> TourTick<'_> {
+    /// The steps due at `now_ns`, `frames` drawn since the game started.
+    pub fn tick(&mut self, now_ns: u64, frames: u64) -> TourTick<'_> {
         let start = *self.start_ns.get_or_insert(now_ns);
         let elapsed_ms = now_ns.saturating_sub(start) / 1_000_000;
         self.events.clear();
@@ -309,6 +331,14 @@ impl Tour {
                 Step::Capture(name) => {
                     self.seq += 1;
                     tracing::info!("tour: {name}");
+                }
+                Step::CountFrames => self.counted = Some((now_ns, frames)),
+                Step::ReportFrames => {
+                    if let Some((since, before)) = self.counted.take() {
+                        let seconds = now_ns.saturating_sub(since).max(1) as f64 / 1e9;
+                        let rate = frames.saturating_sub(before) as f64 / seconds;
+                        tracing::info!("tour: {rate:.0} frames per second");
+                    }
                 }
                 Step::Exit => exit = true,
             }
@@ -416,12 +446,13 @@ mod tests {
             next: 0,
             seq: 0,
             events: Vec::new(),
+            counted: None,
         }
     }
 
     #[test]
     fn the_script_runs_in_time_order_and_ends() {
-        for script in [SCRIPT, LAYOUTS, EDITOR] {
+        for script in [SCRIPT, LAYOUTS, EDITOR, BUILDER, FRAMES] {
             assert!(script.windows(2).all(|w| w[0].0 < w[1].0));
             assert_eq!(script.last().map(|s| s.1), Some(Step::Exit));
         }
@@ -431,13 +462,13 @@ mod tests {
     fn steps_come_when_due_with_their_keys_pressed_and_released() {
         let mut tour = tour();
         let start = 1_000 * MS;
-        assert!(tour.tick(start).events.is_empty());
+        assert!(tour.tick(start, 0).events.is_empty());
         assert_eq!(tour.capture(), (0, ""));
-        let tick = tour.tick(start + 2_300 * MS);
+        let tick = tour.tick(start + 2_300 * MS, 0);
         assert!(tick.events.is_empty());
         assert_eq!(tour.capture(), (1, "intro-rifts"));
         let keys: Vec<_> = tour
-            .tick(start + 4_600 * MS)
+            .tick(start + 4_600 * MS, 0)
             .events
             .iter()
             .map(|e| e.kind)
@@ -452,7 +483,7 @@ mod tests {
                 key(CTRL, false)
             ]
         );
-        assert!(tour.tick(start + 40_000 * MS).exit);
+        assert!(tour.tick(start + 40_000 * MS, 0).exit);
     }
 
     #[test]

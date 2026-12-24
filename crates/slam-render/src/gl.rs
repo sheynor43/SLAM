@@ -762,6 +762,29 @@ impl<S: GlSurface> crate::hal::Device for GlDevice<S> {
         Ok(())
     }
 
+    fn replace_buffer(&mut self, buffer: &GlBuffer, data: &[u8]) -> Result<(), DescError> {
+        buffer.desc.check_write(0, data.len())?;
+        let gl = &self.gl;
+        // The buffer gets new storage: the driver hands the old one back once the GPU has
+        // read it, instead of staging a copy into storage still in use (ADR-0266). Running
+        // out of memory here is not noticed: asking for GL errors in a frame is dear.
+        // SAFETY: the context is current; the data fits in the buffer (checked above),
+        // whose size fits in `i32` (`create_buffer`).
+        unsafe {
+            gl.bind_buffer(glow::COPY_WRITE_BUFFER, Some(buffer.raw));
+            gl.buffer_data_size(
+                glow::COPY_WRITE_BUFFER,
+                buffer.desc.size as i32,
+                glow::STREAM_DRAW,
+            );
+            if !data.is_empty() {
+                gl.buffer_sub_data_u8_slice(glow::COPY_WRITE_BUFFER, 0, data);
+            }
+            gl.bind_buffer(glow::COPY_WRITE_BUFFER, None);
+        }
+        Ok(())
+    }
+
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<GlPipeline, DeviceError> {
         desc.validate(&self.limits)?;
         let gl = &self.gl;

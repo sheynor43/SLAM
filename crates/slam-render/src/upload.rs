@@ -231,6 +231,7 @@ fn parts(config: &TextureLoaderConfig) -> (TextureRequests, TextureUploads, Load
         zeros: vec![0; config.budget.max(max_side as usize * BPP as usize)].into_boxed_slice(),
         budget: config.budget,
         loader: None,
+        revision: 0,
     };
     let loader = Loader {
         commands: command_rx,
@@ -697,6 +698,8 @@ pub struct TextureUploads {
     zeros: Box<[u8]>,
     budget: usize,
     loader: Option<Thread>,
+    /// Counts the changes of the handles' states ([`TextureUploads::revision`]).
+    revision: u64,
 }
 
 impl Drop for TextureUploads {
@@ -711,12 +714,20 @@ impl Drop for TextureUploads {
 impl TextureUploads {
     /// The state of a handle in this frame. Look it up every frame instead of keeping
     /// the region: after a release the texture is destroyed and its [`TextureId`] may
-    /// name another texture.
+    /// name another texture. While [`TextureUploads::revision`] is the same, so is the state
+    /// (ADR-0266).
     pub fn get(&self, handle: TextureHandle) -> TextureState {
         match self.slots.get(handle.index as usize) {
             Some(slot) if slot.generation == handle.generation => slot.state,
             _ => TextureState::Pending,
         }
+    }
+
+    /// A number that changes whenever the state of a handle may have: what was looked up at
+    /// the same number still holds. Lets a scene keep its many regions over the frames
+    /// without new images.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// The radius in image pixels of the disc around the centre of a ready image where
@@ -824,6 +835,7 @@ impl TextureUploads {
         textures: &mut Textures<D::Texture>,
         stats: &mut UploadStats,
     ) {
+        self.revision += 1;
         match job {
             Job::NewPage { page, size } => {
                 let desc = TextureDesc {
@@ -917,6 +929,7 @@ impl TextureUploads {
 
     /// Ends the current job.
     fn finish(&mut self, result: Result<(), LoadError>, stats: &mut UploadStats) {
+        self.revision += 1;
         let Some(current) = self.current.take() else {
             return;
         };
@@ -1064,6 +1077,36 @@ mod tests {
         let live = &rig.device.live_textures;
         assert_eq!(live.len(), 1);
         assert_eq!(live[0].1.size, Extent::new(64, 64));
+    }
+
+    #[test]
+    fn the_revision_changes_with_the_states_and_rests_between() {
+        let mut rig = Rig::new(config(1 << 20));
+        let mut seen = rig.uploads.revision();
+        let mut changed = |rig: &Rig| {
+            let now = rig.uploads.revision();
+            std::mem::replace(&mut seen, now) != now
+        };
+        let image = rig
+            .requests
+            .load(png(8, 8, 3), TextureKind::Standalone)
+            .unwrap();
+        let broken = rig
+            .requests
+            .load(vec![1, 2, 3], TextureKind::Atlas)
+            .unwrap();
+        rig.settle();
+        rig.ready(image);
+        assert!(matches!(rig.uploads.get(broken), TextureState::Failed(_)));
+        assert!(changed(&rig));
+        // Frames without news keep it.
+        rig.frame();
+        rig.frame();
+        assert!(!changed(&rig));
+        rig.requests.release(image).unwrap();
+        rig.settle();
+        assert_eq!(rig.uploads.get(image), TextureState::Pending);
+        assert!(changed(&rig));
     }
 
     #[test]

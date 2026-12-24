@@ -645,8 +645,8 @@ pub enum DeviceError {
 
 /// A render device bound to one surface. Used by the draw thread only.
 ///
-/// Frame commands (`begin_frame`, `begin_pass`, `write_buffer`, the `set_*` calls,
-/// `draw*` and `present`) are the hot path: they do not allocate, and report mistakes
+/// Frame commands (`begin_frame`, `begin_pass`, `write_buffer`, `replace_buffer`, the
+/// `set_*` calls, `draw*` and `present`) are the hot path: they do not allocate, and report mistakes
 /// with allocation-free errors (except `present`, whose surface errors carry text).
 /// Draw state (pipeline, buffers, textures) persists across passes and frames until
 /// replaced; a destroyed resource is unbound.
@@ -707,6 +707,13 @@ pub trait Device {
         offset: u64,
         data: &[u8],
     ) -> Result<(), DescError>;
+
+    /// Writes `data` at the start of the buffer and leaves the rest undefined: cheaper than
+    /// [`Device::write_buffer`] for what is written again every frame, as nothing of the
+    /// buffer is kept. The same rules of use.
+    fn replace_buffer(&mut self, buffer: &Self::Buffer, data: &[u8]) -> Result<(), DescError> {
+        self.write_buffer(buffer, 0, data)
+    }
 
     /// Compiles and links the shaders; compiler output is in the error.
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<Self::Pipeline, DeviceError>;

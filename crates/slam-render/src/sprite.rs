@@ -731,7 +731,7 @@ struct Slot<B> {
 /// shader of its vertex layout ([`SpriteRenderer::with_layout`]). Each draw uses the next of a
 /// ring of `slots` buffer sets, continuing across frames (ADR-0020). At most `slots`
 /// draws are allowed between [`SpriteRenderer::begin_frame`] calls, so no buffer is
-/// written twice in a frame (the `write_buffer` contract); spare slots space out
+/// written twice in a frame (the `replace_buffer` contract); spare slots space out
 /// rewrites of a buffer the GPU may still be reading from an earlier frame.
 pub struct SpriteRenderer<D: Device> {
     /// Indexed by [`blend_index`].
@@ -976,7 +976,7 @@ impl<D: Device> SpriteRenderer<D> {
         let Some((vertices, _)) = &slot.vertices else {
             unreachable!("created above")
         };
-        device.write_buffer(vertices, 0, bytes)?;
+        device.replace_buffer(vertices, bytes)?;
         // SAFETY: `Projection` is `repr(C)` over two `f32` arrays, 80 bytes without padding:
         // initialised bytes.
         let globals = unsafe {
@@ -985,7 +985,7 @@ impl<D: Device> SpriteRenderer<D> {
                 size_of::<Projection>(),
             )
         };
-        device.write_buffer(&slot.globals, 0, globals)?;
+        device.replace_buffer(&slot.globals, globals)?;
         Ok(UploadedBatch {
             slot: Some(current),
             quads: batch.quad_count(),

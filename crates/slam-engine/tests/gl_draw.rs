@@ -318,8 +318,9 @@ fn draws_through_buffers_pipelines_and_targets() {
         assert_near(pixel(&d, 8, 8, false), [128, 0, 127, 255]);
 
         // Premultiplied: the tint halves red, so src = (0.5, 0, 0, 0.5) over blue.
-        d.write_buffer(&tint, 0, &floats(&[0.5, 1.0, 1.0, 1.0]))
-            .expect("write");
+        // Replaced whole, the buffer stays bound with its new contents.
+        d.replace_buffer(&tint, &floats(&[0.5, 1.0, 1.0, 1.0]))
+            .expect("replace");
         d.begin_pass(Some(&target), Some(quarter_blue));
         d.set_pipeline(&premultiplied);
         d.draw(3..6).expect("draw");
@@ -559,6 +560,7 @@ fn draws_through_buffers_pipelines_and_targets() {
                 d.set_vertex_buffer(&vertices, 0)?;
                 d.set_uniform_buffer(2, &tint)?;
                 d.write_buffer(&tint, 0, &tint_data).expect("write");
+                d.replace_buffer(&tint, &tint_data).expect("replace");
                 d.draw(0..3)?;
                 d.begin_frame(Color::BLACK);
                 d.set_pipeline(&alpha);

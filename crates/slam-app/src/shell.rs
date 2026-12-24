@@ -7265,6 +7265,8 @@ struct Shell {
     state: ShellState,
     /// The scripted walk through the screens, under `SLAM_TOUR` (`crate::tour`).
     tour: Option<crate::tour::Tour>,
+    /// The engine's counters, for the tour's frame rate.
+    counters: Arc<slam_engine::EngineCounters>,
     /// Its tick's events and the player's.
     tour_events: Vec<InputEvent>,
     /// The Discord status (ADR-0170).
@@ -7620,7 +7622,7 @@ impl Update for Shell {
         let mut leave = false;
         let events: &[InputEvent] = match &mut self.tour {
             Some(tour) if self.state.intro_began() => {
-                let step = tour.tick(now);
+                let step = tour.tick(now, self.counters.draw_frames());
                 let mut joined = std::mem::take(&mut self.tour_events);
                 joined.clear();
                 joined.extend_from_slice(events);
@@ -11291,6 +11293,7 @@ fn run_with<B: render::Backend>(
     let shell = Shell {
         state,
         tour,
+        counters: Arc::clone(&counters),
         tour_events: Vec::new(),
         discord: crate::discord::Discord::spawn(),
         host,

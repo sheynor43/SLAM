@@ -211,6 +211,7 @@ pub(super) fn shell_with(link: crate::settings::saver::SaveLink) -> Shell {
         play_origin: [0.0; 2],
         laid_out_for: None,
         tour: None,
+        counters: Arc::default(),
         tour_events: Vec::new(),
         discord: crate::discord::Discord::disabled(),
         state: state(),

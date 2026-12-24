@@ -933,7 +933,8 @@ pub fn prepare_with_huds(
         stats: PlayfieldStats::default(),
         break_countdown,
         practice,
-        hud_textures: slam_play::hud::HudTextures::default(),
+        resolved: Box::default(),
+        resolved_at: None,
         service: settings.service,
         gamma: settings.gamma as f32,
         reveal: (1.0, 1.0),
@@ -1193,8 +1194,12 @@ pub struct PlayScene {
     break_countdown: slam_play::break_countdown::BreakCountdownView,
     /// The practice bar (ADR-0262).
     practice: slam_play::practice_view::PracticeView,
-    /// The HUD's textures of the last draw, for [`PlayScene::drawn_hud`].
-    hud_textures: slam_play::hud::HudTextures,
+    /// The textures uploaded so far, resolved again only when an upload changed one: they
+    /// are dozens of kilobytes with the skin's animations and fonts.
+    resolved: Box<slam_play::session::FrameTextures>,
+    /// What `resolved` was made at: the revisions of `uploads` and of the own sprites'.
+    /// `None` makes it again.
+    resolved_at: Option<(u64, Option<u64>)>,
     /// Which service elements the play shows (ADR-0142).
     service: slam_play::service::ServiceOptions,
     /// Gamma of the play's picture (ADR-0246), applied to it whole once it is drawn.
@@ -1254,7 +1259,7 @@ impl PlayScene {
 
     /// Where the HUD's elements were drawn last.
     pub fn drawn_hud(&self) -> impl Iterator<Item = slam_play::hud::DrawnElement> + '_ {
-        self.hud.drawn(&self.hud_textures)
+        self.hud.drawn(&self.resolved.hud)
     }
 
     /// Swaps the HUD with `part`'s: the scene shows it from the next draw, and `part` keeps
@@ -1263,6 +1268,7 @@ impl PlayScene {
         std::mem::swap(&mut self.hud, &mut part.hud);
         std::mem::swap(&mut self.skip_element, &mut part.skip_element);
         std::mem::swap(&mut self.own_sprites, &mut part.sprites);
+        self.resolved_at = None;
         self.hud.settle();
         if self.hud.max_glyphs() > self.text_room {
             self.text_room = self.hud.max_glyphs();
@@ -1437,15 +1443,13 @@ impl PlayScene {
         now_ns: u64,
         snapshot: &PlaySnapshot,
         skip: slam_play::skip::SkipStyle,
-    ) -> slam_play::session::FrameTextures {
+    ) {
         self.uploads.process(device, &mut r.textures);
         self.glyphs.process(device, &mut r.textures);
-        let mut textures = self.textures.resolve(&self.uploads);
         if let Some(own) = &mut self.own_sprites {
             own.uploads.process(device, &mut r.textures);
-            own.sprites.resolve_into(&own.uploads, &mut textures);
         }
-        self.hud_textures = textures.hud;
+        self.resolve_textures();
         // Resolve before any HUD drawing, including the first frame after a reskin.
         self.hud.set_skip_style(skip);
         self.hud.update(
@@ -1455,7 +1459,20 @@ impl PlayScene {
             snapshot.offset_panel.offset_ms,
         );
         self.hud.animate(snapshot, now_ns);
-        textures
+    }
+
+    /// Brings `resolved` up to date with the uploads. Does not allocate.
+    fn resolve_textures(&mut self) {
+        let own = self.own_sprites.as_ref();
+        let at = (self.uploads.revision(), own.map(|o| o.uploads.revision()));
+        if self.resolved_at == Some(at) {
+            return;
+        }
+        *self.resolved = self.textures.resolve(&self.uploads);
+        if let Some(own) = own {
+            own.sprites.resolve_into(&own.uploads, &mut self.resolved);
+        }
+        self.resolved_at = Some(at);
     }
 
     /// Lays the HUD out without drawing it, for [`PlayScene::drawn_hud`].
@@ -1486,7 +1503,8 @@ impl PlayScene {
     ) {
         // The other styles have a place of their own on the screen, whatever the element's.
         let skip = slam_play::skip::SkipStyle::Skin;
-        let textures = self.resolve_hud(r, device, size, now_ns, snapshot, skip);
+        self.resolve_hud(r, device, size, now_ns, snapshot, skip);
+        let textures = &*self.resolved;
         self.batch.clear();
         self.text.clear();
         self.hud.push_shapes(
@@ -1532,7 +1550,8 @@ impl PlayScene {
         fps: Option<&FpsView>,
         over_layer: bool,
     ) {
-        let textures = self.resolve_hud(r, device, size, now_ns, snapshot, self.skip_style());
+        self.resolve_hud(r, device, size, now_ns, snapshot, self.skip_style());
+        let textures = &*self.resolved;
         let (width, height) = (size.width as f32, size.height as f32);
         let layout = PlayfieldLayout::new(width, height);
         self.menu.update(width, height, &snapshot.menu);
@@ -1586,7 +1605,7 @@ impl PlayScene {
             &layout,
             snapshot,
             now_ns,
-            &textures,
+            textures,
         );
         // The countdown, warning arrows and section pass or fail (ADR-0140), under the HUD.
         slam_play::service::ServiceView::new(width, height).push(
@@ -1671,7 +1690,7 @@ impl PlayScene {
         // overlay's target, which the player must click.
         if self.cursor_style == CursorStyle::System {
             self.view
-                .push_resume(&mut self.cursor, &layout, snapshot, now_ns, &textures);
+                .push_resume(&mut self.cursor, &layout, snapshot, now_ns, textures);
         } else {
             self.view.push_cursor(
                 &mut self.cursor,
@@ -1679,14 +1698,14 @@ impl PlayScene {
                 snapshot,
                 now_ns,
                 pointer.map(|[x, y]| Vec2::new(x, y)),
-                &textures,
+                textures,
             );
             self.view.push_ripple_rings(
                 &mut self.cursor_shapes,
                 &layout,
                 snapshot,
                 now_ns,
-                &textures,
+                textures,
             );
             if self.cursor_style == CursorStyle::Slam {
                 self.view.push_slam_cursors(
@@ -1971,7 +1990,8 @@ impl PlayScene {
     ) {
         self.uploads.process(device, &mut r.textures);
         self.glyphs.process(device, &mut r.textures);
-        let textures = self.textures.resolve(&self.uploads);
+        self.resolve_textures();
+        let textures = &*self.resolved;
         let (width, height) = (size.width as f32, size.height as f32);
         let layout = PlayfieldLayout::at(Vec2::new(origin[0], origin[1]), scale, [width, height]);
         self.batch.clear();
@@ -1983,17 +2003,12 @@ impl PlayScene {
             &layout,
             snapshot,
             now_ns,
-            &textures,
+            textures,
         );
         self.view
-            .push_cursor(&mut self.cursor, &layout, snapshot, now_ns, None, &textures);
-        self.view.push_ripple_rings(
-            &mut self.cursor_shapes,
-            &layout,
-            snapshot,
-            now_ns,
-            &textures,
-        );
+            .push_cursor(&mut self.cursor, &layout, snapshot, now_ns, None, textures);
+        self.view
+            .push_ripple_rings(&mut self.cursor_shapes, &layout, snapshot, now_ns, textures);
         if self.cursor_style == CursorStyle::Slam {
             self.view.push_slam_cursors(
                 &mut self.cursor_shapes,
@@ -2265,6 +2280,64 @@ mod tests {
             ),
             ("p", 0.5, 7)
         );
+    }
+
+    #[test]
+    fn another_hud_brings_its_own_textures_at_the_same_revision() {
+        use slam_render::fake_device::{Fake, LIMITS};
+        let root = std::env::temp_dir().join(format!("slam-hud-swap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (folder, width) in [("a", 10), ("b", 20)] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+            crate::screenshot::Frame {
+                width,
+                height: 10,
+                pixels: vec![255; width as usize * 40],
+            }
+            .write_png(&root.join(folder).join("score-0.png"))
+            .unwrap();
+        }
+        let map =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../slam-osu/tests/data/slider-samples.osu");
+        let labels = hud_labels(&Localizer::builtin().unwrap());
+        let (prepared, maker) = prepare_with_huds(
+            &map,
+            &PlaySettings::default(),
+            LIMITS,
+            Arc::new(FontRegistry::with_builtin()),
+            &labels,
+            false,
+        )
+        .unwrap();
+        let mut scene = prepared.scene;
+        let mut device = Fake::default();
+        let mut gpu = scene.start(&mut device, Duration::ZERO, None);
+        let mut huds = ["a", "b"].map(|folder| {
+            let layout = [element(ComponentKind::Score, Some(folder))];
+            maker.part(&layout, Some(&root), &labels)
+        });
+        let deadline = Instant::now() + Duration::from_secs(30);
+        for hud in &mut huds {
+            while !scene.warm_hud(hud, &mut gpu, &mut device) {
+                assert!(Instant::now() < deadline, "the images do not come in");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        let revision = |hud: &HudPart| hud.sprites.as_ref().unwrap().uploads.revision();
+        assert_eq!(revision(&huds[0]), revision(&huds[1]));
+        let snapshot = PlaySnapshot::default();
+        let mut digit_width = |hud: &mut HudPart| {
+            scene.swap_hud(hud);
+            // Nothing new comes in between the two: only the swap tells them apart.
+            scene.lay_out_hud(&mut gpu, &mut device, Extent::new(640, 360), 0, &snapshot);
+            let digit = scene.resolved.hud.score.digits[0].map(|digit| digit.size.x);
+            scene.swap_hud(hud);
+            digit
+        };
+        let [a, b] = &mut huds;
+        assert_eq!(digit_width(a), Some(10.0));
+        assert_eq!(digit_width(b), Some(20.0));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
