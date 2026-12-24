@@ -23,7 +23,7 @@ use crate::hud::format_accuracy;
 use crate::service::{BreakDisplay, ServiceState};
 
 /// The figures are lighter than any other text: the line is what shows the time.
-const WEIGHT: u16 = 400;
+const WEIGHT: u16 = slam_ui::theme::typography::LIGHT;
 
 // The mockup's sizes, in pixels of a 1080 high window (`break/horizon-variants.png`, 4b).
 const HEIGHT: f32 = 1080.0;

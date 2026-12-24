@@ -1,6 +1,8 @@
 //! Type scale (ADR-0214). The mockups are in 1080p pixels. The menu and the default
 //! HUD work in 768-high coordinates before their respective scale factors are applied.
 
+/// Small figures that must not draw the eye (ADR-0278).
+pub const LIGHT: u16 = 400;
 pub const BODY: u16 = 500;
 pub const STRONG: u16 = 600;
 pub const CAPS: u16 = 700;
