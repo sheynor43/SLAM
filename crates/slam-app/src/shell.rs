@@ -93,6 +93,7 @@ use crate::settings::saver::SaveLink;
 use crate::settings::{Combo, Dirs, InputSettings, KeySlot, MenuBackground, Mods, Settings};
 use crate::songs::{FolderChange, SongFiles, SongsLink};
 
+mod audio_log;
 mod blur;
 mod data_move;
 mod draw_rate;
