@@ -449,6 +449,9 @@ fn a_list_stepped_through_takes_effect_once_at_the_end() {
         s.welcome_event(WelcomeEvent::Arrow(60, 1), (1100 + i * 100) * MS);
         run(&mut s, 1150 + i * 100, &[]);
         assert_eq!(mode(&s), before, "not on the way");
+        // The resolution beside it is the picked mode's already.
+        let picked = WindowMode::ALL[(before + 1 + i as usize) % count];
+        assert_eq!(s.picked_mode(), picked);
     }
     run(&mut s, 2100, &[]);
     assert_eq!(mode(&s), (before + 2) % count);
@@ -473,8 +476,13 @@ fn the_documents_are_accepted_by_the_button_alone_and_asked_for_until_then() {
     s.close_welcome(1300 * MS);
     s.greet_once();
     assert!(s.welcome.due, "seen, and still to be accepted");
-    s.turn_welcome(DOCUMENTS_STEP);
-    s.welcome_event(WelcomeEvent::Next, 1400 * MS);
+    s.open_welcome(0, 1350 * MS);
+    run(&mut s, 1400, &[]);
+    // Turned to and pressed at once: nobody saw the page.
+    run(&mut s, 1500, &[key(KEY_RIGHT), key(KEY_RETURN)]);
+    assert_eq!(s.welcome.step, DOCUMENTS_STEP);
+    assert_eq!(s.settings.general.legal_accepted, 0);
+    run(&mut s, 1600, &[key(KEY_RETURN)]);
     assert_eq!(s.settings.general.legal_accepted, legal::VERSION);
     s.greet_once();
     assert!(!s.welcome.due);

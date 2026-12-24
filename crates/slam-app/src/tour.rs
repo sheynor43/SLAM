@@ -216,6 +216,7 @@ pub const FRAMES: &[(u64, Step)] = &[
 const PRESS: Step = Step::Button(MouseButton::Left, true);
 const LIFT: Step = Step::Button(MouseButton::Left, false);
 const KEY_RIGHT: u16 = 79;
+const KEY_DOWN: u16 = 81;
 
 /// The welcome window and how a language, a colour scheme and a scale come in, frame by
 /// frame (`SLAM_TOUR_SCRIPT=looks`): on a 1920×1080 screen at the menu scale 0.8, with
@@ -373,6 +374,44 @@ pub const GUIDE: &[(u64, Step)] = &[
     (34_300, Step::Exit),
 ];
 
+/// The README's pictures the guide has no use for (`SLAM_TOUR_SCRIPT=readme`), as
+/// `scripts/readme-pictures.py` runs it: the welcome window, the menu, the mods, a whole play
+/// watched by Autoplay with its break, and its results.
+pub const README: &[(u64, Step)] = &[
+    (1_400, Step::Move(1_700.0, 900.0)),
+    (1_500, Step::Welcome),
+    (2_800, Step::Capture("welcome")),
+    (2_900, Step::Keys(&[KEY_RIGHT])),
+    (4_000, Step::Capture("documents")),
+    (4_100, Step::Keys(&[KEY_RIGHT])),
+    (4_200, Step::Keys(&[KEY_RIGHT])),
+    (4_300, Step::Keys(&[KEY_RIGHT])),
+    (4_400, Step::Keys(&[KEY_RIGHT])),
+    (4_500, Step::Keys(&[KEY_RIGHT])),
+    (5_700, Step::Capture("look")),
+    (5_800, Step::Keys(&[KEY_RIGHT])),
+    (7_200, Step::Capture("guide")),
+    (7_300, Step::Keys(&[KEY_ESCAPE])),
+    (9_000, Step::Capture("menu")),
+    (9_100, Step::Keys(&[KEY_P])),
+    (10_500, Step::Keys(&[KEY_P])),
+    // The hardest of the set.
+    (13_000, Step::Keys(&[KEY_DOWN])),
+    (13_400, Step::Keys(&[KEY_DOWN])),
+    (14_000, Step::Keys(&[KEY_F1])),
+    (15_300, Step::Capture("mods")),
+    (15_400, Step::Keys(&[KEY_F1])),
+    (16_000, Step::Mod("AT")),
+    (16_300, Step::Keys(&[KEY_ENTER])),
+    (27_000, Step::Capture("gameplay-1")),
+    (30_000, Step::Capture("gameplay-2")),
+    (33_000, Step::Capture("gameplay-3")),
+    (42_000, Step::Capture("break-1")),
+    (45_000, Step::Capture("break-2")),
+    (72_000, Step::Capture("results")),
+    (72_300, Step::Exit),
+];
+
 /// The update thread's side: where in the script it is.
 #[derive(Debug)]
 pub struct Tour {
@@ -423,6 +462,7 @@ impl Tour {
                     Ok("looks") => LOOKS,
                     Ok("guide") => GUIDE,
                     Ok("turns") => TURNS,
+                    Ok("readme") => README,
                     _ => SCRIPT,
                 },
                 start_ns: None,

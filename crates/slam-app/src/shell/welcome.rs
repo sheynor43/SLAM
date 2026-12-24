@@ -129,6 +129,8 @@ pub(super) struct WelcomeSide {
     pub(super) feature: usize,
     pub(super) pick: Option<Pick>,
     laid: Option<LaidFor>,
+    /// The step of the page laid out last: what the player can have seen.
+    laid_step: Option<usize>,
     dirty: bool,
     next_layout_ns: u64,
 }
@@ -233,6 +235,7 @@ impl ShellState {
             .clone()
             .unwrap_or_else(|| Arc::new(FontRegistry::with_builtin()));
         self.welcome.laid = Some(self.welcome_laid_for());
+        self.welcome.laid_step = Some(self.welcome.step);
         self.welcome.dirty = false;
         let [width, height] = self.size;
         Some(Arc::new(WelcomeContent::new(
@@ -450,6 +453,10 @@ impl ShellState {
         match event {
             WelcomeEvent::Close => self.close_welcome(now_ns),
             WelcomeEvent::Next if self.walk_guide(true) => {}
+            // What was not shown yet is not agreed to.
+            WelcomeEvent::Next
+                if self.welcome.step == DOCUMENTS_STEP
+                    && self.welcome.laid_step != Some(DOCUMENTS_STEP) => {}
             WelcomeEvent::Back if self.walk_guide(false) => {}
             WelcomeEvent::Back => {
                 let Some(step) = self.welcome.step.checked_sub(1) else {

@@ -66,6 +66,7 @@ fn pinnable_rows_have_a_popup_widget_and_the_others_do_not() {
         Row::NotFullscreenNote,
         Row::BufferLatency,
         Row::SkinActions,
+        Row::UiStyle,
     ] {
         assert!(!row.pinnable(), "{row:?}");
         assert!(rows.pin_widget(row, &settings).is_none());

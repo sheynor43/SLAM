@@ -309,6 +309,19 @@ impl ShellState {
         })
     }
 
+    /// The window's mode as the page shows it: the one picked, in force or not yet.
+    pub(super) fn picked_mode(&self) -> slam_input::WindowMode {
+        let settings = self.live_settings();
+        let Some(pick) = self.welcome.pick.filter(|pick| pick.id == SCREEN_MODE) else {
+            return settings.window.mode;
+        };
+        let mut settings = settings.clone();
+        let choice = slam_ui::settings_screen::RowValue::Choice(pick.option);
+        let row = Row::ScreenMode as usize;
+        self.rows.apply(&mut settings, row, choice);
+        settings.window.mode
+    }
+
     fn screen_blocks(&self, words: &Words, localizer: &Localizer) -> Vec<Block> {
         use slam_input::WindowMode;
         let texts = ListTexts(
@@ -316,7 +329,7 @@ impl ShellState {
             self.rows.outside_options(localizer),
         );
         let of = |id| self.stepper(id, String::new(), &texts);
-        let size = match self.live_settings().window.mode {
+        let size = match self.picked_mode() {
             WindowMode::Fullscreen => of(FULLSCREEN_SIZE),
             WindowMode::Windowed => of(WINDOWED_SIZE),
             _ => None,

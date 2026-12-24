@@ -894,7 +894,13 @@ impl DropdownView {
             }
             return;
         }
-        let opacity = opacity * open;
+        let opacity = opacity
+            * if layout.compact {
+                // Ahead of the movement, as every popup's (ADR-0283).
+                crate::popup_motion::Pose::at(theme, open, s).alpha
+            } else {
+                open
+            };
         if searchable && let Some(picker) = &mut self.picker {
             // The popup starts a little nearer the box and settles away from it, too.
             let dy = (open - 1.0) * LIST_SLIDE * s;

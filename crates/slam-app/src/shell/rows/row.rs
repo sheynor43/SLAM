@@ -636,6 +636,8 @@ impl Row {
             | Row::UpdatesPage
             | Row::FeedbackHome
             | Row::Documents
+            // The other look is not there yet (ADR-0282).
+            | Row::UiStyle
             | Row::FeedbackBug
             | Row::FeedbackFeature => false,
             _ => true,

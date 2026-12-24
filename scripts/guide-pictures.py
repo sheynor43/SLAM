@@ -104,17 +104,13 @@ def library(folder):
              "-c:a", "libvorbis", os.path.join(place, "audio.ogg")], check=True)
 
 
-def main():
-    work = tempfile.mkdtemp(prefix="slam-guide-")
-    library(work)
-    for language in LANGUAGES:
-        base = os.path.join(work, language)
-        os.makedirs(os.path.join(base, "config", "slam"))
-        with open(os.path.join(base, "config", "slam", "slam.toml"), "w") as file:
-            file.write(f"""version = 2
+def settings(language, work):
+    return f"""version = 2
 [general]
 language = "{language}"
 intro = false
+welcome_seen = true
+legal_accepted = 1
 discord_presence = false
 file_associations_offered = true
 [window]
@@ -126,7 +122,17 @@ menu_sounds_volume = 0.0
 check = false
 [paths]
 songs = "{work}/Songs"
-""")
+"""
+
+
+def main():
+    work = tempfile.mkdtemp(prefix="slam-guide-")
+    library(work)
+    for language in LANGUAGES:
+        base = os.path.join(work, language)
+        os.makedirs(os.path.join(base, "config", "slam"))
+        with open(os.path.join(base, "config", "slam", "slam.toml"), "w") as file:
+            file.write(settings(language, work))
         env = dict(os.environ, XDG_CONFIG_HOME=f"{base}/config", XDG_DATA_HOME=f"{base}/data",
                    SLAM_TOUR=f"{base}/out", SLAM_TOUR_SCRIPT="guide")
         slam = f"{ROOT}/target/release/slam"
