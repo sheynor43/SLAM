@@ -234,15 +234,6 @@ fn lighten(c: Color, amount: f32) -> Color {
     }
 }
 
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
-    }
-}
-
 fn with_alpha(c: Color, alpha: f32) -> Color {
     Color {
         a: c.a * alpha,
@@ -277,8 +268,8 @@ pub fn push_lazer(
     ));
     // The button.
     let ([cx, cy], side) = lazer_button(width, height, unit, pose.scale);
-    let colour = mix(ORANGE3, lighten(ORANGE3, 0.2), pose.hover);
-    let colour = mix(colour, Color::WHITE, pose.flash);
+    let colour = Color::mix(ORANGE3, lighten(ORANGE3, 0.2), pose.hover);
+    let colour = Color::mix(colour, Color::WHITE, pose.flash);
     let mut button = rect(
         [cx - side / 2.0, cy - side / 2.0],
         [side, side],
@@ -467,7 +458,7 @@ pub(crate) fn push_slam(
         shape
     };
     // A single, solid pill, without a separate backdrop or drop shadow.
-    let fill = mix(theme.bg[1], theme.bg[4], pose.hover);
+    let fill = Color::mix(theme.bg[1], theme.bg[4], pose.hover);
     let pill = rounded(layout.pill, fill, layout.pill.height * 0.5);
     shapes.push_shape(&pill);
     shapes.push_shape(&Shape {
@@ -498,7 +489,7 @@ pub(crate) fn push_slam(
             [cx - step - size * 0.5 + i as f32 * step, cy],
             size,
             with_alpha(
-                mix(theme.primary_light, theme.text, pose.hover),
+                Color::mix(theme.primary_light, theme.text, pose.hover),
                 alpha * opacity,
             ),
         );

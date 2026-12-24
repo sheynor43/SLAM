@@ -1775,7 +1775,7 @@ impl PlayerLoaderView {
             }
             // Half transparent until pointed at, as lazer's cards: then its full fill.
             let lit = frame.lit[i].at(now_ns, fade, ease_in_out_cubic);
-            let fill = mix(theme.loader_card_idle, theme.widget_popup_fill, lit);
+            let fill = Color::mix(theme.loader_card_idle, theme.widget_popup_fill, lit);
             shadow(shapes, white, &plate, &theme, scale, lit);
             draw(shapes, white, &plate, fill, Look::Round, &theme, scale);
             push_left(
@@ -1960,17 +1960,6 @@ impl PlayerLoaderView {
             glyphs,
             &theme,
         );
-    }
-}
-
-/// `from` turned into `to` by `t`, 0 to 1.
-fn mix(from: Color, to: Color, t: f32) -> Color {
-    let at = |a: f32, b: f32| a + (b - a) * t;
-    Color {
-        r: at(from.r, to.r),
-        g: at(from.g, to.g),
-        b: at(from.b, to.b),
-        a: at(from.a, to.a),
     }
 }
 

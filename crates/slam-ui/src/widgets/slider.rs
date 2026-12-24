@@ -1313,10 +1313,7 @@ impl SliderView {
             shapes,
             white,
             &knob,
-            faded(
-                super::button::mix(theme.bg[1], theme.text, self.dim),
-                knob_opacity,
-            ),
+            faded(Color::mix(theme.bg[1], theme.text, self.dim), knob_opacity),
             Look::Pill,
             theme,
             s,
@@ -1346,7 +1343,7 @@ impl SliderView {
             theme.button_fill
         };
         let chip_fill = if slider.is_invalid() {
-            super::button::mix(chip_fill, theme.error, 0.45)
+            Color::mix(chip_fill, theme.error, 0.45)
         } else {
             chip_fill
         };
@@ -1365,7 +1362,7 @@ impl SliderView {
             shapes,
             white,
             &popped,
-            faded(super::button::mix(chip_fill, theme.primary, lit), opacity),
+            faded(Color::mix(chip_fill, theme.primary, lit), opacity),
             Look::Radius(crate::theme::SETTINGS_PLATE_RADIUS),
             theme,
             s,

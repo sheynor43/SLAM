@@ -69,17 +69,6 @@ pub struct IntroFrame<'a> {
     pub over_desktop: bool,
 }
 
-/// `a` moved `k` of the way to `b`.
-fn mix(a: Color, b: Color, k: f32) -> Color {
-    let m = |a: f32, b: f32| a + (b - a) * k;
-    Color {
-        r: m(a.r, b.r),
-        g: m(a.g, b.g),
-        b: m(a.b, b.b),
-        a: m(a.a, b.a),
-    }
-}
-
 /// Places in units from the window's middle, in pixels.
 #[derive(Clone, Copy)]
 struct Screen {
@@ -388,7 +377,7 @@ impl IntroView {
             self.theme
                 .logo
                 .frame
-                .map(|c| mix(c, Color::WHITE, pose.white))
+                .map(|c| Color::mix(c, Color::WHITE, pose.white))
         } else {
             [self.theme.text; 2]
         };
@@ -428,7 +417,7 @@ impl IntroView {
                         Blend::Over,
                         quad.map(|c| c.at),
                         quad.map(|c| c.uv),
-                        quad.map(|c| mix(colours[0], colours[1], c.shade.clamp(0.0, 1.0))),
+                        quad.map(|c| Color::mix(colours[0], colours[1], c.shade.clamp(0.0, 1.0))),
                     );
                 });
             }
@@ -603,7 +592,7 @@ fn line(
     }
     let normal = [-dy / length, dx / length];
     let off = |p: [f32; 2], by: f32| [p[0] + normal[0] * by, p[1] + normal[1] * by];
-    let core = faded(mix(colour, Color::WHITE, 0.85), alpha);
+    let core = faded(Color::mix(colour, Color::WHITE, 0.85), alpha);
     // From the inside out: the core, its soft edge, the near and the far glow.
     let bands = [
         (0.0, 0.35 * width, core, core),

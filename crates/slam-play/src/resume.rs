@@ -208,7 +208,11 @@ impl TargetPose {
         // 0 at the start of a pulse, 1 at its height: a smooth cosine.
         let phase = (elapsed / PULSE_NS).fract();
         let pulse = (0.5 - 0.5 * (phase * std::f64::consts::TAU).cos()) as f32;
-        let colour = mix(mix(ORANGE, RED, pulse * PULSE_RED), Color::WHITE, white);
+        let colour = Color::mix(
+            Color::mix(ORANGE, RED, pulse * PULSE_RED),
+            Color::WHITE,
+            white,
+        );
         TargetPose {
             scale: appear_scale as f32 * (1.0 + PULSE_SCALE * pulse),
             colour,
@@ -248,15 +252,6 @@ impl TargetPose {
     }
 }
 
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,7 +273,7 @@ mod tests {
         let height = TargetPose::at(PULSE_NS * 2.5, 0.0);
         assert!((start.colour.g - ORANGE.g).abs() < 1e-4);
         assert_eq!(start.glow, 0.0);
-        let red = mix(ORANGE, RED, PULSE_RED);
+        let red = Color::mix(ORANGE, RED, PULSE_RED);
         assert!((height.colour.g - red.g).abs() < 1e-4);
         assert!((height.colour.b - red.b).abs() < 1e-4);
         assert!((height.glow - GLOW_ALPHA).abs() < 1e-4);

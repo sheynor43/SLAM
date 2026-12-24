@@ -377,7 +377,7 @@ impl SegmentedView {
             // The colours cross-fade as the plate passes: each label is lit by how much of the
             // plate is over it.
             let lit = label_lit(at, i);
-            let colour = super::button::mix(theme.disabled_text, theme.text, lit);
+            let colour = theme.disabled_text.mix(theme.text, lit);
             let position = [
                 rect.x + (rect.width - line.layout.width()) / 2.0,
                 rect.y + (rect.height - line.layout.height()) / 2.0,

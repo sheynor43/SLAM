@@ -21,6 +21,7 @@ mod collections;
 
 use crate::backgrounds::BackgroundLoader;
 use crate::details::DetailsReader;
+use crate::dropdown_views::DropdownViews;
 use crate::stars::{StarFocus, StarSet, StarsLink};
 use slam_library::scan::{
     BeatmapSetEntry, DifficultyEntry, ScanEvent, Scanner, sort_difficulties, sort_sets,
@@ -195,32 +196,6 @@ impl SkinRelabel {
     }
 }
 
-/// The draw thread's end: new skin dropdowns in, replaced ones back to be freed.
-pub struct SkinViews {
-    views: rtrb::Consumer<DropdownView>,
-    old: rtrb::Producer<DropdownView>,
-}
-
-impl SkinViews {
-    /// The newest skin dropdown, if one arrived. Does not allocate.
-    pub fn take(&mut self) -> Option<DropdownView> {
-        let mut latest = None;
-        while let Ok(view) = self.views.pop() {
-            if let Some(older) = latest.replace(view) {
-                self.give_back(older);
-            }
-        }
-        latest
-    }
-
-    /// Hands a replaced dropdown to the library thread to free. With its ring full the view
-    /// is freed here: more folder changes than the ring holds before the library thread
-    /// empties it, which takes 10 ms.
-    pub fn give_back(&mut self, view: DropdownView) {
-        let _ = self.old.push(view);
-    }
-}
-
 /// The update thread's end: receives published lists and sends commands.
 pub struct SongsLink {
     updates: rtrb::Consumer<Published>,
@@ -370,7 +345,7 @@ pub fn spawn(
     backgrounds: Option<BackgroundLoader>,
     details: Option<DetailsReader>,
     stars: Option<StarsConfig>,
-) -> std::io::Result<(SongsLink, SkinViews, LibraryThread)> {
+) -> std::io::Result<(SongsLink, DropdownViews, LibraryThread)> {
     spawn_with(
         root,
         folders,
@@ -392,7 +367,7 @@ fn spawn_with(
     details: Option<DetailsReader>,
     stars: Option<StarsConfig>,
     playing: bool,
-) -> std::io::Result<(SongsLink, SkinViews, LibraryThread)> {
+) -> std::io::Result<(SongsLink, DropdownViews, LibraryThread)> {
     let focus = Arc::<StarFocus>::default();
     focus.set_paused(playing);
     let (producer, link, commands, old_filters) = link_with_ends(Arc::clone(&focus));
@@ -429,7 +404,7 @@ fn spawn_with(
         .spawn(move || run(root, folders, ends, &flag, &scanning_text))?;
     Ok((
         link,
-        SkinViews { views, old },
+        DropdownViews { views, old },
         LibraryThread {
             stop,
             thread: Some(thread),
@@ -1294,12 +1269,12 @@ mod tests {
 
     fn skin_views() -> (
         rtrb::Producer<DropdownView>,
-        SkinViews,
+        DropdownViews,
         rtrb::Consumer<DropdownView>,
     ) {
         let (producer, views) = rtrb::RingBuffer::new(SKIN_VIEWS);
         let (old, returned) = rtrb::RingBuffer::new(SKIN_VIEWS);
-        (producer, SkinViews { views, old }, returned)
+        (producer, DropdownViews { views, old }, returned)
     }
 
     #[test]

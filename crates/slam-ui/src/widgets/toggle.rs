@@ -174,7 +174,7 @@ impl ToggleView {
         let s = layout.scale;
         let at = toggle.knob_at(now_ns, Theme::ns(theme.toggle_ms));
         // Solid: the track fades from the off step to the scheme's colour with the knob.
-        let track_fill = super::button::mix(theme.bg[3], theme.primary, at);
+        let track_fill = theme.bg[3].mix(theme.primary, at);
         draw(
             shapes,
             white,

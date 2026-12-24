@@ -297,7 +297,7 @@ pub struct NotificationContent {
 }
 
 /// The first and last baselines of a laid out text.
-fn baselines(line: &Line) -> (f32, f32) {
+pub(crate) fn baselines(line: &Line) -> (f32, f32) {
     let lines = line.layout.lines();
     let fallback = line.layout.height();
     (
@@ -1017,15 +1017,6 @@ fn shifted(rect: Rect, dx: f32, dy: f32) -> Rect {
     }
 }
 
-pub(crate) fn blend(a: Color, b: Color, t: f32) -> Color {
-    Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
-    }
-}
-
 pub struct NotificationView {
     theme: Theme,
 }
@@ -1250,7 +1241,7 @@ impl NotificationView {
         }
         for (i, (line, chip)) in content.chip_lines.iter().zip(&content.chips).enumerate() {
             let [cx, cy] = chip.centre();
-            let colour = blend(theme.notice_detail, theme.text, lit(i));
+            let colour = Color::mix(theme.notice_detail, theme.text, lit(i));
             push_text(
                 text,
                 &line.layout,

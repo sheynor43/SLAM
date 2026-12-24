@@ -79,6 +79,7 @@ use crate::backgrounds::{
 };
 use crate::details::DetailsPicker;
 use crate::displays::{ListsLink, ShownViews};
+use crate::dropdown_views::DropdownViews;
 use crate::loader::{LoaderConfig, LoaderLink, PlayOptions, SceneTrash, Trash};
 use crate::multipliers;
 use crate::play::fps::{
@@ -90,7 +91,7 @@ use crate::replays::{ReplayBeatmap, ReplayJob};
 use crate::settings::model::ModHotkeyStyle;
 use crate::settings::saver::SaveLink;
 use crate::settings::{Combo, Dirs, InputSettings, KeySlot, MenuBackground, Mods, Settings};
-use crate::songs::{FolderChange, SkinViews, SongFiles, SongsLink};
+use crate::songs::{FolderChange, SongFiles, SongsLink};
 
 mod blur;
 mod draw_rate;
@@ -171,7 +172,7 @@ use menu_music::{MenuMusic, Picked, Want};
 use mod_choice::SELECTED_MODS_CAPACITY;
 use navigation::{choreographs, menu_song_progress, play_over, shown_logo, unchoreographed_fade};
 use next_track::{NextTrack, PlayerCommand};
-use output::{DeviceList, DeviceViews, OutputLink, Request};
+use output::{DeviceList, OutputLink, Request};
 use panel::{Panel, commit_settings};
 use reskin::{Reskin, Retiring};
 use run::GLYPH_WARM_TIMEOUT;

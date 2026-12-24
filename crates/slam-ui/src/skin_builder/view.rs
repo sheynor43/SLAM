@@ -757,15 +757,6 @@ struct Draw<'a> {
     picture: &'a dyn Fn(usize) -> Option<PreviewSprite>,
 }
 
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
-    }
-}
-
 fn expand(r: &Rect, by: f32) -> Rect {
     Rect {
         x: r.x - by,
@@ -833,9 +824,12 @@ impl Draw<'_> {
                 r.x += (self.now_ns as f64 / 1e9 * 95.0).sin() as f32 * shake;
             }
             let (fill, ink) = match on {
-                Hover::SaveAsSkin => (mix(t.primary, t.primary_light, 0.4 * glow), Color::WHITE),
+                Hover::SaveAsSkin => (
+                    Color::mix(t.primary, t.primary_light, 0.4 * glow),
+                    Color::WHITE,
+                ),
                 Hover::Delete => (faded(t.error, 0.16 + 0.1 * glow), t.error),
-                _ => (mix(t.bg[2], t.bg[3], glow), t.text),
+                _ => (Color::mix(t.bg[2], t.bg[3], glow), t.text),
             };
             pen.alpha = alpha * (0.45 + 0.55 * enabled);
             pen.panel(&r, fill, 10.0);
@@ -886,7 +880,7 @@ impl Draw<'_> {
         } else {
             let r = self.pressed(&r, Hover::ProfileBox);
             let glow = self.glow(Hover::ProfileBox).min(1.0);
-            pen.panel(&r, mix(t.bg[2], t.bg[3], glow), 10.0);
+            pen.panel(&r, Color::mix(t.bg[2], t.bg[3], glow), 10.0);
             let mut x = r.x + 14.0 * s;
             pen.left(&f.profile, x, cy, faded(t.text, 0.68));
             x += f.profile.layout.width() + 10.0 * s;
@@ -984,7 +978,7 @@ impl Draw<'_> {
             pen.rect(&expand(&r, 1.5 * s * ring), faded(t.primary, ring), 11.0);
         }
         let glow = self.glow(Hover::Search(column)).min(1.0);
-        pen.rect(&r, mix(t.bg[1], t.bg[2], 0.4 + 0.6 * glow), 10.0);
+        pen.rect(&r, Color::mix(t.bg[1], t.bg[2], 0.4 + 0.6 * glow), 10.0);
         let cy = r.centre()[1];
         let dim = faded(t.text, 0.48);
         pen.icon(Icon::Search, [r.x + 20.0 * s, cy], 14.0 * s, dim);
@@ -1277,8 +1271,8 @@ impl Draw<'_> {
             if focus && !chosen {
                 pen.rect(&expand(&r, 2.0 * s), t.bg[4], 14.0);
             }
-            let ground = mix(t.bg[2], t.bg[3], glow);
-            let fill = mix(ground, t.primary, 0.2 * marked);
+            let ground = Color::mix(t.bg[2], t.bg[3], glow);
+            let fill = Color::mix(ground, t.primary, 0.2 * marked);
             let alpha = pen.alpha;
             pen.rect(&r, fill, 12.0);
             pen.alpha *= if enabled { 1.0 } else { 0.45 };
@@ -1358,7 +1352,7 @@ impl Draw<'_> {
         let chosen = PreviewMode::ALL.iter().position(|m| *m == frame.mode);
         let on = Hover::Mode(chosen.unwrap_or(0));
         let plate = self.pressed(&expand(&plate, -3.0 * s), on);
-        pen.rect(&plate, mix(t.bg[3], t.primary, 0.25), 8.0);
+        pen.rect(&plate, Color::mix(t.bg[3], t.primary, 0.25), 8.0);
         for (i, (r, line)) in l.modes.iter().zip(&f.modes).enumerate() {
             let on = Hover::Mode(i);
             let chosen = PreviewMode::ALL[i] == frame.mode;
@@ -1379,7 +1373,7 @@ impl Draw<'_> {
             let card = l.cards[i];
             if i == 1 {
                 pen.rect(&expand(&card, 2.0 * s), t.primary, 14.0);
-                pen.rect(&card, mix(t.bg[2], t.primary, 0.2), 12.0);
+                pen.rect(&card, Color::mix(t.bg[2], t.primary, 0.2), 12.0);
             } else {
                 pen.rect(&card, t.bg[2], 12.0);
             }

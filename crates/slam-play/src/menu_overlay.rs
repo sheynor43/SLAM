@@ -1655,16 +1655,6 @@ fn selection(menu: &MenuSnapshot, index: usize, now_ns: u64) -> f32 {
     ((part - IDLE_WIDTH) / (HOVER_WIDTH - IDLE_WIDTH)).clamp(0.0, 1.0)
 }
 
-/// `a` towards `b` by `t`.
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
-    }
-}
-
 /// Stable's menu from the skin's images (ADR-0122): the dim, the background image at
 /// stable's size and the buttons stacked about the middle, a selected one grown.
 // Ported from McOsu db2add2: src/App/Osu/OsuPauseMenu.cpp (draw, updateLayout)

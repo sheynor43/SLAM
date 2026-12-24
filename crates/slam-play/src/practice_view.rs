@@ -161,15 +161,6 @@ pub struct PracticeView {
     amount: f32,
 }
 
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
-    }
-}
-
 fn faded(colour: Color, alpha: f32) -> Color {
     Color {
         a: colour.a * alpha,
@@ -486,7 +477,7 @@ impl PracticeView {
         for (i, button) in bar.buttons.into_iter().enumerate() {
             let hover = state.hover == Some(BUTTONS[i]);
             let fill = if BUTTONS[i] == PracticePart::Loop && state.looping {
-                mix(theme.primary, theme.text, if hover { 0.15 } else { 0.0 })
+                Color::mix(theme.primary, theme.text, if hover { 0.15 } else { 0.0 })
             } else if hover {
                 theme.bg[4]
             } else {

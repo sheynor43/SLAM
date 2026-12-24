@@ -145,15 +145,6 @@ impl BreakPose {
     }
 }
 
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
-    }
-}
-
 /// The draw side of the time left in a break.
 pub struct BreakCountdownView {
     registry: Arc<FontRegistry>,
@@ -395,12 +386,12 @@ impl BreakCountdownView {
             for k in 0..=steps {
                 // From the accent to its light end, where the head is.
                 let t = k as f32 / steps as f32;
-                let colour = faded(mix(theme.accent, theme.primary_light, t), 1.0);
+                let colour = faded(Color::mix(theme.accent, theme.primary_light, t), 1.0);
                 dot(batch, turn * t, stroke, 0.0, colour);
             }
             // The head shines, more on the beat.
             let shine = 1.0 + 0.5 * pose.pop();
-            let head = faded(mix(theme.primary_light, Color::WHITE, 0.5), 1.0);
+            let head = faded(Color::mix(theme.primary_light, Color::WHITE, 0.5), 1.0);
             let size = stroke * 1.5 * shine;
             dot(
                 batch,
@@ -482,7 +473,7 @@ impl BreakCountdownView {
                 (self.width - self.seconds.width()) / 2.0,
                 (self.height - self.seconds.height()) / 2.0,
             ],
-            mix(
+            Color::mix(
                 theme.text,
                 theme.primary_light,
                 if last { 0.35 + 0.65 * pop } else { 0.5 * pop },

@@ -99,7 +99,7 @@ impl PlayerView {
                     );
                 }
             } else {
-                compact.button_hover_fill = mix_colour(
+                compact.button_hover_fill = Color::mix(
                     compact.bg[2],
                     compact.button_hover_fill,
                     ease_out_cubic(self.plate_lit),
@@ -358,7 +358,7 @@ impl PlayerView {
                 white.uv,
                 [parts.plate.x, parts.plate.y],
                 [parts.plate.width, parts.plate.height],
-                mix_colour(theme.bg[2], theme.button_hover_fill, lit),
+                Color::mix(theme.bg[2], theme.button_hover_fill, lit),
             )
         };
         let mark = (shapes.len(), text.len());
@@ -578,14 +578,5 @@ impl PlayerView {
             let map = Affine::about([cx, cy], 1.0, self.disc.angle, [0.0, 0.0]);
             shapes.transform_from(first, &map, [1.0; 4]);
         }
-    }
-}
-
-fn mix_colour(a: Color, b: Color, t: f32) -> Color {
-    Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
     }
 }

@@ -1240,7 +1240,7 @@ impl PanelView {
             let fill = if primary {
                 faded(theme.widget_accent_fill, (0.85 + 0.15 * hot) * a2)
             } else {
-                faded(mix(theme.bg[3], theme.bg[4], hot), a2)
+                faded(Color::mix(theme.bg[3], theme.bg[4], hot), a2)
             };
             rounded(shapes, c.white, &rect, theme.button_radius * u, fill);
             let ink = if primary {
@@ -1861,7 +1861,7 @@ impl PanelView {
             c.white,
             &play,
             play.width / 2.0,
-            faded(mix(theme.widget_accent_fill, theme.accent, h), a0),
+            faded(Color::mix(theme.widget_accent_fill, theme.accent, h), a0),
         );
         icons::push_icon(
             text,
@@ -1904,8 +1904,8 @@ impl PanelView {
             &rect,
             theme.button_radius * u,
             faded(
-                mix(
-                    mix(theme.bg[3], theme.bg[4], hot),
+                Color::mix(
+                    Color::mix(theme.bg[3], theme.bg[4], hot),
                     theme.error,
                     0.18 * danger,
                 ),
@@ -1919,7 +1919,7 @@ impl PanelView {
             width: side,
             height: side,
         };
-        let ink = mix(theme.text, theme.error, danger);
+        let ink = Color::mix(theme.text, theme.error, danger);
         icons::push_icon(
             text,
             glyphs,
@@ -2463,7 +2463,7 @@ impl PanelView {
                     );
                 }
                 let ink = if danger && (h > 0.0 || held.is_some()) {
-                    mix(theme.text, theme.error, h.max(f32::from(held.is_some())))
+                    Color::mix(theme.text, theme.error, h.max(f32::from(held.is_some())))
                 } else {
                     theme.text
                 };
@@ -2527,7 +2527,7 @@ impl PanelView {
                 c.white,
                 &play,
                 play.width / 2.0,
-                faded(mix(theme.widget_accent_fill, theme.accent, h), alpha),
+                faded(Color::mix(theme.widget_accent_fill, theme.accent, h), alpha),
             );
             icons::push_icon(
                 text,
@@ -2621,7 +2621,7 @@ impl PanelView {
             c.white,
             &g.source,
             theme.button_radius * u,
-            faded(mix(theme.bg[3], theme.bg[4], hot), a),
+            faded(Color::mix(theme.bg[3], theme.bg[4], hot), a),
         );
         // The name of the source, laid out again when it changes.
         let name: &str = model.source.as_deref().unwrap_or(&self.source_library.text);
@@ -2924,15 +2924,6 @@ fn inserted_at<T>(old: &[T], new: &[T], same: impl Fn(&T, &T) -> bool) -> Option
 fn progress(theme: &Theme, now_ns: u64, since_ns: u64, ms: f32) -> f32 {
     let ms = fade_ms(theme, ms);
     crate::anim::progress(since_ns, now_ns, if ms > 0.0 { Theme::ns(ms) } else { 0 })
-}
-
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
-    }
 }
 
 fn grow(rect: &Rect, share: f32) -> Rect {

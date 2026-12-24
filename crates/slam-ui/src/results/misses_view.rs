@@ -643,7 +643,11 @@ impl BrowserView {
             BrowserControl::Close,
         ] {
             let r = layout.control(control);
-            pen.rect(&r, mix(t.bg[2], t.bg[3], hover[control as usize]), 10.0);
+            pen.rect(
+                &r,
+                Color::mix(t.bg[2], t.bg[3], hover[control as usize]),
+                10.0,
+            );
             let c = r.centre();
             match control {
                 BrowserControl::Filter => pen.centred(&self.filter, c, t.text),
@@ -941,7 +945,7 @@ impl BrowserView {
             let chip = layout.control(BrowserControl::Zoom);
             let lit = browser.hover_amounts(now_ns, Theme::ns(t.results_hover_ms))
                 [BrowserControl::Zoom as usize];
-            pen.rect(&chip, mix(faded(t.bg[2], 0.9), t.bg[3], lit), 6.0);
+            pen.rect(&chip, Color::mix(faded(t.bg[2], 0.9), t.bg[3], lit), 6.0);
             let total = 14.0 * s + 6.0 * s + self.zoom.layout.width();
             let x = chip.x + (chip.width - total) / 2.0;
             let cy = chip.y + chip.height / 2.0;
@@ -1053,7 +1057,7 @@ impl BrowserView {
             let r = o.radius * zoom;
             let missed = o.time == miss.target_ms || o.position == miss.position;
             if missed {
-                pen.dot(c, r, mix(board::MISS, t.bg[0], 0.55));
+                pen.dot(c, r, Color::mix(board::MISS, t.bg[0], 0.55));
                 pen.ring(c, r, 4.0 * s, Color::WHITE);
                 dashed_ring(pen, c, r + 8.0 * s, 2.0 * s, faded(t.text, 0.55));
             } else if o.time < miss.target_ms {
@@ -1073,7 +1077,7 @@ impl BrowserView {
         if neighbours.is_empty() {
             let c = to_screen(miss.position);
             let r = miss.radius * zoom;
-            pen.dot(c, r, mix(board::MISS, t.bg[0], 0.55));
+            pen.dot(c, r, Color::mix(board::MISS, t.bg[0], 0.55));
             pen.ring(c, r, 4.0 * s, Color::WHITE);
         }
         // The cursor's trail up to the press (or the target); without a replay up to where
@@ -1200,7 +1204,7 @@ impl BrowserView {
         let hover = |c: BrowserControl| if span.is_some() { lit[c as usize] } else { 0.0 };
         pen.rect(
             &play,
-            mix(t.bg[2], t.bg[3], hover(BrowserControl::PlayPause)),
+            Color::mix(t.bg[2], t.bg[3], hover(BrowserControl::PlayPause)),
             10.0,
         );
         let icon = if browser.playback.playing {
@@ -1221,7 +1225,7 @@ impl BrowserView {
         };
         pen.rect(
             &track,
-            mix(t.bg[2], t.bg[3], hover(BrowserControl::Speed)),
+            Color::mix(t.bg[2], t.bg[3], hover(BrowserControl::Speed)),
             2.0,
         );
         pen.rect(
@@ -1324,14 +1328,14 @@ impl BrowserView {
                 width: why.width - 2.0 * s,
                 height: why.height - 2.0 * s,
             },
-            mix(t.bg[0], board::MISS, 0.1),
+            Color::mix(t.bg[0], board::MISS, 0.1),
             11.0,
         );
         pen.left(
             &self.why,
             why.x + 14.0 * s,
             why.y + why.height / 2.0,
-            mix(board::MISS, Color::WHITE, 0.55),
+            Color::mix(board::MISS, Color::WHITE, 0.55),
         );
         // The timing bar: the windows from −50 to +50 and the press.
         let [great, ok, meh] = detail.hit_windows;
@@ -1431,15 +1435,6 @@ impl BrowserView {
         let cy = watch.y + watch.height / 2.0;
         pen.icon(Icon::Play, [x + 9.0 * s, cy], 16.0 * s, ink);
         pen.left(&self.watch, x + 26.0 * s, cy, ink);
-    }
-}
-
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
     }
 }
 

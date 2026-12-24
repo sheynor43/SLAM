@@ -637,26 +637,16 @@ fn text_width(theme: &Theme, action: Option<f32>) -> f32 {
         .max(0.0)
 }
 
-/// The first and last baselines of a laid out text.
-fn baselines(line: &Line) -> (f32, f32) {
-    let lines = line.layout.lines();
-    let fallback = line.layout.height();
-    (
-        lines.first().map_or(fallback, |l| l.baseline),
-        lines.last().map_or(fallback, |l| l.baseline),
-    )
-}
-
 /// Where the detail's top is under the title's top, and the ink's extent from that top:
 /// the top of the title's capitals and the baseline of the last line.
 fn ink(title: &Line, detail: &Line, scale: f32) -> (f32, [f32; 2]) {
-    let (first, last) = baselines(title);
+    let (first, last) = crate::notifications::baselines(title);
     let top = first - 2.0 * CAP_HALF * title.layout.font_size();
     let under = title.layout.height() + LINE_GAP * scale;
     let bottom = if detail.text.is_empty() {
         last
     } else {
-        under + baselines(detail).1
+        under + crate::notifications::baselines(detail).1
     };
     (under, [top, bottom])
 }
@@ -918,7 +908,7 @@ impl ToastView {
         let fill = if fading {
             // The Fade popups' fill; the hover only lifts it a little.
             let fill = if frame.hover {
-                crate::notifications::blend(theme.widget_popup_fill, theme.bg[3], 0.5)
+                Color::mix(theme.widget_popup_fill, theme.bg[3], 0.5)
             } else {
                 theme.widget_popup_fill
             };

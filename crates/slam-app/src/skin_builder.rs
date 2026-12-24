@@ -24,6 +24,7 @@ use slam_skin::registry::{self, ElementDef};
 use slam_skin::{AnimationOptions, Skin, SkinChain, SkinSource};
 use slam_ui::widgets::DropdownView;
 
+use crate::dropdown_views::DropdownViews;
 use crate::menu_cursor::{CursorShown, SkinImage, reached};
 use crate::skin_profiles;
 
@@ -216,31 +217,6 @@ pub enum PreviewFile {
 
 /// Builds the settings' profile row dropdown for a list of profile names (ADR-0193).
 pub type ProfileDropdown = Box<dyn Fn(&[String]) -> DropdownView + Send>;
-
-/// The draw thread's end of the profile row's dropdowns: the newest replaces the shown one.
-pub struct ProfileViews {
-    views: rtrb::Consumer<DropdownView>,
-    old: rtrb::Producer<DropdownView>,
-}
-
-impl ProfileViews {
-    /// The newest dropdown, if one arrived. Does not allocate.
-    pub fn take(&mut self) -> Option<DropdownView> {
-        let mut latest = None;
-        while let Ok(view) = self.views.pop() {
-            if let Some(older) = latest.replace(view) {
-                self.give_back(older);
-            }
-        }
-        latest
-    }
-
-    /// Hands a replaced dropdown back to the thread to free; with the ring full it is freed
-    /// here.
-    pub fn give_back(&mut self, view: DropdownView) {
-        let _ = self.old.push(view);
-    }
-}
 
 /// The thread's end of the dropdowns.
 struct Dropdowns {
@@ -715,7 +691,7 @@ pub fn spawn(
     BuilderLink,
     TextureUploads,
     CursorShown,
-    ProfileViews,
+    DropdownViews,
     std::thread::JoinHandle<()>,
 )> {
     let config = TextureLoaderConfig {
@@ -750,7 +726,7 @@ pub fn spawn(
         },
         uploads,
         shown,
-        ProfileViews { views, old },
+        DropdownViews { views, old },
         thread,
     ))
 }

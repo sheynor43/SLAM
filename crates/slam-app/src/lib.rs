@@ -9,6 +9,7 @@ pub mod default_skin;
 pub mod details;
 pub mod discord;
 pub mod displays;
+pub mod dropdown_views;
 pub mod feedback;
 pub mod file_assoc;
 pub mod gpu;

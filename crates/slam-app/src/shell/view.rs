@@ -80,11 +80,11 @@ pub(super) struct View<B: render::Backend> {
     pub(super) results: ResultsView,
     pub(super) settings: SettingsView,
     /// Skin dropdowns for a new songs folder (ADR-0064).
-    pub(super) skin_views: Option<SkinViews>,
+    pub(super) skin_views: Option<DropdownViews>,
     /// Display and resolution dropdowns (ADR-0072).
     pub(super) display_views: Option<ShownViews>,
     /// Output device dropdowns listed when the settings screen opens (ADR-0089).
-    pub(super) device_views: Option<DeviceViews>,
+    pub(super) device_views: Option<DropdownViews>,
     pub(super) shapes: ShapeBatch,
     pub(super) text: SpriteBatch,
     /// The startup intro's view (ADR-0256). Kept after the intro: it is small, and freeing
@@ -143,9 +143,9 @@ pub(super) struct View<B: render::Backend> {
     pub(super) hud_editor: slam_ui::hud_editor::EditorView,
     /// The layouts' pictures (ADR-0252); `None` when their thread did not start.
     pub(super) hud_pictures: Option<crate::hud_preview::Pictures<B::Device>>,
-    pub(super) layout_views: Option<crate::hud_layouts::worker::LayoutViews>,
+    pub(super) layout_views: Option<DropdownViews>,
     pub(super) builder_textures: crate::skin_builder::BuilderTextures,
-    pub(super) profile_views: Option<crate::skin_builder::ProfileViews>,
+    pub(super) profile_views: Option<DropdownViews>,
     /// Views laid out in a language switched to (ADR-0091).
     pub(super) languages: Option<LanguageViews>,
     /// Prepared interface views waiting for their matching layout generation.

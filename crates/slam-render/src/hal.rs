@@ -26,6 +26,17 @@ impl Color {
     pub const fn rgb(r: f32, g: f32, b: f32) -> Self {
         Self { r, g, b, a: 1.0 }
     }
+
+    /// The colour `t` of the way to `to`, each component on its own; `t` is not clamped.
+    pub fn mix(self, to: Self, t: f32) -> Self {
+        let at = |from: f32, to: f32| from + (to - from) * t;
+        Self {
+            r: at(self.r, to.r),
+            g: at(self.g, to.g),
+            b: at(self.b, to.b),
+            a: at(self.a, to.a),
+        }
+    }
 }
 
 /// A scissor rectangle in pixels of the current target, origin at its top left
@@ -791,6 +802,24 @@ pub trait Device {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_colour_mixes_each_component_from_the_first_to_the_second() {
+        let from = Color {
+            a: 0.5,
+            ..Color::rgb(0.0, 1.0, 0.25)
+        };
+        let to = Color::rgb(1.0, 0.0, 0.25);
+        assert_eq!(from.mix(to, 0.0), from);
+        assert_eq!(from.mix(to, 1.0), to);
+        let quarter = Color {
+            a: 0.625,
+            ..Color::rgb(0.25, 0.75, 0.25)
+        };
+        assert_eq!(from.mix(to, 0.25), quarter);
+        // Not clamped.
+        assert_eq!(from.mix(to, 2.0).r, 2.0);
+    }
 
     #[test]
     fn a_scissor_rounds_outwards_and_cuts_a_negative_start() {

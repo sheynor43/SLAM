@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use crate::dropdown_views::DropdownViews;
 use slam_audio::{DeviceInfo, MusicSnapshot, PositionSnapshot};
 use slam_ui::widgets::DropdownView;
 
@@ -97,31 +98,6 @@ impl<A> OutputLink<A> {
     }
 }
 
-/// The draw thread's end: new device dropdowns in, replaced ones back to be freed.
-pub struct DeviceViews {
-    views: rtrb::Consumer<DropdownView>,
-    old: rtrb::Producer<DropdownView>,
-}
-
-impl DeviceViews {
-    /// The newest device dropdown, if one arrived. Does not allocate.
-    pub fn take(&mut self) -> Option<DropdownView> {
-        let mut latest = None;
-        while let Ok(view) = self.views.pop() {
-            if let Some(older) = latest.replace(view) {
-                self.give_back(older);
-            }
-        }
-        latest
-    }
-
-    /// Hands a replaced dropdown to the output thread to free. With its ring full the view
-    /// is freed here: more lists than the ring holds within 10 ms.
-    pub fn give_back(&mut self, view: DropdownView) {
-        let _ = self.old.push(view);
-    }
-}
-
 /// The `slam-audio-output` thread; closes the output and joins on drop.
 pub struct OutputThread {
     stop: Arc<AtomicBool>,
@@ -204,7 +180,7 @@ pub fn spawn<O: Opener>(
     opener: O,
     stream: O::Stream,
     current: AudioSettings,
-) -> std::io::Result<(OutputLink<O::Audio>, DeviceViews, OutputThread)> {
+) -> std::io::Result<(OutputLink<O::Audio>, DropdownViews, OutputThread)> {
     let (requests_tx, requests) = rtrb::RingBuffer::new(RING);
     let (opened, opened_rx) = rtrb::RingBuffer::new(RING);
     let (lists, lists_rx) = rtrb::RingBuffer::new(RING);
@@ -237,7 +213,7 @@ pub fn spawn<O: Opener>(
             opened: opened_rx,
             lists: lists_rx,
         },
-        DeviceViews {
+        DropdownViews {
             views: views_rx,
             old: old_views_tx,
         },
