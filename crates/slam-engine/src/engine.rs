@@ -8,7 +8,8 @@ use slam_input::EventSource;
 
 use crate::draw::{Draw, DrawLoop};
 use crate::limiter::{
-    DEFAULT_SPIN_THRESHOLD_NS, FrameLimiter, InvalidRate, LimiterMode, SystemTimer, is_valid_hz,
+    DEFAULT_SPIN_THRESHOLD_NS, FrameLimiter, InvalidRate, LimiterMode, Spin, SystemTimer,
+    is_valid_hz,
 };
 use crate::snapshot::triple_buffer;
 use crate::stats::EngineCounters;
@@ -31,8 +32,10 @@ pub struct EngineConfig {
     pub draw: LimiterMode,
     /// Most input events passed to one tick.
     pub event_batch: usize,
-    /// Busy-wait before update and draw deadlines.
+    /// Busy-wait before update deadlines.
     pub spin_threshold_ns: u64,
+    /// Busy-wait before draw deadlines (ADR-0292).
+    pub draw_spin: Spin,
 }
 
 impl Default for EngineConfig {
@@ -42,6 +45,7 @@ impl Default for EngineConfig {
             draw: LimiterMode::Hz(1000.0),
             event_batch: 1024,
             spin_threshold_ns: DEFAULT_SPIN_THRESHOLD_NS,
+            draw_spin: Spin::platform_default(),
         }
     }
 }
@@ -147,7 +151,7 @@ impl<U: Update, D: Draw<U::Snapshot>> Engine<U, D> {
             config.spin_threshold_ns,
         )?;
         let mut limiter = FrameLimiter::new(config.draw)?;
-        limiter.set_spin_threshold_ns(config.spin_threshold_ns);
+        limiter.set_spin(config.draw_spin);
         let mut draw_loop = DrawLoop::new(draw, reader, limiter);
 
         let stop = Arc::new(AtomicBool::new(false));
