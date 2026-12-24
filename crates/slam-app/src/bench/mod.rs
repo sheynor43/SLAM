@@ -204,6 +204,7 @@ fn measure<B: Backend>(
     };
     if let Some(spin_us) = options.spin_us {
         config.spin_threshold_ns = spin_us.saturating_mul(1000);
+        config.draw_spin = slam_engine::limiter::Spin::Fixed(config.spin_threshold_ns);
     }
     let counters = Arc::new(EngineCounters::default());
     let (mut sink, source) = event_ring(1024);
