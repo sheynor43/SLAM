@@ -289,6 +289,92 @@ mod tests {
         assert_eq!(unpack_name("loose.txt"), None);
     }
 
+    /// A copy of a system program as `slam.exe`, started and kept running: the update must
+    /// replace an executable that is in use. Stopped on drop, before its [`Temp`] folder goes,
+    /// so a failing test leaves no process behind.
+    #[cfg(windows)]
+    struct Running {
+        exe: PathBuf,
+        child: std::process::Child,
+    }
+
+    #[cfg(windows)]
+    impl Running {
+        fn start(dir: &Path) -> Running {
+            let system =
+                std::env::var_os("SystemRoot").map_or(PathBuf::from(r"C:\Windows"), PathBuf::from);
+            let exe = dir.join("slam.exe");
+            fs::copy(system.join("System32").join("ping.exe"), &exe).unwrap();
+            let child = std::process::Command::new(&exe)
+                .args(["-n", "60", "127.0.0.1"])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            Running { exe, child }
+        }
+
+        fn alive(&mut self) -> bool {
+            self.child.try_wait().unwrap().is_none()
+        }
+
+        fn stop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    #[cfg(windows)]
+    impl Drop for Running {
+        fn drop(&mut self) {
+            self.stop();
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_running_exe_is_replaced_and_its_old_copy_goes_after_it_exits() {
+        let t = Temp::new("running");
+        let mut running = Running::start(&t.0);
+        let exe = running.exe.clone();
+        let before = fs::read(&exe).unwrap();
+        let zip = t.0.join("update.zip");
+        zip_of(&zip, &[("SLAM-v1-windows-x64/slam.exe", b"new exe")]);
+        install_zip(&zip, &exe).unwrap();
+        assert_eq!(fs::read(&exe).unwrap(), b"new exe");
+        assert_eq!(fs::read(old_path(&exe)).unwrap(), before);
+        assert!(running.alive(), "the old process keeps running");
+        // The cleanup must not fail while the old process runs; Windows keeps the image of
+        // a running process, so the file waits for the next start.
+        clean_old(&exe);
+        assert!(old_path(&exe).exists());
+        running.stop();
+        clean_old(&exe);
+        assert!(!old_path(&exe).exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_unpack_puts_the_running_exe_back() {
+        let t = Temp::new("running-failed");
+        let mut running = Running::start(&t.0);
+        let exe = running.exe.clone();
+        let before = fs::read(&exe).unwrap();
+        // A folder where the archive has a file: creating it fails after the new exe is out.
+        fs::create_dir_all(t.0.join("blocked").join("inner")).unwrap();
+        let zip = t.0.join("update.zip");
+        zip_of(
+            &zip,
+            &[
+                ("SLAM-v1-windows-x64/slam.exe", b"new exe"),
+                ("SLAM-v1-windows-x64/blocked", b"x"),
+            ],
+        );
+        assert!(install_zip(&zip, &exe).is_err());
+        assert_eq!(fs::read(&exe).unwrap(), before);
+        assert!(!old_path(&exe).exists());
+        assert!(running.alive());
+    }
+
     #[test]
     fn the_old_name_appends_a_suffix() {
         assert_eq!(
