@@ -274,17 +274,24 @@ impl<S: D3d11Surface> D3d11Device<S> {
         // Without the shader compiler no pipeline can be made: fail now, so that the
         // caller can fall back to OpenGL before a window surface exists.
         d3d_compile()?;
-        // One thread makes, uses and drops the device.
-        let single = D3D11_CREATE_DEVICE_SINGLETHREADED;
+        // One thread makes, uses and drops the device. On a real GPU the driver keeps no
+        // threads of its own either: measured on AMD only (RX 6700 XT), a play went from 4266
+        // to 4460 FPS and from 0.41 to 0.31 ms between present and the screen (PresentMon).
+        // Firefox sets it too (https://bugzilla.mozilla.org/show_bug.cgi?id=1092260). WARP,
+        // the tests' device, keeps its threads.
+        let mut flags = D3D11_CREATE_DEVICE_SINGLETHREADED;
+        if adapter == D3d11Adapter::Hardware {
+            flags |= D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+        }
         let (device, context) = match debug {
-            D3d11Debug::On => match create_device(driver, single | D3D11_CREATE_DEVICE_DEBUG) {
+            D3d11Debug::On => match create_device(driver, flags | D3D11_CREATE_DEVICE_DEBUG) {
                 Err(e) if e.code() == DXGI_ERROR_SDK_COMPONENT_MISSING => {
                     tracing::warn!("D3D11 debug layer unavailable: install Graphics Tools");
-                    create_device(driver, single)
+                    create_device(driver, flags)
                 }
                 result => result,
             },
-            D3d11Debug::Off => create_device(driver, single),
+            D3d11Debug::Off => create_device(driver, flags),
         }
         .map_err(|e| DeviceError::Unsupported(format!("D3D11 device ({adapter:?}): {e}")))?;
         let info_queue = device.cast::<ID3D11InfoQueue>().ok();
