@@ -1,0 +1,269 @@
+//! The draw side of a play: the playfield's objects and the cursors over them.
+
+use super::*;
+
+/// The draw side of a play.
+#[derive(Debug, Clone)]
+pub struct PlayView {
+    pub circles: HitCircles,
+    pub sliders: HitSliders,
+    pub spinners: HitSpinners,
+    pub follow_points: FollowPoints,
+    pub judgements: JudgementView,
+    pub cursor: CursorView,
+    pub resume: ResumeView,
+    /// The smoke of the smoke key (ADR-0159).
+    pub smoke: SmokeView,
+    /// Whether presses leave ripples (lazer's `ShowCursorRipples`, ADR-0159).
+    pub ripples: bool,
+    /// The `star2` particles of legacy skins.
+    pub particles: crate::particles::CursorParticles,
+}
+
+impl PlayView {
+    /// Writes SLAM's cursor (ADR-0124) for the cursors that were set to draw as such: where
+    /// the skin's textures would be, `cursor_gameplay_size` osu!pixels across at the
+    /// cursor's size. Allocation-free once `shapes` has room for
+    /// [`MAX_CURSOR_SHAPES`](slam_ui::cursor::MAX_CURSOR_SHAPES) twice.
+    pub fn push_slam_cursors(
+        &self,
+        shapes: &mut slam_render::shape::ShapeBatch,
+        theme: &slam_ui::theme::Theme,
+        white: Option<AtlasRegion>,
+    ) {
+        let Some(white) = white else { return };
+        for pose in [self.cursor.slam_pose(), self.resume.cursor().slam_pose()]
+            .into_iter()
+            .flatten()
+        {
+            slam_ui::cursor::push_gameplay_cursor(
+                shapes,
+                theme,
+                white,
+                pose.at,
+                theme.cursor_gameplay_size * pose.scale,
+                pose.expand,
+            );
+        }
+    }
+
+    /// Writes the ripples of `snapshot` drawn at engine time `now_ns` as lazer's default
+    /// rings when they are on and the skin has no `cursor-ripple` (ADR-0159). Allocation-free
+    /// once `shapes` has room for [`MAX_RIPPLE_SPRITES`](crate::ripple::MAX_RIPPLE_SPRITES).
+    pub fn push_ripple_rings(
+        &self,
+        shapes: &mut slam_render::shape::ShapeBatch,
+        layout: &PlayfieldLayout,
+        snapshot: &PlaySnapshot,
+        now_ns: u64,
+        textures: &FrameTextures,
+    ) {
+        if !self.ripples || textures.cursor.ripple.is_some() || snapshot.state == PlayState::Waiting
+        {
+            return;
+        }
+        let Some(white) = textures.white else { return };
+        crate::ripple::push_rings(
+            shapes,
+            layout,
+            &snapshot.ripples,
+            snapshot.time_at(now_ns),
+            self.cursor.scale().scale,
+            white,
+        );
+    }
+
+    /// Writes the playfield's sprites of `snapshot` drawn at engine time `now_ns` on a
+    /// surface laid out by `layout`, and the slider bodies to draw between them into `bodies`
+    /// (cleared first); the cursor goes on top of the HUD with [`PlayView::push_cursor`].
+    /// Allocation-free once `batch` has room.
+    pub fn push(
+        &mut self,
+        batch: &mut SpriteBatch,
+        bodies: &mut SliderBodies,
+        layout: &PlayfieldLayout,
+        snapshot: &PlaySnapshot,
+        now_ns: u64,
+        textures: &FrameTextures,
+    ) {
+        bodies.clear();
+        if snapshot.state != PlayState::Waiting {
+            let time = snapshot.time_at(now_ns);
+            let [width, height] = layout.window_size();
+            let fail = FailFrame::new(snapshot.fail, time, now_ns, width, height);
+            let fail = fail.as_ref();
+            // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/UI/OsuPlayfield.cs (OsuPlayfield)
+            // The smoke is under the spinners and every other object.
+            let smoke = textures.cursor.smoke.as_ref();
+            self.smoke.update(
+                &SmokeFrame {
+                    events: &snapshot.smoke,
+                    path: &snapshot.cursor_path,
+                    time,
+                    restarts: snapshot.restarts,
+                },
+                smoke,
+            );
+            if let Some(smoke) = smoke {
+                self.smoke.push(batch, layout, time, smoke);
+            }
+            self.spinners.push(
+                batch,
+                layout,
+                snapshot.spinners.as_slice(),
+                time,
+                &textures.spinners,
+                fail,
+            );
+            self.follow_points
+                .push(batch, layout, time, &textures.follow_points);
+            let judgements = &mut self.judgements;
+            judgements.update(&snapshot.judgements, snapshot.restarts, time);
+            judgements.push_below(batch, layout, time, &textures.judgements);
+            push_objects(
+                &self.circles,
+                &self.sliders,
+                batch,
+                bodies,
+                layout,
+                snapshot.circles.as_slice(),
+                &snapshot.sliders,
+                time,
+                &snapshot.shakes,
+                ObjectTextures {
+                    circles: &textures.circles,
+                    sliders: &textures.sliders,
+                },
+                fail,
+            );
+            judgements.push_above(batch, layout, time, &textures.judgements);
+            push_approaches(
+                &self.circles,
+                &self.sliders,
+                batch,
+                layout,
+                snapshot.circles.as_slice(),
+                snapshot.sliders.as_slice(),
+                time,
+                &snapshot.shakes,
+                &textures.circles,
+                fail,
+            );
+            snapshot.combo_bursts.push(
+                batch,
+                [width, height],
+                time,
+                &textures.combo_bursts,
+                textures.cursor.star,
+            );
+        }
+    }
+
+    /// Writes the cursor of `snapshot` drawn at engine time `now_ns` and its trail; call
+    /// once a frame, the trail moves on. While resuming, gameplay's cursor and trail hide
+    /// (lazer's `ActiveCursor.Hide`, the trail too here) and the resume overlay's target
+    /// and cursor show instead. Allocation-free once `batch` has room for
+    /// [`MAX_CURSOR_SPRITES`](crate::cursor::MAX_CURSOR_SPRITES) and
+    /// [`MAX_TARGET_SPRITES`](crate::resume::MAX_TARGET_SPRITES).
+    ///
+    /// `pointer` is the pointer's freshest position in the window's pixels, if the caller
+    /// knows it and it is inside the window: while the player moves the cursor
+    /// ([`PlaySnapshot::cursor_live`]) the cursor is drawn there, not where the last tick
+    /// left it (ADR-0162). The trail keeps to the tick's path.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_cursor(
+        &mut self,
+        batch: &mut SpriteBatch,
+        layout: &PlayfieldLayout,
+        snapshot: &PlaySnapshot,
+        now_ns: u64,
+        pointer: Option<Vec2>,
+        textures: &FrameTextures,
+    ) {
+        let frame = CursorFrame {
+            path: &snapshot.cursor_path,
+            position: cursor_position(snapshot, layout, pointer),
+            expand: snapshot.cursor_expand,
+            time: snapshot.time_at(now_ns),
+            restarts: snapshot.restarts,
+            now_ns,
+            visible: snapshot.state != PlayState::Resuming,
+        };
+        let ripples = self
+            .ripples
+            .then_some(())
+            .and(textures.cursor.ripple.as_ref());
+        let cursor_scale = self.cursor.scale().scale;
+        self.particles.update(
+            &crate::particles::ParticleFrame {
+                time: frame.time,
+                cursor: (frame.path.written() > 0).then_some(frame.position),
+                break_time: snapshot.is_break_time,
+                kiai_tracking: snapshot.kiai_tracking,
+                left: snapshot.buttons[0],
+                right: snapshot.buttons[1],
+                restarts: snapshot.restarts,
+            },
+            layout,
+        );
+        let particles = &self.particles;
+        let star = textures
+            .cursor
+            .star
+            .as_ref()
+            .filter(|_| frame.visible)
+            .map(|s| crate::particles::Star::new(s, textures.cursor.config.star_colour));
+        // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/UI/Cursor/OsuCursorContainer.cs (OsuCursorContainer)
+        // The ripples, then the particles, are between the trail and the cursor.
+        self.cursor
+            .push_with(batch, layout, &frame, &textures.cursor, |batch| {
+                if let Some(texture) = ripples {
+                    crate::ripple::push_sprites(
+                        batch,
+                        layout,
+                        &snapshot.ripples,
+                        frame.time,
+                        cursor_scale,
+                        texture,
+                    );
+                }
+                if let Some(star) = &star {
+                    particles.push(batch, layout, frame.time, star);
+                }
+            });
+        self.push_resume(batch, layout, snapshot, now_ns, textures);
+    }
+
+    /// Writes the resume overlay's target alone: with the OS cursor in place of ours
+    /// (ADR-0124) the player still has to find the target to resume.
+    pub fn push_resume(
+        &mut self,
+        batch: &mut SpriteBatch,
+        layout: &PlayfieldLayout,
+        snapshot: &PlaySnapshot,
+        now_ns: u64,
+        textures: &FrameTextures,
+    ) {
+        self.resume.push(
+            batch,
+            layout,
+            snapshot,
+            now_ns,
+            textures.disc,
+            &textures.cursor,
+        );
+    }
+}
+
+/// Where a frame draws the cursor of `snapshot`, in osu!pixels: at `pointer` (window pixels)
+/// while the player moves it, else where the last tick left it (ADR-0162).
+pub fn cursor_position(
+    snapshot: &PlaySnapshot,
+    layout: &PlayfieldLayout,
+    pointer: Option<Vec2>,
+) -> Vec2 {
+    match pointer {
+        Some(pointer) if snapshot.cursor_live => layout.to_playfield(pointer),
+        _ => snapshot.cursor,
+    }
+}
