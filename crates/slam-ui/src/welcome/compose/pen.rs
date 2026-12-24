@@ -16,6 +16,8 @@ pub(in crate::welcome) struct Pen {
     pub(super) strong: u16,
     pub(super) body: u16,
     pub(super) origin: [f32; 2],
+    /// The window's, in the mockup's pixels: the installer's grows with its window.
+    pub(super) size: [f32; 2],
     pub(in crate::welcome) unit: f32,
     pub(super) parts: Vec<Part>,
     pub(super) lines: Vec<Line>,

@@ -262,7 +262,8 @@ impl WelcomeContent {
         }
         .max(0.05);
         let [own_width, own_height] = if installer {
-            [installer::WIDTH, installer::HEIGHT]
+            // The rest of a window of another shape is its own too.
+            [width / unit, height / unit]
         } else {
             [WIDTH, HEIGHT]
         };
@@ -291,6 +292,7 @@ impl WelcomeContent {
             strong: theme.semibold_weight,
             body: theme.font_weight,
             origin,
+            size: [own_width, own_height],
             installer,
             unit,
             parts: Vec::with_capacity(256),

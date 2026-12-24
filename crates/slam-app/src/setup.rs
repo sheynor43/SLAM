@@ -15,6 +15,10 @@ use crate::atomic_file;
 pub mod data;
 pub mod files;
 pub mod links;
+pub mod steps;
+mod tour;
+pub mod window;
+pub mod work;
 
 /// The game's folder within the data folder, where Linux installs it by default.
 pub const APP_FOLDER: &str = "app";
@@ -138,6 +142,12 @@ pub fn note(config: &Path, folder: Option<&Path>, gone: Option<&Path>) -> io::Re
     if let Some(folder) = folder {
         all.insert(0, folder.to_path_buf());
     }
+    if all.is_empty() {
+        return match fs::remove_file(config.join(INSTALLS)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
     fs::create_dir_all(config)?;
     atomic_file::write(&config.join(INSTALLS), &serde_json::to_vec_pretty(&all)?)
 }
@@ -172,7 +182,7 @@ pub fn default_folder() -> Option<PathBuf> {
     #[cfg(not(windows))]
     {
         // The usual data folder, not the one the data was moved to.
-        let usual = crate::settings::Dirs::usual().filter(|dirs| !dirs.portable)?;
+        let usual = crate::settings::Dirs::installed()?;
         Some(usual.data.join(APP_FOLDER))
     }
 }

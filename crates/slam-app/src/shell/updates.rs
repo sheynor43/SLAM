@@ -126,7 +126,9 @@ impl UpdatesSection {
     }
 
     /// The player said "Update".
-    pub fn download(&self) {
+    pub fn download(&mut self) {
+        // A check that falls due before the thread answers must not go after it.
+        self.checked_ns = self.checked_ns.map(|_| u64::MAX);
         self.send(Command::Download);
     }
 
@@ -155,7 +157,7 @@ impl UpdatesSection {
 
     /// What a click on the update toast does: starts the download of an available version,
     /// installs a downloaded one. Returns whether only the release page can be offered.
-    pub fn answer_toast(&self, variant: u8) -> bool {
+    pub fn answer_toast(&mut self, variant: u8) -> bool {
         match (variant, &self.state) {
             (TOAST_AVAILABLE, State::Available(a)) if a.installable => self.download(),
             (TOAST_AVAILABLE, State::Available(_)) => return true,

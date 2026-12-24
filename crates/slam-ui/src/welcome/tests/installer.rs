@@ -312,3 +312,16 @@ fn work_going_on_keeps_its_card_and_another_rail_turns_the_page() {
     welcome.show(laid(&on, WIDTH, HEIGHT), 2 * SECOND);
     assert_eq!(welcome.frame(2 * SECOND, &theme).turn, 0.0);
 }
+
+#[test]
+fn a_window_of_another_shape_is_filled_to_its_edges() {
+    let page = &screens()[2];
+    for (width, height) in [(951.0, 1028.0), (1600.0, 700.0), (644.0, 406.0)] {
+        let content = laid(page, width, height);
+        let unit = (width / WIDTH).min(height / HEIGHT);
+        let next = content.area_of(Hit::Next).unwrap();
+        assert!((next.x + next.width - (width - 30.0 * unit)).abs() < 0.5);
+        assert!((next.y + next.height - (height - 22.0 * unit)).abs() < 0.5);
+        assert!(content.text_bottom() <= height);
+    }
+}

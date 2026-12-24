@@ -120,8 +120,10 @@ pub fn apply(places: &Places, exe: &Path, links: Links, runner: &mut dyn Runner)
 
 /// Takes away every shortcut to `exe`, and its associations.
 pub fn forget(places: &Places, exe: &Path, runner: &mut dyn Runner) -> io::Result<()> {
-    apply(places, exe, Links::default(), runner)?;
-    xdg::forget_in(&places.data, exe, runner)
+    // Both, whatever becomes of the first.
+    let shortcuts = apply(places, exe, Links::default(), runner);
+    let entry = xdg::forget_in(&places.data, exe, runner);
+    shortcuts.and(entry)
 }
 
 /// Turns the shortcuts and the associations of `from` to `to`.
@@ -132,7 +134,7 @@ pub fn follow(
     links: Links,
     runner: &mut dyn Runner,
 ) -> io::Result<()> {
-    if xdg::is_current_in(&places.data, from) {
+    if xdg::opens_in(&places.data, from) {
         xdg::register_in(&places.data, to, runner)?;
     }
     apply(places, to, links, runner)

@@ -24,6 +24,8 @@ pub enum Refusal {
     Full,
     /// The game is there already, or the folder is inside its folder.
     Same,
+    /// The game's data is there: moving it would take the game along (ADR-0270).
+    Data,
 }
 
 /// The files to install, by the name they get.
@@ -97,19 +99,39 @@ pub fn check(folder: &Path, needed: u64) -> Result<u64, Refusal> {
     Ok(free)
 }
 
+/// `path` without links on the way, as far as it is there.
+fn real(path: &Path) -> Option<PathBuf> {
+    let near = nearest(path)?;
+    let rest = path.strip_prefix(near).ok()?;
+    Some(near.canonicalize().ok()?.join(rest))
+}
+
+/// Whether `path` is `folder` or inside it, whatever links lead there.
+pub fn is_within(path: &Path, folder: &Path) -> bool {
+    match (real(path), real(folder)) {
+        (Some(path), Some(folder)) => path.starts_with(folder),
+        _ => path.starts_with(folder),
+    }
+}
+
 /// [`check`] for moving the game from `from`.
 pub fn check_move(from: &Path, to: &Path, needed: u64) -> Result<u64, Refusal> {
-    let real = |path: &Path| {
-        let near = nearest(path)?;
-        let rest = path.strip_prefix(near).ok()?;
-        Some(near.canonicalize().ok()?.join(rest))
-    };
-    if let (Some(from), Some(to)) = (real(from), real(to))
-        && to.starts_with(&from)
-    {
+    if is_within(to, from) {
         return Err(Refusal::Same);
     }
     check(to, needed)
+}
+
+/// Whether the installer may take its files out of `folder`: they are known, and the player
+/// has the right to.
+pub fn can_remove(folder: &Path) -> io::Result<()> {
+    if Record::read(folder).is_none() {
+        return Err(io::Error::other("the installer's list is not there"));
+    }
+    if !writable(folder) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -157,13 +179,35 @@ fn staged(folder: &Path, name: &str) -> PathBuf {
 
 const CHUNK: usize = 1 << 20;
 
-fn cancelled() -> io::Error {
-    io::Error::new(io::ErrorKind::Interrupted, "cancelled")
+/// The player's own cancelling, told apart from anything the system says.
+#[derive(Debug)]
+struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("cancelled")
+    }
+}
+
+impl std::error::Error for Cancelled {}
+
+pub fn cancelled() -> io::Error {
+    io::Error::other(Cancelled)
 }
 
 /// Whether an error is the player's own cancelling.
 pub fn is_cancel(e: &io::Error) -> bool {
-    e.kind() == io::ErrorKind::Interrupted
+    e.get_ref().is_some_and(|inner| inner.is::<Cancelled>())
+}
+
+/// Reads into `chunk`, again if a signal came between.
+fn read_some(file: &mut File, chunk: &mut [u8]) -> io::Result<usize> {
+    loop {
+        match file.read(chunk) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            read => return read,
+        }
+    }
 }
 
 /// Copies `source` to `to`, onto the disk, and reads it back.
@@ -173,10 +217,12 @@ fn copy_checked(
     step: &mut dyn FnMut(u64) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut input = File::open(source)?;
-    let mut output = File::create(to)?;
+    // A new file: what an earlier try left goes, and a link is not written through.
+    remove_file(to)?;
+    let mut output = OpenOptions::new().write(true).create_new(true).open(to)?;
     let (mut chunk, mut back) = (vec![0; CHUNK], vec![0; CHUNK]);
     loop {
-        let n = input.read(&mut chunk)?;
+        let n = read_some(&mut input, &mut chunk)?;
         if n == 0 {
             break;
         }
@@ -195,7 +241,7 @@ fn copy_checked(
         return Err(io::Error::other("the copy is not whole"));
     }
     loop {
-        let n = a.read(&mut chunk)?;
+        let n = read_some(&mut a, &mut chunk)?;
         if n == 0 {
             return Ok(());
         }
@@ -274,7 +320,8 @@ pub fn install(
         links,
     };
     let stale: Vec<String> = before
-        .map(|before| before.files)
+        .as_ref()
+        .map(|before| before.files.clone())
         .unwrap_or_default()
         .into_iter()
         .filter(|name| !record.has(name))
@@ -286,8 +333,20 @@ pub fn install(
     } else {
         record.write(folder).map_err(undo)?;
     }
-    for (name, _) in &payload.files {
-        fs::rename(staged(folder, name), folder.join(name))?;
+    for (i, (name, _)) in payload.files.iter().enumerate() {
+        if let Err(e) = fs::rename(staged(folder, name), folder.join(name)) {
+            if i == 0 {
+                // Nothing has changed yet: the record goes back too.
+                let back = match &before {
+                    Some(before) => before.write(folder),
+                    None => remove_file(&folder.join(RECORD)),
+                };
+                if let Err(e) = back {
+                    tracing::warn!("install: the list stays as it is: {e}");
+                }
+            }
+            return Err(undo(e));
+        }
     }
     for name in &stale {
         if let Err(e) = remove_file(&folder.join(name)) {
@@ -295,11 +354,16 @@ pub fn install(
             record.files.push(name.clone());
         }
     }
-    if !stale.is_empty() {
-        record.write(folder)?;
+    // The game is in place: what fails from here on does not undo that.
+    if !stale.is_empty()
+        && let Err(e) = record.write(folder)
+    {
+        tracing::warn!("install: the list has old names: {e}");
     }
     #[cfg(unix)]
-    File::open(folder)?.sync_all()?;
+    if let Err(e) = File::open(folder).and_then(|folder| folder.sync_all()) {
+        tracing::warn!("install: {} is not synced: {e}", folder.display());
+    }
     Ok(record)
 }
 

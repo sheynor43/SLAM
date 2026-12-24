@@ -9,9 +9,10 @@ pub(super) const HEIGHT: f32 = 580.0;
 
 const RAIL: f32 = 216.0;
 const PAD_X: f32 = 30.0;
-/// The footer's buttons: their height, their top and the room between them.
+/// The footer's buttons: their height, their top above the window's bottom and the room
+/// between them.
 const BUTTON: f32 = 42.0;
-const FOOT: f32 = HEIGHT - 22.0 - BUTTON;
+const FOOT: f32 = 22.0 + BUTTON;
 const GAP: f32 = 10.0;
 /// The steps of the rail.
 const STEP_TOP: f32 = 89.0;
@@ -85,7 +86,7 @@ impl Pen {
         }
         if !page.again.is_empty() {
             let (line, tall) = self.measure(&page.again, 12.5, body, RAIL - 40.0);
-            self.text_at(line, [22.0, HEIGHT - 22.0 - tall], Ink::Dim);
+            self.text_at(line, [22.0, self.size[1] - 22.0 - tall], Ink::Dim);
         }
     }
 
@@ -101,11 +102,11 @@ impl Pen {
 
     pub(super) fn installer_page(&mut self, page: &Page) {
         let (strong, body) = (self.strong, self.body);
-        let (left, right) = (RAIL + PAD_X, WIDTH - PAD_X);
+        let (left, right) = (RAIL + PAD_X, self.size[0] - PAD_X);
         if page.closable {
-            let area = [WIDTH - 52.0, 18.0, 34.0, 34.0];
+            let area = [self.size[0] - 52.0, 18.0, 34.0, 34.0];
             self.plate(area, 9.0, Ink::Bg(2), Some(Hit::Close));
-            let cross = self.rect([WIDTH - 39.5, 30.5, 9.0, 9.0]);
+            let cross = self.rect([self.size[0] - 39.5, 30.5, 9.0, 9.0]);
             self.put(Piece::Cross {
                 rect: cross,
                 ink: Ink::Text,
@@ -128,18 +129,19 @@ impl Pen {
         y += 18.0;
         for (i, block) in page.blocks.iter().enumerate() {
             self.block = Some((i + 1).min(MAX_BLOCKS - 1) as u8);
-            y += self.block(block, [left, y], room, FOOT - 14.0);
+            y += self.block(block, [left, y], room, self.size[1] - FOOT - 14.0);
         }
         self.block = None;
     }
 
     /// The buttons at the bottom: an empty text has none.
     fn footer(&mut self, page: &Page, left: f32, right: f32) {
+        let foot = self.size[1] - FOOT;
         let strong = self.strong;
         let mut end = right;
         if !page.next.is_empty() {
             let width = self.width_of(&page.next, 15.0, strong) + 40.0;
-            let area = [end - width, FOOT, width, BUTTON];
+            let area = [end - width, foot, width, BUTTON];
             let was = self.alpha;
             let (fill, ink, hit) = match page.action {
                 Action::Primary => (Ink::Primary, Ink::OnPrimary, Some(Hit::Next)),
@@ -157,25 +159,25 @@ impl Pen {
                     radius: 10.0 * self.unit,
                 });
             }
-            let at = [end - width / 2.0, FOOT + BUTTON / 2.0];
+            let at = [end - width / 2.0, foot + BUTTON / 2.0];
             self.label(&page.next, (15.0, strong), at, Align::Middle, ink);
             self.alpha = was;
             end -= width + GAP;
         }
         if !page.back.is_empty() {
             let width = self.width_of(&page.back, 15.0, strong) + 40.0;
-            let area = [end - width, FOOT, width, BUTTON];
+            let area = [end - width, foot, width, BUTTON];
             self.plate(area, 10.0, Ink::Bg(2), Some(Hit::Back));
-            let at = [end - width / 2.0, FOOT + BUTTON / 2.0];
+            let at = [end - width / 2.0, foot + BUTTON / 2.0];
             self.label(&page.back, (15.0, strong), at, Align::Middle, Ink::Text);
             end -= width + GAP;
         }
         if !page.skip.is_empty() {
             let (line, tall) = self.fitted(&page.skip, 15.0, strong, end - left - GAP);
             let wide = self.lines[line].layout.width() / self.unit;
-            let area = [left - 8.0, FOOT, wide + 16.0, BUTTON];
+            let area = [left - 8.0, foot, wide + 16.0, BUTTON];
             self.plate(area, 10.0, Ink::Clear, Some(Hit::Skip));
-            self.text_at(line, [left, FOOT + (BUTTON - tall) / 2.0], Ink::Dim);
+            self.text_at(line, [left, foot + (BUTTON - tall) / 2.0], Ink::Dim);
         }
     }
 

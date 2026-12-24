@@ -108,6 +108,25 @@ fn entry_text(exe: &Path, opens: bool, menu: Option<Menu>) -> String {
     text
 }
 
+/// Whether SLAM wrote `entry`, for whatever executable: one made by hand is the player's.
+fn is_ours(entry: &str) -> bool {
+    let plain = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|line| !line.starts_with("Exec=") && !line.starts_with("MimeType="))
+            .filter(|line| *line != MENU_KEY && *line != GPU_KEY)
+            .map(str::to_owned)
+            .collect()
+    };
+    plain(entry) == plain(&desktop_entry(Path::new("/slam")))
+}
+
+/// Whether the desktop opens the files of the game with `exe`.
+pub fn opens_in(data: &Path, exe: &Path) -> bool {
+    fs::read_to_string(files(data).desktop).is_ok_and(|entry| {
+        starts(&entry, exe) && entry.lines().any(|line| line.starts_with("MimeType="))
+    })
+}
+
 /// Whether `entry` starts `exe`.
 fn starts(entry: &str, exe: &Path) -> bool {
     let exec = format!("Exec={} %F", desktop_exec_argument(&exe.to_string_lossy()));
@@ -117,8 +136,11 @@ fn starts(entry: &str, exe: &Path) -> bool {
 /// Puts `exe` in the application menu; the file types stay as they were.
 pub fn add_menu_in(data: &Path, exe: &Path, menu: Menu, runner: &mut dyn Runner) -> io::Result<()> {
     let files = files(data);
-    let opens = fs::read_to_string(&files.desktop)
-        .is_ok_and(|entry| entry.lines().any(|line| line.starts_with("MimeType=")));
+    let before = fs::read_to_string(&files.desktop).unwrap_or_default();
+    if !before.is_empty() && !is_ours(&before) {
+        return Err(io::Error::other("a menu entry of that name is not ours"));
+    }
+    let opens = before.lines().any(|line| line.starts_with("MimeType="));
     write(&files.icon, ICON)?;
     write(
         &files.desktop,
@@ -148,7 +170,7 @@ pub fn leave_menu_in(data: &Path, exe: &Path, runner: &mut dyn Runner) -> io::Re
 pub fn write_shortcut(data: &Path, path: &Path, exe: &Path, menu: Menu) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     if let Ok(entry) = fs::read_to_string(path)
-        && Menu::of(&entry).is_none()
+        && (Menu::of(&entry).is_none() || !is_ours(&entry))
     {
         return Err(io::Error::other("a shortcut of that name is not ours"));
     }
@@ -183,14 +205,18 @@ fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(path, contents)
+    // By a rename: a link of that name is replaced, and what it points at stays as it is.
+    crate::atomic_file::write(path, contents)
 }
 
 fn refresh(data: &Path, runner: &mut dyn Runner) {
-    runner.run(
-        "update-mime-database",
-        &[&data.join("mime").to_string_lossy()],
-    );
+    // Without types of the player's own it has nothing to do, and says so with an error.
+    if data.join("mime/packages").is_dir() {
+        runner.run(
+            "update-mime-database",
+            &[&data.join("mime").to_string_lossy()],
+        );
+    }
     runner.run(
         "update-desktop-database",
         &[&data.join("applications").to_string_lossy()],

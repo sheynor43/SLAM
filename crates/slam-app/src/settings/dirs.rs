@@ -137,6 +137,17 @@ impl Dirs {
         )
     }
 
+    /// [`Dirs::usual`] of an installed game, whatever is beside the running file: the
+    /// installer may be started from a portable copy's folder (ADR-0284).
+    pub fn installed() -> Option<Dirs> {
+        resolve(
+            &|name| std::env::var_os(name),
+            None,
+            &|_| false,
+            Os::current(),
+        )
+    }
+
     /// The settings file.
     pub fn settings_file(&self) -> PathBuf {
         self.config.join(super::FILE_NAME)

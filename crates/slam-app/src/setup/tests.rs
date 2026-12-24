@@ -347,6 +347,33 @@ mod linux {
     }
 
     #[test]
+    fn a_menu_entry_made_by_hand_stays_and_a_link_is_not_written_through() {
+        let temp = Temp::new("by-hand");
+        let places = places(&temp);
+        let exe = temp.0.join(EXE);
+        let menu = places.data.join("applications/slam.desktop");
+        fs::create_dir_all(menu.parent().unwrap()).unwrap();
+        let own = "[Desktop Entry]\nName=SLAM\nExec=env X=1 slam\n";
+        fs::write(&menu, own).unwrap();
+        let only_menu = Links {
+            menu: true,
+            ..Links::default()
+        };
+        apply(&places, &exe, only_menu, &mut Quiet).unwrap_err();
+        assert_eq!(fs::read_to_string(&menu).unwrap(), own);
+        fs::remove_file(&menu).unwrap();
+
+        // The desktop's shortcut is a link to the menu entry that opens files.
+        apply(&places, &exe, only_menu, &mut Quiet).unwrap();
+        xdg::register_in(&places.data, &exe, &mut Quiet).unwrap();
+        let shortcut = places.desktop.as_ref().unwrap().join("slam.desktop");
+        std::os::unix::fs::symlink(&menu, &shortcut).unwrap();
+        apply(&places, &exe, ALL, &mut Quiet).unwrap();
+        assert!(entry(&places).contains("MimeType="));
+        assert!(!shortcut.is_symlink());
+    }
+
+    #[test]
     fn the_desktops_folder_is_the_players() {
         let home = Path::new("/home/p");
         let of = |text: &str| desktop_of(text, home);
@@ -357,4 +384,17 @@ mod linux {
         assert_eq!(of("XDG_DESKTOP_DIR=\"/d\""), Some(PathBuf::from("/d")));
         assert_eq!(of("XDG_MUSIC_DIR=\"/m\""), None);
     }
+}
+
+#[test]
+fn a_file_that_cannot_be_put_in_place_leaves_the_old_list() {
+    let temp = Temp::new("rename");
+    let folder = temp.0.join("app");
+    put(&temp.payload("1", b"old"), &folder).unwrap();
+    // A folder in the file's place cannot be renamed over.
+    fs::remove_file(folder.join(EXE)).unwrap();
+    fs::create_dir_all(folder.join(EXE).join("x")).unwrap();
+    put(&temp.payload("2", b"new"), &folder).unwrap_err();
+    assert_eq!(Record::read(&folder).unwrap().version, "1");
+    assert_eq!(names(&folder).len(), 2);
 }

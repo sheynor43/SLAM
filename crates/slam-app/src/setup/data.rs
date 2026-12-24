@@ -35,7 +35,8 @@ pub struct Size {
 }
 
 fn ours(dirs: &Dirs, usual: &Dirs) -> Vec<PathBuf> {
-    let config = [crate::settings::FILE_NAME, super::INSTALLS]
+    // Not the list of installed copies: others may be on it.
+    let config = [crate::settings::FILE_NAME]
         .into_iter()
         .chain(MARKERS)
         .map(|name| usual.config.join(name));
