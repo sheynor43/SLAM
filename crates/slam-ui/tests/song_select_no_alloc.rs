@@ -164,7 +164,11 @@ fn labels() -> SongSelectLabels {
         mod_texts: MOD_COLUMNS.map(|column| {
             column
                 .iter()
-                .map(|a| (format!("Mod {a}"), format!("What {a} does to the play")))
+                .map(|a| slam_ui::song_select::ModTexts {
+                    name: format!("Mod {a}"),
+                    description: format!("What {a} does to the play"),
+                    short: format!("{a} in short"),
+                })
                 .collect()
         }),
         mod_columns: MOD_COLUMNS,
@@ -176,6 +180,7 @@ fn labels() -> SongSelectLabels {
             deselect_key: "Backspace".into(),
             random: "Random mods".into(),
             incompatible: "Incompatible with".into(),
+            not_with: "Not with".into(),
             skin_missing: "not found".into(),
             form_title: "New preset".into(),
             form_name: "Name".into(),

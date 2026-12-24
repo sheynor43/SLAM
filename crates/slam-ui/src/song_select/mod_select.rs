@@ -103,6 +103,16 @@ impl Default for TileMeasure {
     }
 }
 
+/// What a mod's tile says.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModTexts {
+    pub name: String,
+    /// The tooltip's: what the mod does.
+    pub description: String,
+    /// The same in a few words, under the name.
+    pub short: String,
+}
+
 /// What changes where the tiles stand: which show (the search), which carry the
 /// incompatibility line, the open settings, the columns' scroll and the presets.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -193,11 +203,14 @@ pub struct ModSelectLayout {
 impl ModSelectLayout {
     /// The layout with every column shown; [`ModSelectLayout::place`] hides the empty ones.
     pub fn new(width: f32, height: f32, theme: &Theme) -> ModSelectLayout {
-        let scale = theme.scale(height);
         let m = theme.mod_mock;
+        // As large as the window is wide enough for: the columns stand side by side.
+        let full = theme.scale(height);
+        let fit = (width / (ModMock::FULL_WIDTH * full)).clamp(ModMock::LEAST_FIT, 1.0);
+        let scale = full * fit;
         let margin = m.margin * scale;
         // Under the toolbar (ADR-0168), with the song's header seen above.
-        let top = m.top.max(theme.toolbar_extent() + m.title_top) * scale;
+        let top = (m.top * scale).max((theme.toolbar_extent() + m.title_top) * full);
         let panel = Rect {
             x: 0.0,
             y: top,

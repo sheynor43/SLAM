@@ -127,7 +127,7 @@ const fn entering(name: &'static str, ms: f32) -> Variant {
     )
 }
 
-const VARIANTS: [Variant; 29] = [
+const VARIANTS: [Variant; 30] = [
     // Next to `docs/design/mockups/songselect.png` pixel for pixel.
     Variant {
         name: "mockup-scale",
@@ -308,6 +308,14 @@ const VARIANTS: [Variant; 29] = [
         // The keys show, as on the mockup.
         hints: true,
         language: "ru",
+        panel: Panel::Open,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "mods-panel-ru-0.8",
+        hints: true,
+        language: "ru",
+        ui_scale: 0.8,
         panel: Panel::Open,
         ..staged("", Stage::Rest)
     },
@@ -780,7 +788,7 @@ fn open_mod_panel(
         labels
             .mod_texts
             .iter()
-            .map(|column| column.iter().map(|(name, _)| name.clone()).collect())
+            .map(|column| column.iter().map(|texts| texts.name.clone()).collect())
             .collect(),
     );
     let on: &[&str] = if panel == Panel::Settings {

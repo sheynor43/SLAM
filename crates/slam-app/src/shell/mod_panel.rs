@@ -247,7 +247,7 @@ impl ShellState {
         let names: Arc<[Vec<String>]> = labels
             .mod_texts
             .iter()
-            .map(|column| column.iter().map(|(name, _)| name.clone()).collect())
+            .map(|column| column.iter().map(|texts| texts.name.clone()).collect())
             .collect();
         self.song_select.mods_mut().set_names(names);
     }

@@ -98,6 +98,29 @@ fn close_keys_close_and_backspace_deselects() {
 }
 
 #[test]
+fn a_window_too_narrow_for_the_panel_draws_it_smaller() {
+    let theme = |ui_scale: f32| Theme::new(Default::default(), ui_scale);
+    let at = |width: f32, ui_scale: f32| {
+        let mut layout = ModSelectLayout::new(width, 1080.0, &theme(ui_scale));
+        layout.place([4, 7, 3, 3, 0]);
+        layout
+    };
+    // Wide enough at 0.8: as large as the menu scale has it.
+    let small = at(1920.0, 0.8);
+    assert!((small.scale - theme(0.8).scale(1080.0)).abs() < 1e-4);
+    // At 1 the columns would not stand side by side: the same picture as at 0.8.
+    let whole = at(1920.0, 1.0);
+    assert!((whole.scale - small.scale).abs() < 1e-4);
+    assert_eq!((whole.cells(1), small.cells(1)), (2, 2));
+    // It stops shrinking somewhere and still stays inside the window.
+    let narrow = at(1024.0, 1.0);
+    let least = theme(1.0).scale(1080.0) * ModMock::LEAST_FIT;
+    assert!((narrow.scale - least).abs() < 1e-4);
+    let last = narrow.column_room(3);
+    assert!(last.x + last.width <= 1024.0);
+}
+
+#[test]
 fn the_columns_stand_right_of_the_presets_inside_the_window() {
     for (w, h) in [
         (1280.0, 720.0),

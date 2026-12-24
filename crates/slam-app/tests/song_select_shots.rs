@@ -13,6 +13,17 @@ use slam_app::screenshot::{render_song_select, render_song_select_variants};
 fn song_select_frames() {
     let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("song-select-shots");
     std::fs::create_dir_all(&out).unwrap();
+    // `SLAM_SHOTS=mods-panel,mods-panel-ru`: these alone, at one size.
+    if let Ok(names) = std::env::var("SLAM_SHOTS") {
+        let names: Vec<&str> = names.split(',').collect();
+        let frames = render_song_select_variants((1920, 1080), false, &names)
+            .unwrap_or_else(|e| panic!("song select: {e}"));
+        assert_eq!(frames.len(), names.len(), "an unknown name in SLAM_SHOTS");
+        for (name, frame) in &frames {
+            frame.write_png(&out.join(format!("{name}.png"))).unwrap();
+        }
+        return;
+    }
     let frames =
         render_song_select((1920, 1080), false).unwrap_or_else(|e| panic!("song select: {e}"));
     assert!(frames.len() >= 5);

@@ -45,6 +45,8 @@ pub struct ModPanelLabels {
     pub random: String,
     /// Before the acronyms a tile is incompatible with: "Incompatible with".
     pub incompatible: String,
+    /// The same before the mods in a tile's second line.
+    pub not_with: String,
     /// After the name of a preset's skin that is not in the skins folder.
     pub skin_missing: String,
     /// The save form: its caption, the name field's placeholder, the mods' and the skin's
@@ -181,6 +183,10 @@ pub(super) struct ModPanelView {
     acronyms: Vec<Vec<Line>>,
     names: Vec<Vec<Line>>,
     descs: Vec<Vec<Line>>,
+    /// The line under a tile's name: what the mod does in a few words, or what it does not
+    /// go with.
+    shorts: Vec<Vec<Line>>,
+    blocks: Vec<Vec<Line>>,
     multipliers: Vec<Vec<Line>>,
     multipliers_for: Option<TileMultipliers>,
     hotkeys: Vec<Vec<Line>>,
@@ -259,7 +265,7 @@ impl ModPanelView {
         let text_of = |c: usize, i: usize, desc: bool| -> String {
             labels.mod_texts[c]
                 .get(i)
-                .map(|(n, d)| if desc { d.clone() } else { n.clone() })
+                .map(|t| if desc { &t.description } else { &t.name }.clone())
                 .unwrap_or_else(|| {
                     if desc {
                         String::new()
@@ -294,6 +300,8 @@ impl ModPanelView {
             acronyms: per_tile(&|c, i| line(labels.mod_columns[c][i])),
             names: per_tile(&|c, i| line(&text_of(c, i, false))),
             descs: per_tile(&|c, i| line(&text_of(c, i, true))),
+            shorts: per_tile(&|c, i| line(labels.mod_texts[c].get(i).map_or("", |t| &t.short))),
+            blocks: per_tile(&|_, _| line("")),
             multipliers: per_tile(&|_, _| line("")),
             multipliers_for: None,
             hotkeys: per_tile(&|_, _| line("")),
@@ -377,6 +385,8 @@ impl ModPanelView {
         .chain(self.acronyms.iter().flatten())
         .chain(self.names.iter().flatten())
         .chain(self.descs.iter().flatten())
+        .chain(self.shorts.iter().flatten())
+        .chain(self.blocks.iter().flatten())
         .chain(self.multipliers.iter().flatten())
         .chain(self.hotkeys.iter().flatten())
         .chain(self.reasons.iter().flatten())
@@ -448,6 +458,11 @@ impl ModPanelView {
                 if !desc.text.is_empty() {
                     ts.lay_out_ellipsis(desc, faces.desc, tip_room, TIP_DESC_LINES);
                 }
+            }
+            // The tooltip has the whole of it: a tile's second line stays one line.
+            for short in &mut self.shorts[column] {
+                let room = layout.name_width(column, hotkey);
+                ts.lay_out_ellipsis(short, faces.desc, room, 1);
             }
         }
         let mut measure = TileMeasure {
@@ -642,6 +657,14 @@ impl ModPanelView {
                     }
                     let room = (layout.mock.tip_width - 2.0 * layout.mock.tip_pad) * layout.scale;
                     ts.lay_out_ellipsis(line, faces.reason, room, 4);
+                    let hotkey = theme.hotkey_hints && column < HOTKEY_COLUMNS;
+                    let block = &mut self.blocks[column][index];
+                    block.text.clear();
+                    let mods = line.text.strip_prefix(self.labels.incompatible.as_str());
+                    block.text.push_str(&self.labels.not_with);
+                    block.text.push_str(mods.unwrap_or_default());
+                    let room = layout.name_width(column, hotkey);
+                    ts.lay_out_ellipsis(block, faces.desc, room, 1);
                 }
             }
         }
@@ -1688,10 +1711,25 @@ impl ModPanelView {
                 square.y + square.height / 2.0,
                 tint,
             );
-            // One line: the name, then the hotkey, the multiplier and the gear.
+            // The name over a few words, then the hotkey, the multiplier and the gear.
             let centre = tile.y + tile.height / 2.0;
             let text_x = square.x + square.width + m.tile_text_gap * s;
-            (p.text)(&self.names[column][index], text_x, centre, theme.text);
+            let name = &self.names[column][index];
+            let under = if blocked && !on {
+                &self.blocks[column][index]
+            } else {
+                &self.shorts[column][index]
+            };
+            // A name on two lines takes the room of both.
+            if under.text.is_empty() || name.layout.lines().len() > 1 {
+                (p.text)(name, text_x, centre, theme.text);
+            } else {
+                let half = (name.layout.height() + under.layout.height()) / 2.0;
+                let name_y = centre - half + name.layout.height() / 2.0;
+                let under_y = centre + half - under.layout.height() / 2.0;
+                (p.text)(name, text_x, name_y, theme.text);
+                (p.text)(under, text_x, under_y, mix(theme.text, dim, 0.6 * lit));
+            }
             let multiplier = &self.multipliers[column][index];
             let gear = layout.gear_rect(&tile);
             let right = gear.x - 2.0 * s;

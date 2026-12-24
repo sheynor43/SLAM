@@ -150,6 +150,7 @@ pub fn mod_panel_labels(localizer: &Localizer) -> slam_ui::song_select::ModPanel
         deselect_key: text("song-select-mods-deselect-key"),
         random: text("song-select-mods-random"),
         incompatible: text("song-select-mods-incompatible"),
+        not_with: text("song-select-mods-not-with"),
         skin_missing: text("song-select-mods-skin-missing"),
         form_title: text("song-select-mods-form-title"),
         form_name: text("song-select-mods-form-name"),
@@ -222,10 +223,12 @@ pub fn song_select_labels(localizer: &Localizer, settings: &Settings) -> SongSel
                 .iter()
                 .map(|acronym| {
                     let lower = acronym.to_ascii_lowercase();
-                    (
-                        text(&format!("song-select-mods-name-{lower}")),
-                        text(&format!("song-select-mods-desc-{lower}")),
-                    )
+                    let of = |kind: &str| text(&format!("song-select-mods-{kind}-{lower}"));
+                    slam_ui::song_select::ModTexts {
+                        name: of("name"),
+                        description: of("desc"),
+                        short: of("short"),
+                    }
                 })
                 .collect()
         }),

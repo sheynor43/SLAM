@@ -121,9 +121,9 @@ pub struct SongSelectLabels {
     /// labels and the names of choice values. A key a row uses and this lacks draws nothing.
     pub setting_texts: Vec<(&'static str, String)>,
     pub mod_column_titles: [String; MAX_COLUMNS],
-    /// Each tile's mod name and description, by column, in the order of `mod_columns`
-    /// (ADR-0152); a tile without one shows its acronym only.
-    pub mod_texts: [Vec<(String, String)>; MAX_COLUMNS],
+    /// Each tile's texts, by column, in the order of `mod_columns` (ADR-0152); a tile
+    /// without them shows its acronym only.
+    pub mod_texts: [Vec<super::ModTexts>; MAX_COLUMNS],
     /// The acronyms of the panel's columns: the same as [`super::ModSelect::new`] gets.
     pub mod_columns: ModColumns,
     /// The mod select panel's own texts (ADR-0242).
