@@ -6,6 +6,7 @@
 //! then deletes the old files, each checked to be there. Anything that goes wrong before leaves
 //! the data where it was.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -48,6 +49,8 @@ pub enum Event {
 pub enum Report {
     Moved(PathBuf),
     Failed(String),
+    /// The new folder was not there any more: all stays where it was.
+    Gone(PathBuf),
     /// The folder the pointer names is not there: the usual one is used for now.
     Missing(PathBuf),
 }
@@ -118,43 +121,75 @@ fn list(root: &Path) -> io::Result<Vec<Entry>> {
     Ok(found)
 }
 
+/// `path` without `.` and `..`, by its words alone.
 #[cfg(unix)]
-fn copy_link(from: &Path, to: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(to).is_ok() {
-        return Ok(());
+fn plain(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            part => out.push(part),
+        }
     }
-    let target = fs::read_link(from)?;
-    // A relative one counts from where the link is.
-    let target = from
-        .parent()
-        .map_or(target.clone(), |dir| dir.join(&target));
-    std::os::unix::fs::symlink(target, to)
+    out
+}
+
+/// Makes the link `path` of `from` in `to`: one to something that moves too points at it in
+/// its new place, any other at what it did.
+#[cfg(unix)]
+fn copy_link(from: &Path, to: &Path, path: &Path) -> io::Result<()> {
+    let link = from.join(path);
+    let target = fs::read_link(&link)?;
+    let whole = plain(&link.parent().unwrap_or(from).join(&target));
+    let target = match whole.strip_prefix(from) {
+        Ok(_) if target.is_relative() => target,
+        Ok(inside) => to.join(inside),
+        Err(_) => whole,
+    };
+    let new = to.join(path);
+    match fs::remove_file(&new) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    std::os::unix::fs::symlink(target, new)
 }
 
 #[cfg(not(unix))]
-fn copy_link(from: &Path, _: &Path) -> io::Result<()> {
-    Err(io::Error::other(format!("{} is a link", from.display())))
+fn copy_link(from: &Path, _: &Path, path: &Path) -> io::Result<()> {
+    let link = from.join(path);
+    Err(io::Error::other(format!("{} is a link", link.display())))
 }
 
-/// Whether `from` has to be copied over `to`: not there, another size, or written since.
-fn differs(from: &Path, to: &Path) -> io::Result<bool> {
-    let Ok(there) = fs::symlink_metadata(to) else {
-        return Ok(true);
-    };
-    let here = fs::metadata(from)?;
-    let (ours, theirs) = (here.modified()?, there.modified()?);
-    // Windows copies the time too; elsewhere a copy is as new as the moment it was made, and
-    // one made within the clock's step of a change may be of what was before it.
-    let newer = if cfg!(windows) {
-        ours > theirs
-    } else {
-        ours >= theirs
-    };
-    Ok(here.len() != there.len() || newer)
+/// Whether both files hold the same bytes.
+fn same(a: &Path, b: &Path) -> io::Result<bool> {
+    let (mut a, mut b) = (fs::File::open(a)?, fs::File::open(b)?);
+    if a.metadata()?.len() != b.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut left, mut right) = (vec![0; 1 << 16], vec![0; 1 << 16]);
+    loop {
+        let read = io::Read::read(&mut a, &mut left)?;
+        if read == 0 {
+            return Ok(true);
+        }
+        io::Read::read_exact(&mut b, &mut right[..read])?;
+        if left[..read] != right[..read] {
+            return Ok(false);
+        }
+    }
 }
 
-/// Copies what is in `from` and not yet in `to`. `progress` is told the share done, 0 to 1.
-fn copy(from: &Path, to: &Path, progress: &dyn Fn(f32)) -> io::Result<()> {
+/// What a move made in the new folder, by the paths from there: only that is ever written
+/// over or cleaned up. A set in the order of the paths, a folder before what is in it.
+type Made = BTreeSet<PathBuf>;
+
+/// Copies what is in `from` to `to` and notes it in `made`. What is there already is checked
+/// byte by byte when the move made it, and stops the move when it did not. `progress` is told
+/// the share done, 0 to 1.
+fn copy(from: &Path, to: &Path, made: &mut Made, progress: &dyn Fn(f32)) -> io::Result<()> {
     let entries = list(from)?;
     let size = |entry: &Entry| match entry.kind {
         // The small ones count for something too.
@@ -164,20 +199,14 @@ fn copy(from: &Path, to: &Path, progress: &dyn Fn(f32)) -> io::Result<()> {
     let total = entries.iter().map(size).sum::<u64>().max(1);
     let mut done = 0;
     for entry in &entries {
-        let (source, target) = (from.join(&entry.path), to.join(&entry.path));
-        let result = match entry.kind {
-            Kind::Folder => fs::create_dir_all(&target),
-            Kind::Link => copy_link(&source, &target),
-            Kind::File { .. } => copy_file(&source, &target),
-        };
-        match result {
+        match copy_entry(from, to, entry, made) {
             Ok(()) => {}
             // The game goes on meanwhile and may have deleted it: nothing to move.
-            Err(_) if fs::symlink_metadata(&source).is_err() => {}
+            Err(_) if fs::symlink_metadata(from.join(&entry.path)).is_err() => {}
             Err(e) => {
                 return Err(io::Error::new(
                     e.kind(),
-                    format!("{}: {e}", source.display()),
+                    format!("{}: {e}", from.join(&entry.path).display()),
                 ));
             }
         }
@@ -187,33 +216,99 @@ fn copy(from: &Path, to: &Path, progress: &dyn Fn(f32)) -> io::Result<()> {
     Ok(())
 }
 
-fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
-    if !differs(from, to)? {
-        return Ok(());
+fn copy_entry(from: &Path, to: &Path, entry: &Entry, made: &mut Made) -> io::Result<()> {
+    let path = &entry.path;
+    let (source, target) = (from.join(path), to.join(path));
+    if path.to_str().is_none_or(|text| text.contains(['\n', '\r'])) {
+        return Err(io::Error::other("its name cannot be noted"));
     }
-    fs::copy(from, to)?;
-    // On the disk before the original goes. A read-only copy cannot be opened to write.
-    if let Ok(file) = fs::File::options().write(true).open(to) {
-        file.sync_all()?;
+    let there = fs::symlink_metadata(&target).ok();
+    let own = made.contains(path);
+    if there.is_some() && !own {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    // Before it is made: one that fails half way is cleaned up too.
+    made.insert(path.clone());
+    // It was something else when it was copied first.
+    let kept = there.is_some_and(|there| match entry.kind {
+        Kind::Folder => there.is_dir(),
+        Kind::File { .. } => there.is_file(),
+        Kind::Link => there.file_type().is_symlink(),
+    });
+    if own && !kept {
+        remove(&target)?;
+    }
+    match entry.kind {
+        Kind::Folder if kept => Ok(()),
+        Kind::Folder => fs::create_dir(&target),
+        Kind::Link => copy_link(from, to, path),
+        Kind::File { .. } if kept && same(&source, &target)? => Ok(()),
+        Kind::File { .. } => {
+            fs::copy(&source, &target)?;
+            // On the disk before the original goes. A read-only copy cannot be opened to
+            // write.
+            if let Ok(file) = fs::File::options().write(true).open(&target) {
+                file.sync_all()?;
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Removes a file, a link or an empty folder; one that is not there is removed.
+fn remove(path: &Path) -> io::Result<()> {
+    let result = match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => fs::remove_dir(path),
+        Ok(_) => fs::remove_file(path),
+        Err(e) => Err(e),
+    };
+    match result {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+/// Takes back from `to` what the move made there; what others put in stays, with its folder.
+fn clean(to: &Path, made: &Made) {
+    for path in made.iter().rev() {
+        if let Err(e) = remove(&to.join(path)) {
+            tracing::warn!("data folder: {} stays: {e}", to.join(path).display());
+        }
+    }
+}
+
+/// Puts the names in the new folder on the disk, not only the bytes: until then a power cut
+/// could lose them.
+fn settle(folder: &Path, made: &Made) -> io::Result<()> {
+    if cfg!(unix) {
+        for path in made.iter().map(|path| folder.join(path)) {
+            if fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) {
+                fs::File::open(&path)?.sync_all()?;
+            }
+        }
+        for folder in [Some(folder), folder.parent()].into_iter().flatten() {
+            fs::File::open(folder)?.sync_all()?;
+        }
     }
     Ok(())
 }
 
-/// Deletes from `from` what is in `to`, and the folders that are left empty. What is not
-/// there, or cannot be deleted, stays.
+/// Deletes from `from` what is the same in `to`, and the folders that are left empty. What is
+/// not, or cannot be deleted, stays.
 fn delete_moved(from: &Path, to: &Path) -> io::Result<()> {
     let entries = list(from)?;
     // What is inside a folder comes after it in the list.
     for entry in entries.iter().rev() {
         let (source, target) = (from.join(&entry.path), to.join(&entry.path));
-        let there = fs::symlink_metadata(&target);
-        let result = match entry.kind {
-            Kind::Folder => fs::remove_dir(&source),
-            Kind::File { size } if there.as_ref().is_ok_and(|t| t.len() == size) => {
-                fs::remove_file(&source)
-            }
-            Kind::Link if there.is_ok() => fs::remove_file(&source),
-            _ => Err(io::Error::other("it is not in the new folder")),
+        let moved = match entry.kind {
+            Kind::Folder => Ok(true),
+            Kind::File { .. } => same(&source, &target),
+            Kind::Link => Ok(fs::symlink_metadata(&target).is_ok()),
+        };
+        let result = match moved {
+            Ok(true) => remove(&source),
+            Ok(false) => Err(io::Error::other("it is not the same in the new folder")),
+            Err(e) => Err(e),
         };
         if let Err(e) = result {
             tracing::warn!("data folder: {} stays: {e}", source.display());
@@ -222,6 +317,39 @@ fn delete_moved(from: &Path, to: &Path) -> io::Result<()> {
     // Only when nothing is left in it.
     let _ = fs::remove_dir(from);
     Ok(())
+}
+
+/// A move begun and not finished, as [`PENDING`] has it: a line for the old folder, one for
+/// the new, then one for each thing made there.
+struct Pending {
+    from: PathBuf,
+    to: PathBuf,
+    made: Made,
+}
+
+impl Pending {
+    fn write(&self, file: &Path) -> io::Result<()> {
+        let mut text = String::new();
+        for path in [&self.from, &self.to].into_iter().chain(&self.made) {
+            let path = path
+                .to_str()
+                .filter(|path| !path.contains(['\n', '\r']))
+                .ok_or_else(|| io::Error::other("a folder's name cannot be noted"))?;
+            text.push_str(path);
+            text.push('\n');
+        }
+        write(file, text.as_bytes())
+    }
+
+    fn read(file: &Path) -> Option<Pending> {
+        let text = fs::read_to_string(file).ok()?;
+        let mut lines = text.split_terminator('\n').map(PathBuf::from);
+        Some(Pending {
+            from: lines.next()?,
+            to: lines.next()?,
+            made: lines.collect(),
+        })
+    }
 }
 
 /// The game's folder within the folder the player picked: that one itself when it is empty or
@@ -271,25 +399,18 @@ fn plan(dirs: &Dirs, picked: &Path) -> Result<PathBuf, Refusal> {
 
 /// Copies `dirs`' data to `to` and leaves the rest to the next start.
 fn begin(dirs: &Dirs, to: &Path, progress: &dyn Fn(f32)) -> io::Result<()> {
-    let pending = dirs.config.join(PENDING);
-    let from = dirs
-        .data
-        .to_str()
-        .ok_or_else(|| io::Error::other("the folder's name is not text"))?;
     let existed = to.is_dir();
-    let copied = fs::create_dir_all(to)
-        .and_then(|()| copy(&dirs.data, to, progress))
-        .and_then(|()| write(&pending, format!("{from}\n{}\n", to.display()).as_bytes()));
+    fs::create_dir_all(to)?;
+    let mut move_ = Pending {
+        from: dirs.data.clone(),
+        to: to.to_path_buf(),
+        made: Made::new(),
+    };
+    let file = dirs.config.join(PENDING);
+    let copied = copy(&dirs.data, to, &mut move_.made, progress).and_then(|()| move_.write(&file));
     if copied.is_err() {
-        let _ = fs::remove_file(&pending);
-        // It was free before: what is in it is this copy.
-        for entry in list(to).unwrap_or_default().iter().rev() {
-            let path = to.join(&entry.path);
-            let _ = match entry.kind {
-                Kind::Folder => fs::remove_dir(&path),
-                _ => fs::remove_file(&path),
-            };
-        }
+        let _ = fs::remove_file(&file);
+        clean(to, &move_.made);
         if !existed {
             let _ = fs::remove_dir(to);
         }
@@ -300,37 +421,89 @@ fn begin(dirs: &Dirs, to: &Path, progress: &dyn Fn(f32)) -> io::Result<()> {
 /// Finishes the move `usual` has pending, if any; `usual` are the directories without a
 /// pointer. `None`: there is none.
 fn finish_in(usual: &Dirs) -> Option<Report> {
-    let pending = usual.config.join(PENDING);
-    let text = fs::read_to_string(&pending).ok()?;
-    let mut lines = text.lines().map(PathBuf::from);
-    let (Some(from), Some(to)) = (lines.next(), lines.next()) else {
-        let _ = fs::remove_file(&pending);
+    let file = usual.config.join(PENDING);
+    let Some(mut pending) = Pending::read(&file) else {
+        let _ = fs::remove_file(&file);
         return None;
     };
-    let pointer = usual.config.join(POINTER);
-    let moved = || -> io::Result<()> {
-        // Stopped after the switch, only the old files are left to delete.
-        if read_pointer(usual).as_deref() != Some(&*to) {
-            if !to.is_dir() {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotFound,
-                    format!("{} is not there", to.display()),
-                ));
-            }
-            copy(&from, &to, &|_| {})?;
-            write(&pointer, format!("{}\n", to.display()).as_bytes())?;
-        }
-        if let Err(e) = delete_moved(&from, &to) {
-            tracing::warn!("data folder: the old files stay: {e}");
-        }
+    // Stopped after the switch, only the old files are left to delete.
+    let switched = read_pointer(usual).as_deref() == Some(&*pending.to);
+    let report = if !switched && !pending.to.is_dir() {
+        Report::Gone(pending.to.clone())
+    } else if let Err(e) = if switched {
         Ok(())
+    } else {
+        switch(usual, &mut pending)
+    } {
+        clean(&pending.to, &pending.made);
+        let _ = fs::remove_dir(&pending.to);
+        Report::Failed(e.to_string())
+    } else {
+        // The songs may have been in it: the settings name their folder whole.
+        match follow_songs(usual, &pending)
+            .and_then(|()| delete_moved(&pending.from, &pending.to).map_err(|e| e.to_string()))
+        {
+            Ok(()) => {}
+            Err(e) => tracing::warn!("data folder: the old files stay: {e}"),
+        }
+        Report::Moved(pending.to.clone())
     };
-    let result = moved();
-    let _ = fs::remove_file(&pending);
-    Some(match result {
-        Ok(()) => Report::Moved(to),
-        Err(e) => Report::Failed(e.to_string()),
-    })
+    let _ = fs::remove_file(&file);
+    Some(report)
+}
+
+/// Copies what changed since the game copied the data, takes out what it deleted since, and
+/// points at the new folder.
+fn switch(usual: &Dirs, pending: &mut Pending) -> io::Result<()> {
+    let Pending { from, to, made } = pending;
+    copy(from, to, made, &|_| {})?;
+    let gone: Vec<PathBuf> = made
+        .iter()
+        .rev()
+        .filter(|path| fs::symlink_metadata(from.join(path)).is_err())
+        .cloned()
+        .collect();
+    for path in gone {
+        remove(&to.join(&path))?;
+        made.remove(&path);
+    }
+    settle(to, made)?;
+    let pointer = usual.config.join(POINTER);
+    write(&pointer, format!("{}\n", to.display()).as_bytes())?;
+    if cfg!(unix)
+        && let Err(e) = fs::File::open(&usual.config).and_then(|dir| dir.sync_all())
+    {
+        // Not known to be on the disk: the old files must be the ones in use.
+        let _ = fs::remove_file(&pointer);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Points the settings at the songs folder's new place, if it was in the data folder.
+fn follow_songs(usual: &Dirs, pending: &Pending) -> Result<(), String> {
+    let file = usual.settings_file();
+    let songs = crate::settings::load(&file).settings.paths.songs;
+    let Some(songs) = songs else {
+        return Ok(());
+    };
+    match songs.strip_prefix(&pending.from) {
+        Ok(inside) => crate::settings::saver::write_songs(&file, &pending.to.join(inside)),
+        Err(_) => Ok(()),
+    }
+}
+
+/// Waits until no other game runs on `data`; `false` when one still does. The one that asked
+/// for the restart may take a moment to close.
+fn alone(data: &Path) -> bool {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while crate::instance::is_running(data) {
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    true
 }
 
 /// Finishes a move the last run began. Call at the start, before anything asks for
@@ -339,7 +512,11 @@ pub fn finish() {
     let Some(usual) = Dirs::usual().filter(|dirs| !dirs.portable) else {
         return;
     };
-    if let Some(done) = finish_in(&usual) {
+    let pending = Pending::read(&usual.config.join(PENDING));
+    if pending.is_some_and(|pending| !alone(&pending.from)) {
+        // It still writes to the old folder, and finishes the move as it restarts.
+        tracing::info!("data folder: another game is running, the move waits");
+    } else if let Some(done) = finish_in(&usual) {
         report(done);
     } else if let Some(missing) = read_pointer(&usual).filter(|folder| !folder.is_dir()) {
         report(Report::Missing(missing));

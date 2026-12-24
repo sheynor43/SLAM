@@ -119,6 +119,11 @@ pub fn try_forward_in(runtime_dir: &Path, data_dir: &Path, paths: &[PathBuf]) ->
     platform::send(runtime_dir, &channel_name(data_dir), &message).is_ok()
 }
 
+/// Whether an instance is running on `data_dir`: it is sent nothing.
+pub fn is_running(data_dir: &Path) -> bool {
+    platform::send(&runtime_dir(), &channel_name(data_dir), &[]).is_ok()
+}
+
 /// The running listener; dropping it closes the channel (see the module notes).
 pub struct Listener {
     /// Closes the channel when dropped.

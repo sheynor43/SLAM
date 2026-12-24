@@ -4,6 +4,11 @@
 /// not show.
 const STIFFNESS: f32 = 9.2;
 
+/// How fast the spring takes the way, a second, for a move of `duration_ns`.
+fn rate(duration_ns: u64) -> f32 {
+    STIFFNESS / (duration_ns.max(1) as f64 / 1e9) as f32
+}
+
 /// A value that goes to its target as a damped spring: it leaves gently, and a target that
 /// moves on under it, as a held slider's does, bends its way without a jolt. Copy; no
 /// allocation.
@@ -34,6 +39,13 @@ impl ScaleMotion {
             (self.from, self.speed) = self.state(now_ns, duration_ns);
             self.to = to;
             self.start_ns = now_ns;
+            // Faster than this towards a near target it would go past it.
+            let most = -rate(duration_ns) * (self.from - to);
+            self.speed = if most >= 0.0 {
+                self.speed.min(most)
+            } else {
+                self.speed.max(most)
+            };
         }
     }
 
@@ -49,7 +61,7 @@ impl ScaleMotion {
             return (self.to, 0.0);
         }
         let t = (since as f64 / 1e9) as f32;
-        let rate = STIFFNESS / (duration_ns as f64 / 1e9) as f32;
+        let rate = rate(duration_ns);
         let away = self.from - self.to;
         let push = self.speed + rate * away;
         let fade = (-rate * t).exp();
@@ -118,5 +130,15 @@ mod tests {
         // The first moments are slower than the middle of the way.
         assert!(steps[5] - steps[0] < steps[60] - steps[55]);
         assert!(2.0 - steps[499] < 2e-3, "no jump at the end");
+    }
+
+    #[test]
+    fn a_nearer_target_on_the_way_is_not_passed() {
+        let mut motion = ScaleMotion::new(1.0);
+        motion.set_target(1.5, 0, 500 * MS);
+        motion.set_target(1.15, 50 * MS, 500 * MS);
+        for ms in 50..600 {
+            assert!(motion.value(ms * MS, 500 * MS) <= 1.15 + 1e-4, "{ms} ms");
+        }
     }
 }

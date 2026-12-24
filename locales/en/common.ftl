@@ -1951,3 +1951,4 @@ data-move-portable = This is the portable version: its data is beside the game, 
 data-move-same = It is the same folder, or one inside it
 data-move-taken = There is a SLAM folder with files already
 data-move-name = The path has characters that cannot be saved
+data-move-gone = The new folder is gone: { $folder }

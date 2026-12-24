@@ -97,7 +97,7 @@ fn a_new_folder_gone_before_the_start_keeps_the_old_one() {
     let to = plan(&dirs, &temp.0.join("disk")).unwrap();
     begin(&dirs, &to, &|_| {}).unwrap();
     fs::rename(temp.0.join("disk"), temp.0.join("unplugged")).unwrap();
-    assert!(matches!(finish_in(&dirs), Some(Report::Failed(_))));
+    assert!(matches!(finish_in(&dirs), Some(Report::Gone(_))));
     assert_eq!(read_pointer(&dirs), None);
     assert_eq!(temp.read("old/scores/a.json").as_deref(), Some("score"));
 }
@@ -173,4 +173,106 @@ fn a_link_moves_as_a_link_and_what_it_points_at_stays() {
     assert_eq!(temp.read("elsewhere/mine.osr").as_deref(), Some("mine"));
     assert_eq!(temp.read("disk/linked/mine.osr").as_deref(), Some("mine"));
     assert!(!temp.0.join("old/linked").exists());
+}
+
+#[test]
+fn a_file_changed_without_its_size_is_copied_again() {
+    let temp = filled("same-size");
+    let dirs = temp.dirs();
+    let to = plan(&dirs, &temp.0.join("disk")).unwrap();
+    begin(&dirs, &to, &|_| {}).unwrap();
+    temp.write("old/scores/a.json", "SCORE");
+    // The copy looks newer than the original.
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    let copy = fs::File::options()
+        .write(true)
+        .open(to.join("scores/a.json"))
+        .unwrap();
+    copy.set_modified(later).unwrap();
+    finish_in(&dirs).unwrap();
+    assert_eq!(temp.read("disk/scores/a.json").as_deref(), Some("SCORE"));
+}
+
+#[test]
+fn what_was_deleted_meanwhile_does_not_come_back() {
+    let temp = filled("deleted");
+    let dirs = temp.dirs();
+    let to = plan(&dirs, &temp.0.join("disk")).unwrap();
+    begin(&dirs, &to, &|_| {}).unwrap();
+    fs::remove_dir_all(temp.0.join("old/replays")).unwrap();
+    finish_in(&dirs).unwrap();
+    assert!(!temp.0.join("disk/replays").exists());
+    assert_eq!(temp.read("disk/scores/a.json").as_deref(), Some("score"));
+}
+
+#[test]
+fn the_players_own_files_in_the_new_folder_are_never_touched() {
+    let temp = filled("theirs");
+    let dirs = temp.dirs();
+    let to = plan(&dirs, &temp.0.join("disk")).unwrap();
+    begin(&dirs, &to, &|_| {}).unwrap();
+    temp.write("disk/notes.txt", "theirs");
+    temp.write("disk/scores/z.json", "theirs");
+    // One in the way of a file that comes later stops the move.
+    temp.write("disk/scores/new.json", "theirs");
+    temp.write("old/scores/new.json", "ours");
+    assert!(matches!(finish_in(&dirs), Some(Report::Failed(_))));
+    for path in ["notes.txt", "scores/z.json", "scores/new.json"] {
+        assert_eq!(
+            temp.read(&format!("disk/{path}")).as_deref(),
+            Some("theirs")
+        );
+    }
+    // The copy itself is gone, and the data is where it was.
+    assert_eq!(temp.read("disk/scores/a.json"), None);
+    assert_eq!(temp.read("old/scores/a.json").as_deref(), Some("score"));
+    assert_eq!(read_pointer(&dirs), None);
+}
+
+#[test]
+fn a_songs_folder_in_the_data_is_followed() {
+    let temp = filled("songs");
+    let dirs = temp.dirs();
+    temp.write("old/Songs/1/map.osu", "map");
+    let mut settings = crate::settings::Settings::default();
+    settings.paths.songs = Some(dirs.data.join("Songs"));
+    crate::settings::save(&dirs.settings_file(), &settings).unwrap();
+    let to = plan(&dirs, &temp.0.join("disk")).unwrap();
+    begin(&dirs, &to, &|_| {}).unwrap();
+    finish_in(&dirs).unwrap();
+    let songs = crate::settings::load(&dirs.settings_file())
+        .settings
+        .paths
+        .songs;
+    assert_eq!(songs, Some(to.join("Songs")));
+    assert_eq!(temp.read("disk/Songs/1/map.osu").as_deref(), Some("map"));
+}
+
+#[cfg(unix)]
+#[test]
+fn links_within_the_data_point_at_its_new_place() {
+    use std::os::unix::fs::symlink;
+    let temp = filled("inner");
+    let dirs = temp.dirs();
+    symlink("a.json", temp.0.join("old/scores/latest")).unwrap();
+    symlink(temp.0.join("old/scores"), temp.0.join("old/whole")).unwrap();
+    let to = plan(&dirs, &temp.0.join("disk")).unwrap();
+    begin(&dirs, &to, &|_| {}).unwrap();
+    finish_in(&dirs).unwrap();
+    assert_eq!(temp.read("disk/scores/latest").as_deref(), Some("score"));
+    assert_eq!(temp.read("disk/whole/a.json").as_deref(), Some("score"));
+}
+
+#[test]
+fn a_folder_with_a_space_at_its_end_is_found_again() {
+    if cfg!(windows) {
+        return;
+    }
+    let temp = filled("space");
+    let dirs = temp.dirs();
+    fs::create_dir_all(temp.0.join("disk ")).unwrap();
+    let to = plan(&dirs, &temp.0.join("disk ")).unwrap();
+    begin(&dirs, &to, &|_| {}).unwrap();
+    finish_in(&dirs).unwrap();
+    assert_eq!(read_pointer(&dirs), Some(to));
 }

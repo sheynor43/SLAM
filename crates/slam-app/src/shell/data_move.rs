@@ -120,6 +120,14 @@ impl ShellState {
         let (variant, detail) = match report {
             Report::Moved(folder) => (import::TOAST_DATA_MOVED, folder.display().to_string()),
             Report::Failed(reason) => (import::TOAST_DATA_FAILED, reason),
+            Report::Gone(folder) => {
+                let mut args = slam_ui::i18n::FluentArgs::new();
+                args.set("folder", folder.display().to_string());
+                let reason = self.localizer.as_ref().map_or_else(String::new, |l| {
+                    l.format("data-move-gone", Some(&args)).into_owned()
+                });
+                (import::TOAST_DATA_FAILED, reason)
+            }
             Report::Missing(folder) => (import::TOAST_DATA_MISSING, folder.display().to_string()),
         };
         self.show_dynamic_notice(variant, detail, now_ns);

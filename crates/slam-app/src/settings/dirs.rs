@@ -100,7 +100,8 @@ pub const MARKERS: [&str; 4] = [
 /// The folder the pointer of `usual` names, if there is one.
 pub(crate) fn read_pointer(usual: &Dirs) -> Option<PathBuf> {
     let text = std::fs::read_to_string(usual.config.join(POINTER)).ok()?;
-    let path = PathBuf::from(text.trim());
+    // A folder's name may end in a space.
+    let path = PathBuf::from(text.strip_suffix('\n').unwrap_or(&text));
     path.is_absolute().then_some(path)
 }
 

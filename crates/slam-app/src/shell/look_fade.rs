@@ -82,8 +82,9 @@ impl LookChange {
         }
     }
 
+    /// The picture wanted now, 0 for none: one nobody took in time is wanted no more.
     pub(super) fn asked(&self) -> u64 {
-        self.asked
+        self.until_ns.map_or(0, |_| self.asked)
     }
 
     /// Whether `settings`' look may be put in force at `now_ns`. `fades`: a picture is wanted
@@ -323,10 +324,12 @@ mod tests {
         assert_eq!(change.asked(), 1, "one picture for a change");
         taken.store(1, Ordering::Release);
         assert!(change.ready(&russian, true, 2 * MS));
+        assert_eq!(change.asked(), 0);
 
         let nord = with(|s| s.general.colour_scheme = ColourScheme::Nord);
         assert!(!change.ready(&nord, true, 3 * MS));
         assert!(change.ready(&nord, true, 3 * MS + WAIT_NS), "nobody draws");
+        assert_eq!(change.asked(), 0, "nor later");
         assert!(change.ready(&nord, true, 4 * MS));
     }
 
