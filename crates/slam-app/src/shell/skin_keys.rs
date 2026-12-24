@@ -104,16 +104,15 @@ impl ShellState {
                 .cloned()
                 .unwrap_or_else(|| format("settings-option-default-skin", None))
         };
-        let mut place = FluentArgs::new();
-        place.set("number", at + 1);
-        place.set("count", count);
-        let mut around = FluentArgs::new();
-        around.set("previous", name((at + count - 1) % count));
-        around.set("next", name((at + 1) % count));
+        let beside = |key: &str, i: usize| {
+            let mut args = FluentArgs::new();
+            args.set("name", name(i));
+            Arc::from(format(key, Some(&args)))
+        };
         let words = SkinOsdWords {
-            title: Arc::from(format("skin-osd-title", Some(&place))),
             name: Arc::from(name(at)),
-            neighbours: Arc::from(format("skin-osd-neighbours", Some(&around))),
+            previous: beside("skin-osd-previous", (at + count - 1) % count),
+            next: beside("skin-osd-next", (at + 1) % count),
         };
         self.skin_osd.show(words, step, now_ns, &self.theme);
     }

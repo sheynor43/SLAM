@@ -13,6 +13,7 @@ use slam_input::{
 };
 use slam_osu::replay::Actions;
 use slam_play::input::{Binding, Bindings, Input, MAX_BINDINGS};
+use slam_play::metronome::MetronomeConfig;
 use slam_play::{BackgroundSettings, FpsCorner, FpsMode};
 use slam_ui::cursor::CursorStyle;
 use slam_ui::song_select::{DifficultyInfo, GroupMode, SortMode};
@@ -159,6 +160,13 @@ pub struct General {
     pub show_hotkey_hints: bool,
     /// The main menu's tile of the project's links.
     pub menu_links: bool,
+    /// Whether the welcome window was shown and closed (ADR-0269): it opens by itself until
+    /// then.
+    pub welcome_seen: bool,
+    /// The version of the legal documents the player accepted (ADR-0281); 0: none.
+    pub legal_accepted: u32,
+    /// Which interface it is (ADR-0282).
+    pub ui_style: UiStyle,
     /// The interface colour scheme (ADR-0117).
     #[serde(serialize_with = "serialize_colour_scheme")]
     pub colour_scheme: ColourScheme,
@@ -302,9 +310,12 @@ impl Default for General {
             animation_speed: 1.0,
             show_hotkey_hints: true,
             menu_links: true,
+            welcome_seen: false,
+            legal_accepted: 0,
+            ui_style: UiStyle::default(),
             colour_scheme: ColourScheme::default(),
             volume_overlay: OverlayStyle::Rings,
-            menu_scale: 1.0,
+            menu_scale: 0.8,
             game_scale: 1.0,
             menu_background: MenuBackground::default(),
             menu_cursor: CursorStyle::Slam,
@@ -1539,6 +1550,9 @@ pub struct Gameplay {
     pub snaking_out: bool,
     /// Hit lighting on hit circles and slider ends (lazer's `OsuSetting.HitLighting`).
     pub hit_lighting: bool,
+    /// Hit circles and slider ends grow and fade when hit (lazer's
+    /// `OsuRulesetSetting.HitAnimations`); off: they are gone almost at once.
+    pub hit_animations: bool,
     /// Shows combo burst images and plays their sounds at combo milestones.
     pub combo_bursts: bool,
     /// Shows the key overlay during play (lazer's `OsuSetting.KeyOverlay`, ADR-0113).
@@ -1636,6 +1650,7 @@ impl Default for Gameplay {
             snaking_in: false,
             snaking_out: false,
             hit_lighting: true,
+            hit_animations: true,
             combo_bursts: true,
             key_overlay: false,
             key_overlay_animation: KeyOverlayAnimation::default(),
@@ -1661,31 +1676,51 @@ pub enum PauseMenuStyle {
     /// SLAM's own look.
     #[default]
     Slam,
-    /// The menu of osu!lazer.
-    Lazer,
     /// The images of the skin, laid out as in stable.
     Stable,
 }
 
 impl PauseMenuStyle {
-    pub const ALL: [PauseMenuStyle; 3] = [
-        PauseMenuStyle::Slam,
-        PauseMenuStyle::Lazer,
-        PauseMenuStyle::Stable,
-    ];
+    pub const ALL: [PauseMenuStyle; 2] = [PauseMenuStyle::Slam, PauseMenuStyle::Stable];
 
     /// The name in the settings file.
     pub fn name(self) -> &'static str {
         match self {
             PauseMenuStyle::Slam => "slam",
-            PauseMenuStyle::Lazer => "lazer",
             PauseMenuStyle::Stable => "stable",
         }
     }
 
-    /// The value called `name`.
+    /// The value called `name`; lazer's menu of old files is SLAM's now (ADR-0283).
     pub fn from_name(name: &str) -> Option<PauseMenuStyle> {
+        if name == "lazer" {
+            return Some(PauseMenuStyle::Slam);
+        }
         PauseMenuStyle::ALL.into_iter().find(|s| s.name() == name)
+    }
+}
+
+/// Which interface the menus have (ADR-0210, ADR-0282). Stable's is to come: the settings show
+/// it, and it cannot be chosen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiStyle {
+    #[default]
+    Slam,
+}
+
+impl UiStyle {
+    pub const ALL: [UiStyle; 1] = [UiStyle::Slam];
+
+    /// The name in the settings file.
+    pub fn name(self) -> &'static str {
+        match self {
+            UiStyle::Slam => "slam",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<UiStyle> {
+        UiStyle::ALL.into_iter().find(|style| style.name() == name)
     }
 }
 
@@ -1852,7 +1887,7 @@ pub enum BreakDisplay {
     /// The skin's section pass or fail (stable), the default.
     #[default]
     Section,
-    /// SLAM's ring with the time left.
+    /// SLAM's line with the time left (ADR-0278).
     Slam,
 }
 
@@ -2329,6 +2364,9 @@ pub struct Settings {
     pub hotkeys: Hotkeys,
     pub updates: Updates,
     pub scaling: Scaling,
+    /// The practice's metronome (ADR-0268), as the player left it on the bar.
+    #[serde(serialize_with = "serialize_metronome")]
+    pub metronome: MetronomeConfig,
 }
 
 /// What is drawn into a part of the window (ADR-0261).
@@ -2361,6 +2399,20 @@ impl ScalingMode {
     pub fn from_name(name: &str) -> Option<ScalingMode> {
         ScalingMode::ALL.into_iter().find(|m| m.name() == name)
     }
+}
+
+fn serialize_metronome<S: Serializer>(
+    metronome: &MetronomeConfig,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeStruct;
+    let mut table = serializer.serialize_struct("Metronome", 5)?;
+    table.serialize_field("on", &metronome.on)?;
+    table.serialize_field("volume", &metronome.volume)?;
+    table.serialize_field("division", &metronome.division)?;
+    table.serialize_field("sound", metronome.sound.name())?;
+    table.serialize_field("accent", &metronome.accent)?;
+    table.end()
 }
 
 /// Screen scaling (ADR-0261); the defaults and ranges are lazer's.

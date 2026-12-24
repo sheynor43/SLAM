@@ -84,6 +84,8 @@ pub struct LinksSnapshot {
     pub lit: f32,
     /// Where the faint logo is on its round, in turns.
     pub drift: f32,
+    /// When this was, for the tile's way out of the window and back.
+    pub now_ns: u64,
 }
 
 impl Carousel {
@@ -183,6 +185,7 @@ impl Carousel {
             } else {
                 0.0
             },
+            now_ns,
         })
     }
 }

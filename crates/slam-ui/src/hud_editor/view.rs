@@ -48,15 +48,6 @@ fn time_face(theme: &Theme, s: f32) -> Face {
     }
 }
 
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
-    }
-}
-
 impl EditorView {
     pub fn new(registry: Arc<FontRegistry>, theme: Theme, labels: &EditorLabels) -> EditorView {
         EditorView {
@@ -362,7 +353,7 @@ impl Draw<'_> {
                 let by = (1.0 - t.control_press_scale) * press / 2.0;
                 let by = by * r.width.min(4.0 * r.height);
                 let shrunk = rect(r.x + by, r.y + by, r.width - 2.0 * by, r.height - 2.0 * by);
-                let fill = mix(*colour, *hot, (lit + press).min(1.0));
+                let fill = Color::mix(*colour, *hot, (lit + press).min(1.0));
                 pen.rect(&shrunk, fill, *radius);
             }
             Paint::Text { line, colour } => pen.line(line, [r.x, r.y], *colour),

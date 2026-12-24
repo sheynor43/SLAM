@@ -8,7 +8,7 @@ use slam_render::shape::{Shape, ShapeBatch};
 use slam_render::sprite::SpriteBatch;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
-use super::button::{Button, ButtonIcon, ButtonKind, ButtonLayout, LinkTile, colours_of_tile, mix};
+use super::button::{Button, ButtonIcon, ButtonKind, ButtonLayout, LinkTile, colours_of_tile};
 use super::{Look, draw};
 use crate::anim::{Towards, ease_out_cubic};
 use crate::menu::Rect;
@@ -141,7 +141,7 @@ impl LinkTileView {
         let (hot, ink) = colours_of_tile(theme, button);
         let fill = if button.is_hovered() || hover > 0.0 {
             let idle = colours_of_tile(theme, &Button::new(ButtonKind::Normal)).0;
-            mix(idle, hot, hover)
+            Color::mix(idle, hot, hover)
         } else {
             hot
         };

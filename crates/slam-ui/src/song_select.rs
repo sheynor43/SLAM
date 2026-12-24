@@ -49,6 +49,9 @@ pub use footer_anim::{FooterAnim, FooterPresence};
 
 /// The part of the window's width the left column keeps at least.
 const LIST_LEFT_LIMIT: f32 = 0.38;
+/// The furthest the list reaches from the right edge, in heights of the window: a larger scale
+/// makes its texts and cards larger, not the list wider than this.
+const LIST_MOST_REACH: f32 = 0.66;
 
 /// The corner logo's size in reference pixels: lazer's song select shows its logo at 0.4
 /// (ADR-0186).
@@ -58,10 +61,10 @@ pub use info_panel::measure_chip_rows;
 pub use mod_select::{
     CustomisationLayout, CustomisationSnapshot, CustomisationState, Flow, MAX_CHOICES,
     MAX_PRESET_NAME, MAX_PRESETS, MAX_SETTING_ROWS, MenuItem, ModColumns, ModEffect, ModHover,
-    ModSelect, ModSelectAction, ModSelectLayout, ModSelectSnapshot, MultiplierTone, PresetEntry,
-    PresetMenu, SaveForm, SaveFormParts, SaveSkin, SettingRow, SettingRowKind, SettingValue,
-    TileBlockers, TileDetail, TileDetails, TileFlags, TileMeasure, TileMultipliers, column_counts,
-    push_multiplier,
+    ModSelect, ModSelectAction, ModSelectLayout, ModSelectSnapshot, ModTexts, MultiplierTone,
+    PresetEntry, PresetMenu, SaveForm, SaveFormParts, SaveSkin, SettingRow, SettingRowKind,
+    SettingValue, TileBlockers, TileDetail, TileDetails, TileFlags, TileMeasure, TileMultipliers,
+    column_counts, push_multiplier,
 };
 pub use mod_view::{ModPanelLabels, measure_mod_select};
 pub use score_card::{ScoreItem, ScoreMenu};
@@ -448,7 +451,7 @@ const INFO_LEFT_PART: f32 = 0.5;
 const INFO_WIDTH_FACTOR: f32 = 1.2;
 
 /// How far the filter row's boxes may give way, as a part of the mockup's widths.
-const FILTER_LEAST_PART: f32 = 0.75;
+const FILTER_LEAST_PART: f32 = 1.15;
 
 impl SongSelectLayout {
     /// The layout with the mod select panel showing only the columns of `columns` that have
@@ -484,10 +487,11 @@ impl SongSelectLayout {
         // On a narrow or enlarged window the list keeps to the right of this much of the left
         // (the mockup's own 1920 px leave it 41 %).
         let least_x = width * LIST_LEFT_LIMIT;
-        let list_x = (width - m.arc_reach * scale).max(least_x + m.open_lift * scale);
+        let over = (m.arc_reach * scale - height * LIST_MOST_REACH).max(0.0);
+        let list_x = (width - m.arc_reach * scale + over).max(least_x + m.open_lift * scale);
         // The leftmost the cards reach (the open set), where the panel on the left ends.
         let list_left = list_x - m.open_lift * scale;
-        let search_x = (width - m.search_reach * scale).max(least_x);
+        let search_x = (width - m.search_reach * scale + over).max(least_x);
         let panel = width - m.search_right * scale - search_x;
         let hint_height = theme.song_detail_size * scale * 1.5;
         let header = Rect {

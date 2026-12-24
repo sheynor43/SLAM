@@ -26,8 +26,9 @@ use slam_skin::{Skin, SkinChain};
 
 use crate::circles::{
     CircleMods, CirclePose, CircleSettings, CircleStyle, CircleTextures, CircleVisual, DIM, Easing,
-    HitCircles, Kind, LEGACY_FADE_DURATION, MISS_WINDOW, PieceLayers, PieceTextures, SkinSprite,
-    Track, centred, circle_pose, combo_colour, kiai_lit, push_approach, tint, value_at,
+    HitCircles, Kind, LEGACY_FADE_DURATION, MISS_WINDOW, PLAIN_FADE_DURATION, PieceLayers,
+    PieceTextures, SkinSprite, Track, centred, circle_pose, combo_colour, kiai_lit, push_approach,
+    tint, value_at,
 };
 use crate::fail::FailFrame;
 use crate::playfield::PlayfieldLayout;
@@ -541,7 +542,9 @@ fn tail_pose(
     object.add(appear, 0.0, 1.0, Easing::None);
     match live.tail {
         None => object.fade_out(hit_time + tail.time_preempt, 500.0),
-        // Hit animations are on.
+        Some(_) if hit && !style.hit_animations => {
+            object.add(hit_time, PLAIN_FADE_DURATION, 0.0, Easing::Out);
+        }
         Some(_) if hit => object.fade_out(hit_time + 800.0, 0.0),
         Some(_) => object.fade_out(hit_time, 100.0),
     }

@@ -211,6 +211,7 @@ pub(super) fn shell_with(link: crate::settings::saver::SaveLink) -> Shell {
         play_origin: [0.0; 2],
         laid_out_for: None,
         tour: None,
+        counters: Arc::default(),
         tour_events: Vec::new(),
         discord: crate::discord::Discord::disabled(),
         state: state(),
@@ -227,6 +228,11 @@ pub(super) fn shell_with(link: crate::settings::saver::SaveLink) -> Shell {
         draw_rate: DrawRateControl::new(),
         rate_switch: DrawRateSwitch::new(LimiterMode::Hz(1000.0)),
         update_rate: AppliedUpdateRate::new(UpdateRateControl::new(), 1000.0),
+        // Nobody draws here: every picture counts as taken.
+        look: crate::shell::look_fade::LookChange::new(
+            &Settings::default(),
+            Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
+        ),
         ui_scale: ScaleMotion::new(1.0),
         saver: Some(link),
         text_input: slam_input::TextInput::default(),
@@ -1790,13 +1796,9 @@ fn the_window_of_a_skin_change_names_the_skin_and_follows_its_setting() {
     skin_key(&mut s, &mut snap, KEY_RIGHT, LATER);
     assert!(!snap.toast.visible, "no notification");
     assert_eq!(&*snap.skin_osd.words.name, "A");
-    let title = snap
-        .skin_osd
-        .words
-        .title
-        .replace(['\u{2068}', '\u{2069}'], "");
-    assert_eq!(title, "SKIN · 2 OF 3");
-    assert!(snap.skin_osd.words.neighbours.contains('B'));
+    let beside = |text: &str| text.replace(['\u{2068}', '\u{2069}'], "");
+    assert!(beside(&snap.skin_osd.words.previous).starts_with("← "));
+    assert_eq!(beside(&snap.skin_osd.words.next), "B →");
     // Several presses: only the last one shows.
     skin_key(&mut s, &mut snap, KEY_RIGHT, LATER + 1);
     skin_key(&mut s, &mut snap, KEY_RIGHT, LATER + 2);
@@ -1873,7 +1875,8 @@ fn pressing_the_data_folder_row_reaches_the_open_call() {
     let mut snap = ShellSnapshot::default();
     s.tick(0, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
     s.tick(TRANSITION_NS, &[], &mut snap);
-    // The General section is the first: its button holds the focus when the panel opens.
+    // The quick setup's button holds the focus when the panel opens; this one is next.
+    s.tick(LATER, &[key(KEY_DOWN)], &mut snap);
     assert_eq!(settings_screen(&s).focus(), Row::OpenDataFolder as usize);
     // The open call is a no-op under test; pressing must go through it without a panic, with
     // and without a known folder.
@@ -1881,7 +1884,7 @@ fn pressing_the_data_folder_row_reaches_the_open_call() {
     let mut none = state().with_data_dir(None);
     none.tick(0, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
     none.tick(TRANSITION_NS, &[], &mut snap);
-    none.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+    none.tick(LATER, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
 }
 
 const KEY_F12: u16 = 69;
@@ -1994,8 +1997,12 @@ fn the_log_file_button_follows_the_folder_button_and_reaches_the_open_call() {
     let mut snap = ShellSnapshot::default();
     s.tick(0, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
     s.tick(TRANSITION_NS, &[], &mut snap);
-    assert_eq!(Row::OpenLogFile as usize, Row::OpenDataFolder as usize + 1);
-    s.tick(LATER, &[key(KEY_DOWN)], &mut snap);
+    assert_eq!(Row::OpenLogFile as usize, Row::OpenDataFolder as usize + 2);
+    s.tick(
+        LATER,
+        &[key(KEY_DOWN), key(KEY_DOWN), key(KEY_DOWN)],
+        &mut snap,
+    );
     assert_eq!(settings_screen(&s).focus(), Row::OpenLogFile as usize);
     // The open call is a no-op under test; pressing goes through it, with and without a
     // known data folder, and the screen stays open.
@@ -2004,7 +2011,11 @@ fn the_log_file_button_follows_the_folder_button_and_reaches_the_open_call() {
     let mut none = state().with_data_dir(None);
     none.tick(0, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
     none.tick(TRANSITION_NS, &[], &mut snap);
-    none.tick(LATER, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
+    none.tick(
+        LATER,
+        &[key(KEY_DOWN), key(KEY_DOWN), key(KEY_DOWN), key(KEY_ENTER)],
+        &mut snap,
+    );
     assert!(none.settings_open());
 }
 

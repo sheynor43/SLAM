@@ -254,3 +254,37 @@ fn the_options_button_and_f3_ask_for_the_options() {
         Some(SongSelectAction::Options)
     );
 }
+
+#[test]
+fn the_buttons_have_room_for_their_words_and_keys_in_every_language() {
+    use crate::menu::view::{Line, Typesetter};
+    let theme = Theme::default().song_select();
+    let layout = FooterLayout::new(1920.0, 1080.0, &theme);
+    let scale = theme.scale(1080.0);
+    let state = FooterState {
+        pin: true,
+        reset: true,
+        ..FooterState::default()
+    };
+    let buttons = layout.buttons(state);
+    let registry = Arc::new(slam_text::FontRegistry::with_builtin());
+    let mut ts = Typesetter::new(registry, theme.font_weight);
+    let mut width = |text: &str| {
+        let mut line = Line::new(text);
+        ts.lay_out(&mut line, theme.song_detail_size * scale);
+        line.layout.width()
+    };
+    // The key's chip, its gap and the least room at both sides.
+    let key = width("F3") + 10.0 * scale + 8.0 * scale;
+    let localizer = crate::i18n::Localizer::builtin().unwrap();
+    for (name, area, hint) in [
+        ("random", buttons.random, key),
+        ("options", buttons.options, key),
+        ("reset", buttons.reset.unwrap(), 0.0),
+    ] {
+        for word in localizer.format_every_language(&format!("song-select-footer-{name}")) {
+            let wanted = width(&word) + hint + 2.0 * 8.0 * scale;
+            assert!(wanted <= area.width, "{word}: {wanted} in {}", area.width);
+        }
+    }
+}

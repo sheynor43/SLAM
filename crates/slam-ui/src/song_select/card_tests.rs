@@ -80,8 +80,10 @@ fn the_cards_have_the_mockups_heights_and_gaps() {
 #[test]
 fn the_list_sits_on_the_mockups_arc() {
     let l = mockup_layout();
-    // 1150 + 0.00032 (y - 520)^2, the open set 40 left of it, a difficulty 10.
-    assert!((l.list.x - 1150.0).abs() < 0.01, "{}", l.list.x);
+    // 0.00032 (y - 520)^2 from the list's edge, the open set 40 left of it, a difficulty 10.
+    // The mockup had the edge at 1150; the list is held to 0.66 of the window's height.
+    let edge = 1920.0 - 0.66 * 1080.0;
+    assert!((l.list.x - edge).abs() < 0.01, "{}", l.list.x);
     assert!((l.arc_centre - 520.0).abs() < 0.01, "{}", l.arc_centre);
     for y in [200.0_f32, 520.0, 700.0, 980.0] {
         let want = 0.00032 * (y - 520.0) * (y - 520.0);
@@ -541,4 +543,18 @@ fn the_search_and_the_beatmap_card_stand_at_the_same_height() {
         let l = SongSelectLayout::new(w, h, &Theme::default());
         assert_eq!(l.search.y, l.info.y, "{w}x{h}");
     }
+}
+
+#[test]
+fn a_larger_scale_does_not_widen_the_list_past_its_most() {
+    let reach = |ui_scale| {
+        let theme = Theme {
+            ui_scale,
+            ..Theme::default()
+        };
+        1920.0 - SongSelectLayout::new(1920.0, 1080.0, &theme).list.x
+    };
+    assert!(reach(0.8) < reach(1.0));
+    assert!((reach(1.0) - 0.66 * 1080.0).abs() < 0.01);
+    assert!((reach(1.3) - reach(1.0)).abs() < 0.01);
 }

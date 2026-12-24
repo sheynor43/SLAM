@@ -132,6 +132,7 @@ fn steady_state(player: ToolbarPlayer) {
         title: "A very long title that does not fit the popup of the player at all".into(),
         artist: "Some artist".into(),
         widths: [380.0, 70.0],
+        subtitle: 0.0,
         look: [0.0, 0.5],
         model: Arc::new(PlayerSnapshot {
             generation: 1,
@@ -502,6 +503,7 @@ fn panel_steady_state(player: ToolbarPlayer) {
         title: "A title".into(),
         artist: "An artist".into(),
         widths: [60.0, 60.0],
+        subtitle: 0.0,
         look: [0.0, 0.5],
         model: model(1, 14),
     };

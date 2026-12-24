@@ -524,3 +524,14 @@ fn everything_is_in_the_window_and_apart() {
         assert!(l.picture.height > 0.0 && l.base.width > 0.0);
     }
 }
+
+/// ADR-0275: a menu scale over 1 leaves the screen as it is at 1.
+#[test]
+fn a_large_menu_scale_keeps_the_builders_bar_apart() {
+    let at =
+        |scale: f32| BuilderLayout::new(1920.0, 1080.0, &Theme::new(Default::default(), scale));
+    assert_eq!(at(1.5).scale(), at(1.0).scale());
+    assert!(at(0.8).scale() < at(1.0).scale());
+    let l = at(1.5);
+    assert!(l.profile_box.x + l.profile_box.width <= l.new_button.x);
+}

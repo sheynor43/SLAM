@@ -274,7 +274,7 @@ impl<D: Device> SliderRenderer<D> {
         s.tint = body.tint;
         s.gradient = [body.gradient.width() as f32, 0.0, 0.0, 0.0];
         s.texels = body.gradient.texels;
-        device.write_buffer(uniforms, 0, s.bytes())?;
+        device.replace_buffer(uniforms, s.bytes())?;
 
         device.begin_pass(Some(target), Some(Color::TRANSPARENT));
         device.set_pipeline(&self.prepass);

@@ -37,7 +37,7 @@ pub use settings::{render_player, render_settings};
 pub use song_select::{render_song_select, render_song_select_variants};
 
 pub const USAGE: &str = "usage: slam-app screenshot MAP.osu --time MS [--time MS ...] \
-                         [--skin DIR] [--scores DIR] [--size WxH] [--dim PERCENT] [--pause slam|lazer|stable] [--skip slam|lazer|skin] [--hud BUILTIN_ID] [--game-scale FACTOR] [--layouts] [--fail] [--breaks slam|section] [--practice] [--language LANG] [--out DIR] [--any-renderer]";
+                         [--skin DIR] [--scores DIR] [--size WxH] [--dim PERCENT] [--pause slam|stable] [--skip slam|lazer|skin] [--hud BUILTIN_ID] [--game-scale FACTOR] [--layouts] [--fail] [--breaks slam|section] [--practice] [--metronome] [--language LANG] [--out DIR] [--any-renderer]";
 
 /// The renderer the references are drawn with.
 pub const REFERENCE_RENDERER: &str = "llvmpipe";
@@ -121,6 +121,8 @@ pub struct Shots {
     pub fail: bool,
     /// Bring the practice bar out (ADR-0265).
     pub practice: bool,
+    /// Open the metronome's panel over it, turned on (ADR-0268).
+    pub metronome: bool,
     /// Language of the HUD and menus.
     pub language: String,
 }
@@ -223,6 +225,9 @@ fn draw_on(device: &mut GlDevice<SdlGlSurface>, shots: &Shots) -> Result<Vec<Fra
     play.set_service_options(scene.service_options());
     if shots.practice {
         play.show_practice();
+    }
+    if shots.metronome {
+        play.show_metronome();
     }
     if shots.fail {
         play.set_menu_style(slam_play::menu_overlay::MenuStyle::Slam, [[0.0; 2]; 3]);
@@ -403,6 +408,7 @@ impl Options {
         let mut pause = None;
         let mut fail = false;
         let mut practice = false;
+        let mut metronome = false;
         let mut layouts = false;
         let mut language = slam_ui::i18n::FALLBACK_LANGUAGE.to_owned();
         let mut hud = None;
@@ -433,6 +439,7 @@ impl Options {
                 "--any-renderer" => any_renderer = true,
                 "--fail" => fail = true,
                 "--practice" => practice = true,
+                "--metronome" => (practice, metronome) = (true, true),
                 "--breaks" => {
                     use slam_play::service::BreakDisplay;
                     settings.service.break_display = match value()?.as_str() {
@@ -468,7 +475,6 @@ impl Options {
                     use slam_play::menu_overlay::MenuStyle;
                     pause = Some(match value()?.as_str() {
                         "slam" => MenuStyle::Slam,
-                        "lazer" => MenuStyle::Lazer,
                         "stable" => MenuStyle::Stable,
                         other => return Err(format!("bad --pause {other}")),
                     });
@@ -507,6 +513,7 @@ impl Options {
             pause,
             fail,
             practice,
+            metronome,
             language,
         };
         check(&shots)?;

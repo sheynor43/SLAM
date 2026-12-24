@@ -121,9 +121,9 @@ pub struct SongSelectLabels {
     /// labels and the names of choice values. A key a row uses and this lacks draws nothing.
     pub setting_texts: Vec<(&'static str, String)>,
     pub mod_column_titles: [String; MAX_COLUMNS],
-    /// Each tile's mod name and description, by column, in the order of `mod_columns`
-    /// (ADR-0152); a tile without one shows its acronym only.
-    pub mod_texts: [Vec<(String, String)>; MAX_COLUMNS],
+    /// Each tile's texts, by column, in the order of `mod_columns` (ADR-0152); a tile
+    /// without them shows its acronym only.
+    pub mod_texts: [Vec<super::ModTexts>; MAX_COLUMNS],
     /// The acronyms of the panel's columns: the same as [`super::ModSelect::new`] gets.
     pub mod_columns: ModColumns,
     /// The mod select panel's own texts (ADR-0242).
@@ -249,16 +249,6 @@ const MAX_DOTS: usize = 12;
 /// How much of the text colour a set card's artist shows (ADR-0210).
 const ARTIST_ALPHA: f32 = 0.82;
 
-/// The ink of an active mod's pill in the footer, by column: reduction, increase,
-/// automation, conversion, fun (ADR-0210).
-const MOD_INKS: [[f32; 3]; 5] = [
-    [0.37, 0.86, 0.60],
-    [1.0, 0.78, 0.36],
-    [0.45, 0.70, 1.0],
-    [1.0, 0.44, 0.72],
-    [1.0, 0.60, 0.36],
-];
-
 /// The alpha of a rank badge's fill.
 const RANK_FILL_ALPHA: f32 = 0.18;
 
@@ -336,6 +326,9 @@ pub struct SongSelectView {
     footer_options: Line,
     /// The key hints of the Mods, Random and Options buttons: F1, F2, F3.
     key_hints: [Line; 3],
+    /// Where the selected mods' signs end on the footer, 0 without any: written as they are
+    /// drawn, for what goes after them.
+    signs_end: std::cell::Cell<f32>,
     /// How many mods are selected, for the badge on the Mods button.
     mods_count: Line,
     mods_count_for: Option<u32>,
@@ -348,11 +341,10 @@ pub struct SongSelectView {
     presets: Vec<Line>,
     /// How many of `presets` hold a label.
     preset_count: usize,
-    /// When the footer started sliding in, and when the view was last drawn.
-    footer_since: u64,
+    /// The footer's way in and out of the window.
+    footer_slide: super::footer_anim::FooterSlide,
     /// The footer buttons' hover, press, flash and slide state (ADR-0175).
     footer_anim: super::FooterAnim,
-    last_push: Option<u64>,
     /// [`SongSelectLabels::pp_suffix`].
     pp_suffix: String,
     /// The query, for the query it was laid out for.
@@ -420,9 +412,8 @@ impl SongSelectView {
     /// interface would play the cards' and texts' entrance again (ADR-0230). Does not
     /// allocate.
     pub fn carry_motion(&mut self, old: &mut SongSelectView) {
-        self.footer_since = old.footer_since;
+        self.footer_slide = old.footer_slide;
         self.footer_anim = old.footer_anim;
-        self.last_push = old.last_push;
         self.fades = old.fades;
         self.fade_next = old.fade_next;
         self.expansion = old.expansion;
@@ -657,6 +648,7 @@ impl SongSelectView {
             footer_random: Line::new(&labels.footer_random),
             footer_options: Line::new(&labels.footer_options),
             key_hints: ["F1", "F2", "F3"].map(Line::new),
+            signs_end: std::cell::Cell::new(0.0),
             mods_count: Line::new(""),
             mods_count_for: None,
             mapped_by: Line::new(&labels.details.mapped_by),
@@ -670,9 +662,8 @@ impl SongSelectView {
                 })
                 .collect(),
             preset_count: 0,
-            footer_since: 0,
+            footer_slide: super::footer_anim::FooterSlide::default(),
             footer_anim: super::FooterAnim::default(),
-            last_push: None,
             pp_suffix: labels.pp_suffix.clone(),
             search: Line::new(""),
             search_for: None,
@@ -1180,34 +1171,18 @@ impl SongSelectView {
         // The panel comes up whole, as the settings panel comes in (ADR-0242).
         let panel_back = self.mods_slide.visibility(now, 0.0, &self.theme);
         let panel_columns = panel_back > 0.0;
-        self.info.refresh(
-            &mut self.type_setter,
-            &self.theme,
-            &self.layout,
-            [self.ellipsis[0], self.ellipsis[1]],
-            snapshot,
-        );
+        self.info
+            .refresh(&mut self.type_setter, &self.theme, &self.layout, snapshot);
         // The chips of the selection take one row or two, counted as the update thread
         // counts them, so both sides place the scores card alike.
         let rows = self.info.chip_rows(&self.theme, &self.layout);
         if rows != self.layout.chip_rows {
             self.layout = self.layout.with_chip_rows(rows, &self.theme);
         }
-        // The footer slides in with the screen: from the first frame it shows, or the first
-        // after the screen was away (ADR-0175).
-        let entered = pose.opacity > 0.0
-            && self.last_push.is_none_or(|last| {
-                now.saturating_sub(last) > Theme::ns(self.theme.song_footer_away_ms)
-            });
-        if entered {
-            self.footer_since = now;
-        }
-        self.last_push = Some(now);
-        let footer_slide = crate::anim::ease_out_quint(crate::anim::progress(
-            self.footer_since,
-            now,
-            (self.theme.footer_slide_ms.max(0.0) * 1.0e6) as u64,
-        ));
+        // The footer slides in with the screen (ADR-0175) and out of it to the menu, from
+        // where it is.
+        let to_menu = matches!(pose.stage, crate::screen::Stage::Leave { back: true, .. });
+        let footer_down = self.footer_slide.step(to_menu, now, &self.theme);
         let target = self.layout.footer.buttons(snapshot.footer);
         self.footer_anim.update(
             now,
@@ -2147,7 +2122,7 @@ impl SongSelectView {
             layer.set(1.0 - panel_back);
             let footer_from = mark();
             let bar = layout.footer.bar;
-            let up = (1.0 - footer_slide) * bar.height;
+            let up = footer_down * bar.height;
             super::card::push_panel(
                 &mut skewed,
                 white,
@@ -2428,6 +2403,7 @@ impl SongSelectView {
                     end = end.max(area.x + area.width);
                 }
                 let mut x = end + 14.0 * scale;
+                self.signs_end.set(0.0);
                 let limit = layout.logo_centre[0] - layout.logo_size * 0.5;
                 let height = buttons.back.height * 0.62;
                 let centre = buttons.back.y + buttons.back.height / 2.0 + up;
@@ -2440,8 +2416,7 @@ impl SongSelectView {
                         if x + width > limit {
                             break 'pills;
                         }
-                        let [r, g, b] = MOD_INKS[column.min(MOD_INKS.len() - 1)];
-                        let ink = Color { r, g, b, a: 1.0 };
+                        let ink = crate::mod_sign::ink(theme, column);
                         rect(
                             &Rect {
                                 x,
@@ -2449,15 +2424,22 @@ impl SongSelectView {
                                 width,
                                 height,
                             },
-                            faded(ink, 0.18),
-                            Look::Radius(7.0),
+                            crate::mod_sign::plate(theme, column),
+                            Look::Radius(crate::mod_sign::radius(height) / scale),
                         );
                         left(line, x + 8.0 * scale, centre, ink);
+                        self.signs_end.set(x + width);
                         x += width + 6.0 * scale;
                     }
                 }
             }
-            place(footer_from, frame_parts[2]);
+            // Its way to the menu is its own; the storyboard has the others.
+            let footer_part = if to_menu {
+                crate::choreography::PartPose::REST
+            } else {
+                frame_parts[2]
+            };
+            place(footer_from, footer_part);
             layer.set(1.0);
         }
         // The beating logo in the corner, over the list's texts and under the mod select
@@ -2695,6 +2677,22 @@ impl SongSelectView {
                 .max(0.0),
             self.ellipsis[0],
         );
+    }
+
+    /// `room`, the footer's free part, without what the selected mods' signs took of it in
+    /// the frame drawn last.
+    pub fn after_signs(&self, room: Rect) -> Rect {
+        let end = self.signs_end.get();
+        let taken = if end > 0.0 {
+            (end + room.height / 2.0 - room.x).max(0.0)
+        } else {
+            0.0
+        };
+        Rect {
+            x: room.x + taken,
+            width: (room.width - taken).max(0.0),
+            ..room
+        }
     }
 
     /// Writes "HD DT1.05x  1.12x" for the active tiles, their details and the multiplier of

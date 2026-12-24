@@ -2,6 +2,7 @@
 //! once per drawn frame. Pure and allocation-free; the draw side reads the levels.
 
 use super::button::COUNT;
+pub(super) use crate::anim::ease_in_out_cubic as ease_in_out;
 use crate::theme::{Animations, Theme};
 
 /// What the levels head for.
@@ -76,11 +77,6 @@ pub(super) fn approach(level: f32, target: f32, dt_ns: u64, ms: f32) -> f32 {
     }
 }
 
-/// Cubic ease-in-out for movement and size, with a gentle start and stop.
-pub(super) fn ease_in_out(t: f32) -> f32 {
-    crate::anim::ease_in_out_cubic(t)
-}
-
 /// Theme durations are already scaled by animation speed. Reduced keeps short fades.
 pub(super) fn fade_ms(theme: &Theme, ms: f32) -> f32 {
     match theme.animations {
@@ -109,14 +105,11 @@ pub(super) fn popup_step(level: f32, opening: bool, dt: u64, theme: &Theme) -> f
 }
 
 pub(super) fn popup_shown(level: f32) -> f32 {
-    ease_in_out(level)
+    crate::popup_motion::shown(level)
 }
 
-/// Geometry follows a slow-fast-slow curve, while opacity appears on ease-out.
 pub(super) fn popup_pose(theme: &Theme, level: f32, scale: f32) -> crate::popup_motion::Pose {
-    let mut pose = crate::popup_motion::Pose::at(theme, popup_shown(level), scale);
-    pose.alpha = crate::anim::ease_out_cubic(level);
-    pose
+    crate::popup_motion::Pose::at(theme, popup_shown(level), scale)
 }
 
 /// The text widths the chip's and the pill's layout is given, easing to the widths of the

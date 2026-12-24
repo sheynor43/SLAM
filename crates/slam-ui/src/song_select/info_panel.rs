@@ -16,6 +16,7 @@ use super::{
 use crate::anim::{Towards, ease_out_quint, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
+use crate::mod_sign::{self, ModSigns};
 use crate::theme::{Theme, faded};
 use crate::widgets::Look;
 
@@ -251,7 +252,9 @@ struct ScoreLines {
     sub: Line,
     sub_room: f32,
     /// The mods, a badge after the name.
-    extra: Line,
+    extra: ModSigns,
+    /// The room the mods have beside the name.
+    extra_room: f32,
 }
 
 impl ScoreLines {
@@ -269,11 +272,12 @@ impl ScoreLines {
             pp: line(),
             sub: line(),
             sub_room: f32::INFINITY,
-            extra: line(),
+            extra: ModSigns::new(),
+            extra_room: 0.0,
         }
     }
 
-    fn lines(&self) -> [&Line; 7] {
+    fn lines(&self) -> [&Line; 6] {
         [
             &self.place,
             &self.rank,
@@ -281,7 +285,6 @@ impl ScoreLines {
             &self.score,
             &self.pp,
             &self.sub,
-            &self.extra,
         ]
     }
 }
@@ -638,15 +641,13 @@ impl InfoPanel {
             .chain(self.scores.iter().flat_map(ScoreLines::lines))
     }
 
-    /// Writes the texts that differ from the ones shown. `ellipsis` is the width of the
-    /// ellipsis at the title and detail sizes; the score rows' mods line is cut with it,
-    /// the other texts ride when they do not fit (ADR-0168).
+    /// Writes the texts that differ from the ones shown; they ride
+    /// when they do not fit (ADR-0168).
     pub(super) fn refresh(
         &mut self,
         type_setter: &mut Typesetter,
         theme: &Theme,
         layout: &SongSelectLayout,
-        ellipsis: [f32; 2],
         snapshot: &SongSelectSnapshot,
     ) {
         let scale = layout.scale;
@@ -655,8 +656,6 @@ impl InfoPanel {
             theme.song_mock.info_artist_font * scale,
             theme.song_mock.info_detail_font * scale,
         );
-        // The ellipsis width is measured at the rows' size.
-        let ellipsis = ellipsis[1] * theme.song_score_value_size / theme.song_detail_size;
         let key = (snapshot.generation, snapshot.selected);
         if self.name_for != Some(key) {
             self.name_for = Some(key);
@@ -746,13 +745,10 @@ impl InfoPanel {
                     - 3.0 * gap)
                     .max(0.0);
                 let used = lines.name.layout.width() + m.score_badge_gap * scale;
-                super::view::fit_face(
-                    type_setter,
-                    &mut lines.extra,
-                    theme.heading_face(m.mod_badge_font * scale),
-                    (column - used).max(0.0),
-                    ellipsis,
-                );
+                lines.extra_room = (column - used).max(0.0);
+                let mods = row.as_ref().map(|row| row.mods).unwrap_or_default();
+                let face = theme.heading_face(m.mod_badge_font * scale);
+                lines.extra.set(type_setter, face, &mods);
             }
         }
     }
@@ -1617,27 +1613,18 @@ impl InfoPanel {
             };
             left(&lines.name, x, top, fade(theme.text));
             left(&lines.sub, x, bottom, fade(dim));
-            if !lines.extra.text.is_empty() {
-                // The mods as one badge on the highlight's tint.
-                let badge_x = x + lines.name.layout.width() + m.score_badge_gap * scale;
-                let badge_h = lines.extra.layout.height() + 2.0 * m.score_badge_pad_y * scale;
+            let from = x + lines.name.layout.width() + m.score_badge_gap * scale;
+            let limit = from + lines.extra_room;
+            lines.extra.place(from, top, limit, |line, area, column| {
+                let radius = mod_sign::radius(area.height) / scale;
                 rect(
-                    &Rect {
-                        x: badge_x,
-                        y: top - badge_h / 2.0,
-                        width: lines.extra.layout.width() + 2.0 * m.score_badge_pad * scale,
-                        height: badge_h,
-                    },
-                    fade(faded(theme.highlight, 0.18)),
-                    Look::Radius(m.score_badge_radius),
+                    &area,
+                    fade(mod_sign::plate(theme, column)),
+                    Look::Radius(radius),
                 );
-                left(
-                    &lines.extra,
-                    badge_x + m.score_badge_pad * scale,
-                    top,
-                    fade(theme.highlight),
-                );
-            }
+                let at = area.x + (area.width - line.layout.width()) / 2.0;
+                left(line, at, top, fade(mod_sign::ink(theme, column)));
+            });
         }
     }
 }
@@ -1681,7 +1668,6 @@ fn write_score(
         &mut lines.score,
         &mut lines.pp,
         &mut lines.sub,
-        &mut lines.extra,
     ] {
         line.text.clear();
     }
@@ -1698,12 +1684,6 @@ fn write_score(
     push_accuracy(&mut lines.sub.text, row.accuracy);
     let _ = write!(lines.sub.text, "{DOT}{}x{DOT}", row.max_combo);
     push_date(&mut lines.sub.text, local_day(row, extra), labels);
-    for (i, acronym) in row.mods.iter().enumerate() {
-        if i > 0 {
-            lines.extra.text.push(' ');
-        }
-        lines.extra.text.push_str(acronym);
-    }
 }
 
 /// The local day of a score; the day in UTC where the zone was not read.

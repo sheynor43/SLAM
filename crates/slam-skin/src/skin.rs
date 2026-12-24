@@ -43,6 +43,8 @@ pub struct Skin {
     image_check: Option<ImageCheck>,
     ini: SkinIni,
     has_ini: bool,
+    /// The `skin.ini` of the default skin, while it is only fallen back to.
+    own_ini: Option<SkinIni>,
     warnings: Vec<Warning>,
     /// Loaded by [`Skin::load_beatmap`]: lookups follow `LegacyBeatmapSkin`.
     beatmap: bool,
@@ -197,6 +199,7 @@ impl Skin {
             image_check: None,
             ini,
             has_ini,
+            own_ini: None,
             warnings,
             beatmap: config.is_some(),
         };
@@ -219,12 +222,15 @@ impl Skin {
         Ok(skin)
     }
 
-    /// Loads the bundled classic skin and applies the configuration lazer sets in code.
-    ///
-    /// The osu-resources skin has no `skin.ini`; `DefaultLegacySkin` supplies the slider ball
-    /// colour, the combo colours, slider ball tinting and the latest version.
+    /// Loads SLAM's default skin (ADR-0272) as what other skins fall back to: with the
+    /// configuration lazer sets in code (`DefaultLegacySkin`), not with its own `skin.ini`,
+    /// whose colours are nobody else's. [`Skin::with_own_settings`] gives it that back.
     pub fn load_default(dir: impl AsRef<Path>) -> Result<Self, LoadError> {
         let mut skin = Self::load(dir)?;
+        if skin.has_ini {
+            skin.own_ini = Some(std::mem::replace(&mut skin.ini, missing_ini()));
+            skin.has_ini = false;
+        }
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/DefaultLegacySkin.cs
         skin.ini
             .set_custom_colour("SliderBall", Rgba::rgb(2, 170, 255));
@@ -233,6 +239,17 @@ impl Skin {
         skin.ini.version = SkinVersion::LATEST;
         skin.ini.is_latest = true;
         Ok(skin)
+    }
+
+    /// The default skin as the player's choice: with the settings of its own `skin.ini`, if it
+    /// has one.
+    #[must_use]
+    pub fn with_own_settings(mut self) -> Self {
+        if let Some(ini) = self.own_ini.take() {
+            self.ini = ini;
+            self.has_ini = true;
+        }
+        self
     }
 
     /// The skin folder.

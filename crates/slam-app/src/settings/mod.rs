@@ -5,6 +5,7 @@
 
 pub mod dirs;
 pub mod file;
+pub mod import;
 pub mod keys;
 pub mod model;
 pub mod saver;
@@ -20,7 +21,7 @@ pub use model::{
     MenuStyle, Mods, Paths, PauseMenuStyle, PlayfieldBorder, RendererChoice, ResultsStyle,
     ResultsToolbar, STABLE_HITSOUND_DELAY_MS, Scaling, ScalingMode, ScreenshotFormat, Settings,
     SkinSettings, SkipButtonStyle, SoundSettings, SoundSource, ThumbnailStyle, Thumbnails, Timing,
-    Updates, corner_from_name, corner_name,
+    UiStyle, Updates, corner_from_name, corner_name,
 };
 
 /// File name of the settings file inside the config directory.

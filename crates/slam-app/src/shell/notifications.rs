@@ -61,6 +61,7 @@ fn kind(variant: u8) -> NotificationKind {
     match variant {
         import::TOAST_IMPORT_FAILED
         | import::TOAST_ASSOC_FAILED
+        | import::TOAST_DATA_FAILED
         | import::TOAST_SKIN_FAILED
         | import::TOAST_SCREENSHOT_FAILED => NotificationKind::Error,
         5
@@ -69,10 +70,12 @@ fn kind(variant: u8) -> NotificationKind {
         | import::TOAST_PRESET_EXISTS
         | import::TOAST_SOUND_REFUSED
         | import::TOAST_SCREENSHOT_UNSUPPORTED
+        | import::TOAST_DATA_MISSING
         | import::TOAST_ASSOC_OFFER => NotificationKind::Warning,
         updates::TOAST_AVAILABLE
         | updates::TOAST_READY
         | import::TOAST_LAYOUT_OFFER
+        | import::TOAST_DATA_MOVING
         | import::TOAST_SKIN
         | import::TOAST_PINNED
         | import::TOAST_UNPINNED => NotificationKind::Info,
@@ -371,6 +374,24 @@ impl ShellState {
                 id: u64::MAX,
                 group: NotificationGroup::InProgress,
                 title: text("notification-downloading"),
+                body: String::new(),
+                time: localizer
+                    .format("notification-percent", Some(&args))
+                    .into_owned(),
+                action: None,
+                kind: NotificationKind::Info,
+                icon: None,
+                read: true,
+                progress: Some(progress),
+            });
+        }
+        if let Some(progress) = self.data_move.progress() {
+            let mut args = FluentArgs::new();
+            args.set("percent", (progress * 100.0).round() as i64);
+            items.push(NotificationItem {
+                id: u64::MAX - 1,
+                group: NotificationGroup::InProgress,
+                title: text("data-move-started"),
                 body: String::new(),
                 time: localizer
                     .format("notification-percent", Some(&args))

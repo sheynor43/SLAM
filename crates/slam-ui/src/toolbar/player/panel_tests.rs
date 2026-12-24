@@ -1414,6 +1414,7 @@ fn draw(
         title: "T".into(),
         artist: "A".into(),
         widths: [10.0; 2],
+        subtitle: 0.0,
         look: [0.0, 0.5],
         model: Arc::clone(model),
     };
@@ -1700,7 +1701,8 @@ fn settle(
         bar.tick(now, layout);
         canvas.glyphs.process(&mut device, &mut textures);
         let (_, quads) = draw(view, canvas, bar, layout, model, now);
-        steady = if quads == last && quads > 40 {
+        // On a busy machine a glyph may take longer than the frames counted here.
+        steady = if quads == last && quads > 40 && canvas.glyphs.all_ready() {
             steady + 1
         } else {
             0

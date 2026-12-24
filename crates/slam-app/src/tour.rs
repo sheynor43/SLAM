@@ -31,8 +31,14 @@ pub enum Step {
     Layouts,
     /// Opens the skin builder, as its button does.
     Builder,
+    /// Opens the welcome window, as its button does.
+    Welcome,
     /// Saves the frame as `<name>.png`.
     Capture(&'static str),
+    /// Starts counting the frames drawn.
+    CountFrames,
+    /// Logs the frame rate since [`Step::CountFrames`].
+    ReportFrames,
     /// Closes the game.
     Exit,
 }
@@ -193,6 +199,219 @@ pub const EDITOR: &[(u64, Step)] = &[
     (22_000, Step::Exit),
 ];
 
+/// The frame rate of a play (`SLAM_TOUR_SCRIPT=frames`): Autoplay plays the only map of a
+/// library (`--songs`) for ten seconds and the log gets their mean rate. The settings are the
+/// player's: `intro = false`, an unlimited `draw` and the frame counter off measure the play.
+pub const FRAMES: &[(u64, Step)] = &[
+    (1_500, Step::Keys(&[KEY_P])),
+    (2_300, Step::Keys(&[KEY_P])),
+    (4_000, Step::Mod("AT")),
+    (4_300, Step::Keys(&[KEY_ENTER])),
+    (9_000, Step::CountFrames),
+    (19_000, Step::ReportFrames),
+    (19_100, Step::Capture("frames")),
+    (19_500, Step::Exit),
+];
+
+const PRESS: Step = Step::Button(MouseButton::Left, true);
+const LIFT: Step = Step::Button(MouseButton::Left, false);
+const KEY_RIGHT: u16 = 79;
+const KEY_DOWN: u16 = 81;
+
+/// The welcome window and how a language, a colour scheme and a scale come in, frame by
+/// frame (`SLAM_TOUR_SCRIPT=looks`): on a 1920×1080 screen at the menu scale 0.8, with
+/// `intro = false` and settings of its own.
+pub const LOOKS: &[(u64, Step)] = &[
+    (1_500, Step::Welcome),
+    (1_600, Step::Capture("a-in-100")),
+    (2_500, Step::Capture("b-english")),
+    (2_600, Step::Move(1330.0, 341.0)),
+    (2_650, PRESS),
+    (2_700, LIFT),
+    (2_760, Step::Capture("c-060")),
+    (2_840, Step::Capture("c-140")),
+    (2_920, Step::Capture("c-220")),
+    (3_000, Step::Capture("c-300")),
+    (3_600, Step::Capture("c-russian")),
+    (3_650, Step::Keys(&[KEY_RIGHT])),
+    (3_700, Step::Capture("d-documents-050")),
+    (3_990, Step::Capture("d-documents")),
+    (4_000, Step::Keys(&[KEY_RIGHT])),
+    (4_010, Step::Keys(&[KEY_RIGHT])),
+    (4_390, Step::Capture("d-screen")),
+    (4_400, Step::Keys(&[KEY_RIGHT])),
+    (4_410, Step::Keys(&[KEY_RIGHT])),
+    (4_590, Step::Capture("d-game")),
+    (4_600, Step::Keys(&[KEY_RIGHT])),
+    (4_700, Step::Capture("d-turn-100")),
+    (5_400, Step::Move(985.0, 407.0)),
+    (5_450, PRESS),
+    (5_500, LIFT),
+    (5_560, Step::Capture("e-060")),
+    (5_640, Step::Capture("e-140")),
+    (5_720, Step::Capture("e-220")),
+    (5_800, Step::Capture("e-300")),
+    (6_400, Step::Capture("e-nord")),
+    (6_500, Step::Keys(&[KEY_RIGHT])),
+    (7_600, Step::Capture("g-guide-menu")),
+    (7_700, Step::Keys(&[KEY_RIGHT])),
+    (7_900, Step::Capture("g-walk-200")),
+    (8_600, Step::Capture("g-walk")),
+    // The tabs of the song select, the play, the settings and the skins.
+    (8_900, Step::Move(868.0, 296.0)),
+    (8_950, PRESS),
+    (9_000, LIFT),
+    (9_700, Step::Capture("g-guide-songs")),
+    (9_800, Step::Move(995.0, 296.0)),
+    (9_850, PRESS),
+    (9_900, LIFT),
+    (10_600, Step::Capture("g-guide-game")),
+    (10_700, Step::Move(1122.0, 296.0)),
+    (10_750, PRESS),
+    (10_800, LIFT),
+    (11_500, Step::Capture("g-guide-options")),
+    (11_600, Step::Move(1248.0, 296.0)),
+    (11_650, PRESS),
+    (11_700, LIFT),
+    (12_400, Step::Capture("g-guide-skins")),
+    // The steps' own places in the rail: the arrows walk through the guide.
+    (12_500, Step::Move(490.0, 752.0)),
+    (12_550, PRESS),
+    (12_600, LIFT),
+    (13_500, Step::Capture("h-features")),
+    (13_600, Step::Move(800.0, 356.0)),
+    (13_650, PRESS),
+    (13_700, LIFT),
+    (14_400, Step::Capture("h-builder")),
+    (15_600, Step::Move(490.0, 304.0)),
+    (15_650, PRESS),
+    (15_700, LIFT),
+    (16_500, Step::Move(850.0, 482.0)),
+    (16_550, PRESS),
+    (16_600, Step::Move(950.0, 482.0)),
+    (16_660, Step::Capture("f-060")),
+    (16_760, Step::Capture("f-160")),
+    (16_900, Step::Capture("f-300")),
+    (17_400, LIFT),
+    (17_500, Step::Capture("f-scaled")),
+    (17_800, Step::Exit),
+];
+
+/// Between the menu and the song select there and back in haste (`SLAM_TOUR_SCRIPT=turns`),
+/// to see that what comes and goes does so from where it is.
+pub const TURNS: &[(u64, Step)] = &[
+    (1_500, Step::Keys(&[KEY_P])),
+    (1_900, Step::Keys(&[KEY_P])),
+    (4_000, Step::Keys(&[KEY_ESCAPE])),
+    (4_200, Step::Capture("a-out-200")),
+    (4_300, Step::Keys(&[KEY_P])),
+    (4_360, Step::Capture("b-in-060")),
+    (4_440, Step::Capture("b-in-140")),
+    (4_520, Step::Capture("b-in-220")),
+    (4_800, Step::Capture("b-in-500")),
+    (4_900, Step::Keys(&[KEY_ESCAPE])),
+    (5_400, Step::Keys(&[KEY_P])),
+    (5_460, Step::Capture("c-in-060")),
+    (5_540, Step::Capture("c-in-140")),
+    (5_620, Step::Capture("c-in-220")),
+    (6_400, Step::Capture("c-in")),
+    (6_600, Step::Exit),
+];
+
+/// The pictures of the welcome window's guide (`SLAM_TOUR_SCRIPT=guide`), as
+/// `scripts/guide-pictures.py` runs it.
+pub const GUIDE: &[(u64, Step)] = &[
+    (1_500, Step::Keys(&[KEY_P])),
+    (3_200, Step::Capture("menu")),
+    (3_400, Step::Keys(&[CTRL, KEY_O])),
+    (5_000, Step::Capture("options")),
+    (5_200, Step::Keys(&[KEY_ESCAPE])),
+    (6_000, Step::Keys(&[KEY_P])),
+    (9_500, Step::Capture("songs")),
+    (9_700, Step::Keys(&[CTRL, KEY_O])),
+    // The skin's section, by its icon.
+    (10_600, Step::Move(34.0, 373.0)),
+    (10_700, PRESS),
+    (10_750, LIFT),
+    (10_900, Step::Move(1500.0, 900.0)),
+    (12_300, Step::Capture("skins")),
+    // The page of the interface's sounds.
+    (12_500, Step::Move(34.0, 166.0)),
+    (12_600, PRESS),
+    (12_650, LIFT),
+    (13_800, Step::Move(267.0, 677.0)),
+    (13_900, PRESS),
+    (13_950, LIFT),
+    (15_300, Step::Capture("sounds")),
+    (15_400, Step::Keys(&[KEY_ESCAPE])),
+    // The music's volume pinned: its notice and its place on the bar.
+    (16_300, Step::Move(133.0, 287.0)),
+    (16_400, Step::Button(MouseButton::Right, true)),
+    (16_450, Step::Button(MouseButton::Right, false)),
+    (16_700, Step::Keys(&[KEY_ESCAPE])),
+    (17_600, Step::Move(1500.0, 900.0)),
+    (18_000, Step::Capture("pins")),
+    // A preset saved.
+    (18_200, Step::Mod("DT")),
+    (18_400, Step::Keys(&[KEY_F1])),
+    (19_600, Step::Move(152.0, 752.0)),
+    (19_700, PRESS),
+    (19_750, LIFT),
+    (20_200, Step::Text("Speed")),
+    (20_700, Step::Keys(&[KEY_ENTER])),
+    (21_200, Step::Move(1500.0, 900.0)),
+    (21_800, Step::Capture("presets")),
+    (22_000, Step::Keys(&[KEY_ESCAPE])),
+    (23_000, Step::Builder),
+    (24_500, Step::Move(1245.0, 77.0)),
+    (24_600, PRESS),
+    (24_650, LIFT),
+    (28_000, Step::Capture("builder")),
+    (28_200, Step::Keys(&[KEY_ESCAPE])),
+    (28_600, Step::Keys(&[KEY_ESCAPE])),
+    (30_000, Step::Layouts),
+    (34_000, Step::Capture("hud")),
+    (34_300, Step::Exit),
+];
+
+/// The README's pictures the guide has no use for (`SLAM_TOUR_SCRIPT=readme`), as
+/// `scripts/readme-pictures.py` runs it: the welcome window, the menu, the mods, a whole play
+/// watched by Autoplay with its break, and its results.
+pub const README: &[(u64, Step)] = &[
+    (1_400, Step::Move(1_700.0, 900.0)),
+    (1_500, Step::Welcome),
+    (2_800, Step::Capture("welcome")),
+    (2_900, Step::Keys(&[KEY_RIGHT])),
+    (4_000, Step::Capture("documents")),
+    (4_100, Step::Keys(&[KEY_RIGHT])),
+    (4_200, Step::Keys(&[KEY_RIGHT])),
+    (4_300, Step::Keys(&[KEY_RIGHT])),
+    (4_400, Step::Keys(&[KEY_RIGHT])),
+    (4_500, Step::Keys(&[KEY_RIGHT])),
+    (5_700, Step::Capture("look")),
+    (5_800, Step::Keys(&[KEY_RIGHT])),
+    (7_200, Step::Capture("guide")),
+    (7_300, Step::Keys(&[KEY_ESCAPE])),
+    (9_000, Step::Capture("menu")),
+    (9_100, Step::Keys(&[KEY_P])),
+    (10_500, Step::Keys(&[KEY_P])),
+    // The hardest of the set.
+    (13_000, Step::Keys(&[KEY_DOWN])),
+    (13_400, Step::Keys(&[KEY_DOWN])),
+    (14_000, Step::Keys(&[KEY_F1])),
+    (15_300, Step::Capture("mods")),
+    (15_400, Step::Keys(&[KEY_F1])),
+    (16_000, Step::Mod("AT")),
+    (16_300, Step::Keys(&[KEY_ENTER])),
+    (27_000, Step::Capture("gameplay-1")),
+    (30_000, Step::Capture("gameplay-2")),
+    (33_000, Step::Capture("gameplay-3")),
+    (42_000, Step::Capture("break-1")),
+    (45_000, Step::Capture("break-2")),
+    (72_000, Step::Capture("results")),
+    (72_300, Step::Exit),
+];
+
 /// The update thread's side: where in the script it is.
 #[derive(Debug)]
 pub struct Tour {
@@ -202,6 +421,8 @@ pub struct Tour {
     /// Counts the captures asked for; the draw thread saves each new one.
     seq: u32,
     events: Vec<InputEvent>,
+    /// When [`Step::CountFrames`] came, and the frames drawn by then.
+    counted: Option<(u64, u64)>,
 }
 
 /// What the tour asks of this tick.
@@ -215,6 +436,8 @@ pub struct TourTick<'a> {
     pub layouts: bool,
     /// Open the skin builder.
     pub builder: bool,
+    /// Open the welcome window.
+    pub welcome: bool,
     /// Close the game.
     pub exit: bool,
 }
@@ -235,12 +458,18 @@ impl Tour {
                     Ok("layouts") => LAYOUTS,
                     Ok("editor") => EDITOR,
                     Ok("builder") => BUILDER,
+                    Ok("frames") => FRAMES,
+                    Ok("looks") => LOOKS,
+                    Ok("guide") => GUIDE,
+                    Ok("turns") => TURNS,
+                    Ok("readme") => README,
                     _ => SCRIPT,
                 },
                 start_ns: None,
                 next: 0,
                 seq: 0,
                 events: Vec::new(),
+                counted: None,
             },
             Camera::new(dir),
         ))
@@ -259,14 +488,15 @@ impl Tour {
         (self.seq, name)
     }
 
-    /// The steps due at `now_ns`.
-    pub fn tick(&mut self, now_ns: u64) -> TourTick<'_> {
+    /// The steps due at `now_ns`, `frames` drawn since the game started.
+    pub fn tick(&mut self, now_ns: u64, frames: u64) -> TourTick<'_> {
         let start = *self.start_ns.get_or_insert(now_ns);
         let elapsed_ms = now_ns.saturating_sub(start) / 1_000_000;
         self.events.clear();
         let mut select_mod = None;
         let mut layouts = false;
         let mut builder = false;
+        let mut welcome = false;
         let mut exit = false;
         while let Some(&(at, step)) = self.script.get(self.next) {
             if at > elapsed_ms {
@@ -285,6 +515,7 @@ impl Tour {
                 }
                 Step::Layouts => layouts = true,
                 Step::Builder => builder = true,
+                Step::Welcome => welcome = true,
                 Step::Text(text) => {
                     let chunks = TextChunk::split(text).map(InputKind::Text);
                     let event = |kind| InputEvent {
@@ -310,6 +541,14 @@ impl Tour {
                     self.seq += 1;
                     tracing::info!("tour: {name}");
                 }
+                Step::CountFrames => self.counted = Some((now_ns, frames)),
+                Step::ReportFrames => {
+                    if let Some((since, before)) = self.counted.take() {
+                        let seconds = now_ns.saturating_sub(since).max(1) as f64 / 1e9;
+                        let rate = frames.saturating_sub(before) as f64 / seconds;
+                        tracing::info!("tour: {rate:.0} frames per second");
+                    }
+                }
                 Step::Exit => exit = true,
             }
         }
@@ -318,6 +557,7 @@ impl Tour {
             select_mod,
             layouts,
             builder,
+            welcome,
             exit,
         }
     }
@@ -416,12 +656,13 @@ mod tests {
             next: 0,
             seq: 0,
             events: Vec::new(),
+            counted: None,
         }
     }
 
     #[test]
     fn the_script_runs_in_time_order_and_ends() {
-        for script in [SCRIPT, LAYOUTS, EDITOR] {
+        for script in [SCRIPT, LAYOUTS, EDITOR, BUILDER, FRAMES] {
             assert!(script.windows(2).all(|w| w[0].0 < w[1].0));
             assert_eq!(script.last().map(|s| s.1), Some(Step::Exit));
         }
@@ -431,13 +672,13 @@ mod tests {
     fn steps_come_when_due_with_their_keys_pressed_and_released() {
         let mut tour = tour();
         let start = 1_000 * MS;
-        assert!(tour.tick(start).events.is_empty());
+        assert!(tour.tick(start, 0).events.is_empty());
         assert_eq!(tour.capture(), (0, ""));
-        let tick = tour.tick(start + 2_300 * MS);
+        let tick = tour.tick(start + 2_300 * MS, 0);
         assert!(tick.events.is_empty());
         assert_eq!(tour.capture(), (1, "intro-rifts"));
         let keys: Vec<_> = tour
-            .tick(start + 4_600 * MS)
+            .tick(start + 4_600 * MS, 0)
             .events
             .iter()
             .map(|e| e.kind)
@@ -452,7 +693,7 @@ mod tests {
                 key(CTRL, false)
             ]
         );
-        assert!(tour.tick(start + 40_000 * MS).exit);
+        assert!(tour.tick(start + 40_000 * MS, 0).exit);
     }
 
     #[test]

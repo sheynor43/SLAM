@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use crate::dropdown_views::DropdownViews;
 use slam_ui::hud_layout::{HudLayout, LayoutElement};
 use slam_ui::widgets::DropdownView;
 
@@ -460,31 +461,6 @@ fn failed(e: &dyn std::fmt::Display) -> Reply {
 /// Builds the settings' layout row dropdown for the player's own layouts `(id, name)`.
 pub type LayoutDropdown = Box<dyn Fn(&[(String, String)]) -> DropdownView + Send>;
 
-/// The draw thread's end of the layout row's dropdowns: the newest replaces the shown one.
-pub struct LayoutViews {
-    views: rtrb::Consumer<DropdownView>,
-    old: rtrb::Producer<DropdownView>,
-}
-
-impl LayoutViews {
-    /// The newest dropdown, if one arrived. Does not allocate.
-    pub fn take(&mut self) -> Option<DropdownView> {
-        let mut latest = None;
-        while let Ok(view) = self.views.pop() {
-            if let Some(older) = latest.replace(view) {
-                self.give_back(older);
-            }
-        }
-        latest
-    }
-
-    /// Hands a replaced dropdown back to the thread to free; with the ring full it is freed
-    /// here.
-    pub fn give_back(&mut self, view: DropdownView) {
-        let _ = self.old.push(view);
-    }
-}
-
 /// The thread's end of the dropdowns.
 struct Dropdowns {
     build: LayoutDropdown,
@@ -536,7 +512,7 @@ impl LayoutsLink {
     pub fn spawn(
         store: LayoutStore,
         dropdown: LayoutDropdown,
-    ) -> std::io::Result<(LayoutsLink, LayoutViews)> {
+    ) -> std::io::Result<(LayoutsLink, DropdownViews)> {
         let (request_tx, request_rx) = channel::<Request>();
         let (reply_tx, reply_rx) = channel::<Reply>();
         let (views_tx, views) = rtrb::RingBuffer::new(4);
@@ -565,7 +541,7 @@ impl LayoutsLink {
                 requests: Some(request_tx),
                 replies: Some(reply_rx),
             },
-            LayoutViews { views, old },
+            DropdownViews { views, old },
         ))
     }
 

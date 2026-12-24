@@ -301,16 +301,6 @@ fn faded(colour: Color, alpha: f32) -> Color {
     }
 }
 
-fn mix(from: Color, to: Color, k: f32) -> Color {
-    let at = |a: f32, b: f32| a + (b - a) * k;
-    Color {
-        r: at(from.r, to.r),
-        g: at(from.g, to.g),
-        b: at(from.b, to.b),
-        a: at(from.a, to.a),
-    }
-}
-
 impl More {
     pub(super) fn new(
         e: &LayoutElement,
@@ -700,7 +690,7 @@ impl More {
                     runs[2 * i + 1].set(grouped(key.count.into()));
                     let up = if *argon { LABEL_COLOUR } else { Color::WHITE };
                     let down = if *argon { Color::WHITE } else { hex(0xa9a9a9) };
-                    runs[2 * i].colour = mix(up, down, look.now);
+                    runs[2 * i].colour = Color::mix(up, down, look.now);
                     if !*argon {
                         runs[2 * i + 1].colour = runs[2 * i].colour;
                     }
@@ -962,7 +952,7 @@ impl More {
                     } else {
                         let [w, h] = TRIANGLES_KEY;
                         let x = i as f32 * w + 6.0;
-                        let look = mix(hex(0x2b2b33), hex(0x88ddff), key.now);
+                        let look = Color::mix(hex(0x2b2b33), hex(0x88ddff), key.now);
                         let size = [w - 12.0, h - 40.0];
                         plate(&mut strip, [x, 20.0], size, 8.0, look);
                     }
@@ -1473,7 +1463,7 @@ impl ArgonBar {
         let time = self.last.unwrap_or(0.0);
         let shade = |r: f32| {
             let k = r / TUBE / 1.5;
-            mix(faded(Color::BLACK, 0.2), faded(Color::WHITE, 0.8), k)
+            Color::mix(faded(Color::BLACK, 0.2), faded(Color::WHITE, 0.8), k)
         };
         let clear = |colour| faded(colour, 0.0);
         let white = Color::WHITE;
@@ -1505,13 +1495,13 @@ impl ArgonBar {
             let out_quint = |k: f64| 1.0 - (1.0 - k.clamp(0.0, 1.0) as f32).powi(5);
             // To a light red in 100 ms, then to a deep one in 800.
             let red = |since: f64| {
-                let light = mix(white, hex(0xff9393), out_quint(since / 100.0));
-                let core = mix(light, hex(0xff5d5d), out_quint((since - 100.0) / 800.0));
+                let light = Color::mix(white, hex(0xff9393), out_quint(since / 100.0));
+                let core = Color::mix(light, hex(0xff5d5d), out_quint((since - 100.0) / 800.0));
                 (core, hex(0xfd0000))
             };
             let calm = {
                 let k = out_quint((time - self.flash_at - 30.0) / 300.0);
-                (self.core, mix(self.core, self.halo, k))
+                (self.core, Color::mix(self.core, self.halo, k))
             };
             let (core, glow) = match (self.missed_at, self.calmed) {
                 (Some(at), _) => red(time - at),
@@ -1519,7 +1509,10 @@ impl ArgonBar {
                 (None, Some((at, from))) if time - from < 300.0 => {
                     let (core, glow) = red(from - at);
                     let k = ((time - from) / 300.0).clamp(0.0, 1.0) as f32;
-                    (mix(core, calm.0, k * k), mix(glow, calm.1, k * k))
+                    (
+                        Color::mix(core, calm.0, k * k),
+                        Color::mix(glow, calm.1, k * k),
+                    )
                 }
                 _ => calm,
             };

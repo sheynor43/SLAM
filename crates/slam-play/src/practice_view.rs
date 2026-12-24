@@ -15,14 +15,15 @@ use slam_text::{
 use slam_ui::anim::{ease_in_out_cubic, progress};
 use slam_ui::theme::{ColourScheme, Theme, typography};
 
+use crate::metronome_view::{MAX_METRONOME_GLYPHS, MAX_METRONOME_SHAPES, MetronomeView};
 use crate::practice::{BUTTONS, BarLayout, PracticePart, PracticeState};
 
 /// Bars of the strip.
 pub const STRIP_BARS: usize = 150;
 /// The most shapes [`PracticeView::push_shapes`] writes: the bars and the rest of the bar.
-pub const MAX_PRACTICE_SHAPES: usize = STRIP_BARS + 40;
+pub const MAX_PRACTICE_SHAPES: usize = STRIP_BARS + 40 + MAX_METRONOME_SHAPES;
 /// The most glyphs [`PracticeView::push_text`] writes.
-pub const MAX_PRACTICE_GLYPHS: usize = 160;
+pub const MAX_PRACTICE_GLYPHS: usize = 180 + MAX_METRONOME_GLYPHS;
 
 /// The lowest bar, of the strip's height: a stretch with few notes is not a break.
 const LOWEST: f32 = 0.06;
@@ -63,6 +64,8 @@ pub struct PracticeLabels {
     pub speed: String,
     pub reset: String,
     pub end: String,
+    /// The metronome's button and panel.
+    pub metronome: crate::metronome_view::MetronomeLabels,
 }
 
 /// Where the notes are over the beatmap: worked out once when the play is prepared.
@@ -124,14 +127,14 @@ impl PracticeStrip {
 
 /// How far the bar is open, on its way between away (0) and the whole bar (1).
 #[derive(Debug, Clone, Copy)]
-struct Opening {
-    from: f32,
-    to: f32,
-    since_ns: u64,
+pub(crate) struct Opening {
+    pub(crate) from: f32,
+    pub(crate) to: f32,
+    pub(crate) since_ns: u64,
 }
 
 impl Opening {
-    fn at(&self, now_ns: u64, duration_ns: u64) -> f32 {
+    pub(crate) fn at(&self, now_ns: u64, duration_ns: u64) -> f32 {
         let t = ease_in_out_cubic(progress(self.since_ns, now_ns, duration_ns));
         self.from + (self.to - self.from) * t
     }
@@ -159,18 +162,10 @@ pub struct PracticeView {
     opening: Option<Opening>,
     /// How far open now.
     amount: f32,
+    metronome: MetronomeView,
 }
 
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
-    }
-}
-
-fn faded(colour: Color, alpha: f32) -> Color {
+pub(crate) fn faded(colour: Color, alpha: f32) -> Color {
     Color {
         a: colour.a * alpha,
         ..colour
@@ -202,7 +197,7 @@ fn baseline(layout: &Layout) -> f32 {
 }
 
 /// The top of a text of `size` whose capitals are centred on `centre`.
-fn optical_top(layout: &Layout, size: f32, centre: f32) -> f32 {
+pub(crate) fn optical_top(layout: &Layout, size: f32, centre: f32) -> f32 {
     centre - (baseline(layout) - CAP_HALF * size)
 }
 
@@ -216,6 +211,7 @@ impl PracticeView {
         let family = registry.family(UI_FAMILY).unwrap_or(FamilyId(u32::MAX));
         let mut labels = labels.clone();
         labels.title = labels.title.to_uppercase();
+        let metronome = MetronomeView::new(Arc::clone(&registry), &labels.metronome);
         let mut view = PracticeView {
             registry,
             family,
@@ -233,6 +229,7 @@ impl PracticeView {
             height: 0.0,
             opening: None,
             amount: 0.0,
+            metronome,
         };
         // Room for every text, so that a change lays out without allocating.
         view.text.push_str(&view.labels.speed);
@@ -281,10 +278,11 @@ impl PracticeView {
         }
         self.title
             .track_heading(&self.labels.title, TITLE_TRACKING * unit);
-        let [back, repeat, _, reset, end] = &mut self.buttons;
+        let [back, repeat, _, metronome, reset, end] = &mut self.buttons;
         for (text, layout) in [
             (&labels.back, back),
             (&labels.repeat, repeat),
+            (&labels.metronome.title, metronome),
             (&labels.reset, reset),
             (&labels.end, end),
         ] {
@@ -332,7 +330,7 @@ impl PracticeView {
         let unit = BarLayout::new(width, height).unit;
         self.lay_out_fixed(unit);
         self.lay_out_changing((unit, 0, 0, 100));
-        let mut pending = 0;
+        let mut pending = self.metronome.request_glyphs(glyphs, width, height);
         let mut count = |layout: &Layout| {
             pending += layout
                 .glyphs()
@@ -378,6 +376,8 @@ impl PracticeView {
         now_ns: u64,
         motion_ns: u64,
     ) {
+        self.metronome
+            .update(width, height, &state.metronome, now_ns, motion_ns);
         if !state.on {
             self.opening = None;
             self.bar = None;
@@ -485,8 +485,13 @@ impl PracticeView {
         rect(batch, plate, RADIUS * u, faded(theme.bg[0], 0.9 * alpha));
         for (i, button) in bar.buttons.into_iter().enumerate() {
             let hover = state.hover == Some(BUTTONS[i]);
-            let fill = if BUTTONS[i] == PracticePart::Loop && state.looping {
-                mix(theme.primary, theme.text, if hover { 0.15 } else { 0.0 })
+            let on = match BUTTONS[i] {
+                PracticePart::Loop => state.looping,
+                PracticePart::Metronome => state.metronome.config.on,
+                _ => false,
+            };
+            let fill = if on {
+                Color::mix(theme.primary, theme.text, if hover { 0.15 } else { 0.0 })
             } else if hover {
                 theme.bg[4]
             } else {
@@ -519,6 +524,10 @@ impl PracticeView {
                     faded(theme.primary, strength * alpha),
                 );
             }
+        }
+        if state.metronome.open || self.metronome.shows() {
+            self.metronome
+                .push_shapes(batch, &state.metronome, white, &theme, moves);
         }
         let step = w / STRIP_BARS as f32;
         let wide = (step - 2.0 * u).max(1.0);
@@ -636,6 +645,11 @@ impl PracticeView {
         let [now, length] = &self.times;
         push(now, [x, y], theme.notice_detail);
         push(length, [x + w - length.width(), y], theme.notice_detail);
+        let panel = self
+            .metronome
+            .push_text(batch, &state.metronome, glyphs, &theme, moves);
+        stats.drawn += panel.drawn;
+        stats.pending += panel.pending;
         stats
     }
 }

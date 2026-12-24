@@ -494,6 +494,8 @@ pub struct MenuView {
     hint: Line,
     /// The tile of links: each link's name and address.
     links: [[Line; 2]; MenuLink::ALL.len()],
+    /// The tile's way out of the window and back.
+    links_glide: crate::anim::Glide,
     exit: [Line; 2],
     bar_scale: f32,
     /// The startup intro draws the logo meanwhile (ADR-0186).
@@ -522,6 +524,7 @@ impl MenuView {
                 .links
                 .each_ref()
                 .map(|(name, address)| [Line::new(name), Line::new(address)]),
+            links_glide: crate::anim::Glide::default(),
             exit: [
                 Line::new(&labels.exit_hold),
                 Line::new(&labels.exit_release),
@@ -950,8 +953,21 @@ impl MenuView {
             );
         }
         if let Some(links) = &snapshot.links {
-            // It leaves to the left with the buttons' flight, and comes back the same way.
-            let (away, _) = crate::choreography::menu_away(pose.stage, 0, count);
+            // It leaves to the left at once: the song select's bar comes where it stands. It
+            // comes back once the bar is gone.
+            let leaving = matches!(pose.stage, crate::screen::Stage::Leave { back: false, .. });
+            let speed = theme.footer_slide_ms / 400.0;
+            let times = crate::anim::GlideTimes {
+                leave_ms: 130.0 * speed,
+                enter_ms: 420.0 * speed,
+                wait_ms: 200.0 * speed,
+            };
+            let away_ns = Theme::ns(theme.song_footer_away_ms);
+            let now_ns = links.now_ns;
+            if pose.stage == crate::screen::Stage::Rest {
+                self.links_glide.rest_if_away(now_ns, away_ns);
+            }
+            let away = self.links_glide.step(leaving, now_ns, away_ns, times);
             let mut links = *links;
             links.rect.x += shift - away * (links.rect.x + links.rect.width);
             self.push_links(shapes, text, glyphs, &links, opacity, white, art);

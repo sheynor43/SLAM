@@ -87,6 +87,13 @@ impl ColourScheme {
         }
     }
 
+    /// What a swatch of the scheme shows: a background step, the main colour, its light shade
+    /// and the controls' accent.
+    pub fn swatch(self) -> [Color; 4] {
+        let p = self.palette();
+        [p.bg[1], p.primary, p.primary_light, p.control_accent]
+    }
+
     /// The scheme's colour tokens (ADR-0210): the background steps, the main colour and its
     /// light shade, the controls' accent and the highlight.
     fn palette(self) -> Palette {
@@ -764,7 +771,7 @@ impl SongMock {
         filter_pad: units(12.0),
         filter_font: typography::MD,
         filter_chevron: units(14.0),
-        range_min: units(160.0),
+        range_min: units(230.0),
         filter_widths: [units(119.0), units(130.0), units(153.0)],
         range_label: units(52.0),
         range_track: units(5.0),
@@ -933,8 +940,8 @@ impl SongMock {
         button_font: typography::BASE,
         key_font: typography::XS,
         footer_back_width: units(72.0),
-        footer_action_width: units(130.0),
-        footer_mods_width: units(138.0),
+        footer_action_width: units(144.0),
+        footer_mods_width: units(144.0),
         score_pad_left: units(9.0),
         score_place: units(16.0),
         score_place_font: units(13.0),
@@ -1031,8 +1038,6 @@ pub struct ModMock {
     pub tile_desc_font: f32,
     pub tile_multiplier_font: f32,
     pub tile_reason_font: f32,
-    /// The room the multiplier takes right of the name, and most lines a description
-    /// wraps to.
     /// The hotkey badge in the tile's corner: font, its inset from the corner, and the room
     /// it takes from the description's last line.
     pub hotkey_font: f32,
@@ -1076,7 +1081,7 @@ pub struct ModMock {
     pub bar_gap: f32,
     pub bar_font: f32,
     pub bar_key_font: f32,
-    /// A tile's height, one line, and the height of its acronym square.
+    /// A tile's height, the name over a few words, and the height of its acronym square.
     pub tile_height: f32,
     pub tile_square_height: f32,
     /// A column of more than [`ModMock::WIDE_ABOVE`] mods: its width with its tiles two
@@ -1099,86 +1104,91 @@ impl ModMock {
     /// A column of more mods than this is laid out two tiles wide, where there is room.
     pub const WIDE_ABOVE: usize = 4;
 
+    /// The window's width, in the sizes' own units, the whole panel fits: a narrower window
+    /// draws it smaller, down to [`ModMock::LEAST_FIT`] of itself.
+    pub const FULL_WIDTH: f32 = units(2400.0);
+    pub const LEAST_FIT: f32 = 0.7;
+
     pub const DEFAULT: ModMock = ModMock {
         top: units(150.0),
-        margin: units(34.0),
-        bottom: units(16.0),
-        title_top: units(20.0),
-        title_height: units(40.0),
-        title_font: units(24.0),
-        title_gap: units(12.0),
-        search_width: units(300.0),
-        search_height: units(40.0),
-        search_radius: units(10.0),
-        effect_height: units(46.0),
-        effect_radius: units(9.0),
-        effect_pad: units(13.0),
-        effect_gap: units(7.0),
-        effect_caption_font: units(11.5),
-        effect_value_font: units(15.5),
-        columns_top: units(76.0),
-        preset_width: units(210.0),
-        column_max: units(330.0),
-        column_min: units(240.0),
-        column_gap: units(14.0),
-        column_radius: units(10.0),
-        column_bar: units(3.0),
-        column_header: units(35.0),
-        column_font: units(14.0),
+        margin: units(45.0),
+        bottom: units(25.0),
+        title_top: units(30.0),
+        title_height: units(58.0),
+        title_font: units(39.0),
+        title_gap: units(25.0),
+        search_width: units(425.0),
+        search_height: units(58.0),
+        search_radius: units(12.5),
+        effect_height: units(67.0),
+        effect_radius: units(12.5),
+        effect_pad: units(19.0),
+        effect_gap: units(11.0),
+        effect_caption_font: units(16.0),
+        effect_value_font: units(21.0),
+        columns_top: units(112.0),
+        preset_width: units(292.0),
+        column_max: units(412.0),
+        column_min: units(290.0),
+        column_gap: units(22.0),
+        column_radius: units(13.0),
+        column_bar: units(4.0),
+        column_header: units(54.0),
+        column_font: units(20.0),
         column_pad: units(0.0),
         column_pad_top: units(0.0),
         column_pad_bottom: units(0.0),
-        tile_radius: units(10.0),
-        tile_pad_x: units(8.0),
-        tile_square: units(36.0),
-        tile_square_radius: units(8.0),
-        tile_text_gap: units(11.0),
-        tile_gap: units(6.0),
-        tile_acronym_font: units(13.5),
-        tile_name_font: units(14.5),
-        tile_desc_font: units(12.5),
-        tile_multiplier_font: units(12.5),
-        tile_reason_font: units(11.5),
-        hotkey_font: units(11.0),
-        gear_size: units(24.0),
-        preset_height: units(44.0),
-        preset_gap: units(6.0),
-        preset_font: units(14.5),
-        preset_chip_font: units(10.5),
-        preset_save_height: units(50.0),
-        preset_skin_line: units(18.0),
-        preset_skin_font: units(12.5),
-        form_pad: units(10.0),
-        form_gap: units(8.0),
-        form_row: units(20.0),
-        form_field: units(36.0),
-        form_segment: units(30.0),
-        form_button: units(38.0),
-        menu_width: units(240.0),
-        menu_pad: units(6.0),
-        menu_row: units(34.0),
-        setting_pad_x: units(14.0),
-        setting_pad_top: units(6.0),
-        setting_pad_bottom: units(12.0),
-        setting_number_height: units(50.0),
-        setting_line_height: units(36.0),
-        setting_font: units(13.5),
-        setting_toggle: [units(40.0), units(22.0)],
-        bar_height: units(37.0),
-        bar_pad: units(16.0),
-        bar_gap: units(9.0),
-        bar_font: units(14.0),
-        bar_key_font: units(11.0),
-        tile_height: units(50.0),
-        tile_square_height: units(34.0),
-        column_wide: units(560.0),
-        cell_gap: units(8.0),
-        tile_multiplier_width: units(36.0),
-        tile_key_width: units(18.0),
+        tile_radius: units(14.0),
+        tile_pad_x: units(12.0),
+        tile_square: units(55.0),
+        tile_square_radius: units(11.0),
+        tile_text_gap: units(16.0),
+        tile_gap: units(10.0),
+        tile_acronym_font: units(20.5),
+        tile_name_font: units(20.5),
+        tile_desc_font: units(16.0),
+        tile_multiplier_font: units(17.5),
+        tile_reason_font: units(15.0),
+        hotkey_font: units(15.0),
+        gear_size: units(32.0),
+        preset_height: units(62.0),
+        preset_gap: units(10.0),
+        preset_font: units(20.0),
+        preset_chip_font: units(14.0),
+        preset_save_height: units(66.0),
+        preset_skin_line: units(22.0),
+        preset_skin_font: units(16.0),
+        form_pad: units(13.0),
+        form_gap: units(10.0),
+        form_row: units(26.0),
+        form_field: units(46.0),
+        form_segment: units(39.0),
+        form_button: units(49.0),
+        menu_width: units(300.0),
+        menu_pad: units(8.0),
+        menu_row: units(43.0),
+        setting_pad_x: units(18.0),
+        setting_pad_top: units(8.0),
+        setting_pad_bottom: units(15.0),
+        setting_number_height: units(63.0),
+        setting_line_height: units(45.0),
+        setting_font: units(17.0),
+        setting_toggle: [units(50.0), units(27.5)],
+        bar_height: units(52.0),
+        bar_pad: units(22.0),
+        bar_gap: units(12.0),
+        bar_font: units(19.0),
+        bar_key_font: units(15.0),
+        tile_height: units(77.5),
+        tile_square_height: units(55.0),
+        column_wide: units(785.0),
+        cell_gap: units(10.0),
+        tile_multiplier_width: units(48.0),
+        tile_key_width: units(27.0),
         panel_radius: units(22.0),
-        tip_width: units(300.0),
-        tip_pad: units(12.0),
-        tip_gap: units(6.0),
+        tip_width: units(375.0),
+        tip_pad: units(15.0),
+        tip_gap: units(8.0),
     };
 }
 
@@ -2074,21 +2084,21 @@ pub struct Theme {
     /// The window of a skin change ([`crate::skin_osd`]): it fades in over
     /// `skin_osd_in_ms` rising `skin_osd_rise`, stays `skin_osd_hold_ms` from the last
     /// press and goes over `skin_osd_out_ms`; a new name takes the old one's place over
-    /// `skin_osd_slide_ms`, and the approach circle closes once per
-    /// `skin_osd_approach_ms`. `skin_osd_width` by `skin_osd_height` points, more when its
-    /// names wrap, corners `skin_osd_radius`, filled with the card's background at
-    /// `skin_osd_alpha`.
+    /// `skin_osd_slide_ms`. `skin_osd_width` by `skin_osd_height` points, more when its names
+    /// wrap, corners round or `skin_osd_radius` at most, filled with the panel's background
+    /// at `skin_osd_alpha`.
     pub skin_osd_in_ms: f32,
     pub skin_osd_hold_ms: f32,
     pub skin_osd_out_ms: f32,
     pub skin_osd_slide_ms: f32,
-    pub skin_osd_approach_ms: f32,
     pub skin_osd_rise: f32,
     pub skin_osd_width: f32,
     pub skin_osd_height: f32,
     pub skin_osd_radius: f32,
     pub skin_osd_alpha: f32,
     pub skin_osd_name_size: f32,
+    /// The neighbours' names.
+    pub skin_osd_side_size: f32,
     /// The main menu's tile of links: a link has `menu_links_period_ms`, the next takes
     /// its place over `menu_links_slide_ms`; under the pointer the tile lifts
     /// `menu_links_lift` over `menu_links_hover_ms`, and its faint logo goes round once
@@ -2621,7 +2631,7 @@ impl Theme {
             segmented_inset: 3.0,
             tooltip_delay_ms: 400.0,
             tooltip_fade_ms: 120.0,
-            ui_scale_ms: 250.0,
+            ui_scale_ms: 500.0,
             tooltip_max_width: 280.0,
             tooltip_mark_size: 18.0,
             tooltip_gap: 6.0,
@@ -2923,13 +2933,13 @@ impl Theme {
             skin_osd_hold_ms: 1500.0,
             skin_osd_out_ms: 700.0,
             skin_osd_slide_ms: 250.0,
-            skin_osd_approach_ms: 900.0,
             skin_osd_rise: typography::units(14.0),
-            skin_osd_width: typography::units(460.0),
-            skin_osd_height: typography::units(150.0),
-            skin_osd_radius: typography::units(20.0),
-            skin_osd_alpha: 1.0,
-            skin_osd_name_size: typography::units(24.0),
+            skin_osd_width: typography::units(500.0),
+            skin_osd_height: typography::units(58.0),
+            skin_osd_radius: typography::units(29.0),
+            skin_osd_alpha: 0.7,
+            skin_osd_name_size: typography::units(21.0),
+            skin_osd_side_size: typography::units(16.0),
             menu_links_period_ms: 8000.0,
             menu_links_slide_ms: 500.0,
             menu_links_hover_ms: 220.0,

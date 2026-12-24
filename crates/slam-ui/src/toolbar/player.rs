@@ -154,8 +154,11 @@ pub struct NowPlayingText {
     pub title: Arc<str>,
     pub artist: Arc<str>,
     /// Widths of the title and the artist at the design size ([`player_text_widths`]),
-    /// for the chip's and the pill's layout; zeros when nothing plays.
+    /// for the chip's and the pill's layout; no title and the width of the "nothing is
+    /// playing" line when nothing plays.
     pub widths: [f32; 2],
+    /// Width of the popup's subtitle (artist, dot and source) at the design size.
+    pub subtitle: f32,
     /// The player's size multiplier and the pill's position as shown, easing to the
     /// settings' (ADR-0233); a zero multiplier is the theme's.
     pub look: [f32; 2],
@@ -174,6 +177,7 @@ impl Default for NowPlayingText {
             title: Arc::default(),
             artist: Arc::default(),
             widths: [0.0; 2],
+            subtitle: 0.0,
             look: [0.0, 0.5],
             model: Arc::clone(&EMPTY),
         }

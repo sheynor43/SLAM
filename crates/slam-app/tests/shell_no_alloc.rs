@@ -221,6 +221,8 @@ fn song_select_ticks_and_new_lists_do_not_allocate() {
             .tile_rect(1, 3, &slam_ui::song_select::Flow::default())
             .expect("the tile is shown")
             .centre();
+    // The panel is as high as its content: higher up a press would be beside it and close it.
+    let tile_y = tile_y.max(600.0);
     let click = [
         event(InputKind::MouseMove {
             x: tile_x,

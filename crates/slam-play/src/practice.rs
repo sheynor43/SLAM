@@ -46,6 +46,8 @@ pub enum PracticeAction {
     Seek(f64),
     /// Play at this many times the play's rate.
     Speed(f64),
+    /// Open the metronome's panel or close it.
+    Metronome,
     /// Put the bar away, and end the practice if it began.
     End,
 }
@@ -56,16 +58,18 @@ pub enum PracticePart {
     Back,
     Loop,
     Speed,
+    Metronome,
     Reset,
     End,
     Strip,
 }
 
 /// The bar's buttons, left to right.
-pub const BUTTONS: [PracticePart; 5] = [
+pub const BUTTONS: [PracticePart; 6] = [
     PracticePart::Back,
     PracticePart::Loop,
     PracticePart::Speed,
+    PracticePart::Metronome,
     PracticePart::Reset,
     PracticePart::End,
 ];
@@ -95,7 +99,7 @@ impl BarLayout {
         let row = plate[1] + 16.0 * unit;
         let mut right = plate[0] + w - pad;
         let mut buttons = [[0.0; 4]; BUTTONS.len()];
-        for (i, button) in [84.0, 128.0, 160.0, 92.0, 116.0]
+        for (i, button) in [84.0, 128.0, 160.0, 118.0, 92.0, 116.0]
             .into_iter()
             .enumerate()
             .rev()
@@ -119,7 +123,7 @@ impl BarLayout {
         }
     }
 
-    fn part_at(&self, at: Vec2) -> Option<PracticePart> {
+    pub(crate) fn part_at(&self, at: Vec2) -> Option<PracticePart> {
         let inside =
             |[x, y, w, h]: [f32; 4]| at.x >= x && at.x < x + w && at.y >= y && at.y < y + h;
         // The strip takes the pointer a little above and below its bars.
@@ -159,6 +163,7 @@ pub struct PracticeState {
     pub scrub: Option<f64>,
     /// Since when `open` is what it is, engine time.
     pub open_since_ns: u64,
+    pub metronome: crate::metronome::MetronomeState,
 }
 
 /// A press on the strip that is still down.
@@ -283,14 +288,15 @@ impl Practice {
     }
 
     /// The bar is open while its key is held or a drag on it goes on, for a moment after a
-    /// key of the practice, and in the pause of a practice (`standing`); not outside of the
-    /// play itself (`playing`). `at` is the pointer.
+    /// key of the practice, in the pause of a practice (`standing`) and while something of it
+    /// is open (`busy`); not outside of the play itself (`playing`). `at` is the pointer.
     pub fn follow(
         &mut self,
         at: Option<Vec2>,
         size: [f32; 2],
         playing: bool,
         standing: bool,
+        busy: bool,
         now_ns: u64,
     ) {
         let layout = BarLayout::new(size[0], size[1]);
@@ -299,6 +305,7 @@ impl Practice {
         }
         let open = playing
             && (self.key
+                || busy
                 || self.drag.is_some()
                 || now_ns < self.until_ns
                 || standing && self.state.used);
@@ -465,6 +472,7 @@ impl Practice {
                         self.state.speed = next;
                         Some(PracticeAction::Speed(next))
                     }
+                    Some(PracticePart::Metronome) => Some(PracticeAction::Metronome),
                     Some(PracticePart::End) => Some(PracticeAction::End),
                     // Never used, there is nothing to reset, and the attempt stays one.
                     Some(PracticePart::Reset) if !self.state.used => None,
@@ -498,7 +506,7 @@ mod tests {
         let mut p = Practice::new((1_000.0, 61_000.0), 0);
         p.begin(20_000.0);
         p.hold(true);
-        p.follow(None, SIZE, true, false, 0);
+        p.follow(None, SIZE, true, false, false, 0);
         p
     }
 
@@ -558,11 +566,11 @@ mod tests {
         let on_strip = |t: f32| Vec2::new(l.strip[0] + l.strip[2] * t, l.strip[1] + 5.0);
         // Put away, the bar takes nothing: the press is the play's.
         p.hold(false);
-        p.follow(None, SIZE, true, false, 0);
+        p.follow(None, SIZE, true, false, false, 0);
         let (taken, _) = p.on_event(&button(true), Some(on_strip(0.5)), SIZE, 0.0);
         assert!(!taken);
         p.hold(true);
-        p.follow(Some(on_strip(0.5)), SIZE, true, false, 1);
+        p.follow(Some(on_strip(0.5)), SIZE, true, false, false, 1);
         assert_eq!(p.state().hover, Some(PracticePart::Strip));
         let (taken, action) = p.on_event(&button(true), Some(on_strip(0.5)), SIZE, 0.0);
         assert!(taken);
@@ -602,7 +610,7 @@ mod tests {
         p.on_event(&moved(on_strip(0.25).x), None, SIZE, 0.0);
         // The key let go meanwhile, the drag goes on.
         p.hold(false);
-        p.follow(None, SIZE, true, false, 2);
+        p.follow(None, SIZE, true, false, false, 2);
         assert!(p.state().open);
         let (taken, action) = p.on_event(&right(false), None, SIZE, 0.0);
         assert!(taken);
@@ -670,7 +678,7 @@ mod tests {
         let l = BarLayout::new(SIZE[0], SIZE[1]);
         let at = Vec2::new(l.strip[0] + l.strip[2] * 0.5, l.strip[1] + 5.0);
         p.hold(true);
-        p.follow(Some(at), SIZE, true, false, 1);
+        p.follow(Some(at), SIZE, true, false, false, 1);
         p.on_event(&right(true), Some(at), SIZE, 0.0);
         p.let_go();
         p.on_event(&moved(l.strip[0]), None, SIZE, 0.0);
@@ -698,32 +706,32 @@ mod tests {
         let on = Some(Vec2::new(900.0, 1_000.0));
         let mut p = Practice::new((1_000.0, 61_000.0), 0);
         // At the bottom of the window it does not come by itself, nor in the pause.
-        p.follow(on, SIZE, true, false, 1);
-        p.follow(away, SIZE, true, true, 2);
+        p.follow(on, SIZE, true, false, false, 1);
+        p.follow(away, SIZE, true, true, false, 2);
         assert!(!p.state().open);
         p.hold(true);
-        p.follow(away, SIZE, true, false, 3);
+        p.follow(away, SIZE, true, false, false, 3);
         assert!(p.state().open && p.state().open_since_ns == 3);
-        p.follow(away, SIZE, true, false, 60 * STAY_NS);
+        p.follow(away, SIZE, true, false, false, 60 * STAY_NS);
         assert!(p.state().open);
         // Not over a fail or the results.
-        p.follow(away, SIZE, false, false, 60 * STAY_NS);
+        p.follow(away, SIZE, false, false, false, 60 * STAY_NS);
         assert!(!p.state().open);
         p.hold(false);
-        p.follow(on, SIZE, true, false, 61 * STAY_NS);
+        p.follow(on, SIZE, true, false, false, 61 * STAY_NS);
         assert!(!p.state().open);
         // In the pause of a practice it shows without the key.
         p.begin(5_000.0);
-        p.follow(away, SIZE, true, true, 62 * STAY_NS);
+        p.follow(away, SIZE, true, true, false, 62 * STAY_NS);
         assert!(p.state().open);
         // For a moment after a start or a key, longer with the pointer on it.
         p.flash(70 * STAY_NS);
-        p.follow(away, SIZE, true, false, 71 * STAY_NS - 1);
+        p.follow(away, SIZE, true, false, false, 71 * STAY_NS - 1);
         assert!(p.state().open);
-        p.follow(on, SIZE, true, false, 71 * STAY_NS - 1);
-        p.follow(away, SIZE, true, false, 71 * STAY_NS + 1);
+        p.follow(on, SIZE, true, false, false, 71 * STAY_NS - 1);
+        p.follow(away, SIZE, true, false, false, 71 * STAY_NS + 1);
         assert!(p.state().open);
-        p.follow(away, SIZE, true, false, 72 * STAY_NS);
+        p.follow(away, SIZE, true, false, false, 72 * STAY_NS);
         assert!(!p.state().open);
     }
 
@@ -731,7 +739,7 @@ mod tests {
     fn only_using_the_bar_makes_the_attempt_practice() {
         let mut p = Practice::new((1_000.0, 61_000.0), 0);
         p.hold(true);
-        p.follow(None, SIZE, true, false, 0);
+        p.follow(None, SIZE, true, false, false, 0);
         let l = BarLayout::new(SIZE[0], SIZE[1]);
         // The plate beside its parts takes the press and does nothing.
         let plate = Vec2::new(l.plate[0] + 5.0, l.plate[1] + 5.0);
@@ -740,13 +748,13 @@ mod tests {
             (true, None)
         );
         assert!(!p.is_used());
-        let [x, y, w, h] = l.buttons[3];
+        let [x, y, w, h] = l.buttons[4];
         let reset = Vec2::new(x + w / 2.0, y + h / 2.0);
         assert_eq!(
             p.on_event(&button(true), Some(reset), SIZE, 0.0),
             (true, None)
         );
-        let [x, y, w, h] = l.buttons[4];
+        let [x, y, w, h] = l.buttons[5];
         let end = Vec2::new(x + w / 2.0, y + h / 2.0);
         assert_eq!(
             p.on_event(&button(true), Some(end), SIZE, 0.0),

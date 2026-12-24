@@ -412,11 +412,11 @@ impl Paint<'_> {
         }
         let (fill, ink) = match look {
             Look2::Normal => (
-                mix(theme.button_fill, theme.button_hover_fill, t),
+                Color::mix(theme.button_fill, theme.button_hover_fill, t),
                 theme.text,
             ),
             Look2::Primary => (
-                mix(theme.primary, theme.primary_light, t),
+                Color::mix(theme.primary, theme.primary_light, t),
                 Color::rgb(1.0, 1.0, 1.0),
             ),
             Look2::Danger => (faded(theme.error, 0.14 + 0.10 * t), theme.error),
@@ -475,16 +475,6 @@ struct ButtonState {
     hover: f32,
     off: bool,
     hold: f32,
-}
-
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    let l = |x: f32, y: f32| x + (y - x) * t;
-    Color {
-        r: l(a.r, b.r),
-        g: l(a.g, b.g),
-        b: l(a.b, b.b),
-        a: l(a.a, b.a),
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -691,7 +681,7 @@ impl TabletView {
         } else {
             p.fill(
                 rect,
-                mix(theme.button_fill, theme.button_hover_fill, hover),
+                Color::mix(theme.button_fill, theme.button_hover_fill, hover),
                 r,
             );
         }
@@ -702,19 +692,22 @@ impl TabletView {
         };
         let line = &self.lines[0];
         let cell = rect.height / 4.5;
-        let side = 1.75 * cell;
-        let gap = 0.75 * cell;
-        let total = line.layout.width() + if add { side + gap } else { 0.0 };
+        let (seen, gap) = (
+            super::tablet::CHIP_PLUS * cell,
+            super::tablet::CHIP_PLUS_GAP * cell,
+        );
+        let total = line.layout.width() + if add { seen + gap } else { 0.0 };
         let mut x = rect.x + (rect.width - total).max(0.0) / 2.0;
         if add {
+            let side = seen * 24.0 / 14.0;
             let boxed = Rect {
-                x,
+                x: x - (side - seen) / 2.0,
                 y: rect.y + (rect.height - side) / 2.0,
                 width: side,
                 height: side,
             };
             p.icon(Icon::Plus, &boxed, 1.0, ink);
-            x += side + gap;
+            x += seen + gap;
         }
         let boxed = Rect { x, ..*rect };
         p.line_optical(line, &boxed, 0.0, ink);
@@ -789,7 +782,7 @@ impl TabletView {
         }
         if let Some(rect) = play {
             let lit = self.light(p, 1, on_play);
-            let fill = mix(theme.button_fill, theme.button_hover_fill, lit);
+            let fill = Color::mix(theme.button_fill, theme.button_hover_fill, lit);
             p.fill(&rect, fill, theme.button_radius);
             p.icon(Icon::Play, &rect, 0.45, theme.text);
         }

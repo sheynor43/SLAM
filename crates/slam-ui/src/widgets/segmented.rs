@@ -96,6 +96,8 @@ pub struct Segmented {
     plate: Towards,
     /// The row has no name above the control (a card whose title says it).
     bare: bool,
+    /// How many of the segments, from the first, can be chosen; the others are dim.
+    available: usize,
 }
 
 impl Segmented {
@@ -109,7 +111,17 @@ impl Segmented {
             focused: false,
             plate: Towards::rest(selected as f32, 0),
             bare: false,
+            available: count,
         }
+    }
+
+    /// Lets only the first `available` segments be chosen.
+    pub fn set_available(&mut self, available: usize) {
+        self.available = available.clamp(1, self.count);
+    }
+
+    pub fn available(&self) -> usize {
+        self.available
     }
 
     /// A control without a name above it.
@@ -161,7 +173,7 @@ impl Segmented {
 
     fn select(&mut self, index: usize) -> Option<SegmentedAction> {
         let index = index.min(self.count - 1);
-        if index == self.selected {
+        if index == self.selected || index >= self.available {
             return None;
         }
         self.selected = index;
@@ -377,7 +389,13 @@ impl SegmentedView {
             // The colours cross-fade as the plate passes: each label is lit by how much of the
             // plate is over it.
             let lit = label_lit(at, i);
-            let colour = super::button::mix(theme.disabled_text, theme.text, lit);
+            let colour = theme.disabled_text.mix(theme.text, lit);
+            // One that cannot be chosen is dimmer than those that wait to be.
+            let opacity = if i < state.available {
+                opacity
+            } else {
+                0.5 * opacity
+            };
             let position = [
                 rect.x + (rect.width - line.layout.width()) / 2.0,
                 rect.y + (rect.height - line.layout.height()) / 2.0,

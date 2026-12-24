@@ -71,6 +71,13 @@ fn round_trip_non_default() {
     s.audio.hitsound_delay = HitsoundDelay::Stable;
     s.audio.positional_hitsounds_level = 0.65;
     s.timing.global_offset_ms = -12.5;
+    s.metronome = slam_play::metronome::MetronomeConfig {
+        on: true,
+        volume: 0.35,
+        division: 3,
+        sound: slam_play::metronome::MetronomeSound::Wood,
+        accent: false,
+    };
     s.frame.update_hz = 2000.0;
     s.frame.draw = DrawRate::Hz(240.0);
     s.frame.menu_draw = DrawRate::Hz(60.0);
@@ -91,6 +98,7 @@ fn round_trip_non_default() {
     s.gameplay.snaking_in = true;
     s.gameplay.snaking_out = true;
     s.gameplay.hit_lighting = false;
+    s.gameplay.hit_animations = false;
     s.gameplay.combo_bursts = false;
     s.gameplay.key_overlay = true;
     s.gameplay.key_overlay_animation = KeyOverlayAnimation::Lazer;
@@ -1610,7 +1618,7 @@ fn song_select_row_heights_out_of_range_or_nan_fall_back() {
 fn the_interface_settings_default_and_read_by_name() {
     let d = Settings::default();
     assert_eq!(d.general.colour_scheme, ColourScheme::Slam);
-    assert_eq!((d.general.menu_scale, d.general.game_scale), (1.0, 1.0));
+    assert_eq!((d.general.menu_scale, d.general.game_scale), (0.8, 1.0));
     assert_eq!(d.general.menu_background, MenuBackground::Beatmap);
     assert_eq!(d.audio.menu_sounds, MenuSounds::Slam);
     let loaded = file::from_toml_str(
@@ -1979,11 +1987,15 @@ fn the_pause_menu_settings_default_and_read_by_name() {
     for style in PauseMenuStyle::ALL {
         assert_eq!(PauseMenuStyle::from_name(style.name()), Some(style));
     }
+    // Lazer's look is gone (ADR-0283): an old file has SLAM's, without a warning.
+    let old = file::from_toml_str("[gameplay]\npause_menu_style = \"lazer\"\n");
+    assert_eq!(old.status, LoadStatus::Ok);
+    assert_eq!(old.settings.gameplay.pause_menu_style, PauseMenuStyle::Slam);
     let mut settings = Settings::default();
-    settings.gameplay.pause_menu_style = PauseMenuStyle::Lazer;
+    settings.gameplay.pause_menu_style = PauseMenuStyle::Stable;
     settings.gameplay.pause_menu_scale = 0.75;
     let text = file::to_toml_string(&settings).unwrap();
-    assert!(text.contains("pause_menu_style = \"lazer\""), "{text}");
+    assert!(text.contains("pause_menu_style = \"stable\""), "{text}");
     assert!(text.contains("pause_menu_scale = 0.75\n"), "{text}");
     assert_eq!(file::from_toml_str(&text).settings, settings);
 }

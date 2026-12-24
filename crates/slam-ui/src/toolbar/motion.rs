@@ -10,16 +10,6 @@ fn mix_rect(from: Rect, to: Rect, t: f32) -> Rect {
     }
 }
 
-fn mix_colour(from: Color, to: Color, t: f32) -> Color {
-    let mix = |a, b| a + (b - a) * t;
-    Color {
-        r: mix(from.r, to.r),
-        g: mix(from.g, to.g),
-        b: mix(from.b, to.b),
-        a: mix(from.a, to.a),
-    }
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct Fill {
     pub rect: Rect,
@@ -86,8 +76,8 @@ impl Fill {
             } else {
                 to.radius
             },
-            top: mix_colour(self.top, to.top, t),
-            bottom: mix_colour(self.bottom, to.bottom, t),
+            top: Color::mix(self.top, to.top, t),
+            bottom: Color::mix(self.bottom, to.bottom, t),
             idle_shadow: mix(self.idle_shadow, to.idle_shadow),
             hover_shadow: mix(self.hover_shadow, to.hover_shadow),
             tail: mix(self.tail, to.tail),

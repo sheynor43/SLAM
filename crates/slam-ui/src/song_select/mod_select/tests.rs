@@ -98,6 +98,29 @@ fn close_keys_close_and_backspace_deselects() {
 }
 
 #[test]
+fn a_window_too_narrow_for_the_panel_draws_it_smaller() {
+    let theme = |ui_scale: f32| Theme::new(Default::default(), ui_scale);
+    let at = |width: f32, ui_scale: f32| {
+        let mut layout = ModSelectLayout::new(width, 1080.0, &theme(ui_scale));
+        layout.place([4, 7, 3, 3, 0]);
+        layout
+    };
+    // Wide enough at 0.8: as large as the menu scale has it.
+    let small = at(1920.0, 0.8);
+    assert!((small.scale - theme(0.8).scale(1080.0)).abs() < 1e-4);
+    // At 1 the columns would not stand side by side: the same picture as at 0.8.
+    let whole = at(1920.0, 1.0);
+    assert!((whole.scale - small.scale).abs() < 1e-4);
+    assert_eq!((whole.cells(1), small.cells(1)), (2, 2));
+    // It stops shrinking somewhere and still stays inside the window.
+    let narrow = at(1024.0, 1.0);
+    let least = theme(1.0).scale(1080.0) * ModMock::LEAST_FIT;
+    assert!((narrow.scale - least).abs() < 1e-4);
+    let last = narrow.column_room(3);
+    assert!(last.x + last.width <= 1024.0);
+}
+
+#[test]
 fn the_columns_stand_right_of_the_presets_inside_the_window() {
     for (w, h) in [
         (1280.0, 720.0),
@@ -965,4 +988,32 @@ fn matching_ignores_case_without_allocating() {
     assert!(contains_ignore_case("Скрытность", "скрыт"));
     assert!(!contains_ignore_case("Hidden", "time"));
     assert!(contains_ignore_case("anything", ""));
+}
+
+#[test]
+fn a_press_beside_the_panel_closes_it_and_one_on_its_empty_part_does_not() {
+    let l = layout();
+    let mut panel = open_panel();
+    let top = l.arranged(&panel.flow).panel.y;
+    let press = |y| I::PointerPress { x: 1.0, y };
+    assert_eq!(panel.input(press(top + 1.0), &l), None);
+    assert!(panel.is_open());
+    assert_eq!(panel.input(press(top - 5.0), &l), None);
+    assert!(!panel.is_open());
+}
+
+/// ADR-0275: at a large menu scale the tiles keep the room their names need.
+#[test]
+fn a_large_menu_scale_leaves_the_mods_names_whole() {
+    let at = |ui_scale: f32| {
+        let theme = Theme::new(Default::default(), ui_scale);
+        let mut layout = ModSelectLayout::new(1920.0, 1080.0, &theme);
+        layout.place([4, 7, 3, 3, 0]);
+        layout
+    };
+    let usual = at(0.8);
+    for large in [at(1.0), at(1.25), at(1.5)] {
+        assert!((usual.scale - large.scale).abs() < 1e-3);
+        assert!((large.name_width(2, true) - usual.name_width(2, true)).abs() < 0.1);
+    }
 }

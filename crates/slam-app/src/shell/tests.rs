@@ -1037,6 +1037,8 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         previews: preview_tx,
         win_key: WinKeyBlock::default(),
         menu_shown: false,
+        restarts: 0,
+        practising: false,
         pending: Pending::Idle,
         game: None,
         retiring: None,
@@ -1060,6 +1062,7 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         effects: true,
         hold_ns: slam_play::hotkeys::HOLD_NS,
         practice: true,
+        metronome: Default::default(),
         restart_animation: true,
         // The reskin tests wait for the menu (ADR-0096); a play that takes it at once sets
         // this (ADR-0202).
@@ -3066,7 +3069,6 @@ fn stable_pause_menu_without_the_skins_buttons_is_slams() {
     for (setting, stable, shown) in [
         (PauseMenuStyle::Stable, true, MenuStyle::Stable),
         (PauseMenuStyle::Stable, false, MenuStyle::Slam),
-        (PauseMenuStyle::Lazer, false, MenuStyle::Lazer),
         (PauseMenuStyle::Slam, true, MenuStyle::Slam),
     ] {
         assert_eq!(menu_style(setting, stable), shown);

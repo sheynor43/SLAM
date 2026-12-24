@@ -14,22 +14,47 @@
   <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows-e070e4" alt="platforms">
 </p>
 
-<p align="center"><a href="README.md">English</a> · <b>Русский</b> · <a href="https://github.com/sheynor43/SLAM/releases">Скачать</a></p>
+<p align="center"><a href="README.md">English</a> · <b>Русский</b> · <a href="https://github.com/sheynor43/SLAM/releases">Скачать</a> · <a href="docs/legal/ru/privacy.md">Политика конфиденциальности</a> · <a href="docs/legal/ru/agreement.md">Пользовательское соглашение</a></p>
 
 ## Скриншоты
 
 <table>
 <tr>
-<td><img src="docs/images/menu.jpg" alt="Главное меню: логотип стучит в такт музыке"><br><sub>Главное меню: логотип стучит в такт музыке</sub></td>
-<td><img src="docs/images/menu-open.jpg" alt="Кнопки в стиле лазера"><br><sub>Кнопки в стиле лазера</sub></td>
+<td><img src="docs/images/ru/menu.jpg" alt="Главное меню: логотип стучит в такт музыке"><br><sub>Главное меню: логотип стучит в такт музыке</sub></td>
+<td><img src="docs/images/ru/menu-open.jpg" alt="Открытое меню, сверху — плеер"><br><sub>Открытое меню, сверху — плеер</sub></td>
 </tr>
 <tr>
-<td><img src="docs/images/song-select.jpg" alt="Выбор песни"><br><sub>Выбор песни</sub></td>
-<td><img src="docs/images/mods.jpg" alt="Выбор модов"><br><sub>Выбор модов</sub></td>
+<td><img src="docs/images/ru/song-select.jpg" alt="Выбор песни: сведения, результаты, поиск и фильтры"><br><sub>Выбор песни: сведения, результаты, поиск и фильтры</sub></td>
+<td><img src="docs/images/ru/mods.jpg" alt="Выбор модов со своими пресетами"><br><sub>Выбор модов со своими пресетами</sub></td>
 </tr>
 <tr>
-<td><img src="docs/images/settings.jpg" alt="Настройки"><br><sub>Настройки</sub></td>
-<td><img src="docs/images/gameplay.jpg" alt="Игра с встроенным скином"><br><sub>Игра с встроенным скином</sub></td>
+<td><img src="docs/images/ru/gameplay.jpg" alt="Игра с собственным скином SLAM"><br><sub>Игра с собственным скином SLAM</sub></td>
+<td><img src="docs/images/ru/break.jpg" alt="Перерыв: тонкая линия показывает, сколько осталось"><br><sub>Перерыв: тонкая линия показывает, сколько осталось</sub></td>
+</tr>
+<tr>
+<td><img src="docs/images/ru/practice.jpg" alt="Практика: повторы, скорость, метроном и шкала долей"><br><sub>Практика: повторы, скорость, метроном и шкала долей</sub></td>
+<td><img src="docs/images/ru/results.jpg" alt="Результаты: попадания, тайминг, здоровье и pp"><br><sub>Результаты: попадания, тайминг, здоровье и pp</sub></td>
+</tr>
+</table>
+
+**Настройки, скины и первый запуск**
+
+<table>
+<tr>
+<td><img src="docs/images/ru/settings.jpg" alt="Настройки выезжают поверх любого экрана"><br><sub>Настройки выезжают поверх любого экрана</sub></td>
+<td><img src="docs/images/ru/skins.jpg" alt="Настройки скина с живым предпросмотром"><br><sub>Настройки скина с живым предпросмотром</sub></td>
+</tr>
+<tr>
+<td><img src="docs/images/ru/skin-builder.jpg" alt="Сборщик: свой скин из частей других"><br><sub>Сборщик: свой скин из частей других</sub></td>
+<td><img src="docs/images/ru/hud.jpg" alt="Раскладки HUD с редактором прямо в игре"><br><sub>Раскладки HUD с редактором прямо в игре</sub></td>
+</tr>
+<tr>
+<td><img src="docs/images/ru/welcome.jpg" alt="Первый запуск: язык и размер интерфейса"><br><sub>Первый запуск: язык и размер интерфейса</sub></td>
+<td><img src="docs/images/ru/documents.jpg" alt="Политика и соглашение прямо в игре"><br><sub>Политика и соглашение прямо в игре</sub></td>
+</tr>
+<tr>
+<td><img src="docs/images/ru/look.jpg" alt="Стиль интерфейса и цветовые темы"><br><sub>Стиль интерфейса и цветовые темы</sub></td>
+<td><img src="docs/images/ru/guide.jpg" alt="Гайд по шагам показывает, где что находится"><br><sub>Гайд по шагам показывает, где что находится</sub></td>
 </tr>
 </table>
 
@@ -39,6 +64,8 @@
 - **Два профиля правил**: судейство лазера уже есть, правила stable в работе.
 - **Всё ваше как есть**: `Songs` из stable, `.osz`/`.olz`, скины stable и lazer, реплеи `.osr`.
 - **Интерфейс по лазеру и stable**: меню с логотипом в такт в любом из двух видов, изогнутый список песен, моды с пресетами, цветовые темы, в том числе SLAM.
+- **Свой вид**: сборщик скинов, раскладки HUD с редактором, собственный стандартный скин.
+- **Практика**: повторы, скорость, метроном.
 - **Настройка OpenTabletDriver** прямо в игре; Linux и Windows.
 
 > SLAM — независимый проект и не связан с ppy Pty Ltd. «osu!» — товарный знак ppy.
@@ -72,6 +99,14 @@
 
 Issue можно писать на русском или английском.
 
+## Конфиденциальность и соглашение
+В SLAM нет аккаунтов и телеметрии. Тексты короткие:
+- [Политика конфиденциальности](docs/legal/ru/privacy.md)
+- [Пользовательское соглашение](docs/legal/ru/agreement.md)
+- [Лицензия](LICENSE) и [сторонние компоненты](THIRD_PARTY_NOTICES)
+
+Первые два игра показывает при первом запуске и хранит в настройках.
+
 ## Документация
 - [Архитектура](docs/ARCHITECTURE.md)
 - [Дорожная карта](docs/ROADMAP.md)
@@ -85,6 +120,6 @@ SLAM разрабатывается с помощью ИИ-агентов — [C
 ## Лицензия
 SLAM — свободная программа под лицензией GNU General Public License версии 3 или любой более поздней (`GPL-3.0-or-later`), см. [`LICENSE`](LICENSE). Выпуски до `v0.1.0-alpha` включительно выходили под MIT или Apache-2.0.
 
-Дефолтный скин в `assets/default-skin/` взят из [osu-resources](https://github.com/ppy/osu-resources) и распространяется по лицензии CC-BY-NC 4.0, а не GPL, — его нельзя использовать в коммерческих целях. Коммерческим форкам нужно заменить скин. Атрибуция — в [`assets/default-skin/README.md`](assets/default-skin/README.md).
+Стандартный скин в `assets/default-skin/` — собственный, вместе со звуками, под той же лицензией.
 
 Часть логики геймплея портирована из [osu!lazer](https://github.com/ppy/osu) (MIT), см. `THIRD_PARTY_NOTICES`. Поведение osu!stable, которого нет в лазере, берётся из [McOsu](https://github.com/McKay42/McOsu) (GPL-3.0).

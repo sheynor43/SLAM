@@ -30,6 +30,8 @@ pub enum Kind {
     Feature,
     /// OpenTabletDriver's download page, offered when its daemon is not found (ADR-0166).
     OpenTabletDriver,
+    /// A legal document, in Russian or in English (ADR-0281).
+    Document(crate::legal::Document, bool),
     /// The project's releases, offered where an update cannot be installed in place
     /// (ADR-0185).
     Releases,
@@ -118,6 +120,7 @@ pub fn url(kind: Kind, env: &Environment) -> String {
         Kind::Website => return SITE_URL.to_owned(),
         Kind::OpenTabletDriver => return OTD_URL.to_owned(),
         Kind::Releases => return format!("{REPO_URL}/releases"),
+        Kind::Document(document, russian) => return document.url(russian),
         Kind::Bug => (
             "bug_report.yml",
             vec![

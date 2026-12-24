@@ -163,13 +163,13 @@ pub fn relaunch_if_requested(target: Option<&Target>) {
     if !RESTART.load(Ordering::Relaxed) {
         return;
     }
-    let Some(target) = target else { return };
+    let running = std::env::current_exe().ok();
+    let Some(exe) = target.map(Target::executable).or(running.as_deref()) else {
+        return;
+    };
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    match std::process::Command::new(target.executable())
-        .args(args)
-        .spawn()
-    {
-        Ok(_) => tracing::info!("update: restarted {}", target.executable().display()),
+    match std::process::Command::new(exe).args(args).spawn() {
+        Ok(_) => tracing::info!("update: restarted {}", exe.display()),
         Err(e) => tracing::warn!("update: cannot restart: {e}"),
     }
 }

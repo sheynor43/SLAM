@@ -793,6 +793,23 @@ fn the_player_shows_the_title_and_artist_of_the_playing_set() {
     assert!(snap.now_playing.title.is_empty());
 }
 
+/// The bar is sized for what it shows: the artist without the source, which the popup adds.
+#[test]
+fn the_player_is_sized_for_the_texts_of_the_bar() {
+    let (s, mut snap, _producer) = super::super::tests::in_song_select();
+    let fonts = Arc::new(slam_text::FontRegistry::with_builtin());
+    let mut s = s.with_fonts(Arc::clone(&fonts));
+    s.set_localizer(Arc::new(slam_ui::i18n::Localizer::builtin().unwrap()));
+    s.set_menu_track(None);
+    s.tick(5 * LATER, &[], &mut snap);
+    assert!(s.now_widths[0] == 0.0 && s.now_widths[1] > 60.0);
+    s.set_menu_track(Some((1, 0)));
+    s.tick(6 * LATER, &[], &mut snap);
+    let bar = slam_ui::toolbar::player_text_widths(fonts, &s.theme, "b", "b");
+    assert_eq!(s.now_widths, bar);
+    assert!(s.now_text.subtitle > bar[1] * 2.0, "with the source");
+}
+
 #[test]
 fn the_playing_state_reaches_the_frame() {
     let mut s = state(&[]);
@@ -1081,7 +1098,7 @@ fn reset_layout_clears_the_positions_and_a_resize_keeps_right_edge_items_right()
         l.bar.x + l.bar.width - (l.notifications.x + l.notifications.width)
     };
     let wide = right_gap(&s);
-    assert!(wide > 100.0);
+    assert!(wide > 100.0 * s.toolbar_target_layout().scale);
     s.reset_toolbar_layout();
     assert!(s.live_settings().general.toolbar_layout.is_empty());
     assert!(right_gap(&s) < wide);
@@ -2025,10 +2042,9 @@ fn the_miniature_places_an_item_freely_with_parting_and_snapping() {
         let factor = editor.factor();
         let scale = editor.bar.scale;
         if snap_on {
-            assert!(
-                (slot.offset / 16.0 - (slot.offset / 16.0).round()).abs() < 1e-3,
-                "{slot:?}"
-            );
+            // The miniature keeps hundredths of its own units.
+            let off = slot.offset - (slot.offset / 16.0).round() * 16.0;
+            assert!(off.abs() <= f64::from(0.005 / factor) + 1e-3, "{slot:?}");
         } else {
             // The anchor and the offset put the item back where it was let go.
             let units = slot.offset as f32 * factor * scale;

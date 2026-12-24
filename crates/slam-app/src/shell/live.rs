@@ -208,6 +208,7 @@ pub fn play_options(settings: &Settings) -> PlayOptions {
         snaking_in: settings.gameplay.snaking_in,
         snaking_out: settings.gameplay.snaking_out,
         hit_lighting: settings.gameplay.hit_lighting,
+        hit_animations: settings.gameplay.hit_animations,
         combo_bursts: settings.gameplay.combo_bursts,
         key_overlay: settings
             .gameplay
@@ -433,6 +434,7 @@ mod tests {
         settings.gameplay.snaking_in = true;
         settings.gameplay.snaking_out = true;
         settings.gameplay.hit_lighting = false;
+        settings.gameplay.hit_animations = false;
         settings.gameplay.combo_bursts = false;
         settings.gameplay.key_overlay = true;
         settings.gameplay.key_overlay_animation = crate::settings::KeyOverlayAnimation::Lazer;
@@ -464,6 +466,7 @@ mod tests {
                 snaking_in: true,
                 snaking_out: true,
                 hit_lighting: false,
+                hit_animations: false,
                 combo_bursts: false,
                 key_overlay: Some(slam_play::key_overlay::KeyAnimation::Lazer.into()),
                 hud_animations: false,

@@ -26,8 +26,9 @@ use spinner::SpinnerState;
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableHitCircle.cs (UpdateHitStateTransforms)
 // Ported from osu-framework 2026.921.1: osu.Framework/Graphics/Transforms/Transformable.cs (LatestTransformEndTime)
 /// How long a hit circle stays alive after a hit: its alpha fades out 800 ms after the judgement,
-/// and the lifetime ends 1 ms after the last transform. Assumes lazer's hit animations setting
-/// is on (the default); with it off, a 60 ms fade-out replaces the delayed one.
+/// and the lifetime ends 1 ms after the last transform. With lazer's hit animations setting off
+/// a 60 ms fade-out replaces the delayed one there; here the setting changes only the picture
+/// (ADR-0279), so that a play is judged the same with it on and off.
 const HIT_LIFETIME: f64 = 800.0 + 1.0;
 /// How long a circle stays alive after a miss: the 100 ms miss fade-out replaces the delayed one.
 const MISS_LIFETIME: f64 = 100.0 + 1.0;

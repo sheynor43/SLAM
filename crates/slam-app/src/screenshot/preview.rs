@@ -177,6 +177,8 @@ enum Scene {
         /// Scrolled to the details page (ADR-0161).
         scrolled: bool,
     },
+    /// The welcome window over the main menu (ADR-0269).
+    Welcome(crate::shell::WelcomePreview),
     /// The window of a skin change with the default skin's circle, `at_ms` after a press
     /// that stepped `step` from another skin.
     SkinOsd {
@@ -195,9 +197,108 @@ impl Scene {
 /// The names of the PNGs and what they show, in the order they are drawn.
 const SCENES: &[(&str, Scene)] = &[
     (
+        "welcome-1",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 0,
+            tab: 0,
+            place: 0,
+            turned_ms: None,
+        }),
+    ),
+    (
+        "welcome-2",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 2,
+            tab: 0,
+            place: 0,
+            turned_ms: None,
+        }),
+    ),
+    (
+        "welcome-3",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 4,
+            tab: 0,
+            place: 0,
+            turned_ms: None,
+        }),
+    ),
+    (
+        "welcome-4",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 6,
+            tab: 0,
+            place: 0,
+            turned_ms: None,
+        }),
+    ),
+    (
+        "welcome-5",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 7,
+            tab: 1,
+            place: 2,
+            turned_ms: None,
+        }),
+    ),
+    (
+        "welcome-6",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 8,
+            tab: 0,
+            place: 0,
+            turned_ms: None,
+        }),
+    ),
+    (
+        "welcome-guide-1",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 7,
+            tab: 0,
+            place: 1,
+            turned_ms: None,
+        }),
+    ),
+    (
+        "welcome-guide-3",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 7,
+            tab: 2,
+            place: 1,
+            turned_ms: None,
+        }),
+    ),
+    (
+        "welcome-guide-4",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 7,
+            tab: 3,
+            place: 1,
+            turned_ms: None,
+        }),
+    ),
+    (
+        "welcome-guide-5",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 7,
+            tab: 4,
+            place: 1,
+            turned_ms: None,
+        }),
+    ),
+    (
+        "welcome-turning",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 4,
+            tab: 0,
+            place: 0,
+            turned_ms: Some(110),
+        }),
+    ),
+    (
         "skin-osd",
         Scene::SkinOsd {
-            step: 1,
+            step: 2,
             at_ms: 1000,
             long: false,
         },
@@ -205,7 +306,7 @@ const SCENES: &[(&str, Scene)] = &[
     (
         "skin-osd-stepping",
         Scene::SkinOsd {
-            step: 1,
+            step: 2,
             at_ms: 90,
             long: false,
         },
@@ -552,6 +653,8 @@ fn draw_scenes(
 }
 
 struct State {
+    fonts: Arc<FontRegistry>,
+    language: String,
     glyphs: GlyphCache,
     settings: Settings,
     rows: Rows,
@@ -574,12 +677,6 @@ struct State {
     toast_long: slam_ui::toast::ToastText,
     toast_long_geometry: slam_ui::toast::ToastGeometry,
     skin_words: [String; 2],
-    /// The default skin's images for the window of a skin change, once asked for.
-    skin_circle: Option<(
-        crate::skin_preview::PreviewView,
-        crate::skin_preview::PreviewSkin,
-        TextureRequests,
-    )>,
 }
 
 impl State {
@@ -634,6 +731,7 @@ impl State {
             &toast_long.text,
             Some(&localizer.format("toast-show-in-folder", None)),
         );
+        let fonts = Arc::clone(&registry);
         let glyphs = glyph_atlas(registry, &GlyphAtlasConfig::new(device.limits()))
             .map_err(|e| e.to_string())?;
         Ok(State {
@@ -648,6 +746,8 @@ impl State {
             shapes: ShapeBatch::with_capacity(64),
             text: SpriteBatch::with_capacity(64),
             stable: None,
+            fonts,
+            language: localizer.language().to_string(),
             results_en: Some(early_text(localizer)),
             results_extra: sample_extra(localizer),
             notifications,
@@ -655,69 +755,35 @@ impl State {
             notifications_long,
             toast_long,
             toast_long_geometry,
-            skin_words: {
-                let mut place = slam_ui::i18n::FluentArgs::new();
-                place.set("number", 4);
-                place.set("count", 48);
-                let mut around = slam_ui::i18n::FluentArgs::new();
-                around.set("previous", "Whitecat");
-                around.set("next", "Aristia");
-                [
-                    localizer
-                        .format("skin-osd-title", Some(&place))
-                        .into_owned(),
-                    localizer
-                        .format("skin-osd-neighbours", Some(&around))
-                        .into_owned(),
-                ]
-            },
-            skin_circle: None,
+            skin_words: ["previous", "next"].map(|side| {
+                let mut args = slam_ui::i18n::FluentArgs::new();
+                args.set(
+                    "name",
+                    if side == "next" {
+                        "Aristia"
+                    } else {
+                        "Whitecat"
+                    },
+                );
+                localizer
+                    .format(&format!("skin-osd-{side}"), Some(&args))
+                    .into_owned()
+            }),
         })
     }
 
     /// The window of a skin change over what is drawn, `at_ns` after its press.
     fn skin_osd(
         &mut self,
-        device: &mut Gl,
         gpu: &mut Gpu,
         (step, at_ns, long): (i8, u64, bool),
         [width, height]: [f32; 2],
     ) -> Result<(), String> {
         let theme = self.views.theme;
-        if self.skin_circle.is_none() {
-            let config = TextureLoaderConfig {
-                max_textures: crate::skin_preview::MAX_PREVIEW_TEXTURES,
-                request_capacity: 4 * crate::skin_preview::IMAGES,
-                ..TextureLoaderConfig::new(device.limits())
-            };
-            let (mut requests, uploads) = texture_loader(&config).map_err(|e| e.to_string())?;
-            let default = crate::default_skin::dir()
-                .and_then(|dir| Skin::load_default(&dir).map_err(|e| e.to_string()))?;
-            let chain = crate::skin_profiles::user_chain(None, None, default);
-            let skin = crate::skin_preview::load_chain(&mut requests, &chain);
-            let view = crate::skin_preview::PreviewView::new(Some(uploads), None);
-            self.skin_circle = Some((view, skin, requests));
-        }
-        let Some((view, skin, _)) = &mut self.skin_circle else {
-            return Ok(());
-        };
-        let deadline = Instant::now() + super::LOAD_TIMEOUT;
-        loop {
-            view.process(device, &mut gpu.textures);
-            if view.uploads_ready(skin) {
-                break;
-            }
-            if Instant::now() > deadline {
-                return Err("the skin's images did not load".to_owned());
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        view.advance(0, 1, *skin, &theme);
-        view.advance(NOW_NS, 1, *skin, &theme);
         let words = |name: &str| slam_ui::skin_osd::SkinOsdWords {
-            title: Arc::from(self.skin_words[0].as_str()),
             name: Arc::from(name),
-            neighbours: Arc::from(self.skin_words[1].as_str()),
+            previous: Arc::from(self.skin_words[0].as_str()),
+            next: Arc::from(self.skin_words[1].as_str()),
         };
         let name = if long {
             "Seoul v11 — a very long skin folder name that has to wrap onto more lines"
@@ -737,7 +803,6 @@ impl State {
             height,
             NOW_NS,
             gpu.white,
-            &mut |shapes, at| view.push_circle(shapes, &at),
         );
         Ok(())
     }
@@ -829,12 +894,7 @@ impl State {
                     },
                 );
                 split = Some((self.shapes.len() as u32, self.text.len() as u32));
-                self.skin_osd(
-                    device,
-                    gpu,
-                    (step, at_ms * 1_000_000, long),
-                    [width, height],
-                )?;
+                self.skin_osd(gpu, (step, at_ms * 1_000_000, long), [width, height])?;
             }
             Scene::Menu { style, state } => {
                 let snapshot = sample_menu(style, state, width, height, &self.views.theme);
@@ -1015,6 +1075,33 @@ impl State {
                     5_000_000_000,
                     white,
                 );
+            }
+            Scene::Welcome(preview) => {
+                let mut state = crate::shell::ShellState::new(self.views.theme, width, height, 1.0)
+                    .with_fonts(Arc::clone(&self.fonts));
+                if let Ok(localizer) = Localizer::builtin()
+                    && localizer.set_language(&self.language).is_ok()
+                {
+                    let mut settings = crate::settings::Settings::default();
+                    settings.general.language = Some(self.language.clone());
+                    settings.general.menu_scale = self.views.theme.ui_scale;
+                    state = state.with_settings(settings);
+                    state.set_localizer(Arc::new(localizer));
+                }
+                if let Some(shown) = state.preview_welcome(preview, NOW_NS) {
+                    slam_ui::welcome::WelcomeView::new(self.views.theme).push(
+                        &mut self.shapes,
+                        &mut self.text,
+                        &mut self.glyphs,
+                        &shown.frame,
+                        &shown.content,
+                        shown.leaving.as_deref(),
+                        None,
+                        gpu.logo.as_ref(),
+                        &|_, _| None,
+                        white,
+                    );
+                }
             }
             Scene::Notifications {
                 empty,

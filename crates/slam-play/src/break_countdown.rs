@@ -1,19 +1,19 @@
-//! The time left in a break as SLAM shows it: a ring that draws itself round the seconds and
-//! runs out, a beat every second, the attempt so far on plates under it. At the break's end
-//! it goes where it stands.
+//! The time left in a break as SLAM shows it (ADR-0278): a line that grows out of the
+//! middle of the screen and shortens back into it, the seconds in small figures over it, the
+//! attempt so far under it.
 
 use std::sync::Arc;
 
 use slam_osu::breaks::{BREAK_FADE_DURATION, Period};
 use slam_render::Color;
 use slam_render::atlas::AtlasRegion;
-use slam_render::shape::{Shape, ShapeBatch};
+use slam_render::shape::{Gradient, Shape, ShapeBatch};
 use slam_render::sprite::{Affine, SpriteBatch};
 use slam_text::{
     FamilyId, FontRegistry, GlyphCache, GlyphKey, Layout, LayoutContext, TextStats, TextStyle,
     UI_FAMILY,
 };
-use slam_ui::anim::{ease_in_out_cubic, ease_out_back, ease_out_cubic};
+use slam_ui::anim::{ease_in_out_cubic, ease_out_cubic};
 use slam_ui::hud_layout::unit_scale;
 use slam_ui::text::push_text;
 use slam_ui::theme::{ColourScheme, Theme};
@@ -22,54 +22,51 @@ use crate::hit_error::LAZER_PIXELS_PER_UNIT;
 use crate::hud::format_accuracy;
 use crate::service::{BreakDisplay, ServiceState};
 
-/// Emphasis shared with the other overlays.
-const WEIGHT: u16 = slam_ui::theme::typography::STRONG;
+/// The figures are lighter than any other text: the line is what shows the time.
+const WEIGHT: u16 = slam_ui::theme::typography::LIGHT;
 
-// The mockup's sizes, in pixels of a 1080 high window (`breaks-hints.png`, A).
+// The mockup's sizes, in pixels of a 1080 high window (`break/horizon-variants.png`, 4b).
 const HEIGHT: f32 = 1080.0;
-/// The ring's middle line and its stroke.
-const RADIUS: f32 = 96.0;
-const STROKE: f32 = 7.0;
-const SECONDS_SIZE: f32 = 58.0;
-const STATS_SIZE: f32 = 21.0;
-/// The stats' plates: from the ring's middle line to their top, their height, the room beside
-/// a text, between two of them, and their corners.
-const PLATE_TOP: f32 = 34.0;
-const PLATE_HEIGHT: f32 = 40.0;
-const PLATE_PAD: f32 = 16.0;
-const PLATE_GAP: f32 = 10.0;
-const PLATE_RADIUS: f32 = 10.0;
-/// How far below its place a plate comes from.
-const PLATE_RISE: f32 = 18.0;
+/// The line's half at the break's start and what is left of it at the end, and its stroke.
+const LINE: f32 = 760.0;
+const LINE_LEAST: f32 = 40.0;
+const STROKE: f32 = 4.0;
+/// The side of the mark in the middle, turned on its corner.
+const MARK: f32 = 15.0;
+const SECONDS_SIZE: f32 = 46.0;
+const STATS_SIZE: f32 = 24.0;
+/// From the line to the middle of the seconds and of the stats.
+const SECONDS_OVER: f32 = 50.0;
+const STATS_UNDER: f32 = 48.0;
+/// Between two of the stats, and the dot there.
+const STATS_GAP: f32 = 44.0;
+const DOT: f32 = 5.0;
+/// How far from its place, towards the line, a text comes.
+const TEXT_RISE: f32 = 14.0;
 
-/// The ring draws itself for this long, ms.
-const SWEEP_MS: f64 = 620.0;
-/// When the first plate comes, how long after it the next does, and how long one takes, ms.
-const PLATES_AFTER_MS: f64 = 260.0;
-const PLATE_STAGGER_MS: f64 = 90.0;
-const PLATE_MS: f64 = 340.0;
+/// The line grows for this long, ms.
+const GROW_MS: f64 = 620.0;
+/// When the seconds come, how long after them the stats do, and how long one takes, ms.
+const TEXTS_AFTER_MS: f64 = 220.0;
+const TEXTS_STAGGER_MS: f64 = 120.0;
+const TEXT_MS: f64 = 340.0;
 /// How long the overlay goes at the break's end, ms.
 const GONE_MS: f64 = 320.0;
-/// A second's beat: how long the number takes to settle and the ripple to run out, ms.
-const POP_MS: f64 = 260.0;
-const RIPPLE_MS: f64 = 700.0;
-/// How far a ripple runs, of the ring's radius.
-const RIPPLE_REACH: f32 = 0.42;
+/// A second's beat takes this long to settle, ms.
+const BEAT_MS: f64 = 420.0;
 /// The last seconds beat stronger, in the accent.
 const LAST_SECONDS: u32 = 3;
 
-/// Dots of the ring's arc at most: close enough to read as one stroke.
-const ARC_DOTS: usize = 240;
-/// The most shapes [`BreakCountdownView::push_shapes`] writes: the arc, the track with its
-/// glow, the ripple, the arc's head and the plates with their shadows.
-pub const MAX_BREAK_SHAPES: usize = ARC_DOTS + 12;
+/// The most shapes [`BreakCountdownView::push_shapes`] writes: the ground, the line's halves,
+/// the mark with its light, and the dots.
+pub const MAX_BREAK_SHAPES: usize = 10;
 /// The most glyphs [`BreakCountdownView::push_text`] writes, their shadows included.
 pub const MAX_BREAK_GLYPHS: usize = 96;
 
 /// Every character shown, laid out once so that the glyphs are ready before the first break.
 const WARM: &str = "0123456789.%x×";
 
-/// The attempt so far, as the line under the ring shows it.
+/// The attempt so far, as the row under the line shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct BreakStats {
     /// 0..=1.
@@ -85,12 +82,12 @@ pub struct BreakPose {
     pub alpha: f32,
     /// The part of the break left, 1 to 0.
     pub left: f32,
-    /// How far the ring has drawn itself.
-    pub sweep: f32,
+    /// How far the line has grown.
+    pub grown: f32,
     /// The size of everything, of its full one.
     pub scale: f32,
-    /// How far each plate has come.
-    pub plates: [f32; 3],
+    /// How far the seconds and the stats have come.
+    pub texts: [f32; 2],
     /// The whole seconds left to the break's end, and how long ago they changed, ms.
     pub seconds: u32,
     pub since_second: f64,
@@ -107,7 +104,7 @@ impl BreakPose {
         }
         let part = |from: f64, length: f64| ((time - from) / length).clamp(0.0, 1.0) as f32;
         // A short break has no time for all of it.
-        let speed = (period.duration() / (2.0 * SWEEP_MS)).min(1.0);
+        let speed = (period.duration() / (2.0 * GROW_MS)).min(1.0);
         let opened = ease_out_cubic(part(period.start, BREAK_FADE_DURATION * speed));
         let gone_ms = GONE_MS * speed;
         let gone = ease_in_out_cubic(part(end - gone_ms, gone_ms));
@@ -115,11 +112,12 @@ impl BreakPose {
         Some(BreakPose {
             alpha: opened * (1.0 - gone),
             left: ((period.end - time) / period.duration()).clamp(0.0, 1.0) as f32,
-            sweep: ease_in_out_cubic(part(period.start, SWEEP_MS * speed)),
-            scale: 0.82 + 0.18 * ease_out_back(part(period.start, SWEEP_MS * speed)) + 0.08 * gone,
-            plates: std::array::from_fn(|i| {
-                let from = PLATES_AFTER_MS + PLATE_STAGGER_MS * i as f64;
-                ease_out_cubic(part(period.start + from * speed, PLATE_MS * speed))
+            grown: ease_out_cubic(part(period.start, GROW_MS * speed)),
+            // It draws together as it goes.
+            scale: 1.0 - 0.3 * gone,
+            texts: std::array::from_fn(|i| {
+                let from = TEXTS_AFTER_MS + TEXTS_STAGGER_MS * i as f64;
+                ease_out_cubic(part(period.start + from * speed, TEXT_MS * speed))
             }),
             seconds: (left / 1000.0).ceil().max(0.0) as u32,
             since_second: (1000.0 - left.rem_euclid(1000.0))
@@ -131,26 +129,17 @@ impl BreakPose {
     /// The pose without motion: it only fades.
     fn still(self) -> BreakPose {
         BreakPose {
-            sweep: 1.0,
+            grown: 1.0,
             scale: 1.0,
-            plates: [1.0; 3],
+            texts: [1.0; 2],
             since_second: f64::INFINITY,
             ..self
         }
     }
 
-    /// How much larger the number is right after it changed, 0 to 1.
-    fn pop(&self) -> f32 {
-        1.0 - ease_out_cubic((self.since_second / POP_MS).min(1.0) as f32)
-    }
-}
-
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
+    /// How strong the second's beat still is, 1 right after the number changed.
+    fn beat(&self) -> f32 {
+        1.0 - ease_out_cubic((self.since_second / BEAT_MS).min(1.0) as f32)
     }
 }
 
@@ -236,7 +225,7 @@ impl BreakCountdownView {
     }
 
     /// Lays out what `state` shows at game time `time` on a window of `width` × `height`
-    /// pixels, with `stats` under the ring. Call once a frame before pushing.
+    /// pixels, with `stats` under the line. Call once a frame before pushing.
     /// Allocation-free once warm.
     pub fn update(
         &mut self,
@@ -287,24 +276,28 @@ impl BreakCountdownView {
         (pose.alpha > 0.0).then_some(pose)
     }
 
-    /// The plates of the stats, `[x, y, width, height]`, where they stand; empty before the
-    /// texts are laid out.
-    fn plates(&self) -> [[f32; 4]; 3] {
-        let u = self.unit;
-        let wide = |layout: &Layout| layout.width() + 2.0 * PLATE_PAD * u;
-        let whole: f32 = self.stats.iter().map(wide).sum::<f32>() + 2.0 * PLATE_GAP * u;
-        let y = self.height / 2.0 + (RADIUS + PLATE_TOP) * u;
+    /// The stats shown: the misses only when there are any.
+    fn stats_shown(&self) -> usize {
+        let misses = self.shown.is_some_and(|s| s.stats.misses > 0);
+        if misses { 3 } else { 2 }
+    }
+
+    /// The left edges of the stats, in a row about the window's middle.
+    fn stats_at(&self) -> [f32; 3] {
+        let gap = STATS_GAP * self.unit;
+        let shown = &self.stats[..self.stats_shown()];
+        let whole = shown.iter().map(Layout::width).sum::<f32>() + gap * (shown.len() - 1) as f32;
         let mut x = (self.width - whole) / 2.0;
         std::array::from_fn(|i| {
-            let plate = [x, y, wide(&self.stats[i]), PLATE_HEIGHT * u];
-            x += plate[2] + PLATE_GAP * u;
-            plate
+            let at = x;
+            x += self.stats[i].width() + gap;
+            at
         })
     }
 
-    /// Writes the ring and the plates for `state` at game time `time`; without full
-    /// animations (`moves`) they stand and only fade. Allocation-free once `batch` has room
-    /// for [`MAX_BREAK_SHAPES`].
+    /// Writes the line, its mark and the dots between the stats for `state` at game time
+    /// `time`; without full animations (`moves`) they only fade and the line shortens.
+    /// Allocation-free once `batch` has room for [`MAX_BREAK_SHAPES`].
     pub fn push_shapes(
         &self,
         batch: &mut ShapeBatch,
@@ -318,124 +311,82 @@ impl BreakCountdownView {
             return;
         };
         let theme = Theme::new(scheme, 1.0);
-        let first = batch.len();
+        let u = self.unit;
         let [cx, cy] = [self.width / 2.0, self.height / 2.0];
-        let radius = RADIUS * self.unit;
-        let stroke = STROKE * self.unit;
         let faded = |colour: Color, alpha: f32| Color {
             a: colour.a * alpha * pose.alpha,
             ..colour
         };
-        let disc = |outer: f32| {
-            Shape::new(
-                white.texture,
-                white.uv,
-                [cx - outer, cy - outer],
-                [2.0 * outer, 2.0 * outer],
-                Color::WHITE,
-            )
+        let plate = |x: f32, y: f32, w: f32, h: f32, colour: Color| {
+            Shape::new(white.texture, white.uv, [x, y], [w, h], colour)
         };
-        let outer = radius + stroke / 2.0;
-        // A dark ground under the number, soft at its edge: it reads over any background.
+        let first = batch.len();
+        // A soft dark ground: the texts read over any background. A shadow is outside its
+        // shape, so the shape hides under the mark.
+        let seed = 0.5 * MARK * u;
         batch.push_shape(&Shape {
-            radius: outer,
-            glow: 46.0 * self.unit,
+            radius: seed / 2.0,
+            glow: 170.0 * u,
             shadow: true,
-            colour: faded(Color::BLACK, 0.5),
-            ..disc(outer)
+            ..plate(
+                cx - seed / 2.0,
+                cy - seed / 2.0,
+                seed,
+                seed,
+                faded(Color::BLACK, 0.6),
+            )
         });
-        batch.push_shape(&Shape {
-            radius: outer,
-            colour: faded(Color::BLACK, 0.42),
-            ..disc(outer)
-        });
-        // Every second a ripple runs out from the ring, the last ones in the accent.
         let last = pose.seconds <= LAST_SECONDS;
-        let run = (pose.since_second / RIPPLE_MS).min(1.0) as f32;
-        if run < 1.0 {
-            let wide = outer * (1.0 + RIPPLE_REACH * ease_out_cubic(run));
-            let colour = if last {
-                theme.accent
-            } else {
-                theme.primary_light
+        let beat = pose.beat();
+        let strength = if last { beat } else { 0.35 * beat };
+        let ink = Color::mix(theme.primary_light, Color::WHITE, 0.55 * strength);
+        // Within the window where it is narrower than the mockup's 16:9.
+        let longest = (LINE * u).min(cx);
+        let least = LINE_LEAST * u;
+        let half = (least + (longest - least) * pose.left) * pose.grown;
+        let stroke = STROKE * u * (1.0 + 0.5 * strength);
+        let (y, clear) = (cy - stroke / 2.0, faded(ink, 0.0));
+        for (x, from, to) in [
+            (cx - half, clear, faded(ink, 1.0)),
+            (cx, faded(ink, 1.0), clear),
+        ] {
+            let side = Shape {
+                gradient: Some(Gradient::Horizontal(to)),
+                ..plate(x, y, half, stroke, from)
             };
-            let strength = if last { 0.55 } else { 0.22 };
-            batch.push_shape(&Shape {
-                radius: wide,
-                outline: stroke * (1.0 - 0.7 * run),
-                colour: faded(colour, strength * (1.0 - run)),
-                ..disc(wide)
-            });
+            batch.push_shape(&side);
         }
+        // The mark's light, stronger on the beat.
+        let side = MARK * u * (1.0 + 0.45 * strength);
+        let mark = plate(cx - side / 2.0, cy - side / 2.0, side, side, Color::WHITE);
+        let turned = batch.len();
         batch.push_shape(&Shape {
-            radius: outer,
-            outline: stroke,
-            colour: faded(Color::WHITE, 0.16),
-            ..disc(outer)
+            glow: (14.0 + 16.0 * strength) * u,
+            colour: faded(theme.accent, 0.45 + 0.55 * strength),
+            ..mark
         });
-        let turn = std::f32::consts::TAU * pose.left * pose.sweep;
-        if turn > 0.0 {
-            let dot = |batch: &mut ShapeBatch, angle: f32, size: f32, glow: f32, colour: Color| {
+        batch.push_shape(&Shape {
+            radius: 1.5 * u,
+            colour: faded(Color::WHITE, 1.0),
+            ..mark
+        });
+        let quarter = Affine::about([cx, cy], 1.0, std::f32::consts::FRAC_PI_4, [0.0; 2]);
+        batch.transform_from(turned, &quarter, [1.0; 4]);
+        if self.shown.is_some() {
+            let at = self.stats_at();
+            let came = pose.texts[1];
+            let y = cy + (STATS_UNDER - TEXT_RISE * (1.0 - came)) * u;
+            let dot = DOT * u;
+            for x in &at[1..self.stats_shown()] {
+                let x = x - STATS_GAP * u / 2.0;
+                let colour = faded(theme.text, 0.45 * came);
                 batch.push_shape(&Shape {
-                    radius: size / 2.0,
-                    glow,
-                    ..Shape::new(
-                        white.texture,
-                        white.uv,
-                        [
-                            cx + radius * angle.sin() - size / 2.0,
-                            cy - radius * angle.cos() - size / 2.0,
-                        ],
-                        [size, size],
-                        colour,
-                    )
+                    radius: dot / 2.0,
+                    ..plate(x - dot / 2.0, y - dot / 2.0, dot, dot, colour)
                 });
-            };
-            let steps = ((turn * radius / (stroke * 0.4)).ceil() as usize).clamp(1, ARC_DOTS - 1);
-            for k in 0..=steps {
-                // From the accent to its light end, where the head is.
-                let t = k as f32 / steps as f32;
-                let colour = faded(mix(theme.accent, theme.primary_light, t), 1.0);
-                dot(batch, turn * t, stroke, 0.0, colour);
             }
-            // The head shines, more on the beat.
-            let shine = 1.0 + 0.5 * pose.pop();
-            let head = faded(mix(theme.primary_light, Color::WHITE, 0.5), 1.0);
-            let size = stroke * 1.5 * shine;
-            dot(
-                batch,
-                turn,
-                size,
-                16.0 * self.unit * shine,
-                faded(theme.accent, 0.9),
-            );
-            dot(batch, turn, size, 0.0, head);
         }
         self.scale(pose.scale, |map| batch.transform_from(first, map, [1.0; 4]));
-        for (plate, came) in self.plates().into_iter().zip(pose.plates) {
-            let [x, y, w, h] = plate;
-            let y = y + (1.0 - came) * PLATE_RISE * self.unit;
-            let shape = Shape {
-                radius: PLATE_RADIUS * self.unit,
-                ..Shape::new(
-                    white.texture,
-                    white.uv,
-                    [x, y],
-                    [w, h],
-                    faded(theme.bg[1], 0.86 * came),
-                )
-            };
-            let drop = 6.0 * self.unit;
-            batch.push_shape(&Shape {
-                glow: 18.0 * self.unit,
-                shadow: true,
-                phase: drop,
-                position: [x, y + drop],
-                colour: faded(Color::BLACK, 0.5 * came),
-                ..shape
-            });
-            batch.push_shape(&shape);
-        }
     }
 
     /// The map that makes what is round the window's middle `scale` as large.
@@ -473,45 +424,38 @@ impl BreakCountdownView {
                 stats.pending += drawn.pending;
             };
         let first = batch.len();
+        let [cx, cy] = [self.width / 2.0, self.height / 2.0];
         let last = pose.seconds <= LAST_SECONDS;
-        let pop = pose.pop();
+        let [seconds, row] = pose.texts;
+        // Each comes out of the line, the seconds up and the stats down.
+        let y = cy - (SECONDS_OVER - TEXT_RISE * (1.0 - seconds)) * self.unit;
         push(
             batch,
             &self.seconds,
             [
-                (self.width - self.seconds.width()) / 2.0,
-                (self.height - self.seconds.height()) / 2.0,
+                cx - self.seconds.width() / 2.0,
+                y - self.seconds.height() / 2.0,
             ],
-            mix(
-                theme.text,
-                theme.primary_light,
-                if last { 0.35 + 0.65 * pop } else { 0.5 * pop },
-            ),
-            1.0,
-        );
-        let beat = if last { 0.26 } else { 0.14 };
-        self.scale(pose.scale * (1.0 + beat * pop), |map| {
-            batch.transform_from(first, map, [1.0; 4]);
-        });
-        let misses = self.shown.is_some_and(|s| s.stats.misses > 0);
-        let colours = [
-            theme.text,
-            theme.text,
-            if misses {
-                theme.error
+            if last {
+                Color::mix(theme.text, theme.primary_light, 0.8 * pose.beat())
             } else {
-                theme.disabled_text
+                theme.text
             },
-        ];
-        let plates = self.plates();
-        for (i, (layout, colour)) in self.stats.iter().zip(colours).enumerate() {
-            let ([x, y, w, h], came) = (plates[i], pose.plates[i]);
-            let at = [
-                x + (w - layout.width()) / 2.0,
-                y + (h - layout.height()) / 2.0 + (1.0 - came) * PLATE_RISE * self.unit,
-            ];
-            push(batch, layout, at, colour, came);
+            seconds,
+        );
+        let y = cy + (STATS_UNDER - TEXT_RISE * (1.0 - row)) * self.unit;
+        let colours = [theme.text, theme.text, theme.error];
+        let shown = self.stats[..self.stats_shown()].iter();
+        for ((layout, x), colour) in shown.zip(self.stats_at()).zip(colours) {
+            push(
+                batch,
+                layout,
+                [x, y - layout.height() / 2.0],
+                colour,
+                0.85 * row,
+            );
         }
+        self.scale(pose.scale, |map| batch.transform_from(first, map, [1.0; 4]));
         stats
     }
 }

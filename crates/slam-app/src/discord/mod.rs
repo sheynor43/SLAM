@@ -15,21 +15,51 @@ use slam_ui::i18n::{FluentArgs, Localizer};
 
 use worker::Msg;
 
-/// The application ID of "SLAM" on discord.com/developers. While it is `"0"`, the project
-/// owner has not registered the application yet and no connection is ever made; the owner
-/// replaces it with the real ID.
-pub const DISCORD_APP_ID: &str = "0";
+/// The application ID of "SLAM" on discord.com/developers; it is not a secret. A fork puts
+/// its own here, or `"0"` for no status: then no connection is ever made.
+pub const DISCORD_APP_ID: &str = "1585613954091192454";
+
+/// Whether there is an application to show a status by. Its setting cannot be changed
+/// without one.
+pub fn registered() -> bool {
+    DISCORD_APP_ID != "0"
+}
 
 /// What the player is doing, as far as the status tells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scene {
     Menu,
     SongSelect,
-    /// Playing the play of this id.
-    Playing(u64),
-    /// The play of this id is paused or failed.
-    Paused(u64),
+    Playing(Run),
+    /// The play is paused or failed.
+    Paused(Run),
     Results,
+    /// The welcome window.
+    Welcome,
+    Settings,
+    /// The settings at their skin.
+    SkinChoice,
+    SkinBuilder,
+    /// The HUD layouts and their editor.
+    Hud,
+}
+
+/// A play as it goes: another restart is another try.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Run {
+    /// The play's id.
+    pub id: u64,
+    pub restarts: u32,
+    pub how: How,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum How {
+    #[default]
+    Play,
+    /// Autoplay.
+    Watch,
+    Practice,
 }
 
 /// The beatmap of a play, as the status names it.
@@ -48,7 +78,7 @@ pub struct Presence {
     pub details: String,
     /// The second line.
     pub state: Option<String>,
-    /// When the play started, in seconds since the Unix epoch.
+    /// Since when the beatmap is played, in seconds since the Unix epoch.
     pub start: Option<u64>,
 }
 
@@ -78,30 +108,61 @@ pub fn set_activity_payload(pid: u32, presence: Option<&Presence>, nonce: u64) -
     })
 }
 
-/// The status for `scene`; `play` names the beatmap of a play, `start` is its start time.
-pub fn presence(scene: Scene, play: &Play, start: Option<u64>, localizer: &Localizer) -> Presence {
+/// The status for `scene`; `play` names the beatmap of a play, `start` is since when it is
+/// played, and `tries` how many times it was begun.
+pub fn presence(
+    scene: Scene,
+    play: &Play,
+    start: Option<u64>,
+    tries: u32,
+    localizer: &Localizer,
+) -> Presence {
     let text = |key: &str| localizer.format(key, None).into_owned();
-    let with_mods = |plain: &str, with: &str| {
-        if play.mods.is_empty() {
-            text(plain)
-        } else {
-            let mut args = FluentArgs::new();
-            args.set("mods", play.mods.as_str());
-            localizer.format(with, Some(&args)).into_owned()
+    let with = |key: &str, name: &'static str, value: String| {
+        let mut args = FluentArgs::new();
+        args.set(name, value);
+        localizer.format(key, Some(&args)).into_owned()
+    };
+    let doing = |name: &str, how: How| match how {
+        How::Watch => text("discord-watching"),
+        How::Practice => text("discord-practising"),
+        How::Play => {
+            let mut doing = if play.mods.is_empty() {
+                text(&format!("discord-{name}"))
+            } else {
+                with(&format!("discord-{name}-mods"), "mods", play.mods.clone())
+            };
+            if tries > 1 {
+                doing.push_str(" \u{b7} ");
+                doing.push_str(&with("discord-try", "count", tries.to_string()));
+            }
+            doing
         }
     };
     match scene {
         Scene::Menu => line(text("discord-menu")),
         Scene::SongSelect => line(text("discord-song-select")),
         Scene::Results => line(text("discord-results")),
-        Scene::Playing(_) => Presence {
+        Scene::Welcome => line(text("discord-welcome")),
+        Scene::Settings => line(text("discord-settings")),
+        Scene::SkinChoice => line(text("discord-skin")),
+        Scene::SkinBuilder => line(text("discord-skin-builder")),
+        Scene::Hud => line(text("discord-hud")),
+        Scene::Playing(run) => Presence {
             details: play.title.clone(),
-            state: Some(with_mods("discord-playing", "discord-playing-mods")),
+            state: Some(doing("playing", run.how)),
             start,
         },
-        Scene::Paused(_) => Presence {
+        Scene::Paused(run) => Presence {
             details: play.title.clone(),
-            state: Some(with_mods("discord-paused", "discord-paused-mods")),
+            state: Some(doing(
+                "paused",
+                if run.how == How::Watch {
+                    How::Watch
+                } else {
+                    How::Play
+                },
+            )),
             start: None,
         },
     }
@@ -122,14 +183,28 @@ pub struct Discord {
     tx: Option<Sender<Msg>>,
     /// What the shown status stands for; `None` is "cleared".
     sent: Option<Scene>,
-    /// The play whose start time is `started.1`.
-    started: Option<(u64, u64)>,
+    /// The beatmap played last.
+    on: Option<OnBeatmap>,
 }
+
+/// How long a beatmap is played, over its restarts and its plays one after another.
+struct OnBeatmap {
+    title: String,
+    start: u64,
+    tries: u32,
+    /// The try counted last: the play and its restarts.
+    counted: Option<(u64, u32)>,
+    /// When it was last shown.
+    seen: u64,
+}
+
+/// A beatmap come back to later than this begins anew, seconds.
+const COME_BACK: u64 = 600;
 
 impl Discord {
     /// Starts the thread, unless the application ID is not filled in yet.
     pub fn spawn() -> Discord {
-        let tx = if DISCORD_APP_ID == "0" {
+        let tx = if !registered() {
             None
         } else {
             worker::spawn(DISCORD_APP_ID)
@@ -148,7 +223,7 @@ impl Discord {
         Discord {
             tx,
             sent: None,
-            started: None,
+            on: None,
         }
     }
 
@@ -173,15 +248,18 @@ impl Discord {
         let message = match wanted {
             None => Msg::Set(None),
             Some(scene) => {
-                let start = match scene {
-                    Scene::Playing(id) | Scene::Paused(id) => Some(self.start_of(id)),
-                    _ => None,
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                let (play, start, tries) = match scene {
+                    Scene::Playing(run) | Scene::Paused(run) => {
+                        let play = play();
+                        let (start, tries) = self.on_beatmap(&play.title, run, now);
+                        (play, Some(start), tries)
+                    }
+                    _ => (Play::default(), None, 0),
                 };
-                let play = match scene {
-                    Scene::Playing(_) | Scene::Paused(_) => play(),
-                    _ => Play::default(),
-                };
-                Msg::Set(Some(presence(scene, &play, start, localizer)))
+                Msg::Set(Some(presence(scene, &play, start, tries, localizer)))
             }
         };
         // The thread ending means the status is gone; nothing to do about it.
@@ -190,18 +268,29 @@ impl Discord {
         }
     }
 
-    /// When play `id` started: now, the first time it is asked.
-    fn start_of(&mut self, id: u64) -> u64 {
-        match self.started {
-            Some((started_id, at)) if started_id == id => at,
-            _ => {
-                let now = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs());
-                self.started = Some((id, now));
-                now
-            }
+    /// Counts `run` of the beatmap `title` at `now`: since when it is played, and which try
+    /// it is. Neither practice nor watching is a try.
+    fn on_beatmap(&mut self, title: &str, run: Run, now: u64) -> (u64, u32) {
+        let same = self
+            .on
+            .take()
+            .filter(|on| on.title == title && now.saturating_sub(on.seen) <= COME_BACK);
+        let mut on = same.unwrap_or_else(|| OnBeatmap {
+            title: title.to_owned(),
+            start: now,
+            tries: 0,
+            counted: None,
+            seen: now,
+        });
+        on.seen = now;
+        let this = Some((run.id, run.restarts));
+        if run.how == How::Play && on.counted != this {
+            on.tries += 1;
+            on.counted = this;
         }
+        let shown = (on.start, on.tries);
+        self.on = Some(on);
+        shown
     }
 }
 
@@ -214,145 +303,4 @@ impl Drop for Discord {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::mpsc;
-
-    fn en() -> Localizer {
-        let localizer = Localizer::builtin().unwrap();
-        localizer.set_language("en").unwrap();
-        localizer
-    }
-
-    fn play() -> Play {
-        Play {
-            title: "Artist - Title [Insane]".to_owned(),
-            mods: "HD,DT".to_owned(),
-        }
-    }
-
-    #[test]
-    fn the_menu_and_the_song_select_have_one_line() {
-        let l = en();
-        let menu = presence(Scene::Menu, &Play::default(), None, &l);
-        assert_eq!(
-            activity_json(&menu),
-            json!({ "details": "In the main menu" })
-        );
-        let select = presence(Scene::SongSelect, &Play::default(), None, &l);
-        assert_eq!(
-            activity_json(&select),
-            json!({ "details": "Choosing a beatmap" })
-        );
-        let results = presence(Scene::Results, &Play::default(), None, &l);
-        assert_eq!(
-            activity_json(&results),
-            json!({ "details": "Looking at the results" })
-        );
-    }
-
-    #[test]
-    fn a_play_shows_the_beatmap_the_mods_and_the_start() {
-        let p = presence(Scene::Playing(1), &play(), Some(1_700_000_000), &en());
-        assert_eq!(
-            activity_json(&p),
-            json!({
-                "details": "Artist - Title [Insane]",
-                "state": "Playing with HD,DT",
-                "timestamps": { "start": 1_700_000_000u64 },
-            })
-        );
-        let plain = Play {
-            mods: String::new(),
-            ..play()
-        };
-        let p = presence(Scene::Playing(1), &plain, Some(5), &en());
-        assert_eq!(p.state.as_deref(), Some("Playing"));
-    }
-
-    #[test]
-    fn a_pause_shows_the_beatmap_without_a_clock() {
-        let p = presence(Scene::Paused(1), &play(), Some(5), &en());
-        assert_eq!(
-            activity_json(&p),
-            json!({
-                "details": "Artist - Title [Insane]",
-                "state": "Paused with HD,DT",
-            })
-        );
-    }
-
-    #[test]
-    fn the_russian_texts_exist() {
-        let l = Localizer::builtin().unwrap();
-        l.set_language("ru").unwrap();
-        for scene in [Scene::Menu, Scene::SongSelect, Scene::Results] {
-            let p = presence(scene, &Play::default(), None, &l);
-            assert!(!p.details.starts_with("discord-"), "{scene:?}");
-        }
-        let p = presence(Scene::Playing(1), &play(), Some(1), &l);
-        assert!(!p.state.unwrap().starts_with("discord-"));
-    }
-
-    #[test]
-    fn the_commands_carry_the_pid_and_a_nonce() {
-        let p = line("x".to_owned());
-        assert_eq!(
-            set_activity_payload(42, Some(&p), 3),
-            json!({
-                "cmd": "SET_ACTIVITY",
-                "args": { "pid": 42, "activity": { "details": "x" } },
-                "nonce": "3",
-            })
-        );
-        assert!(set_activity_payload(42, None, 4)["args"]["activity"].is_null());
-        assert_eq!(
-            handshake_payload("99"),
-            json!({ "v": 1, "client_id": "99" })
-        );
-    }
-
-    #[test]
-    fn follow_sends_on_a_change_only() {
-        let (tx, rx) = mpsc::channel();
-        let mut discord = Discord::with_sender(Some(tx));
-        let l = en();
-        let none = || Play::default();
-        discord.follow(true, Scene::Menu, none, &l);
-        discord.follow(true, Scene::Menu, none, &l);
-        assert!(matches!(rx.try_recv(), Ok(Msg::Set(Some(_)))));
-        assert!(rx.try_recv().is_err());
-        // The beatmap is asked for only when a play is shown.
-        discord.follow(true, Scene::SongSelect, || unreachable!(), &l);
-        assert!(matches!(rx.try_recv(), Ok(Msg::Set(Some(_)))));
-        discord.follow(true, Scene::Playing(7), play, &l);
-        let Ok(Msg::Set(Some(playing))) = rx.try_recv() else {
-            panic!("no status");
-        };
-        discord.follow(true, Scene::Paused(7), play, &l);
-        let Ok(Msg::Set(Some(paused))) = rx.try_recv() else {
-            panic!("no status");
-        };
-        assert!(playing.start.is_some() && paused.start.is_none());
-        // Resuming keeps the start of the play.
-        discord.follow(true, Scene::Playing(7), play, &l);
-        let Ok(Msg::Set(Some(resumed))) = rx.try_recv() else {
-            panic!("no status");
-        };
-        assert_eq!(resumed.start, playing.start);
-        // Turning it off clears, once.
-        discord.follow(false, Scene::Playing(7), play, &l);
-        discord.follow(false, Scene::Menu, play, &l);
-        assert!(matches!(rx.try_recv(), Ok(Msg::Set(None))));
-        assert!(rx.try_recv().is_err());
-        drop(discord);
-        assert!(matches!(rx.try_recv(), Ok(Msg::Stop)));
-    }
-
-    #[test]
-    fn without_an_application_id_nothing_runs() {
-        let mut discord = Discord::with_sender(None);
-        discord.follow(true, Scene::Menu, Play::default, &en());
-        assert_eq!(discord.sent, None);
-    }
-}
+mod tests;

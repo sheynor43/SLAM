@@ -1,6 +1,8 @@
 //! Type scale (ADR-0214). The mockups are in 1080p pixels. The menu and the default
 //! HUD work in 768-high coordinates before their respective scale factors are applied.
 
+/// Small figures that must not draw the eye (ADR-0278).
+pub const LIGHT: u16 = 400;
 pub const BODY: u16 = 500;
 pub const STRONG: u16 = 600;
 pub const CAPS: u16 = 700;
@@ -11,8 +13,7 @@ pub const fn units(px: f32) -> f32 {
     px * (768.0 / 1080.0)
 }
 
-/// How much larger the notices (the toast and the notifications' list) are than their mockup:
-/// their text reads as the settings' does.
+/// How much larger the toast is than its mockup: its text reads as the settings' does.
 pub const NOTICE_SCALE: f32 = 1.25;
 
 pub const XS: f32 = units(11.0);
@@ -57,6 +58,10 @@ pub mod practice {
     pub const NOTE: f32 = 14.0;
     pub const BUTTON: f32 = 14.0;
     pub const TIME: f32 = 13.0;
+    /// The metronome's panel.
+    pub const PANEL_TITLE: f32 = 18.0;
+    pub const PANEL_LABEL: f32 = 15.0;
+    pub const PANEL_HINT: f32 = 13.5;
 }
 
 /// Display figures have their own sizes, independent of the menu's heading steps.

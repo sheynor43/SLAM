@@ -164,7 +164,11 @@ fn labels() -> SongSelectLabels {
         mod_texts: MOD_COLUMNS.map(|column| {
             column
                 .iter()
-                .map(|a| (format!("Mod {a}"), format!("What {a} does to the play")))
+                .map(|a| slam_ui::song_select::ModTexts {
+                    name: format!("Mod {a}"),
+                    description: format!("What {a} does to the play"),
+                    short: format!("{a} in short"),
+                })
                 .collect()
         }),
         mod_columns: MOD_COLUMNS,
@@ -176,6 +180,7 @@ fn labels() -> SongSelectLabels {
             deselect_key: "Backspace".into(),
             random: "Random mods".into(),
             incompatible: "Incompatible with".into(),
+            not_with: "Not with".into(),
             skin_missing: "not found".into(),
             form_title: "New preset".into(),
             form_name: "Name".into(),
@@ -1277,6 +1282,9 @@ fn the_footer_works_and_draws_without_allocating() {
     screen.mods_mut().set_active(0, 0, true);
     let layout = SongSelectLayout::new(1280.0, 720.0, &Theme::default());
     let buttons = screen.footer_buttons(&layout);
+    // The first input tells the screen its layout, and with it which rows are in view.
+    let [x, y] = buttons.back.centre();
+    screen.input(SongSelectInput::PointerMove { x, y }, &layout);
     let hovered = screen.snapshot();
     // Warm: the mods label, the slide, and the panel the Mods button opens.
     rig.now_ns = 1_000_000;
@@ -1390,6 +1398,17 @@ fn the_selected_mods_show_as_pills_and_the_hints_follow_the_setting() {
     let with_mods = shape_vertices(&mut rig(true), &make(true));
     // The pills, the badge on Mods, and the Pin and Reset buttons that come with mods.
     assert!(with_mods > plain, "{with_mods} vs {plain}");
+    // The line of key hints begins after them, and at the buttons without mods.
+    for mods in [false, true] {
+        let (mut rig, screen) = (rig(true), make(mods));
+        shape_vertices(&mut rig, &screen);
+        let room = screen
+            .snapshot()
+            .footer_room(1280.0, 720.0, &Theme::default());
+        let left = rig.view.after_signs(room);
+        assert_eq!(left.x > room.x, mods);
+        assert!((left.x + left.width - room.x - room.width).abs() < 0.01);
+    }
     // Key hints are a chip on Mods, Random and Options.
     let hidden = shape_vertices(&mut rig(false), &make(false));
     assert!(plain > hidden, "{plain} vs {hidden}");

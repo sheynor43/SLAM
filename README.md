@@ -14,22 +14,47 @@
   <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows-e070e4" alt="platforms">
 </p>
 
-<p align="center"><b>English</b> · <a href="README.ru.md">Русский</a> · <a href="https://github.com/sheynor43/SLAM/releases">Download</a></p>
+<p align="center"><b>English</b> · <a href="README.ru.md">Русский</a> · <a href="https://github.com/sheynor43/SLAM/releases">Download</a> · <a href="docs/legal/en/privacy.md">Privacy policy</a> · <a href="docs/legal/en/agreement.md">User agreement</a></p>
 
 ## Screenshots
 
 <table>
 <tr>
-<td><img src="docs/images/menu.jpg" alt="Main menu: the logo beats to the music"><br><sub>Main menu: the logo beats to the music</sub></td>
-<td><img src="docs/images/menu-open.jpg" alt="Lazer-style buttons out of the logo"><br><sub>Lazer-style buttons out of the logo</sub></td>
+<td><img src="docs/images/en/menu.jpg" alt="Main menu: the logo beats to the music"><br><sub>Main menu: the logo beats to the music</sub></td>
+<td><img src="docs/images/en/menu-open.jpg" alt="The menu open, with the music player on top"><br><sub>The menu open, with the music player on top</sub></td>
 </tr>
 <tr>
-<td><img src="docs/images/song-select.jpg" alt="Song select"><br><sub>Song select</sub></td>
-<td><img src="docs/images/mods.jpg" alt="Mod select"><br><sub>Mod select</sub></td>
+<td><img src="docs/images/en/song-select.jpg" alt="Song select: details, scores, search and filters"><br><sub>Song select: details, scores, search and filters</sub></td>
+<td><img src="docs/images/en/mods.jpg" alt="Mod select with your own presets"><br><sub>Mod select with your own presets</sub></td>
 </tr>
 <tr>
-<td><img src="docs/images/settings.jpg" alt="Settings"><br><sub>Settings</sub></td>
-<td><img src="docs/images/gameplay.jpg" alt="Gameplay with the default skin"><br><sub>Gameplay with the default skin</sub></td>
+<td><img src="docs/images/en/gameplay.jpg" alt="Gameplay with SLAM's own default skin"><br><sub>Gameplay with SLAM's own default skin</sub></td>
+<td><img src="docs/images/en/break.jpg" alt="A break: a thin line shows how long is left"><br><sub>A break: a thin line shows how long is left</sub></td>
+</tr>
+<tr>
+<td><img src="docs/images/en/practice.jpg" alt="Practice: loops, speed, metronome and beat ticks"><br><sub>Practice: loops, speed, metronome and beat ticks</sub></td>
+<td><img src="docs/images/en/results.jpg" alt="Results: judgements, timing, health and performance"><br><sub>Results: judgements, timing, health and performance</sub></td>
+</tr>
+</table>
+
+**Settings, skins and first start**
+
+<table>
+<tr>
+<td><img src="docs/images/en/settings.jpg" alt="Settings slide out over any screen"><br><sub>Settings slide out over any screen</sub></td>
+<td><img src="docs/images/en/skins.jpg" alt="Skin settings with a live preview"><br><sub>Skin settings with a live preview</sub></td>
+</tr>
+<tr>
+<td><img src="docs/images/en/skin-builder.jpg" alt="Skin builder: a skin out of the parts of others"><br><sub>Skin builder: a skin out of the parts of others</sub></td>
+<td><img src="docs/images/en/hud.jpg" alt="HUD layouts, with an editor in the game"><br><sub>HUD layouts, with an editor in the game</sub></td>
+</tr>
+<tr>
+<td><img src="docs/images/en/welcome.jpg" alt="First start: language and size of the interface"><br><sub>First start: language and size of the interface</sub></td>
+<td><img src="docs/images/en/documents.jpg" alt="The privacy policy and the agreement, in the game"><br><sub>The privacy policy and the agreement, in the game</sub></td>
+</tr>
+<tr>
+<td><img src="docs/images/en/look.jpg" alt="Interface style and colour schemes"><br><sub>Interface style and colour schemes</sub></td>
+<td><img src="docs/images/en/guide.jpg" alt="A guide that shows where things are, step by step"><br><sub>A guide that shows where things are, step by step</sub></td>
 </tr>
 </table>
 
@@ -39,6 +64,8 @@
 - **Two rule profiles**: lazer judgement now, stable rules in progress.
 - **Your stuff as is**: stable `Songs`, `.osz`/`.olz`, stable and lazer skins, `.osr` replays.
 - **Interface after lazer and stable**: beating logo menu in either style, curved song list, mod select with presets, colour schemes incl. SLAM.
+- **Your own look**: skin builder, HUD layouts with an editor, a default skin of SLAM's own.
+- **Practice**: loops, speed, metronome.
 - **OpenTabletDriver settings** right in the game; Linux and Windows.
 
 > SLAM is an independent project and is not affiliated with ppy Pty Ltd. "osu!" is a trademark of ppy.
@@ -72,6 +99,14 @@ Or open an [issue](https://github.com/sheynor43/SLAM/issues/new) with:
 
 Issues are welcome in English or Russian.
 
+## Privacy and agreement
+SLAM has no accounts and no telemetry. The texts are short:
+- [Privacy policy](docs/legal/en/privacy.md)
+- [User agreement](docs/legal/en/agreement.md)
+- [Licence](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES)
+
+The game shows the first two at the first start and keeps them in its settings.
+
 ## Documentation
 The design documents are written in Russian.
 - [Architecture](docs/ARCHITECTURE.md)
@@ -86,6 +121,6 @@ SLAM is developed with AI coding agents — [Claude Code](https://claude.com/cla
 ## License
 SLAM is free software, licensed under the GNU General Public License v3.0 or later (`GPL-3.0-or-later`), see [`LICENSE`](LICENSE). Releases up to and including `v0.1.0-alpha` were published under MIT or Apache-2.0.
 
-The default skin in `assets/default-skin/` comes from [osu-resources](https://github.com/ppy/osu-resources) and is licensed under CC-BY-NC 4.0, not the GPL, so it may not be used commercially. Commercial forks need to replace it. Attribution is in [`assets/default-skin/README.md`](assets/default-skin/README.md).
+The default skin in `assets/default-skin/` is SLAM's own, images and sounds, under the same licence.
 
 Parts of the gameplay logic are ported from [osu!lazer](https://github.com/ppy/osu) (MIT), see `THIRD_PARTY_NOTICES`. Behaviour of osu!stable that lazer does not reproduce is taken from [McOsu](https://github.com/McKay42/McOsu) (GPL-3.0).

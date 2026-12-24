@@ -363,6 +363,8 @@ pub struct ToolbarLayout {
     pub scale: f32,
     /// The widths of the playing track's title and artist the player is sized for.
     player_text: [f32; 2],
+    /// The width of the popup's subtitle (artist, dot and source), which the bar does not show.
+    player_subtitle: f32,
     /// The player's size multiplier and the pill's position (0 to 1) as shown: they ease to
     /// the settings' values (ADR-0233).
     look: [f32; 2],
@@ -554,6 +556,7 @@ impl ToolbarLayout {
             theme: *theme,
             scale,
             player_text: [0.0; 2],
+            player_subtitle: 0.0,
             look: [theme.toolbar_player_scale, 0.5],
             positions: ToolbarPositions::default(),
             shift: [0.0; ITEM_COUNT],
@@ -2273,10 +2276,8 @@ impl ToolbarView {
         )
         .with_menu_first(frame.pin_menu_first)
         .with_player_look(words.look)
-        .with_player_text([
-            words.widths[0],
-            words.widths[1].max(self.player.sub_width()),
-        ])
+        .with_player_text(words.widths)
+        .with_player_subtitle(words.subtitle.max(self.player.sub_width()))
         .with_positions(frame.positions)
         .with_item_shift(frame.item_shift);
         if layout.scale != self.scale || width != self.width {

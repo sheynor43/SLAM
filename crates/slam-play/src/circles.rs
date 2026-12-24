@@ -215,7 +215,12 @@ pub struct CircleStyle {
     /// Skins of version 2.0 and newer only briefly fade the number out on a hit; older ones
     /// scale and fade it with the circle.
     pub number_short_fade: bool,
+    /// Lazer's `HitAnimations`: without them a hit circle is gone almost at once.
+    pub hit_animations: bool,
 }
+
+/// How long a hit circle or slider end takes to go without hit animations, ms.
+pub(crate) const PLAIN_FADE_DURATION: f64 = 60.0;
 
 impl CircleStyle {
     /// The style for a play with `mods` and `windows`, drawn with `skins`.
@@ -227,7 +232,14 @@ impl CircleStyle {
             meh_window: windows.window_for(HitResult::Meh),
             number_short_fade: VersionRules::of_view(skins.element("combo-numbers"))
                 .number_short_fade,
+            hit_animations: true,
         }
+    }
+
+    /// The style with lazer's `HitAnimations` as the player set it.
+    pub fn with_hit_animations(mut self, on: bool) -> Self {
+        self.hit_animations = on;
+        self
     }
 }
 
@@ -622,15 +634,21 @@ pub fn circle_pose(
     // Start time transforms.
     approach_alpha.fade_out(start, 50.0);
 
-    // Hit state transforms; hit animations are on.
+    // Hit state transforms.
     object.fade_out(hit_time + 800.0, 0.0);
     match judgement {
         Some(_) if hit => {
             approach_alpha.fade_out(hit_time, 0.0);
+            if !style.hit_animations {
+                object.add(hit_time, PLAIN_FADE_DURATION, 0.0, Easing::Out);
+            }
             sprite_alpha.fade_out(hit_time, LEGACY_FADE_DURATION);
             sprite_scale.add(hit_time, LEGACY_FADE_DURATION, 1.4, Easing::Out);
             if style.number_short_fade {
-                number_alpha.fade_out(hit_time, LEGACY_FADE_DURATION / 4.0);
+                // Without hit animations the number goes with the circle, not before it.
+                if style.hit_animations {
+                    number_alpha.fade_out(hit_time, LEGACY_FADE_DURATION / 4.0);
+                }
             } else {
                 number_alpha.fade_out(hit_time, LEGACY_FADE_DURATION);
                 number_scale.add(hit_time, LEGACY_FADE_DURATION, 1.4, Easing::Out);
@@ -1117,6 +1135,7 @@ mod tests {
             ok_window: OK,
             meh_window: MEH,
             number_short_fade: true,
+            hit_animations: true,
         }
     }
 
@@ -1415,5 +1434,32 @@ mod tests {
         assert_close(sprite.uv.u0, margin);
         assert_close(sprite.uv.u1, 0.6 - margin);
         assert_eq!((sprite.uv.v0, sprite.uv.v1), (0.0, 0.2));
+    }
+
+    #[test]
+    fn without_hit_animations_a_hit_circle_goes_at_once() {
+        let c = circle(400.0);
+        let on = style(None, false);
+        let off = on.with_hit_animations(false);
+        let judged = Some(CircleJudgement {
+            result: HitResult::Great,
+            time: c.start_time,
+        });
+        let at = |s: &CircleStyle, ms: f64| circle_pose(&c, judged, c.start_time + ms, s);
+        assert_eq!(at(&on, 60.0).object_alpha, 1.0);
+        assert_eq!(at(&off, 60.0).object_alpha, 0.0);
+        assert!(at(&off, 20.0).object_alpha > 0.0);
+        // The number goes with the circle.
+        assert!(at(&on, 20.0).number_alpha < 1.0);
+        assert_eq!(at(&off, 20.0).number_alpha, 1.0);
+        // A miss is as it was.
+        let missed = Some(CircleJudgement {
+            result: HitResult::Miss,
+            time: c.start_time,
+        });
+        assert_eq!(
+            circle_pose(&c, missed, c.start_time + 50.0, &on),
+            circle_pose(&c, missed, c.start_time + 50.0, &off)
+        );
     }
 }

@@ -3387,6 +3387,7 @@ fn player_frames(
                 title: title.into(),
                 artist: artist.into(),
                 widths: player_text_widths(Arc::clone(&registry), &theme, title, artist),
+                subtitle: 0.0,
                 look,
                 model: Arc::new(shot_model(&registry, &theme, language, source)),
             };

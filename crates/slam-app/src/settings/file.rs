@@ -377,6 +377,30 @@ fn from_table(mut table: Table) -> Loaded {
         &mut settings.general.menu_links,
         |_| Ok(()),
     );
+    cx.field(
+        &mut general,
+        "general",
+        "welcome_seen",
+        &mut settings.general.welcome_seen,
+        |_| Ok(()),
+    );
+    cx.field(
+        &mut general,
+        "general",
+        "legal_accepted",
+        &mut settings.general.legal_accepted,
+        |_| Ok(()),
+    );
+    let mut ui_style: Option<String> = None;
+    cx.opt(&mut general, "general", "ui_style", &mut ui_style);
+    if let Some(name) = ui_style {
+        match crate::settings::UiStyle::from_name(&name) {
+            Some(style) => settings.general.ui_style = style,
+            None => cx.warn(format!(
+                "general.ui_style: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
     let mut animations: Option<String> = None;
     cx.opt(&mut general, "general", "animations", &mut animations);
     if let Some(name) = animations {
@@ -1242,6 +1266,13 @@ fn from_table(mut table: Table) -> Loaded {
     cx.field(
         &mut gameplay,
         "gameplay",
+        "hit_animations",
+        &mut settings.gameplay.hit_animations,
+        |_| Ok(()),
+    );
+    cx.field(
+        &mut gameplay,
+        "gameplay",
         "combo_bursts",
         &mut settings.gameplay.combo_bursts,
         |_| Ok(()),
@@ -1787,6 +1818,44 @@ fn from_table(mut table: Table) -> Loaded {
         |_| Ok(()),
     );
     cx.unknown(&scaling, "scaling");
+
+    let mut metronome = cx.section(&mut table, "metronome");
+    let slot = &mut settings.metronome;
+    for (key, on) in [("on", &mut slot.on), ("accent", &mut slot.accent)] {
+        cx.field(&mut metronome, "metronome", key, on, |_| Ok(()));
+    }
+    let mut volume = f64::from(slot.volume);
+    cx.float(
+        &mut metronome,
+        "metronome",
+        "volume",
+        &mut volume,
+        0.0..=1.0,
+    );
+    slot.volume = ((volume * 100.0).round() / 100.0) as f32;
+    cx.field(
+        &mut metronome,
+        "metronome",
+        "division",
+        &mut slot.division,
+        |division| {
+            slam_play::metronome::DIVISIONS
+                .contains(division)
+                .then_some(())
+                .ok_or_else(|| "expected 1, 2, 3, 4 or 6".to_owned())
+        },
+    );
+    let mut sound: Option<String> = None;
+    cx.opt(&mut metronome, "metronome", "sound", &mut sound);
+    if let Some(name) = sound {
+        match slam_play::metronome::MetronomeSound::from_name(&name) {
+            Some(sound) => slot.sound = sound,
+            None => cx.warn(format!(
+                "metronome.sound: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
+    cx.unknown(&metronome, "metronome");
 
     cx.unknown(&table, "");
 

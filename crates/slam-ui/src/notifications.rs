@@ -20,55 +20,56 @@ use crate::text::{push_icon, push_text};
 use crate::theme::{Animations, Theme, faded, typography};
 use crate::toast::push_soft_shadow;
 use crate::toolbar::{ToolbarStyle, surfaces};
-use crate::widgets::{Look, draw, optical_top, push_shadow};
+use crate::widgets::{Look, draw, icon_centring, optical_top, push_shadow};
 
 mod motion;
 pub use motion::{CardVisual, GroupVisual, MAX_MOTION_CARDS};
 use motion::{GROUPS, ListMotion};
 
-// The approved 1080p mockup's dimensions, expressed in the theme's 768-high units and brought
-// to the size of the settings' text beside them.
+// The mockup's sizes at the menu scale 1 and 1080p, in the theme's 768-high units. The panel
+// stands across from the settings' and takes its type steps (ADR-0215), so that the two read
+// as one.
 const fn units(px: f32) -> f32 {
-    typography::units(px * typography::NOTICE_SCALE)
+    typography::units(px)
 }
-const WIDTH: f32 = units(372.0);
+const WIDTH: f32 = units(625.0);
 /// The panel's padding on every side.
-const PAD: f32 = units(18.0);
-const TITLE: f32 = units(21.0);
-const HEADER_HEIGHT: f32 = units(26.0);
-const CLEAR: f32 = units(13.0);
-const CHIP_TEXT: f32 = units(12.5);
-const CHIP_HEIGHT: f32 = units(26.0);
-const CHIP_PAD: f32 = units(11.0);
-const CHIP_GAP: f32 = units(6.0);
-const CHIPS_TOP: f32 = units(12.0);
-const CHIP_RADIUS: f32 = units(8.0);
-const HEADING: f32 = units(11.5);
-const HEADING_TOP: f32 = units(14.0);
-const HEADING_GAP: f32 = units(7.0);
-const HEADING_INDENT: f32 = units(4.0);
-const TRACKING: f32 = units(1.2);
-const CARD_RADIUS: f32 = units(12.0);
-const ROW_PAD_X: f32 = units(14.0);
+const PAD: f32 = units(30.0);
+const TITLE: f32 = typography::settings::TITLE;
+const HEADER_HEIGHT: f32 = units(48.0);
+const CLEAR: f32 = typography::settings::BODY;
+const CHIP_TEXT: f32 = typography::settings::VALUE;
+const CHIP_HEIGHT: f32 = units(42.0);
+const CHIP_PAD: f32 = units(18.0);
+const CHIP_GAP: f32 = units(10.0);
+const CHIPS_TOP: f32 = units(18.0);
+const CHIP_RADIUS: f32 = units(11.0);
+const HEADING: f32 = units(16.0);
+const HEADING_TOP: f32 = units(22.0);
+const HEADING_GAP: f32 = units(10.0);
+const HEADING_INDENT: f32 = units(5.0);
+const TRACKING: f32 = units(1.6);
+const CARD_RADIUS: f32 = units(16.0);
+const ROW_PAD_X: f32 = units(22.0);
 /// Room above the title's capitals and below the lowest ink of a row.
-const ROW_PAD_INK: f32 = units(14.0);
-const ROW_HEIGHT: f32 = units(56.0);
-const PROGRESS_ROW_HEIGHT: f32 = units(46.0);
-const ICON: f32 = units(18.0);
-const ICON_GAP: f32 = units(11.0);
-const ROW_TITLE: f32 = units(14.0);
-const DETAIL: f32 = units(12.5);
-const TIME: f32 = units(12.0);
-const LINE_GAP: f32 = units(2.0);
-const DOT: f32 = units(6.0);
-const DOT_GAP: f32 = units(7.0);
-const TIME_GAP: f32 = units(7.0);
-const ACTION_GAP: f32 = units(10.0);
-const HIT_PAD: f32 = units(6.0);
-const PROGRESS: f32 = units(4.0);
-const PROGRESS_TOP: f32 = units(7.0);
-const DIVIDER: f32 = units(1.0);
-const TRACK: f32 = units(4.0);
+const ROW_PAD_INK: f32 = units(20.0);
+const ROW_HEIGHT: f32 = units(84.0);
+const PROGRESS_ROW_HEIGHT: f32 = units(76.0);
+const ICON: f32 = units(27.0);
+const ICON_GAP: f32 = units(17.0);
+const ROW_TITLE: f32 = typography::settings::SEARCH;
+const DETAIL: f32 = typography::settings::VALUE;
+const TIME: f32 = typography::settings::SMALL;
+const LINE_GAP: f32 = units(3.0);
+const DOT: f32 = units(9.0);
+const DOT_GAP: f32 = units(10.0);
+const TIME_GAP: f32 = units(10.0);
+const ACTION_GAP: f32 = units(14.0);
+const HIT_PAD: f32 = units(8.0);
+const PROGRESS: f32 = units(6.0);
+const PROGRESS_TOP: f32 = units(11.0);
+const DIVIDER: f32 = units(1.25);
+const TRACK: f32 = units(5.0);
 /// Half of the capitals' height in an em (see [`optical_top`]).
 const CAP_HALF: f32 = 0.35;
 
@@ -297,7 +298,7 @@ pub struct NotificationContent {
 }
 
 /// The first and last baselines of a laid out text.
-fn baselines(line: &Line) -> (f32, f32) {
+pub(crate) fn baselines(line: &Line) -> (f32, f32) {
     let lines = line.layout.lines();
     let fallback = line.layout.height();
     (
@@ -569,7 +570,7 @@ fn prepare_row(
     );
     let mut action = item.action.as_ref().map(|label| Line::new(label));
     if let Some(line) = &mut action {
-        set.lay_out_wrapped(line, face(DETAIL * scale, typography::CAPS), column);
+        set.lay_out_wrapped(line, face(DETAIL * scale, theme.semibold_weight), column);
     }
     // A long action goes on a line of its own.
     let mut beside = action
@@ -658,7 +659,8 @@ fn prepare_row(
     PreparedItem {
         icon: Rect {
             x: pad_x,
-            y: cap_centre - ICON * scale / 2.0,
+            // Between the title and what is under it, for both.
+            y: (height - ICON * scale) / 2.0,
             width: ICON * scale,
             height: ICON * scale,
         },
@@ -1017,15 +1019,6 @@ fn shifted(rect: Rect, dx: f32, dy: f32) -> Rect {
     }
 }
 
-pub(crate) fn blend(a: Color, b: Color, t: f32) -> Color {
-    Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
-    }
-}
-
 pub struct NotificationView {
     theme: Theme,
 }
@@ -1250,7 +1243,7 @@ impl NotificationView {
         }
         for (i, (line, chip)) in content.chip_lines.iter().zip(&content.chips).enumerate() {
             let [cx, cy] = chip.centre();
-            let colour = blend(theme.notice_detail, theme.text, lit(i));
+            let colour = Color::mix(theme.notice_detail, theme.text, lit(i));
             push_text(
                 text,
                 &line.layout,
@@ -1359,17 +1352,27 @@ impl NotificationView {
                         glyphs,
                         theme,
                     );
-                    push_soft_shadow(
-                        shapes,
-                        white,
-                        card,
-                        radius,
-                        theme.notice_card_shadow,
-                        theme,
-                        scale,
-                        alpha,
-                    );
-                    shapes.push_shape(&rounded(white, card, radius, faded(theme.bg[1], alpha)));
+                    // On the Fade style's tinted panel a plate of the background would be a
+                    // dark hole: a light wash instead.
+                    let tinted = theme.toolbar_style == ToolbarStyle::Fade;
+                    let fill = if tinted {
+                        faded(theme.text, 0.055 * alpha)
+                    } else {
+                        faded(theme.bg[1], alpha)
+                    };
+                    if !tinted {
+                        push_soft_shadow(
+                            shapes,
+                            white,
+                            card,
+                            radius,
+                            theme.notice_card_shadow,
+                            theme,
+                            scale,
+                            alpha,
+                        );
+                    }
+                    shapes.push_shape(&rounded(white, card, radius, fill));
                     card_of = Some((card, alpha));
                 }
             }
@@ -1434,17 +1437,19 @@ impl NotificationView {
                 entry.item.kind.colour(theme)
             };
             let icon = local(entry.icon);
+            let sign = entry.item.icon.unwrap_or_else(|| {
+                if entry.item.progress.is_some() {
+                    Icon::Download
+                } else {
+                    entry.item.kind.icon()
+                }
+            });
+            let [right, down] = icon_centring(sign);
             push_icon(
                 text,
                 glyphs,
-                entry.item.icon.unwrap_or_else(|| {
-                    if entry.item.progress.is_some() {
-                        Icon::Download
-                    } else {
-                        entry.item.kind.icon()
-                    }
-                }),
-                [icon.x, icon.y],
+                sign,
+                [icon.x + right * icon.width, icon.y + down * icon.width],
                 icon.width,
                 ink(tone),
                 theme,
@@ -1856,7 +1861,7 @@ mod tests {
         assert!(!content.items[2].first && content.items[1].first);
         assert!(row(3).y > row(2).y + row(2).height);
         // The mockup's row, at least 56 px at 1080p.
-        assert!((row(1).height / content.scale / units(1.0) - 56.0).abs() < 1.0);
+        assert!((row(1).height / content.scale / units(1.0) - 84.0).abs() < 1.0);
     }
 
     #[test]

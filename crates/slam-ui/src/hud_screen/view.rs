@@ -220,15 +220,6 @@ struct Draw<'a> {
     stage: Stage,
 }
 
-fn mix(a: Color, b: Color, t: f32) -> Color {
-    Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
-    }
-}
-
 fn expand(r: Rect, by: f32) -> Rect {
     Rect {
         x: r.x - by,
@@ -308,9 +299,9 @@ impl Draw<'_> {
             let r = self.pressed(r, hit, &t);
             let accent = button == Button::Edit;
             let fill = if accent {
-                mix(t.primary, t.primary_light, 0.3 * self.glow(hit, &t))
+                Color::mix(t.primary, t.primary_light, 0.3 * self.glow(hit, &t))
             } else {
-                mix(t.bg[2], t.bg[3], self.glow(hit, &t))
+                Color::mix(t.bg[2], t.bg[3], self.glow(hit, &t))
             };
             pen.alpha = if enabled { alpha } else { 0.5 * alpha };
             pen.panel(&r, fill, 10.0);
@@ -417,8 +408,8 @@ impl Draw<'_> {
         let hit = Hit::Card(i);
         let box_first = pen.shapes.len();
         let text_first = pen.text.len();
-        let fill = mix(
-            mix(t.bg[2], t.bg[3], self.glow(hit, &t) * (1.0 - chosen)),
+        let fill = Color::mix(
+            Color::mix(t.bg[2], t.bg[3], self.glow(hit, &t) * (1.0 - chosen)),
             t.primary,
             0.14 * chosen + 0.06 * self.press(hit, &t),
         );
@@ -513,14 +504,14 @@ impl Draw<'_> {
             badge,
             own,
             faded(tone, 0.16),
-            mix(tone, Color::WHITE, 0.3),
+            Color::mix(tone, Color::WHITE, 0.3),
         );
 
         if selected && own {
             for button in [Button::Rename, Button::Delete] {
                 let hit = Hit::Button(button);
                 let r = self.pressed(layout.card_icon(&card, button), hit, &t);
-                pen.rect(&r, mix(t.bg[3], t.bg[4], self.glow(hit, &t)), 9.0);
+                pen.rect(&r, Color::mix(t.bg[3], t.bg[4], self.glow(hit, &t)), 9.0);
                 if button == Button::Delete {
                     let held = frame.hold_progress(self.now_ns);
                     if held > 0.0 {
@@ -537,7 +528,7 @@ impl Draw<'_> {
                         Icon::Trash,
                         r.centre(),
                         18.0 * s,
-                        mix(t.error, t.text, 0.35),
+                        Color::mix(t.error, t.text, 0.35),
                     );
                 } else {
                     pen.icon(Icon::Pen, r.centre(), 18.0 * s, t.text);
@@ -688,7 +679,11 @@ impl Draw<'_> {
             skin.y -= (tall - skin.height) / 2.0;
             skin.height = tall;
             let skin = self.pressed(skin, Hit::Skin, &t);
-            pen.panel(&skin, mix(t.bg[2], t.bg[3], self.glow(Hit::Skin, &t)), 10.0);
+            pen.panel(
+                &skin,
+                Color::mix(t.bg[2], t.bg[3], self.glow(Hit::Skin, &t)),
+                10.0,
+            );
             let cy = skin.y + skin.height / 2.0;
             let first = pen.text.len();
             pen.left(name, skin.x + 14.0 * s, cy, t.text);
@@ -708,7 +703,7 @@ impl Draw<'_> {
             let r = layout.activate;
             let r = self.pressed(r, hit, &t);
             pen.alpha = alpha * fresh;
-            pen.panel(&r, mix(t.bg[3], t.bg[4], self.glow(hit, &t)), 10.0);
+            pen.panel(&r, Color::mix(t.bg[3], t.bg[4], self.glow(hit, &t)), 10.0);
             pen.centred(label, r.centre(), t.text);
             pen.alpha = alpha;
         }

@@ -83,6 +83,7 @@ impl ShellState {
         .with_menu_first(self.toolbar.pin_menu_first())
         .with_player_look(self.now_text.look)
         .with_player_text(self.now_text.widths)
+        .with_player_subtitle(self.now_text.subtitle)
         .with_positions(self.toolbar_saved_positions())
     }
 
@@ -314,7 +315,8 @@ impl ShellState {
             // allocates nothing.
             let text = &mut self.now_text;
             text.key = 0;
-            self.now_widths = [0.0; 2];
+            text.subtitle = 0.0;
+            self.now_widths = [0.0, self.nothing_width];
             if !text.title.is_empty() {
                 text.title = Arc::from("");
             }
@@ -332,14 +334,32 @@ impl ShellState {
             // shaping.
             // The widths shown ease to them (`now_widths`, see `tick`).
             widths: self.now_text.widths,
+            subtitle: 0.0,
             look: self.now_text.look,
             model,
         };
         self.measure_now_widths();
     }
 
-    /// Measures the playing track's title and subtitle (artist, dot and source, as the card
-    /// shows it) at the design size, for the card's layout.
+    /// Measures the "nothing is playing" line, which the bar shows without a track: when the
+    /// language or the theme's fonts change.
+    pub(super) fn measure_nothing_playing(&mut self) {
+        let (Some(fonts), Some(localizer)) = (&self.fonts, &self.localizer) else {
+            return;
+        };
+        [_, self.nothing_width] = slam_ui::toolbar::player_text_widths(
+            Arc::clone(fonts),
+            &self.theme,
+            "",
+            &localizer.format("player-nothing-playing", None),
+        );
+        if self.now_text.key == 0 {
+            self.now_widths = [0.0, self.nothing_width];
+        }
+    }
+
+    /// Measures the playing track's texts at the design size: the title and the artist for
+    /// the bar, and the subtitle (artist, dot and source) for the popup, which alone shows it.
     fn measure_now_widths(&mut self) {
         if self.now_text.key == 0 {
             return;
@@ -353,14 +373,14 @@ impl ShellState {
                 .unwrap_or_default(),
         };
         let subtitle = format!("{} \u{b7} {source}", self.now_text.artist);
-        self.now_widths = self.fonts.as_ref().map_or([0.0; 2], |fonts| {
-            slam_ui::toolbar::player_text_widths(
-                Arc::clone(fonts),
-                &self.theme,
-                &self.now_text.title,
-                &subtitle,
-            )
-        });
+        let Some(fonts) = &self.fonts else {
+            return;
+        };
+        let measure = |title: &str, artist: &str| {
+            slam_ui::toolbar::player_text_widths(Arc::clone(fonts), &self.theme, title, artist)
+        };
+        self.now_widths = measure(&self.now_text.title, &self.now_text.artist);
+        [_, self.now_text.subtitle] = measure("", &subtitle);
     }
 
     /// The player's model (queue, playlists, shuffle, repeat, source) for the toolbar,

@@ -14,7 +14,7 @@ use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 use super::focus::push_focus_ring;
 use super::search_list::{PickerFrame, PickerLabels, PickerView};
 use super::{Look, draw, push_left};
-use crate::anim::{Towards, ease_in_cubic, ease_out_cubic, ease_out_quint, progress};
+use crate::anim::{Towards, ease_out_cubic, progress};
 use crate::menu::Rect;
 use crate::menu::view::{Face, Line, Typesetter};
 use crate::settings_screen::icons::{Icon, push_icon};
@@ -872,11 +872,7 @@ impl DropdownView {
             slide
         };
         let easing = if layout.compact {
-            if state.open {
-                ease_out_quint
-            } else {
-                ease_in_cubic
-            }
+            crate::popup_motion::shown
         } else {
             ease_out_cubic
         };
@@ -898,7 +894,13 @@ impl DropdownView {
             }
             return;
         }
-        let opacity = opacity * open;
+        let opacity = opacity
+            * if layout.compact {
+                // Ahead of the movement, as every popup's (ADR-0283).
+                crate::popup_motion::Pose::at(theme, open, s).alpha
+            } else {
+                open
+            };
         if searchable && let Some(picker) = &mut self.picker {
             // The popup starts a little nearer the box and settles away from it, too.
             let dy = (open - 1.0) * LIST_SLIDE * s;

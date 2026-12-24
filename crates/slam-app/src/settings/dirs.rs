@@ -85,9 +85,47 @@ pub fn resolve(
     }
 }
 
+/// Beside the settings file, the folder the data is in when it is not the usual one
+/// (ADR-0270).
+pub const POINTER: &str = "data-folder.txt";
+/// The files of the data folder's move beside the settings file: [`POINTER`], a move that is
+/// not finished, and both as they are being written.
+pub const MARKERS: [&str; 4] = [
+    POINTER,
+    "data-folder.move",
+    "data-folder.txt.tmp",
+    "data-folder.move.tmp",
+];
+
+/// The folder the pointer of `usual` names, if there is one.
+pub(crate) fn read_pointer(usual: &Dirs) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(usual.config.join(POINTER)).ok()?;
+    // A folder's name may end in a space.
+    let path = PathBuf::from(text.strip_suffix('\n').unwrap_or(&text));
+    path.is_absolute().then_some(path)
+}
+
 impl Dirs {
-    /// Resolves from the real environment, executable location and file system.
+    /// The directories of this run, with the data where the player moved it (ADR-0270). The
+    /// first call decides for all: a folder does not change under a running game.
     pub fn detect() -> Option<Dirs> {
+        static FOUND: std::sync::OnceLock<Option<Dirs>> = std::sync::OnceLock::new();
+        FOUND
+            .get_or_init(|| {
+                let mut dirs = Dirs::usual()?;
+                if !dirs.portable
+                    && let Some(folder) = read_pointer(&dirs).filter(|folder| folder.is_dir())
+                {
+                    dirs.data = folder;
+                }
+                Some(dirs)
+            })
+            .clone()
+    }
+
+    /// Resolves from the real environment, executable location and file system, whatever the
+    /// player moved.
+    pub fn usual() -> Option<Dirs> {
         let exe_dir = std::env::current_exe()
             .ok()
             .and_then(|exe| exe.parent().map(Path::to_path_buf));

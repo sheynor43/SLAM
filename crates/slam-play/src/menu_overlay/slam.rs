@@ -658,7 +658,7 @@ impl SlamView {
         let height = layout.window[1];
         let background = part_alpha(&layout.placement.background, alpha);
         if background > 0.0 {
-            let dim = mix(Color::BLACK, theme.bg[0], 0.5);
+            let dim = Color::mix(Color::BLACK, theme.bg[0], 0.5);
             batch.push_shape(&Shape::new(
                 white.texture,
                 white.uv,
@@ -735,7 +735,7 @@ impl SlamView {
             let place = at;
             let colour = button_colour(&theme, button);
             let t = selection(menu, index, now);
-            let fill = mix(theme.bg[1], colour, t * 0.4);
+            let fill = Color::mix(theme.bg[1], colour, t * 0.4);
             let shape = Shape {
                 radius: BUTTON_RADIUS * s,
                 ..Shape::new(
@@ -1071,7 +1071,7 @@ impl SlamView {
             if opacity <= 0.0 {
                 continue;
             }
-            let colour = mix(
+            let colour = Color::mix(
                 button_colour(&theme, button),
                 theme.text,
                 selection(menu, index, now),

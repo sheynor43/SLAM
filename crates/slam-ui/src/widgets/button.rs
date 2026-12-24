@@ -319,16 +319,6 @@ impl LinkTile {
     }
 }
 
-/// `a` moved `t` of the way to `b`.
-pub(crate) fn mix(a: Color, b: Color, t: f32) -> Color {
-    Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
-    }
-}
-
 /// The colours of a button's plate and text in its state.
 fn colours(
     theme: &Theme,
@@ -364,7 +354,7 @@ fn colours(
             step(
                 theme.primary,
                 theme.primary_light,
-                mix(theme.primary, theme.bg[0], 0.25),
+                Color::mix(theme.primary, theme.bg[0], 0.25),
             ),
             theme.bg[0],
         ),
@@ -373,11 +363,11 @@ fn colours(
         }
         ButtonKind::Danger => (
             step(
-                mix(theme.bg[2], theme.error, 0.3),
-                mix(theme.bg[2], theme.error, 0.42),
-                mix(theme.bg[2], theme.error, 0.2),
+                Color::mix(theme.bg[2], theme.error, 0.3),
+                Color::mix(theme.bg[2], theme.error, 0.42),
+                Color::mix(theme.bg[2], theme.error, 0.2),
             ),
-            mix(theme.error, Color::WHITE, 0.3),
+            Color::mix(theme.error, Color::WHITE, 0.3),
         ),
         ButtonKind::Link => (
             Color {
@@ -805,7 +795,7 @@ impl ButtonView {
         let (idle, _) = colours(theme, button.kind, button.enabled, false, pressed);
         let (hot, ink) = colours(theme, button.kind, button.enabled, true, pressed);
         let mut fill = if button.hovered || hover > 0.0 {
-            mix(idle, hot, hover)
+            Color::mix(idle, hot, hover)
         } else {
             idle
         };
@@ -817,7 +807,7 @@ impl ButtonView {
             fill = Color { a: 0.0, ..fill };
             if button.enabled {
                 let lit = if button.focused { 1.0 } else { hover };
-                ink = mix(theme.disabled_text, theme.text, lit);
+                ink = Color::mix(theme.disabled_text, theme.text, lit);
             }
         }
         let shrink = if pressed {

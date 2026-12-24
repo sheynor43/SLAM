@@ -18,6 +18,10 @@ pub enum Msg {
 /// Pause between attempts to reach Discord while it is not running.
 pub const RETRY: Duration = Duration::from_secs(15);
 
+/// The least time between two statuses: of quick changes, as restarts are, only the last is
+/// shown. Discord takes a few in a row and drops the rest.
+const GAP: Duration = Duration::from_secs(2);
+
 /// Sleep while there is nothing to do.
 const IDLE: Duration = Duration::from_secs(3600);
 
@@ -33,9 +37,12 @@ where
     let mut dirty = false;
     let mut nonce = 0u64;
     let mut next_try = Instant::now();
+    let mut next_set = Instant::now();
     loop {
         let wait = if conn.is_none() && wanted.is_some() {
             next_try.saturating_duration_since(Instant::now())
+        } else if conn.is_some() && dirty {
+            next_set.saturating_duration_since(Instant::now())
         } else {
             IDLE
         };
@@ -66,8 +73,12 @@ where
                 }
             }
         }
-        if dirty && let Some(stream) = &mut conn {
+        if dirty
+            && Instant::now() >= next_set
+            && let Some(stream) = &mut conn
+        {
             nonce += 1;
+            next_set = Instant::now() + GAP;
             match set_activity(stream, pid, wanted.as_ref(), nonce) {
                 Ok(()) => dirty = false,
                 Err(e) => {

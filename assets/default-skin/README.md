@@ -1,20 +1,10 @@
 # Default skin
 
-The files in this directory (except this README) are the classic osu! skin from
-[osu-resources](https://github.com/ppy/osu-resources), tag `2026.918.0`
-(commit `d481bc98f2603348ee81c15174cd72604286310d`), directory
-`osu.Game.Resources/Skins/Legacy`.
+SLAM's own default skin (ADR-0272). Nothing here is taken from another skin or a recording:
 
-- Copyright (c) ppy Pty Ltd <contact@ppy.sh>.
-- Licensed under [Creative Commons Attribution-NonCommercial 4.0 International](https://creativecommons.org/licenses/by-nc/4.0/legalcode)
-  (CC-BY-NC 4.0); the full licence text is in [`LICENCE.md`](LICENCE.md).
-- **These assets are not covered by the MIT / Apache-2.0 licence of the SLAM
-  source code.** They may not be used for commercial purposes; a commercial
-  fork must replace this skin.
-- Changes: only the files used by osu!standard were copied (files for other
-  rulesets — `fruit-*`, `taiko-*`, `mania-*`, `pippidon*`, `mode-*` — were
-  left out). The copied files are unmodified.
-- No fonts are included.
+- the images are drawn by `tools/default-skin/generate.py`; the letters are
+  [Exo 2](https://github.com/googlefonts/Exo-2.0) (SIL Open Font License 1.1);
+- the sounds are synthesized by `tools/default-skin/sounds.py`.
 
-SLAM is an independent project and is not affiliated with or endorsed by
-ppy Pty Ltd. "osu!" is a trademark of ppy Pty Ltd.
+It is under the same licence as SLAM, `GPL-3.0-or-later`. To change it, change the scripts and
+run them again rather than editing the files.

@@ -882,7 +882,6 @@ fn labels() -> HudLabels {
             replay_saved: "Реплей сохранён".to_owned(),
             replay_unavailable: "Реплей недоступен".to_owned(),
             retry_count: format!("Перезапусков: {OFFSET_PLACEHOLDER}"),
-            song_progress: format!("Прогресс песни: {OFFSET_PLACEHOLDER}"),
             accuracy: format!("Точность: {OFFSET_PLACEHOLDER}"),
             practice_button: "Смотреть реплей".into(),
             practice_hint: "Просмотр пока недоступен".into(),
@@ -1496,6 +1495,20 @@ struct Driver {
     cues: MenuCues,
 }
 
+/// The sizes of a skin's pause buttons.
+const PAUSE_BUTTONS: [[f32; 2]; 3] = [[300.0, 90.0]; 3];
+
+/// Where the menu `kind` has its parts in the driver's style on a window that large.
+fn menu_layout(width: f32, height: f32, kind: MenuKind) -> MenuLayout {
+    let menu = MenuSnapshot {
+        kind,
+        style: MenuStyle::Stable,
+        stable_sizes: PAUSE_BUTTONS,
+        ..MenuSnapshot::default()
+    };
+    MenuLayout::of(width, height, &menu)
+}
+
 impl Driver {
     /// A play of `map` with `mods`, ticked until the clock started.
     fn new(map: &Beatmap, mods: ModSet) -> Driver {
@@ -1504,10 +1517,19 @@ impl Driver {
 
     /// [`Driver::new`] with the rules of `profile`.
     fn with_profile(map: &Beatmap, mods: ModSet, profile: RulesProfile) -> Driver {
+        Driver::with_offsets(map, mods, profile, Offsets::default())
+    }
+
+    fn with_offsets(
+        map: &Beatmap,
+        mods: ModSet,
+        profile: RulesProfile,
+        offsets: Offsets,
+    ) -> Driver {
         let mut track = Track::default();
         track.reserve(256);
         let (sounds, _) = hitsounds(map, &["normal-hitnormal.wav", "soft-hitnormal.wav"]);
-        let session = PlaySession::new(
+        let mut session = PlaySession::new(
             map,
             &mods,
             profile,
@@ -1523,8 +1545,11 @@ impl Driver {
                 .with_pause_loop(Some(Arc::new(
                     Sample::from_interleaved(vec![0.3; 2 * 10], RATE, 2).unwrap(),
                 ))),
-            Offsets::default(),
+            offsets,
         );
+        // Menus that open with nothing selected, as stable's do.
+        let scheme = slam_ui::theme::ColourScheme::default();
+        session.set_menu_style(MenuStyle::Stable, scheme, PAUSE_BUTTONS);
         let mut driver = Driver {
             session,
             track,
@@ -1614,7 +1639,7 @@ impl Driver {
     /// Moves the mouse to the middle of button `index` of menu `kind`.
     fn menu_mouse(&self, kind: MenuKind, index: usize) -> InputEvent {
         let [width, height] = layout().window_size();
-        let ([x, y], [w, h]) = MenuLayout::new(width, height, kind, 1.0).button(index);
+        let ([x, y], [w, h]) = menu_layout(width, height, kind).button(index);
         press(
             self.now,
             InputKind::MouseMove {
@@ -3176,7 +3201,7 @@ fn menu_frames_do_not_allocate() {
         images: [image; PAUSE_IMAGES.len()],
     };
     let mut menus = Vec::new();
-    for style in [MenuStyle::Lazer, MenuStyle::Slam, MenuStyle::Stable] {
+    for style in [MenuStyle::Slam, MenuStyle::Stable] {
         for (kind, retries, progress, accuracy) in [
             (MenuKind::Pause, 0, 0, 1.0),
             (MenuKind::Fail, 12_345, 100, 0.987_65),
@@ -3215,23 +3240,25 @@ fn menu_frames_do_not_allocate() {
         .map(|menu| MenuSnapshot { placement, ..*menu })
         .collect();
     assert_no_alloc(|| {
-        for (index, menu) in placed.iter().cycle().take(18).enumerate() {
-            let height = [720.0, 1080.0][index % 2];
-            view.update(1280.0, height, menu);
-            batch.clear();
-            text.clear();
-            view.push_shapes(&mut batch, menu, 100 * MS, WHITE, &pause);
-            view.push_text(&mut text, menu, 100 * MS, &mut glyphs);
+        for height in [720.0, 1080.0, 720.0] {
+            for menu in &placed {
+                view.update(1280.0, height, menu);
+                batch.clear();
+                text.clear();
+                view.push_shapes(&mut batch, menu, 100 * MS, WHITE, &pause);
+                view.push_text(&mut text, menu, 100 * MS, &mut glyphs);
+            }
         }
     });
     assert_no_alloc(|| {
-        for (index, menu) in menus.iter().cycle().take(36).enumerate() {
-            let height = [720.0, 1080.0, 1.0, 0.0][index % 4];
-            view.update(1280.0, height, menu);
-            batch.clear();
-            text.clear();
-            view.push_shapes(&mut batch, menu, 100 * MS, WHITE, &pause);
-            view.push_text(&mut text, menu, 100 * MS, &mut glyphs);
+        for height in [720.0, 1080.0, 1.0, 0.0, 720.0] {
+            for menu in &menus {
+                view.update(1280.0, height, menu);
+                batch.clear();
+                text.clear();
+                view.push_shapes(&mut batch, menu, 100 * MS, WHITE, &pause);
+                view.push_text(&mut text, menu, 100 * MS, &mut glyphs);
+            }
         }
     });
     let shapes = |view: &mut MenuView, batch: &mut ShapeBatch, menu: &MenuSnapshot| {
@@ -3240,15 +3267,13 @@ fn menu_frames_do_not_allocate() {
         view.push_shapes(batch, menu, 300 * MS, WHITE, &pause);
         batch.len()
     };
-    // Lazer: the background and a rectangle per button.
-    assert_eq!(shapes(&mut view, &mut batch, &menus[0]), 4);
     // SLAM: full overlay, stat chips, three cards with bands, and a progress bar.
-    let count = shapes(&mut view, &mut batch, &menus[3]);
+    let count = shapes(&mut view, &mut batch, &menus[0]);
     assert!((16..=slam_play::menu_overlay::MAX_MENU_SHAPES).contains(&count));
     // Stable: the dim, the overlay and the three buttons.
-    assert_eq!(shapes(&mut view, &mut batch, &menus[6]), 5);
+    assert_eq!(shapes(&mut view, &mut batch, &menus[3]), 5);
     // Stable's fail menu: no continue button, and the save footer.
-    assert_eq!(shapes(&mut view, &mut batch, &menus[7]), 4 + 2);
+    assert_eq!(shapes(&mut view, &mut batch, &menus[4]), 4 + 2);
 }
 
 #[test]
@@ -3461,6 +3486,187 @@ fn practice_ended_at_the_end_of_the_beatmap_saves_nothing() {
     assert!(!d.snapshot.practice.used);
     assert!(d.snapshot.time < 0.0, "{}", d.snapshot.time);
     assert!(d.session.take_finished_attempt().is_none());
+}
+
+/// The metronome's panel opens from the bar and holds it open; turned on there, the attempt is
+/// practice and clicks go on in the next one, but never in a play that counts.
+#[test]
+fn the_metronome_turned_on_makes_practice_and_sounds_in_nothing_else() {
+    use slam_play::metronome::{MetronomeConfig, PanelLayout};
+    let map = beatmap();
+    let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+    d.session.set_practice_allowed(true);
+    d.run_to(500.0);
+    d.session.hold_practice(true, d.now);
+    d.run(5);
+    let bar = slam_play::practice::BarLayout::new(640.0, 480.0);
+    let click = |d: &mut Driver, [x, y, w, h]: [f32; 4]| {
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        let button = |down| InputKind::MouseButton {
+            button: MouseButton::Left,
+            down,
+        };
+        let now = d.now;
+        d.tick(&[
+            press(now, InputKind::MouseMove { x, y }),
+            press(now, button(true)),
+            press(now, button(false)),
+        ]);
+    };
+    click(&mut d, bar.buttons[3]);
+    d.session.hold_practice(false, d.now);
+    d.run(50);
+    assert!(d.snapshot.practice.metronome.open);
+    assert!(
+        d.snapshot.practice.metronome.bpm > 0.0,
+        "quiet, it says the tempo"
+    );
+    assert!(d.snapshot.practice.open, "the panel keeps the bar");
+    assert!(!d.session.is_practising());
+    click(&mut d, PanelLayout::new(640.0, 480.0).toggle);
+    assert!(d.session.is_practising());
+    let config = d.session.take_metronome_changed().unwrap();
+    assert!(config.on);
+    assert!(d.session.take_metronome_changed().is_none());
+    let before = d.sink.effects;
+    let from = d.snapshot.time;
+    d.run_to(from + 2_100.0);
+    assert!(d.sink.effects > before, "it clicks");
+    // A press beside the panel closes it, and the bar goes with nothing holding it.
+    click(&mut d, [0.0, 0.0, 4.0, 4.0]);
+    d.run(5);
+    assert!(!d.snapshot.practice.metronome.open);
+
+    // The next play, the metronome still on: quiet until it is practice.
+    let effects = |config: MetronomeConfig, practise: bool| {
+        let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+        d.session.set_practice_allowed(true);
+        d.session.set_metronome(config);
+        d.run_to(500.0);
+        if practise {
+            d.session.hold_practice(true, d.now);
+            d.session.seek_practice(500.0);
+        }
+        d.run_to(4_000.0);
+        d.sink.effects
+    };
+    let off = MetronomeConfig::default();
+    assert_eq!(effects(config, false), effects(off, false));
+    assert!(effects(config, true) > effects(off, true));
+
+    // Left on from before, its panel can be opened and touched in an attempt that counts:
+    // only turning it on makes that practice.
+    let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+    d.session.set_practice_allowed(true);
+    d.session.set_metronome(config);
+    d.run_to(500.0);
+    d.session.hold_practice(true, d.now);
+    d.run(5);
+    click(&mut d, bar.buttons[3]);
+    d.run(5);
+    let panel = PanelLayout::new(640.0, 480.0);
+    click(&mut d, [panel.plate[0], panel.plate[1], 4.0, 4.0]);
+    click(&mut d, PanelLayout::segment(panel.sounds, 1, 3));
+    assert!(d.session.take_metronome_changed().is_some());
+    assert!(!d.session.is_practising());
+}
+
+/// The clicks go with the music: the global offset, which moves the play against a device's
+/// delay, moves them by as much of the play's time, at the rate of the mods; a beatmap's own
+/// offset does not.
+#[test]
+fn the_metronome_follows_the_music_under_the_offsets() {
+    let map = beatmap();
+    let clicks = |global_ms: f64, beatmap_ms: f64| {
+        let offsets = Offsets {
+            global_ms,
+            beatmap_ms,
+        };
+        let mods = rate_mod("DT");
+        let mut d = Driver::with_offsets(&map, mods, RulesProfile::Lazer, offsets);
+        d.session.set_practice_allowed(true);
+        d.session
+            .set_metronome(slam_play::metronome::MetronomeConfig {
+                on: true,
+                ..Default::default()
+            });
+        d.run_to(300.0);
+        d.session.hold_practice(true, d.now);
+        d.session.seek_practice(300.0);
+        d.run(50);
+        let mut found = Vec::new();
+        while found.len() < 3 {
+            let before = d.sink.effects;
+            d.tick(&[]);
+            if d.sink.effects > before {
+                found.push(d.snapshot.time);
+            }
+            assert!(d.snapshot.time < 20_000.0, "{found:?}");
+        }
+        found
+    };
+    let plain = clicks(0.0, 0.0);
+    for (offsets, moved) in [
+        ((40.0, 0.0), 60.0),
+        ((-20.0, 0.0), -30.0),
+        ((0.0, 25.0), 0.0),
+    ] {
+        for (a, b) in plain.iter().zip(clicks(offsets.0, offsets.1)) {
+            assert!((b - a - moved).abs() < 4.0, "{offsets:?}: {a} -> {b}");
+        }
+    }
+}
+
+/// The application gives the play its settings with every tick: a volume being dragged
+/// outlives them and is handed over once, at its last place. Covered by the settings panel
+/// the drag ends there.
+#[test]
+fn the_metronomes_volume_dragged_over_several_ticks_is_kept() {
+    use slam_play::metronome::PanelLayout;
+    let map = beatmap();
+    let mut d = Driver::new(&map, ModSet::default());
+    d.session.set_practice_allowed(true);
+    d.run_to(500.0);
+    d.session.hold_practice(true, d.now);
+    d.session.open_metronome(d.now);
+    d.run(5);
+    let [x, y, w, h] = PanelLayout::new(640.0, 480.0).track;
+    let to = |share: f32| InputKind::MouseMove {
+        x: x + w * share,
+        y: y + h / 2.0,
+    };
+    let button = |down| InputKind::MouseButton {
+        button: MouseButton::Left,
+        down,
+    };
+    let mut settings = d.session.take_metronome_changed().unwrap_or_default();
+    let mut handed = 0;
+    let mut tick = |d: &mut Driver, kinds: &[InputKind]| {
+        let now = d.now;
+        let events: Vec<InputEvent> = kinds.iter().map(|&kind| press(now, kind)).collect();
+        d.tick(&events);
+        if let Some(changed) = d.session.take_metronome_changed() {
+            settings = changed;
+            handed += 1;
+        }
+        d.session.set_metronome(settings);
+        (settings.volume, handed)
+    };
+    tick(&mut d, &[to(0.2), button(true)]);
+    tick(&mut d, &[]);
+    tick(&mut d, &[to(0.35)]);
+    assert_eq!(tick(&mut d, &[]).1, 0, "not while it is held");
+    tick(&mut d, &[button(false)]);
+    let (volume, handed) = tick(&mut d, &[]);
+    assert!((volume - 0.35).abs() < 0.02, "{volume}");
+    assert_eq!(handed, 1);
+
+    tick(&mut d, &[to(0.5), button(true)]);
+    d.session.follow_covered(&[]);
+    tick(&mut d, &[]);
+    let (volume, handed) = tick(&mut d, &[to(0.9)]);
+    assert!((volume - 0.5).abs() < 0.02, "{volume}");
+    assert_eq!(handed, 2);
 }
 
 /// The bar brought out and put away changes nothing: the attempt passes and is kept. A press
@@ -4029,6 +4235,23 @@ fn a_held_offset_key_repeats_its_step() {
     assert_eq!(d.session.beatmap_offset(), 3.0);
 }
 
+/// SLAM's menu opens on its first button: Enter goes on at once.
+#[test]
+fn slams_pause_menu_opens_on_continue() {
+    let map = beatmap();
+    let mut d = Driver::new(&map, ModSet::default());
+    let scheme = slam_ui::theme::ColourScheme::default();
+    d.session
+        .set_menu_style(MenuStyle::Slam, scheme, PAUSE_BUTTONS);
+    d.run_to(1500.0);
+    d.tap(ESCAPE);
+    assert_eq!(d.state(), PlayState::Paused);
+    d.run(500);
+    d.tap(ENTER);
+    d.run(500);
+    assert_eq!(d.state(), PlayState::Playing);
+}
+
 #[test]
 fn held_arrows_walk_the_pause_menu() {
     let map = beatmap();
@@ -4506,7 +4729,7 @@ fn the_menu_is_hit_in_the_units_of_the_input() {
     // Input in points on a window twice the default size.
     d.session.set_layout(PlayfieldLayout::new(1280.0, 960.0));
     d.run_until(10_000, |s| s.state == PlayState::Failed);
-    let ([x, y], [w, h]) = MenuLayout::new(1280.0, 960.0, MenuKind::Fail, 1.0).button(1);
+    let ([x, y], [w, h]) = menu_layout(1280.0, 960.0, MenuKind::Fail).button(1);
     let over = press(
         d.now,
         InputKind::MouseMove {
@@ -4946,7 +5169,7 @@ fn the_save_button_is_clicked_in_the_fail_menus_footer() {
     let mut d = Driver::new(&map, ModSet::default());
     d.run_until(10_000, |s| s.state == PlayState::Failed);
     let [width, height] = layout().window_size();
-    let ([x, y], [w, h]) = MenuLayout::new(width, height, MenuKind::Fail, 1.0).save_button(width);
+    let ([x, y], [w, h]) = menu_layout(width, height, MenuKind::Fail).save_button(width);
     let over = press(
         d.now,
         InputKind::MouseMove {
@@ -5009,7 +5232,7 @@ fn a_press_on_the_save_button_released_elsewhere_saves_nothing() {
     let mut d = Driver::new(&map, ModSet::default());
     d.run_until(10_000, |s| s.state == PlayState::Failed);
     let [width, height] = layout().window_size();
-    let ([x, y], [w, h]) = MenuLayout::new(width, height, MenuKind::Fail, 1.0).save_button(width);
+    let ([x, y], [w, h]) = menu_layout(width, height, MenuKind::Fail).save_button(width);
     let at = |d: &Driver, x: f32| press(d.now, InputKind::MouseMove { x, y: y + h / 2.0 });
     let left = |d: &Driver, down| {
         press(

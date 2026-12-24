@@ -17,6 +17,7 @@ use super::{
 use crate::anim::{Towards, ease_in_out_cubic};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
+use crate::mod_sign::{self, ModSigns};
 use crate::results::StatKind;
 use crate::settings_screen::icons::Icon;
 use crate::theme::{Theme, faded};
@@ -286,11 +287,11 @@ pub(super) struct ScoreOverlay {
     pp: Line,
     captions: [Line; CELLS],
     values: [Line; CELLS],
-    mods: Line,
+    mods: ModSigns,
     speed: Line,
     use_mods: Line,
     show_file: Line,
-    menu_mods: Line,
+    menu_mods: ModSigns,
     menu_for: Option<(ScoreRow, u32)>,
     /// The row the card is for and when the pointer came to rest on it.
     row: Option<usize>,
@@ -342,11 +343,11 @@ impl ScoreOverlay {
             pp: line(""),
             captions: captions.map(line),
             values: std::array::from_fn(|_| line("")),
-            mods: line(""),
+            mods: ModSigns::new(),
             speed: line(""),
             use_mods: line(&labels.use_mods),
             show_file: line(&labels.show_file),
-            menu_mods: line(""),
+            menu_mods: ModSigns::new(),
             menu_for: None,
             row: None,
             since_ns: 0,
@@ -363,11 +364,9 @@ impl ScoreOverlay {
             &self.score,
             &self.date,
             &self.pp,
-            &self.mods,
             &self.speed,
             &self.use_mods,
             &self.show_file,
-            &self.menu_mods,
         ]
         .into_iter()
         .chain(&self.captions)
@@ -453,11 +452,8 @@ impl ScoreOverlay {
         let face = theme.semibold_face(m.list_font * scale);
         ts.lay_out_face(&mut self.use_mods, face);
         ts.lay_out_face(&mut self.show_file, face);
-        write_mods(&mut self.menu_mods.text, &menu.score);
-        ts.lay_out_face(
-            &mut self.menu_mods,
-            theme.heading_face(m.mod_badge_font * scale),
-        );
+        let face = theme.heading_face(m.mod_badge_font * scale);
+        self.menu_mods.set(ts, face, &menu.score.mods);
     }
 
     /// Writes and lays out the card's texts for `score`.
@@ -519,7 +515,8 @@ impl ScoreOverlay {
                 score.hits[kind.index()]
             );
         }
-        write_mods(&mut self.mods.text, score);
+        let badge = theme.heading_face(theme.song_mock.mod_badge_font * scale);
+        self.mods.set(ts, badge, &score.mods);
         self.speed.text.clear();
         if let Some(rate) = extra.rate.filter(|r| (r - 1.0).abs() > 0.001) {
             let _ = write!(self.speed.text, "{} {rate:.2}\u{d7}", self.labels.speed);
@@ -547,7 +544,6 @@ impl ScoreOverlay {
         for value in &mut self.values {
             ts.lay_out_face(value, theme.semibold_face(m.score_card_value_font * scale));
         }
-        ts.lay_out_face(&mut self.mods, theme.heading_face(m.mod_badge_font * scale));
         ts.lay_out(&mut self.speed, m.score_sub_font * scale * SPEED_PART);
     }
 
@@ -560,7 +556,7 @@ impl ScoreOverlay {
 
     fn card_height(&self, theme: &Theme, scale: f32) -> f32 {
         let m = &theme.song_mock;
-        let mods = if self.mods.text.is_empty() {
+        let mods = if self.mods.is_empty() {
             0.0
         } else {
             (m.score_card_mods_gap + m.score_card_mods_height) * scale
@@ -712,10 +708,10 @@ impl ScoreOverlay {
             }
             y += height + gap;
         }
-        if !self.mods.text.is_empty() {
+        if !self.mods.is_empty() {
             let height = m.score_card_mods_height * s;
             let centre = y - gap + m.score_card_mods_gap * s + height / 2.0;
-            let end = push_badge(p, &self.mods, area.x + pad, centre, theme, s);
+            let end = push_signs(p, &self.mods, area.x + pad, f32::INFINITY, centre, theme, s);
             if !self.speed.text.is_empty() {
                 (p.text)(&self.speed, end + m.score_badge_gap * s, centre, dim);
             }
@@ -771,10 +767,12 @@ impl ScoreOverlay {
                 icon,
             );
             (p.text)(label, x + (m.list_icon + m.list_icon_gap) * s, centre, ink);
-            if item == ScoreItem::UseMods && !self.menu_mods.text.is_empty() {
-                let width = self.menu_mods.layout.width() + 2.0 * m.score_badge_pad * s;
+            if item == ScoreItem::UseMods && !self.menu_mods.is_empty() {
+                // Beside the words; those without room are left out, the card has them all.
+                let end = x + (m.list_icon + m.list_icon_gap) * s + label.layout.width();
                 let right = row.x + row.width - m.list_row_pad * s;
-                push_badge(p, &self.menu_mods, right - width, centre, theme, s);
+                let from = (right - self.menu_mods.width()).max(end + m.score_badge_gap * s);
+                push_signs(p, &self.menu_mods, from, right, centre, theme, s);
             }
         }
     }
@@ -831,11 +829,13 @@ fn push_plate<P, R, L, I>(
     );
 }
 
-/// The mods' badge with its left edge at `x`; returns its right edge.
-fn push_badge<P, R, L, I>(
+/// The mods' signs with their left edge at `x`, those that fit before `limit`; returns where
+/// they end.
+fn push_signs<P, R, L, I>(
     p: &mut CardPainter<'_, P, R, L, I>,
-    line: &Line,
+    signs: &ModSigns,
     x: f32,
+    limit: f32,
     centre: f32,
     theme: &Theme,
     scale: f32,
@@ -846,32 +846,12 @@ where
     L: FnMut(&Line, f32, f32, Color),
     I: FnMut(&Rect, Color, Icon),
 {
-    let m = &theme.song_mock;
-    let width = line.layout.width() + 2.0 * m.score_badge_pad * scale;
-    let height = line.layout.height() + 2.0 * m.score_badge_pad_y * scale;
-    (p.rect)(
-        &Rect {
-            x,
-            y: centre - height / 2.0,
-            width,
-            height,
-        },
-        faded(theme.highlight, 0.18),
-        Look::Radius(m.score_badge_radius),
-    );
-    (p.text)(line, x + m.score_badge_pad * scale, centre, theme.highlight);
-    x + width
-}
-
-/// The score's mods as the badge writes them: "HD DT".
-fn write_mods(text: &mut String, score: &ScoreRow) {
-    text.clear();
-    for (i, acronym) in score.mods.iter().enumerate() {
-        if i > 0 {
-            text.push(' ');
-        }
-        text.push_str(acronym);
-    }
+    signs.place(x, centre, limit, |line, rect, column| {
+        let radius = mod_sign::radius(rect.height) / scale;
+        (p.rect)(&rect, mod_sign::plate(theme, column), Look::Radius(radius));
+        let left = rect.x + (rect.width - line.layout.width()) / 2.0;
+        (p.text)(line, left, centre, mod_sign::ink(theme, column));
+    })
 }
 
 #[cfg(test)]

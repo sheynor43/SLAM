@@ -2319,3 +2319,28 @@ fn hud_layout_folders_follow_the_fonts_and_health_bar_rules() {
     let layers = with(ComponentKind::Health, background);
     assert_eq!(found_layers(&[], &skin, limits, &layers), 1);
 }
+
+/// Lazer's `HitAnimations` off (ADR-0279): a hit slider end is gone in 60 ms, eased out; a
+/// missed one goes as ever.
+#[test]
+fn without_hit_animations_a_hit_slider_end_goes_at_once() {
+    let map = Beatmap::decode(REPEAT_MAP.as_bytes()).unwrap();
+    let (circles, sliders) = objects(&map, &ModSet::default(), Snaking::LAZER);
+    let slider = sliders.visuals.get(0).unwrap();
+    let hit_at = slider.tail.start_time;
+    let tail = |on: bool, result: HitResult, ms: f64| {
+        let state = LiveSlider {
+            index: 0,
+            ..live(None, judged(hit_at, result), None)
+        };
+        let style = circles.style.with_hit_animations(on);
+        slider_pose(slider, &state, hit_at + ms, &style, Snaking::LAZER).tail
+    };
+    let hit = HitResult::SliderTailHit;
+    assert_eq!(tail(true, hit, 60.0).object_alpha, 1.0);
+    // A quadratic ease: (1 - 1/3)² of it is left after a third of the time.
+    assert!((tail(false, hit, 20.0).object_alpha - 4.0 / 9.0).abs() < 1e-3);
+    assert_eq!(tail(false, hit, 60.0).object_alpha, 0.0);
+    let miss = HitResult::IgnoreMiss;
+    assert_eq!(tail(true, miss, 50.0), tail(false, miss, 50.0));
+}

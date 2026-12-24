@@ -41,12 +41,12 @@ impl Fs for RealFs {
 }
 
 /// Whether `folder` looks like an osu!stable installation.
-fn is_install(folder: &Path, fs: &dyn Fs) -> bool {
+pub(super) fn is_install(folder: &Path, fs: &dyn Fs) -> bool {
     fs.is_file(&folder.join("osu!.exe")) || fs.is_dir(&folder.join("Songs"))
 }
 
-/// `BeatmapDirectory` from the first `osu!.<user>.cfg` of the installation, if any.
-fn beatmap_directory(folder: &Path, fs: &dyn Fs) -> Option<PathBuf> {
+/// The `osu!.<user>.cfg` files of an installation, sorted.
+pub(super) fn user_configs(folder: &Path, fs: &dyn Fs) -> Vec<PathBuf> {
     const PREFIX: &str = "osu!.";
     const SUFFIX: &str = ".cfg";
     let mut configs: Vec<PathBuf> = fs
@@ -61,6 +61,12 @@ fn beatmap_directory(folder: &Path, fs: &dyn Fs) -> Option<PathBuf> {
         })
         .collect();
     configs.sort();
+    configs
+}
+
+/// `BeatmapDirectory` from the first `osu!.<user>.cfg` of the installation, if any.
+fn beatmap_directory(folder: &Path, fs: &dyn Fs) -> Option<PathBuf> {
+    let configs = user_configs(folder, fs);
     let text = fs.read_to_string(configs.first()?)?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     text.lines().find_map(|line| {
@@ -96,7 +102,11 @@ pub fn songs_of(folder: &Path, fs: &dyn Fs) -> PathBuf {
 }
 
 /// Candidate installation folders, most likely first.
-fn candidates(env: &dyn Fn(&str) -> Option<OsString>, fs: &dyn Fs, os: Os) -> Vec<PathBuf> {
+pub(super) fn candidates(
+    env: &dyn Fn(&str) -> Option<OsString>,
+    fs: &dyn Fs,
+    os: Os,
+) -> Vec<PathBuf> {
     match os {
         Os::Windows => env("LOCALAPPDATA")
             .filter(|v| !v.is_empty())
@@ -150,20 +160,20 @@ pub fn detect() -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::{HashMap, HashSet};
 
     use super::*;
 
     #[derive(Default)]
-    struct FakeFs {
+    pub(in crate::settings) struct FakeFs {
         files: HashSet<PathBuf>,
         dirs: HashSet<PathBuf>,
         contents: HashMap<PathBuf, String>,
     }
 
     impl FakeFs {
-        fn dir(mut self, path: &str) -> Self {
+        pub(in crate::settings) fn dir(mut self, path: &str) -> Self {
             let mut p = Some(Path::new(path));
             while let Some(d) = p {
                 self.dirs.insert(d.to_path_buf());
@@ -172,7 +182,7 @@ mod tests {
             self
         }
 
-        fn file(mut self, path: &str, text: &str) -> Self {
+        pub(in crate::settings) fn file(mut self, path: &str, text: &str) -> Self {
             let path = PathBuf::from(path);
             self = self.dir(path.parent().unwrap().to_str().unwrap());
             self.files.insert(path.clone());

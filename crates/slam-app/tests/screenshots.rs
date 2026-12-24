@@ -74,6 +74,7 @@ fn skins_draw_as_the_references() {
             pause: None,
             fail: false,
             practice: false,
+            metronome: false,
             language: "en".into(),
         };
         let frames = render(&shots).unwrap_or_else(|e| panic!("{}: {e}", case.name));
@@ -96,6 +97,7 @@ fn skins_draw_as_the_references() {
             pause: None,
             fail: false,
             practice: false,
+            metronome: false,
             language: "en".into(),
         };
         let frames = render(&shots).unwrap_or_else(|e| panic!("gamma {gamma}: {e}"));

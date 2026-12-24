@@ -99,7 +99,7 @@ impl PlayerView {
                     );
                 }
             } else {
-                compact.button_hover_fill = mix_colour(
+                compact.button_hover_fill = Color::mix(
                     compact.bg[2],
                     compact.button_hover_fill,
                     ease_out_cubic(self.plate_lit),
@@ -295,7 +295,7 @@ impl PlayerView {
         }
         let right = rect.x + rect.width;
         let line_y = |height: f32| rect.y + (rect.height - height) / 2.0;
-        let mut put = |line: &crate::menu::view::Line, x: f32, colour: Color| {
+        let mut put = |line: &crate::menu::view::Line, x: f32, y: f32, colour: Color| {
             let width = line.layout.width();
             let clip = Clip {
                 left: x,
@@ -306,7 +306,7 @@ impl PlayerView {
             crate::text::push_text_clipped(
                 text,
                 &line.layout,
-                [x, line_y(line.layout.height())],
+                [x, y],
                 colour,
                 &clip,
                 glyphs,
@@ -314,16 +314,23 @@ impl PlayerView {
             );
         };
         if !available {
-            put(&self.chip_nothing, rect.x, faded(theme.text, 0.7));
+            let y = line_y(self.chip_nothing.layout.height());
+            put(&self.chip_nothing, rect.x, y, faded(theme.text, 0.7));
             return;
         }
         let mix = ease_out_cubic(self.chip_swap);
         let mut put_pair =
             |title: &crate::menu::view::Line, artist: &crate::menu::view::Line, alpha: f32| {
-                put(title, rect.x, faded(theme.text, alpha));
+                let y = line_y(title.layout.height());
+                put(title, rect.x, y, faded(theme.text, alpha));
                 let after = rect.x + title.layout.width() + design::GAP * bar;
                 if after + 18.0 * bar < right {
-                    put(artist, after, faded(theme.text, 0.62 * alpha));
+                    // Smaller, on the title's baseline.
+                    let base = |line: &crate::menu::view::Line| {
+                        line.layout.lines().first().map_or(0.0, |l| l.baseline)
+                    };
+                    let y = y + base(title) - base(artist);
+                    put(artist, after, y, faded(theme.text, 0.62 * alpha));
                 }
             };
         if self.has_old_chip && mix < 1.0 {
@@ -358,7 +365,7 @@ impl PlayerView {
                 white.uv,
                 [parts.plate.x, parts.plate.y],
                 [parts.plate.width, parts.plate.height],
-                mix_colour(theme.bg[2], theme.button_hover_fill, lit),
+                Color::mix(theme.bg[2], theme.button_hover_fill, lit),
             )
         };
         let mark = (shapes.len(), text.len());
@@ -578,14 +585,5 @@ impl PlayerView {
             let map = Affine::about([cx, cy], 1.0, self.disc.angle, [0.0, 0.0]);
             shapes.transform_from(first, &map, [1.0; 4]);
         }
-    }
-}
-
-fn mix_colour(a: Color, b: Color, t: f32) -> Color {
-    Color {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
     }
 }

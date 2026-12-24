@@ -176,7 +176,7 @@ pub enum BreakDisplay {
     /// The skin's `section-pass` or `section-fail` (stable).
     #[default]
     Section,
-    /// SLAM's ring with the time left.
+    /// SLAM's line with the time left (ADR-0278).
     Slam,
 }
 
