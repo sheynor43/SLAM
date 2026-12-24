@@ -114,6 +114,13 @@ impl ToolbarLayout {
         self
     }
 
+    /// The layout with the popup's subtitle (artist, dot and source) this wide at the design
+    /// size: it decides how many lines the popup keeps for it, and nothing in the bar.
+    pub fn with_player_subtitle(mut self, width: f32) -> Self {
+        self.player_subtitle = width;
+        self
+    }
+
     /// The layout with the player's size multiplier and the pill's position as shown now
     /// (they ease to the settings': see [`crate::toolbar::WidthEase`]).
     pub fn with_player_look(mut self, look: [f32; 2]) -> Self {
@@ -444,7 +451,7 @@ impl ToolbarLayout {
             title_w,
         );
         let artist_lines = lines(
-            self.player_text[1],
+            self.player_text[1].max(self.player_subtitle),
             theme.player_artist_size * scale,
             design::ARTIST,
             1.3,

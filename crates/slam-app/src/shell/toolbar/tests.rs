@@ -793,6 +793,23 @@ fn the_player_shows_the_title_and_artist_of_the_playing_set() {
     assert!(snap.now_playing.title.is_empty());
 }
 
+/// The bar is sized for what it shows: the artist without the source, which the popup adds.
+#[test]
+fn the_player_is_sized_for_the_texts_of_the_bar() {
+    let (s, mut snap, _producer) = super::super::tests::in_song_select();
+    let fonts = Arc::new(slam_text::FontRegistry::with_builtin());
+    let mut s = s.with_fonts(Arc::clone(&fonts));
+    s.set_localizer(Arc::new(slam_ui::i18n::Localizer::builtin().unwrap()));
+    s.set_menu_track(None);
+    s.tick(5 * LATER, &[], &mut snap);
+    assert!(s.now_widths[0] == 0.0 && s.now_widths[1] > 60.0);
+    s.set_menu_track(Some((1, 0)));
+    s.tick(6 * LATER, &[], &mut snap);
+    let bar = slam_ui::toolbar::player_text_widths(fonts, &s.theme, "b", "b");
+    assert_eq!(s.now_widths, bar);
+    assert!(s.now_text.subtitle > bar[1] * 2.0, "with the source");
+}
+
 #[test]
 fn the_playing_state_reaches_the_frame() {
     let mut s = state(&[]);

@@ -464,6 +464,8 @@ pub struct ShellState {
     now_text: slam_ui::toolbar::NowPlayingText,
     /// The playing track's text widths (the target of `now_text.widths`, which eases).
     now_widths: [f32; 2],
+    /// Width of the "nothing is playing" line at the design size.
+    nothing_width: f32,
     now_width_ease: slam_ui::toolbar::WidthEase,
     /// The player's size and the pill's position, easing to the settings' (ADR-0233).
     now_look_ease: slam_ui::toolbar::WidthEase,
@@ -729,6 +731,7 @@ impl ShellState {
             now_playing: slam_ui::toolbar::NowPlayingFrame::default(),
             now_text: slam_ui::toolbar::NowPlayingText::default(),
             now_widths: [0.0; 2],
+            nothing_width: 0.0,
             now_width_ease: slam_ui::toolbar::WidthEase::default(),
             now_look_ease: slam_ui::toolbar::WidthEase::default(),
             now_key: None,
@@ -1062,6 +1065,7 @@ impl ShellState {
         // The playlists' detail texts are in the language in force.
         self.player_revision = u64::MAX;
         self.measure_pin_menu();
+        self.measure_nothing_playing();
         self.lay_out_layouts(true);
         self.editor.forget_texts();
     }
@@ -1341,6 +1345,9 @@ impl ShellState {
             }
             self.theme = theme;
             self.now_stale = true;
+            if restyled {
+                self.measure_nothing_playing();
+            }
             if entered_chips {
                 self.measure_pin_menu();
             }

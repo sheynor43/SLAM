@@ -1414,6 +1414,7 @@ fn draw(
         title: "T".into(),
         artist: "A".into(),
         widths: [10.0; 2],
+        subtitle: 0.0,
         look: [0.0, 0.5],
         model: Arc::clone(model),
     };

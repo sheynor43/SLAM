@@ -542,6 +542,7 @@ fn long_titles_wrap_in_the_card_and_the_subtitle_names_the_source() {
         title: title.into(),
         artist: "Akina".into(),
         widths: [0.0; 2],
+        subtitle: 0.0,
         look: [0.0, 0.5],
         model: Arc::new(PlayerSnapshot {
             source: source.map(Arc::from),
@@ -687,6 +688,7 @@ fn the_bars_texts_keep_the_old_ones_until_the_cross_fade_is_done() {
         title: title.into(),
         artist: "Akina".into(),
         widths: [0.0; 2],
+        subtitle: 0.0,
         look: [0.0, 0.5],
         model: Default::default(),
     };
@@ -970,4 +972,27 @@ fn the_cards_artist_sits_under_the_title_and_clear_of_the_bar() {
     let r = layout.player_rects(0.0);
     assert!(r.bar.y - (r.artist.y + r.artist.height) > 7.0 * layout.scale);
     assert_eq!(r.popup.height, theme.player_height * layout.scale);
+}
+
+/// The pill is as wide as what stands in it: the popup's longer subtitle (artist, dot and
+/// source) leaves no hole before the beat dot, and grows the popup only.
+#[test]
+fn the_pill_holds_its_texts_without_a_hole() {
+    let theme = view_theme(crate::toolbar::ToolbarPlayer::Pill);
+    let texts = [80.0, 90.0];
+    for (w, h) in [(1920.0, 1080.0), (1280.0, 720.0)] {
+        let plain = ToolbarLayout::new(w, h, &theme, 2).with_player_text(texts);
+        let layout = plain.with_player_subtitle(2400.0);
+        assert_eq!(layout.pill_parts(), plain.pill_parts());
+        assert!(layout.player_rects(0.0).artist.height > plain.player_rects(0.0).artist.height);
+        let bar = layout.player_bar_scale();
+        let room = layout.pill_parts().text.width;
+        let shown = (texts[0] + super::layout::design::GAP + texts[1]) * bar;
+        assert!(room >= shown, "{room} holds {shown}");
+        assert!(room <= shown + 10.0 * bar, "{room} for {shown}");
+        // "Nothing is playing" is a line alone.
+        let nothing = layout.with_player_text([0.0, 110.0]).pill_parts();
+        assert!(nothing.text.width >= 110.0 * bar);
+        assert!(nothing.text.width <= 120.0 * bar);
+    }
 }
