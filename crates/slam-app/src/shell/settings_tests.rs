@@ -2673,7 +2673,33 @@ fn the_key_hints_follow_the_screen_and_the_bound_key() {
     assert!(snap.hints.settings_key.is_empty());
     s.open_settings(LATER + 2);
     s.tick(LATER + 3, &[], &mut snap);
-    assert_eq!(snap.hints.context, None, "the panel lies over the menu");
+    assert_eq!(
+        snap.hints.context,
+        Some(HintContext::MenuClosed { hold: true }),
+        "the line stays under the panel"
+    );
+}
+
+#[test]
+fn the_notification_centre_keeps_the_screen_hints() {
+    use slam_ui::key_hints::HintContext;
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    s.tick(LATER, &[], &mut snap);
+    s.toggle_notifications(LATER + 1);
+    s.tick(LATER + 2, &[], &mut snap);
+    assert!(s.notifications.panel.is_open());
+    assert_eq!(
+        snap.hints.context,
+        Some(HintContext::MenuClosed { hold: true })
+    );
+    tap(&mut s, &mut snap, LATER + 3, KEY_ESCAPE);
+    assert!(!s.notifications.panel.is_open());
+    s.tick(LATER + 4, &[], &mut snap);
+    assert_eq!(
+        snap.hints.context,
+        Some(HintContext::MenuClosed { hold: true })
+    );
 }
 
 #[test]
