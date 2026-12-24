@@ -41,6 +41,8 @@ pub(super) struct Shell {
     pub(super) ui_scale: ScaleMotion,
     /// Writes the settings file on its own thread; without a settings folder, `None`.
     pub(super) saver: Option<SaveLink>,
+    /// A new language or look waiting for the picture that fades over it (ADR-0271).
+    pub(super) look: super::look_fade::LookChange,
     /// The interface language in force (ADR-0091).
     pub(super) language: language::AppliedLanguage,
     /// Typed text is on in the menus and off during plays (ADR-0065).
@@ -203,23 +205,8 @@ impl Shell {
         );
     }
 
-    /// Asks for the draw rate the visible screens call for, hands changed settings to the
-    /// threads that use them (ADR-0048) and to the saver. Neither blocks nor touches the
-    /// disk; allocates only to ask for another output (ADR-0089) and when the rules profile
-    /// changes ([`ShellState::sync_rules`]).
-    pub(super) fn apply_settings(&mut self, now_ns: u64) {
-        // The settings screen's edits count at once, not when it closes (ADR-0230).
-        self.update_rate.sync(self.state.live_settings());
-        let input = self.state.live_input();
-        self.mouse.set_relative(input.high_precision_mouse);
-        self.mouse.set_sensitivity(input.sensitivity);
-        if let Some(host) = &mut self.host {
-            host.apply_settings(self.state.live_settings(), self.state.volume_muted());
-            if let Some(game) = &mut host.game {
-                game.session.set_menu_motion(self.state.theme());
-            }
-        }
-        self.state.sync_rules();
+    /// Puts the language, the look and the menu scale of the settings in force.
+    fn follow_look(&mut self, now_ns: u64) {
         // The menus follow the scale setting smoothly (ADR-0230); off with the animations.
         let live = self.state.live_settings();
         let mut theme = interface_theme(live, live.general.menu_scale);
@@ -242,6 +229,29 @@ impl Shell {
         // Without that thread the theme stays, so both sides keep the same layout.
         if self.language.lays_out_views() {
             self.state.set_theme(theme);
+        }
+    }
+
+    /// Asks for the draw rate the visible screens call for, hands changed settings to the
+    /// threads that use them (ADR-0048) and to the saver. Neither blocks nor touches the
+    /// disk; allocates only to ask for another output (ADR-0089) and when the rules profile
+    /// changes ([`ShellState::sync_rules`]).
+    pub(super) fn apply_settings(&mut self, now_ns: u64) {
+        // The settings screen's edits count at once, not when it closes (ADR-0230).
+        self.update_rate.sync(self.state.live_settings());
+        let input = self.state.live_input();
+        self.mouse.set_relative(input.high_precision_mouse);
+        self.mouse.set_sensitivity(input.sensitivity);
+        if let Some(host) = &mut self.host {
+            host.apply_settings(self.state.live_settings(), self.state.volume_muted());
+            if let Some(game) = &mut host.game {
+                game.session.set_menu_motion(self.state.theme());
+            }
+        }
+        self.state.sync_rules();
+        let fades = !self.state.gameplay_visible(now_ns);
+        if self.look.ready(self.state.live_settings(), fades, now_ns) {
+            self.follow_look(now_ns);
         }
         self.sync_window(now_ns);
         let gameplay = self.state.gameplay_visible(now_ns);
@@ -294,6 +304,7 @@ impl Update for Shell {
         // First: every slot published carries it, the early returns' too. A switch applied
         // later this tick shows on the next.
         snapshot.language_switch = self.language.switches();
+        snapshot.look_still = self.look.asked();
         let now = info.now_ns;
         // Before the layout, and before an early return: every frame has its area.
         let dragging = self
@@ -340,6 +351,9 @@ impl Update for Shell {
                 }
                 if step.layouts {
                     self.state.layouts_request = true;
+                }
+                if step.welcome {
+                    self.state.welcome.request = true;
                 }
                 if step.builder {
                     self.state.builder_request = true;

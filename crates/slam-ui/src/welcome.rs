@@ -417,6 +417,20 @@ impl Welcome {
         self.content = Some(content);
     }
 
+    /// Shows `content` as [`Welcome::show`], its new texts there at once: something else
+    /// brings the new language in.
+    pub fn show_at_once(&mut self, content: Arc<WelcomeContent>, now_ns: u64) {
+        let blocks = self.block_ns;
+        let same = self
+            .content
+            .as_ref()
+            .is_some_and(|before| before.step() == content.step());
+        self.show(content, now_ns);
+        if same {
+            self.block_ns = blocks;
+        }
+    }
+
     /// The pointer at `at`, in window pixels; a slider held follows it.
     pub fn pointer(&mut self, at: [f32; 2], now_ns: u64) -> Option<WelcomeEvent> {
         let content = self.content.as_ref().filter(|_| self.open)?;

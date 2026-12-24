@@ -228,6 +228,11 @@ pub(super) fn shell_with(link: crate::settings::saver::SaveLink) -> Shell {
         draw_rate: DrawRateControl::new(),
         rate_switch: DrawRateSwitch::new(LimiterMode::Hz(1000.0)),
         update_rate: AppliedUpdateRate::new(UpdateRateControl::new(), 1000.0),
+        // Nobody draws here: every picture counts as taken.
+        look: crate::shell::look_fade::LookChange::new(
+            &Settings::default(),
+            Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
+        ),
         ui_scale: ScaleMotion::new(1.0),
         saver: Some(link),
         text_input: slam_input::TextInput::default(),

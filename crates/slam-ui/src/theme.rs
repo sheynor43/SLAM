@@ -2631,7 +2631,7 @@ impl Theme {
             segmented_inset: 3.0,
             tooltip_delay_ms: 400.0,
             tooltip_fade_ms: 120.0,
-            ui_scale_ms: 250.0,
+            ui_scale_ms: 500.0,
             tooltip_max_width: 280.0,
             tooltip_mark_size: 18.0,
             tooltip_gap: 6.0,

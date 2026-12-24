@@ -31,6 +31,8 @@ pub enum Step {
     Layouts,
     /// Opens the skin builder, as its button does.
     Builder,
+    /// Opens the welcome window, as its button does.
+    Welcome,
     /// Saves the frame as `<name>.png`.
     Capture(&'static str),
     /// Starts counting the frames drawn.
@@ -211,6 +213,52 @@ pub const FRAMES: &[(u64, Step)] = &[
     (19_500, Step::Exit),
 ];
 
+const PRESS: Step = Step::Button(MouseButton::Left, true);
+const LIFT: Step = Step::Button(MouseButton::Left, false);
+const KEY_RIGHT: u16 = 79;
+const KEY_LEFT: u16 = 80;
+
+/// The welcome window and how a language, a colour scheme and a scale come in, frame by
+/// frame (`SLAM_TOUR_SCRIPT=looks`): on a 1920×1080 screen at the menu scale 0.8, with
+/// `intro = false` and settings of its own.
+pub const LOOKS: &[(u64, Step)] = &[
+    (1_500, Step::Welcome),
+    (1_600, Step::Capture("a-in-100")),
+    (2_500, Step::Capture("b-english")),
+    (2_600, Step::Move(1330.0, 341.0)),
+    (2_650, PRESS),
+    (2_700, LIFT),
+    (2_760, Step::Capture("c-060")),
+    (2_840, Step::Capture("c-140")),
+    (2_920, Step::Capture("c-220")),
+    (3_000, Step::Capture("c-300")),
+    (3_600, Step::Capture("c-russian")),
+    (3_800, Step::Keys(&[KEY_RIGHT])),
+    (4_200, Step::Keys(&[KEY_RIGHT])),
+    (4_600, Step::Keys(&[KEY_RIGHT])),
+    (4_700, Step::Capture("d-turn-100")),
+    (5_400, Step::Move(985.0, 407.0)),
+    (5_450, PRESS),
+    (5_500, LIFT),
+    (5_560, Step::Capture("e-060")),
+    (5_640, Step::Capture("e-140")),
+    (5_720, Step::Capture("e-220")),
+    (5_800, Step::Capture("e-300")),
+    (6_400, Step::Capture("e-nord")),
+    (6_500, Step::Keys(&[KEY_LEFT])),
+    (6_900, Step::Keys(&[KEY_LEFT])),
+    (7_300, Step::Keys(&[KEY_LEFT])),
+    (8_000, Step::Move(850.0, 482.0)),
+    (8_050, PRESS),
+    (8_100, Step::Move(950.0, 482.0)),
+    (8_160, Step::Capture("f-060")),
+    (8_260, Step::Capture("f-160")),
+    (8_400, Step::Capture("f-300")),
+    (8_900, LIFT),
+    (9_000, Step::Capture("f-scaled")),
+    (9_300, Step::Exit),
+];
+
 /// The update thread's side: where in the script it is.
 #[derive(Debug)]
 pub struct Tour {
@@ -235,6 +283,8 @@ pub struct TourTick<'a> {
     pub layouts: bool,
     /// Open the skin builder.
     pub builder: bool,
+    /// Open the welcome window.
+    pub welcome: bool,
     /// Close the game.
     pub exit: bool,
 }
@@ -256,6 +306,7 @@ impl Tour {
                     Ok("editor") => EDITOR,
                     Ok("builder") => BUILDER,
                     Ok("frames") => FRAMES,
+                    Ok("looks") => LOOKS,
                     _ => SCRIPT,
                 },
                 start_ns: None,
@@ -289,6 +340,7 @@ impl Tour {
         let mut select_mod = None;
         let mut layouts = false;
         let mut builder = false;
+        let mut welcome = false;
         let mut exit = false;
         while let Some(&(at, step)) = self.script.get(self.next) {
             if at > elapsed_ms {
@@ -307,6 +359,7 @@ impl Tour {
                 }
                 Step::Layouts => layouts = true,
                 Step::Builder => builder = true,
+                Step::Welcome => welcome = true,
                 Step::Text(text) => {
                     let chunks = TextChunk::split(text).map(InputKind::Text);
                     let event = |kind| InputEvent {
@@ -348,6 +401,7 @@ impl Tour {
             select_mod,
             layouts,
             builder,
+            welcome,
             exit,
         }
     }

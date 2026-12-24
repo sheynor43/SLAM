@@ -107,6 +107,7 @@ mod keybinds;
 pub(crate) mod language;
 mod library;
 pub(crate) mod live;
+mod look_fade;
 mod main_menu;
 mod menu_music;
 mod mod_choice;

@@ -474,6 +474,11 @@ impl<V: Numbered> LanguageSwap<V> {
         self.held.replace(views)
     }
 
+    /// The switch of the views on show.
+    pub fn shown(&self) -> u64 {
+        self.shown
+    }
+
     pub fn take(&mut self, ready: impl FnOnce(&V) -> bool) -> Option<V> {
         let held = self.held.as_ref()?;
         if held.switch() != self.seen || !ready(held) {

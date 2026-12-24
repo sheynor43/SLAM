@@ -39,14 +39,11 @@ impl DataMoveSide {
 }
 
 impl ShellState {
-    pub(super) fn with_data_move(
-        mut self,
-        pick: Box<dyn Fn() + Send>,
-        picked: Receiver<PathBuf>,
-    ) -> ShellState {
+    /// Opens the dialog with `pick`; its answers come in `picked`. By reference: the state is
+    /// big, and every one moved adds to the stack of the start.
+    pub(super) fn set_data_move(&mut self, pick: Box<dyn Fn() + Send>, picked: Receiver<PathBuf>) {
         self.data_move.pick = Some(pick);
         self.data_move.picked = Some(picked);
-        self
     }
 
     fn data_move_text(&self, key: &str) -> String {

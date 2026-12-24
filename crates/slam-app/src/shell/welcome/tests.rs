@@ -10,8 +10,8 @@ fn state(language: &str) -> ShellState {
     localizer.set_language(language).unwrap();
     let mut state = ShellState::new(Theme::default(), 1920.0, 1080.0, 1.0)
         .with_settings(Settings::default())
-        .with_fonts(Arc::new(FontRegistry::with_builtin()))
-        .with_welcome();
+        .with_fonts(Arc::new(FontRegistry::with_builtin()));
+    state.greet_once();
     state.set_localizer(Arc::new(localizer));
     state
 }
@@ -77,9 +77,8 @@ fn it_opens_by_itself_once() {
     assert!(saved.general.welcome_seen);
     assert!(run(&mut s, 3000, &[]).welcome.is_none(), "it is gone");
 
-    let mut again = ShellState::new(Theme::default(), 1920.0, 1080.0, 1.0)
-        .with_settings(*saved)
-        .with_welcome();
+    let mut again = ShellState::new(Theme::default(), 1920.0, 1080.0, 1.0).with_settings(*saved);
+    again.greet_once();
     assert!(run(&mut again, 100, &[]).welcome.is_none());
 }
 
@@ -87,7 +86,7 @@ fn it_opens_by_itself_once() {
 fn the_settings_button_opens_it_again() {
     let mut s = state("en");
     s.settings.general.welcome_seen = true;
-    s = s.with_welcome();
+    s.greet_once();
     run(&mut s, 100, &[]);
     s.open_settings(200 * MS);
     s.settings_action(

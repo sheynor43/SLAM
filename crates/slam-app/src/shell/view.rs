@@ -154,6 +154,8 @@ pub(super) struct View<B: render::Backend> {
     pub(super) swap: LanguageSwap<Box<language::InterfaceViews>>,
     /// The language the views on show were laid out in (ADR-0210).
     pub(super) shown_language: String,
+    /// The picture of the screen that fades over a new look (ADR-0271).
+    pub(super) look: super::look_fade::LookFade<B::Device>,
     /// When the texts of a new language started fading in and for how long (ADR-0210).
     pub(super) text_refresh: Option<(u64, u64)>,
     /// The menu's texture loader and the song select's background (ADR-0066).
@@ -687,10 +689,31 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 // (ADR-0210). Swapped rather than copied: no allocation here.
                 std::mem::swap(&mut self.shown_language, &mut views.language);
                 let length = self.theme.transition_ns(Theme::ns(TEXT_REFRESH_MS));
-                self.text_refresh = (length > 0).then_some((info.wait.woke_ns, length));
+                // Under the picture of the old ones they are there at once (ADR-0271).
+                self.text_refresh =
+                    (length > 0 && !self.look.shows()).then_some((info.wait.woke_ns, length));
             }
             languages.give_back(views);
         }
+        // Not in a part of the window (ADR-0261), nor with a play: its scene draws itself.
+        let can_fade = everything.is_none()
+            && !window.is_empty()
+            && !over_desktop
+            && !snapshot
+                .layers
+                .iter()
+                .flatten()
+                .any(|layer| matches!(layer.view, ScreenView::Play(_)));
+        self.look.follow(
+            &mut r.device,
+            snapshot.look_still,
+            can_fade,
+            window,
+            snapshot.language_switch,
+            self.swap.shown(),
+            info.wait.woke_ns,
+            &self.theme,
+        );
         // After a swap too: views made for an older scale catch up here.
         // Each view lays its texts out again at its next push, as after a resize (ADR-0230);
         // 0 is a slot no tick has filled yet.
@@ -1781,6 +1804,10 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             &mut self.glyphs,
             r.white,
         );
+        // The picture of the old look, under the cursor: that one is live.
+        let look_from = self
+            .look
+            .push(&mut self.shapes, size, info.wait.woke_ns, &self.theme);
         // The menu cursor is the last of all, over the FPS counter, unless
         // gameplay draws its own (ADR-0124).
         let mut cursor = snapshot.menu_cursor;
@@ -1855,6 +1882,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             .leaving
             .as_ref()
             .map(|look| r.device.render_target_texture(&look.target));
+        let look_stills = self.look.pictures(&r.device);
         let hud_pictures = self.hud_pictures.as_ref();
         // One missing texture loses the whole batch: a picture not there yet is plain.
         let plain = r.textures.get(r.white.texture);
@@ -1873,6 +1901,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 preview_picture
             } else if id == LOOK_TEXTURE {
                 look_picture
+            } else if super::look_fade::STILL_TEXTURES.contains(&id) {
+                look_stills[usize::from(id == super::look_fade::STILL_TEXTURES[1])]
             } else if id == slam_ui::hud_screen::PREVIEW_TEXTURE {
                 hud_picture
             } else if id == slam_ui::hud_editor::COMPONENTS_TEXTURE {
@@ -1891,6 +1921,11 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             .text_renderer
             .upload(&mut r.device, &self.text, &projection, texture);
         let pointer = self.menu_cursor.pointer_pixels();
+        // The frame goes into the picture first, and from it to the window.
+        if let Some(target) = self.look.target() {
+            r.device
+                .begin_pass(Some(target), Some(Color { a: 1.0, ..clear }));
+        }
         let mut from = (around_end, 0);
         if around_end > 0
             && let Ok(uploaded) = &shapes
@@ -2006,7 +2041,10 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 &mut r.device,
                 uploaded,
                 &self.shapes,
-                overlay_from.0..leaving_from.unwrap_or(self.shapes.len() as u32),
+                overlay_from.0
+                    ..look_from
+                        .or(leaving_from)
+                        .unwrap_or(self.shapes.len() as u32),
                 texture,
             );
         }
@@ -2018,6 +2056,21 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 overlay_from.1..self.text.len() as u32,
                 texture,
             );
+        }
+        if let Some(look_from) = look_from {
+            if self.look.target().is_some() {
+                r.device.begin_pass(None, None);
+                self.look.took();
+            }
+            if let Ok(uploaded) = &shapes {
+                let _ = r.renderer.draw_range(
+                    &mut r.device,
+                    uploaded,
+                    &self.shapes,
+                    look_from..leaving_from.unwrap_or(self.shapes.len() as u32),
+                    texture,
+                );
+            }
         }
         if let (Some(mut from), Ok(uploaded)) = (leaving_from, &shapes) {
             if everything.is_some() {
@@ -2091,6 +2144,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         retire(&mut self.scene, &mut self.scene_trash, &mut device);
         retire_incoming(&mut self.incoming, &mut self.scene_trash, &mut device);
         retire_look(&mut self.leaving, &mut self.scene_trash, &mut device);
+        self.look.free(&mut device);
         retire_preview(
             &mut self.preview,
             &mut self.preview_still,

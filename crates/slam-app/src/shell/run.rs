@@ -253,6 +253,7 @@ pub(super) fn run_with<B: render::Backend>(
         .with_clipboard(window.clipboard());
     state.set_localizer(Arc::clone(&localizer));
     let shown = Arc::new(AtomicBool::new(false));
+    let look_taken = Arc::new(AtomicU64::new(0));
     let intro_kind = if settings.general.intro
         && settings.general.animations != slam_ui::theme::Animations::Off
     {
@@ -263,7 +264,7 @@ pub(super) fn run_with<B: render::Backend>(
     state = state.with_intro(intro_kind, Arc::clone(&shown));
     // The tours walk the screens themselves.
     if std::env::var_os("SLAM_TOUR").is_none() {
-        state = state.with_welcome();
+        state.greet_once();
     }
     let intro_view = IntroView::new(&registry, theme);
     // Laid out again in another language by the `slam-language` thread (ADR-0091).
@@ -566,7 +567,7 @@ pub(super) fn run_with<B: render::Backend>(
             }));
             let (chosen_folder, folders) = std::sync::mpsc::channel();
             let folder_picker = window.folder_dialog();
-            state = state.with_data_move(
+            state.set_data_move(
                 Box::new(move || {
                     let chosen = chosen_folder.clone();
                     folder_picker.open(
@@ -913,6 +914,7 @@ pub(super) fn run_with<B: render::Backend>(
         draw_rate: draw_rate.clone(),
         rate_switch: DrawRateSwitch::new(menu_rate),
         update_rate: AppliedUpdateRate::new(update_rate.clone(), settings.frame.update_hz),
+        look: super::look_fade::LookChange::new(&settings, Arc::clone(&look_taken)),
         ui_scale: ScaleMotion::new(settings.general.menu_scale),
         saver,
         language: language::AppliedLanguage::new(
@@ -981,6 +983,7 @@ pub(super) fn run_with<B: render::Backend>(
         swap: LanguageSwap::default(),
         shown_language: localizer.language().to_string(),
         text_refresh: None,
+        look: super::look_fade::LookFade::new(Arc::clone(&look_taken)),
         backgrounds,
         thumb_shown,
         menu_cursor: crate::menu_cursor::MenuCursorView::new(

@@ -117,9 +117,8 @@ impl WelcomeSide {
 
 impl ShellState {
     /// Opens the window by itself, once, if this is the first start with it.
-    pub fn with_welcome(mut self) -> Self {
+    pub fn greet_once(&mut self) {
         self.welcome.due = !self.settings.general.welcome_seen;
-        self
     }
 
     pub fn welcome_open(&self) -> bool {
@@ -571,8 +570,15 @@ impl ShellState {
             && (self.welcome.dirty || self.welcome.laid != Some(self.welcome_laid_for()))
         {
             self.welcome.next_layout_ns = now_ns.saturating_add(LAYOUT_NS);
+            let language = |laid: &Option<LaidFor>| laid.as_ref().map(|laid| laid.language);
+            let before = language(&self.welcome.laid);
             if let Some(content) = self.lay_out_welcome() {
-                self.welcome.window.show(content, now_ns);
+                // A new language fades in with the whole screen (ADR-0271).
+                if language(&self.welcome.laid) == before {
+                    self.welcome.window.show(content, now_ns);
+                } else {
+                    self.welcome.window.show_at_once(content, now_ns);
+                }
                 // What is under the pointer may be something else now.
                 if !self.welcome.window.holds_slider() {
                     self.welcome.window.pointer(self.cursor, now_ns);

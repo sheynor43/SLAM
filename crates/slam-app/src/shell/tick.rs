@@ -94,6 +94,8 @@ pub struct ShellSnapshot {
     pub display_selection: usize,
     /// Generation of the layout and language the interface is showing (ADR-0223).
     pub language_switch: u64,
+    /// Pictures of the screen asked for so far, to fade over a new look (ADR-0271).
+    pub look_still: u64,
     /// The interface scale the menus show now, 0 before the first tick (ADR-0230): the
     /// draw side's views follow it each frame.
     pub ui_scale: f32,
