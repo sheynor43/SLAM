@@ -268,6 +268,7 @@ mod linux {
             data: temp.0.join("share"),
             desktop: Some(desktop),
             bin: Some(temp.0.join("bin")),
+            fuse: true,
         }
     }
 
@@ -329,6 +330,30 @@ mod linux {
         assert!(xdg::is_current_in(&places.data, &exe));
         forget(&places, &exe, &mut Quiet).unwrap();
         assert!(!places.data.join("mime/packages/slam.xml").exists());
+    }
+
+    #[test]
+    fn without_fuse_the_shortcut_has_the_game_unpack_itself() {
+        let temp = Temp::new("no-fuse");
+        let mut places = places(&temp);
+        places.fuse = false;
+        let exe = temp.0.join(EXE);
+        let menu = Links {
+            menu: true,
+            ..Links::default()
+        };
+        apply(&places, &exe, menu, &mut Quiet).unwrap();
+        let exec = format!(
+            "Exec=env APPIMAGE_EXTRACT_AND_RUN=1 \"{}\" %F",
+            exe.display()
+        );
+        assert!(entry(&places).lines().any(|line| line == exec));
+        // Opening files does not take that away, and it is still known as ours.
+        xdg::register_in(&places.data, &exe, &mut Quiet).unwrap();
+        assert!(entry(&places).lines().any(|line| line == exec));
+        assert!(xdg::is_current_in(&places.data, &exe));
+        forget(&places, &exe, &mut Quiet).unwrap();
+        assert!(!places.data.join("applications/slam.desktop").exists());
     }
 
     #[test]

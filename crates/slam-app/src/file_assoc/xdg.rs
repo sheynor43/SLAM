@@ -72,9 +72,13 @@ fn files(data: &Path) -> Files {
 pub struct Menu {
     /// Whether the game asks for the faster of two graphics cards.
     pub discrete_gpu: bool,
+    /// Whether the AppImage unpacks itself to start: there is no FUSE to mount it with.
+    pub unpack: bool,
 }
 
 const MENU_KEY: &str = "X-SLAM-Menu=true";
+/// Before the executable in `Exec`, for an AppImage that cannot mount itself.
+const UNPACK: &str = "env APPIMAGE_EXTRACT_AND_RUN=1 ";
 const GPU_KEY: &str = "PrefersNonDefaultGPU=true";
 
 impl Menu {
@@ -82,6 +86,9 @@ impl Menu {
         let has = |key: &str| entry.lines().any(|line| line == key);
         has(MENU_KEY).then(|| Menu {
             discrete_gpu: has(GPU_KEY),
+            unpack: entry
+                .lines()
+                .any(|line| line.starts_with("Exec=") && line[5..].starts_with(UNPACK)),
         })
     }
 }
@@ -98,6 +105,9 @@ fn entry_text(exe: &Path, opens: bool, menu: Option<Menu>) -> String {
             .collect();
     }
     if let Some(menu) = menu {
+        if menu.unpack {
+            text = text.replacen("Exec=", &format!("Exec={UNPACK}"), 1);
+        }
         if menu.discrete_gpu {
             text.push_str(GPU_KEY);
             text.push('\n');
@@ -129,8 +139,11 @@ pub fn opens_in(data: &Path, exe: &Path) -> bool {
 
 /// Whether `entry` starts `exe`.
 fn starts(entry: &str, exe: &Path) -> bool {
-    let exec = format!("Exec={} %F", desktop_exec_argument(&exe.to_string_lossy()));
-    entry.lines().any(|line| line == exec)
+    let exec = format!("{} %F", desktop_exec_argument(&exe.to_string_lossy()));
+    entry
+        .lines()
+        .filter_map(|line| line.strip_prefix("Exec="))
+        .any(|line| line.strip_prefix(UNPACK).unwrap_or(line) == exec)
 }
 
 /// Puts `exe` in the application menu; the file types stay as they were.

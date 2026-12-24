@@ -91,6 +91,10 @@ fn launch(exe: &Path) -> std::io::Result<()> {
     for name in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
         command.env_remove(name);
     }
+    #[cfg(target_os = "linux")]
+    if !super::links::linux::has_fuse() {
+        command.env("APPIMAGE_EXTRACT_AND_RUN", "1");
+    }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     command.spawn().map(drop)

@@ -16,6 +16,8 @@ pub struct Places {
     pub desktop: Option<PathBuf>,
     /// `~/.local/bin`.
     pub bin: Option<PathBuf>,
+    /// Whether an AppImage can mount itself here.
+    pub fuse: bool,
 }
 
 impl Places {
@@ -27,6 +29,7 @@ impl Places {
             data: xdg::data_home()?,
             desktop: desktop_folder(home.as_deref()),
             bin: home.map(|home| home.join(".local/bin")),
+            fuse: has_fuse(),
         })
     }
 }
@@ -59,6 +62,18 @@ pub(crate) fn desktop_of(text: &str, home: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Whether an AppImage can mount itself: the kernel has FUSE and the tool that lets a player
+/// use it is installed.
+pub fn has_fuse() -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    Path::new("/dev/fuse").exists()
+        && std::env::split_paths(&path).any(|folder| {
+            ["fusermount3", "fusermount"]
+                .iter()
+                .any(|tool| folder.join(tool).is_file())
+        })
+}
+
 /// How many graphics cards there are.
 pub fn graphics_cards() -> usize {
     fs::read_dir("/sys/class/drm")
@@ -86,6 +101,7 @@ fn points_at(link: &Path, exe: &Path) -> bool {
 pub fn apply(places: &Places, exe: &Path, links: Links, runner: &mut dyn Runner) -> io::Result<()> {
     let menu = Menu {
         discrete_gpu: links.discrete_gpu,
+        unpack: !places.fuse,
     };
     if links.menu {
         xdg::add_menu_in(&places.data, exe, menu, runner)?;

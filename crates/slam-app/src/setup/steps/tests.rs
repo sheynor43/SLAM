@@ -39,6 +39,7 @@ fn env(name: &str) -> (Temp, Env) {
             data: root.join("share"),
             desktop: None,
             bin: Some(root.join("bin")),
+            fuse: true,
         },
     };
     (Temp(root), env)
