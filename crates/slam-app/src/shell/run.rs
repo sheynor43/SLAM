@@ -557,6 +557,20 @@ pub(super) fn run_with<B: render::Backend>(
                     raise.request();
                 })
             });
+            // Explorer starts a process per file at once: one that found no game a moment
+            // ago and now finds the channel taken hands its files to the game that took it
+            // and leaves, instead of a second window (ADR-0204).
+            if _instance_listener.is_none()
+                && !open.is_empty()
+                && let Some(dirs) = Dirs::detect()
+                && crate::instance::try_forward(&dirs.data, &open)
+            {
+                tracing::info!(
+                    "instance: another game opened the channel first; handed {} file(s) to it",
+                    open.len()
+                );
+                return Ok(());
+            }
             // The layouts screen's Import picks a file, which joins the drops too.
             let picker = window.folder_dialog();
             state = state.with_layout_picker(Box::new(move || {

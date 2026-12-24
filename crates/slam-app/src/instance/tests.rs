@@ -156,3 +156,23 @@ fn the_socket_is_private() {
     let mode = std::fs::metadata(socket).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
 }
+
+/// A launch that finds the channel taken by a game that opened it a moment ago cannot listen
+/// itself, but hands its files to that game: it leaves instead of opening a second window.
+#[test]
+fn a_late_launch_finds_the_channel_taken_and_hands_its_files_over() {
+    let dir = std::env::temp_dir().join(format!("slam-inst-late-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let data = dir.join("data");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _first = Listener::start_in(&dir, &data, tx, || {}).expect("the first game listens");
+    let (late_tx, _late_rx) = std::sync::mpsc::channel();
+    assert!(Listener::start_in(&dir, &data, late_tx, || {}).is_none());
+    let file = vec![dir.join("skin.osk")];
+    assert!(try_forward_in(&dir, &data, &file));
+    let got = rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the first game gets the file");
+    assert_eq!(got.file_name(), file[0].file_name());
+    let _ = std::fs::remove_dir_all(&dir);
+}
