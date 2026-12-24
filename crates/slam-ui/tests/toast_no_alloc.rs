@@ -215,6 +215,7 @@ fn the_welcome_window_moves_and_turns_its_pages_without_allocating() {
             tab: 0,
             scene: Scene::SongSelect,
             dot: 1,
+            names: vec!["Card".into(), "Scores".into()],
             title: "Mods".into(),
             note: "What they do".into(),
             key: Some(("F1".into(), "press".into(), false)),
@@ -239,6 +240,7 @@ fn the_welcome_window_moves_and_turns_its_pages_without_allocating() {
             &content,
             leaving.as_deref(),
             None,
+            &|_| Some(white()),
             white(),
         );
     };

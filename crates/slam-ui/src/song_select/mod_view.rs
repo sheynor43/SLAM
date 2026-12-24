@@ -1702,7 +1702,7 @@ impl ModPanelView {
             let acronym = &self.acronyms[column][index];
             (p.rect)(
                 &square,
-                mix(tint, theme.bg[1], 0.2),
+                crate::mod_sign::plate(theme, column),
                 Look::Radius(m.tile_square_radius),
             );
             (p.text)(

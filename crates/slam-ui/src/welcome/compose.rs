@@ -7,6 +7,7 @@ use std::sync::Arc;
 use slam_render::Color;
 use slam_text::{FontRegistry, Icon, NORMAL_WIDTH};
 
+use super::scenes::{ASPECT, Scene};
 use super::{
     Badge, Block, Choice, Fact, Feature, Hit, Id, MAX_BLOCKS, MAX_CONTROLS, Mark, Page, STEPS,
     Setting, Swatch, Value,
@@ -14,7 +15,7 @@ use super::{
 use crate::menu::Rect;
 use crate::menu::view::{Face, Line, Typesetter};
 use crate::theme::{Theme, typography};
-use crate::widgets::optical_top;
+use crate::widgets::{icon_centring, optical_top};
 
 /// The window, in the mockup's pixels; the mockup is what a menu scale of 0.8 shows.
 const WIDTH: f32 = 1240.0;
@@ -35,7 +36,6 @@ pub(super) enum Ink {
     OnPrimary,
     Primary,
     PrimaryLight,
-    Accent,
     Good,
     /// A step of the background.
     Bg(usize),
@@ -49,8 +49,6 @@ pub(super) enum Ink {
     Clear,
     /// The sky behind the guide's pictures.
     Sky,
-    /// Black this opaque, over the sky.
-    Dark(f32),
 }
 
 /// One thing drawn.
@@ -109,11 +107,13 @@ pub(super) enum Piece {
         count: usize,
         control: usize,
     },
-    /// One of `of` lights that come on in turn.
-    Beat {
+    /// A picture of the game: `part` of its height from `from`, both 0 to 1.
+    Picture {
         rect: Rect,
-        index: u8,
-        of: u8,
+        radius: f32,
+        scene: Scene,
+        from: f32,
+        part: f32,
     },
     /// A place of the guide's picture to point at.
     Dot {
@@ -179,6 +179,9 @@ impl std::fmt::Debug for WelcomeContent {
 const CAPS: u16 = 700;
 /// The steps a text is made smaller by to fit.
 const FIT_STEPS: [f32; 4] = [1.0, 0.92, 0.85, 0.78];
+
+/// The widest the guide's picture gets; its places are listed beside it.
+const GUIDE_PICTURE: f32 = 640.0;
 
 /// The colour schemes in a row.
 const SWATCHES: usize = 7;
@@ -326,9 +329,8 @@ fn texts_of(block: &Block) -> u64 {
                 (&f.name, &f.value, f.changes).hash(&mut h);
             }
         }
-        Block::Guide {
-            tab, title, note, ..
-        } => (tab, title, note).hash(&mut h),
+        // The picture and the names stay as the player goes from place to place.
+        Block::Guide { tab, names, .. } => (tab, names).hash(&mut h),
         Block::Features(items, chosen) => {
             chosen.hash(&mut h);
             for f in items {
@@ -469,7 +471,9 @@ impl Pen {
     }
 
     fn icon(&mut self, icon: Icon, centre: [f32; 2], side: f32, ink: Ink) {
-        let rect = self.rect([centre[0] - side / 2.0, centre[1] - side / 2.0, side, side]);
+        let [dx, dy] = icon_centring(icon);
+        let (x, y) = (centre[0] + (dx - 0.5) * side, centre[1] + (dy - 0.5) * side);
+        let rect = self.rect([x, y, side, side]);
         self.put(Piece::Icon { rect, icon, ink });
     }
 
@@ -734,33 +738,52 @@ impl Pen {
                 tab,
                 scene,
                 dot,
+                names,
                 title,
                 note,
                 key,
             } => {
                 self.tabs(tabs, *tab, [x, y]);
-                let card = 100.0;
+                let (card, gap) = (100.0, 14.0);
                 let top = y + 52.0;
-                let picture = [x, top, room, bottom - card - 14.0 - top];
-                let places = super::scenes::draw(self, *scene, picture);
-                for (i, place) in places.iter().enumerate() {
-                    let on = i == *dot;
-                    let control = self.control(f32::from(u8::from(on)));
-                    let rect = self.rect([place[0], place[1], 0.0, 0.0]);
-                    let hit = Hit::Dot(i as u8);
-                    self.put(Piece::Dot {
-                        at: [rect.x, rect.y],
-                        size: 22.0 * self.unit,
-                        index: i as u8,
-                        control,
-                    });
-                    let area = self.rect([place[0] - 20.0, place[1] - 20.0, 40.0, 40.0]);
-                    self.hits.push((area, hit));
-                    let number = (i + 1).to_string();
-                    let caps = CAPS;
-                    self.label(&number, (13.0, caps), *place, Align::Middle, Ink::OnPrimary);
+                let height = (bottom - card - gap - top).min(GUIDE_PICTURE / ASPECT);
+                let width = height * ASPECT;
+                self.picture(*scene, [x, top, width, height]);
+                // A place's number on the picture and its row beside it move together.
+                let controls: Vec<usize> = (0..scene.places().len())
+                    .map(|i| self.control(f32::from(u8::from(i == *dot))))
+                    .collect();
+                for (i, place) in scene.places().iter().enumerate() {
+                    let place = [x + width * place[0], top + height * place[1]];
+                    self.dot(i, place, 22.0, controls[i]);
+                    let area = self.rect([place[0] - 18.0, place[1] - 18.0, 36.0, 36.0]);
+                    self.hits.push((area, Hit::Dot(i as u8)));
                 }
-                self.explained(title, note, key.as_ref(), [x, bottom - card, room, card]);
+                let left = x + width + gap;
+                let count = names.len().max(1) as f32;
+                let row = ((height + 8.0) / count - 8.0).min(62.0);
+                for (i, name) in names.iter().enumerate().take(controls.len()) {
+                    let area = [left, top + i as f32 * (row + 8.0), x + room - left, row];
+                    self.plate(area, 10.0, Ink::Bg(1), Some(Hit::Dot(i as u8)));
+                    let rect = self.rect(area);
+                    self.put(Piece::Chosen {
+                        rect,
+                        radius: 10.0 * self.unit,
+                        control: controls[i],
+                    });
+                    let middle = area[1] + row / 2.0;
+                    self.dot(i, [left + 24.0, middle], 22.0, controls[i]);
+                    let (line, tall) = self.fitted(name, 15.0, self.strong, area[2] - 58.0);
+                    let at = self.rect([left + 46.0, middle - tall / 2.0, 0.0, 0.0]);
+                    let ink = if i == *dot { Ink::Text } else { Ink::Dim };
+                    self.put(Piece::Text {
+                        line,
+                        at: [at.x, at.y],
+                        ink,
+                    });
+                }
+                let under = top + height + gap;
+                self.explained(title, note, key.as_ref(), [x, under, room, card]);
                 bottom - y
             }
             Block::Features(items, chosen) => self.features(items, *chosen, [x, y], room, bottom),
@@ -808,6 +831,35 @@ impl Pen {
         }
         let rows = items.len().div_ceil(SWATCHES) as f32;
         rows * (height + gap) - gap + 24.0
+    }
+
+    /// A place's number, its middle at `place`.
+    fn dot(&mut self, index: usize, place: [f32; 2], size: f32, control: usize) {
+        let rect = self.rect([place[0], place[1], 0.0, 0.0]);
+        self.put(Piece::Dot {
+            at: [rect.x, rect.y],
+            size: size * self.unit,
+            index: index as u8,
+            control,
+        });
+        let number = (index + 1).to_string();
+        self.label(&number, (13.0, CAPS), place, Align::Middle, Ink::OnPrimary);
+    }
+
+    /// The part of `scene`'s picture that fills `area`.
+    fn picture(&mut self, scene: Scene, area: [f32; 4]) {
+        // Until it is loaded.
+        self.plate(area, 12.0, Ink::Sky, None);
+        let part = (area[2] / ASPECT).recip() * area[3];
+        let part = part.min(1.0);
+        let rect = self.rect(area);
+        self.put(Piece::Picture {
+            rect,
+            radius: 12.0 * self.unit,
+            scene,
+            from: (1.0 - part) * scene.focus(),
+            part,
+        });
     }
 
     fn caption(&mut self, text: &str, [x, centre]: [f32; 2]) -> f32 {
@@ -1280,14 +1332,10 @@ impl Pen {
                     radius: 12.0 * self.unit,
                     control,
                 });
-                let square = [left + 14.0, top + 13.0, 42.0, 42.0];
+                let middle = top + height / 2.0;
+                let square = [left + 14.0, middle - 21.0, 42.0, 42.0];
                 self.plate(square, 11.0, Ink::Bg(2), None);
-                self.icon(
-                    feature.icon,
-                    [left + 35.0, top + 34.0],
-                    21.0,
-                    Ink::PrimaryLight,
-                );
+                self.icon(feature.icon, [left + 35.0, middle], 21.0, Ink::PrimaryLight);
                 let at = left + 70.0;
                 let mut line = top + 10.0;
                 line +=
@@ -1314,12 +1362,8 @@ impl Pen {
         if let Some(feature) = items.get(chosen)
             && picture[3] > 60.0
         {
-            super::scenes::draw(self, feature.scene, picture);
+            self.picture(feature.scene, picture);
         }
         bottom - y
-    }
-
-    pub(super) fn sign(&mut self, icon: Icon, centre: [f32; 2], side: f32, ink: Ink) {
-        self.icon(icon, centre, side, ink);
     }
 }

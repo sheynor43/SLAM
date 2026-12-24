@@ -30,6 +30,7 @@ const KEY_KEYPAD_ENTER: u16 = 88;
 pub struct WelcomeShown {
     pub content: Arc<WelcomeContent>,
     pub leaving: Option<Arc<WelcomeContent>>,
+    pub pictures: crate::guide_pictures::Handles,
     pub frame: WelcomeFrame,
 }
 
@@ -78,6 +79,8 @@ struct LaidFor {
 
 #[derive(Default)]
 pub(super) struct WelcomeSide {
+    /// The guide's pictures; `None` without their loader.
+    pub(super) pictures: Option<crate::guide_pictures::PictureLink>,
     pub(super) window: Welcome,
     /// To open once the main menu is there.
     due: bool,
@@ -137,6 +140,7 @@ impl ShellState {
             ..Settings::default()
         };
         self.welcome = WelcomeSide {
+            pictures: self.welcome.pictures.take(),
             window: std::mem::take(&mut self.welcome.window),
             fresh: self.settings == untouched,
             ..WelcomeSide::default()
@@ -540,7 +544,11 @@ impl ShellState {
             self.open_welcome(now_ns);
         }
         if !self.welcome.window.shows(now_ns, &self.theme) {
-            snapshot.welcome = None;
+            if snapshot.welcome.take().is_some()
+                && let Some(pictures) = &mut self.welcome.pictures
+            {
+                pictures.hide();
+            }
             return;
         }
         // Another songs folder may be another installation's.
@@ -585,10 +593,20 @@ impl ShellState {
                 }
             }
         }
+        // From the step before on: they are there when the guide comes.
+        let settings = self.editing.as_ref().unwrap_or(&self.settings);
+        let language = settings.general.language.as_deref();
+        let pictures = match &mut self.welcome.pictures {
+            Some(pictures) if self.welcome.step + 1 >= pages::GUIDE_STEP => {
+                pictures.show(language.unwrap_or(slam_ui::i18n::FALLBACK_LANGUAGE))
+            }
+            _ => Default::default(),
+        };
         let window = &self.welcome.window;
         snapshot.welcome = window.content().map(|content| WelcomeShown {
             content: Arc::clone(content),
             leaving: window.leaving(now_ns, &self.theme).cloned(),
+            pictures,
             frame: window.frame(now_ns, &self.theme),
         });
     }
@@ -651,6 +669,7 @@ impl ShellState {
         Some(WelcomeShown {
             content: Arc::clone(window.content()?),
             leaving: window.leaving(now_ns, &self.theme).cloned(),
+            pictures: Default::default(),
             frame: window.frame(now_ns, &self.theme),
         })
     }

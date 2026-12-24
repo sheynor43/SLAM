@@ -118,13 +118,8 @@ impl Rig {
         self.screen.set_details(Some(details));
         let snapshot = self.screen.snapshot();
         let layout = SongSelectLayout::new(1280.0, 768.0, &self.theme);
-        self.panel.refresh(
-            &mut self.type_setter,
-            &self.theme,
-            &layout,
-            [10.0; 2],
-            &snapshot,
-        );
+        self.panel
+            .refresh(&mut self.type_setter, &self.theme, &layout, &snapshot);
     }
 
     /// How many boxes and non-empty texts the panel draws for `details`.
@@ -214,8 +209,8 @@ fn no_scores_leave_the_rows_empty_and_scores_fill_them() {
     assert_eq!(first.place.text, "1");
     assert_eq!(first.sub.text, "98.45% \u{b7} 1234x \u{b7} 14 Nov");
     assert_eq!(first.pp.text, "", "no performance in the record");
-    assert_eq!(first.extra.text, "HD DT");
-    assert_eq!(rig.panel.scores[1].extra.text, "");
+    assert_eq!(first.extra.words(), "HD DT");
+    assert_eq!(rig.panel.scores[1].extra.words(), "");
     assert_eq!(rig.panel.scores[1].place.text, "2");
     // With a performance and a date of another year.
     scores.extra[0] = ScoreExtra {
@@ -247,8 +242,8 @@ fn the_empty_state_draws_its_line_and_rows_draw_boxes() {
     let listed = details(Some(scores));
     rig.show(listed);
     let (rects, _) = rig.drawn(listed);
-    // Each score has its card, its rank's tile and, with mods, their badge.
-    assert_eq!(rects, 2 + 1 + 8 + 5 + 1 + 2 + 2 + 2);
+    // Each score has its card, its rank's tile and, with two mods, their signs.
+    assert_eq!(rects, 2 + 1 + 8 + 5 + 1 + 2 + 2 + 4);
 }
 
 #[test]
@@ -1027,13 +1022,8 @@ fn the_stars_and_values_roll_to_new_numbers_with_their_colour_and_bars() {
     };
     let frame = |rig: &mut Rig, now: u64| {
         let snapshot = rig.screen.snapshot();
-        rig.panel.refresh(
-            &mut rig.type_setter,
-            &rig.theme,
-            &layout,
-            [10.0; 2],
-            &snapshot,
-        );
+        rig.panel
+            .refresh(&mut rig.type_setter, &rig.theme, &layout, &snapshot);
         rig.panel.push(
             &mut rig.type_setter,
             &layout,
@@ -1351,13 +1341,8 @@ fn the_card_and_the_update_thread_count_the_chip_rows_alike() {
             screen.detail_stats().as_ref(),
         );
         // The card lays its chips out for the snapshot, then counts them.
-        rig.panel.refresh(
-            &mut rig.type_setter,
-            &rig.theme,
-            &layout,
-            [0.0, 0.0],
-            &snapshot,
-        );
+        rig.panel
+            .refresh(&mut rig.type_setter, &rig.theme, &layout, &snapshot);
         assert_eq!(
             rig.panel.chip_rows(&rig.theme, &layout),
             measured,
@@ -1473,7 +1458,7 @@ fn a_score_rows_sub_line_never_runs_over_its_points() {
         }
         screen.set_details(Some(details(Some(scores))));
         let snapshot = screen.snapshot();
-        panel.refresh(&mut type_setter, &theme, &layout, [10.0; 2], &snapshot);
+        panel.refresh(&mut type_setter, &theme, &layout, &snapshot);
         let lines = std::cell::RefCell::new(Vec::new());
         panel.push(
             &mut type_setter,

@@ -249,16 +249,6 @@ const MAX_DOTS: usize = 12;
 /// How much of the text colour a set card's artist shows (ADR-0210).
 const ARTIST_ALPHA: f32 = 0.82;
 
-/// The ink of an active mod's pill in the footer, by column: reduction, increase,
-/// automation, conversion, fun (ADR-0210).
-const MOD_INKS: [[f32; 3]; 5] = [
-    [0.37, 0.86, 0.60],
-    [1.0, 0.78, 0.36],
-    [0.45, 0.70, 1.0],
-    [1.0, 0.44, 0.72],
-    [1.0, 0.60, 0.36],
-];
-
 /// The alpha of a rank badge's fill.
 const RANK_FILL_ALPHA: f32 = 0.18;
 
@@ -336,6 +326,9 @@ pub struct SongSelectView {
     footer_options: Line,
     /// The key hints of the Mods, Random and Options buttons: F1, F2, F3.
     key_hints: [Line; 3],
+    /// Where the selected mods' signs end on the footer, 0 without any: written as they are
+    /// drawn, for what goes after them.
+    signs_end: std::cell::Cell<f32>,
     /// How many mods are selected, for the badge on the Mods button.
     mods_count: Line,
     mods_count_for: Option<u32>,
@@ -657,6 +650,7 @@ impl SongSelectView {
             footer_random: Line::new(&labels.footer_random),
             footer_options: Line::new(&labels.footer_options),
             key_hints: ["F1", "F2", "F3"].map(Line::new),
+            signs_end: std::cell::Cell::new(0.0),
             mods_count: Line::new(""),
             mods_count_for: None,
             mapped_by: Line::new(&labels.details.mapped_by),
@@ -1180,13 +1174,8 @@ impl SongSelectView {
         // The panel comes up whole, as the settings panel comes in (ADR-0242).
         let panel_back = self.mods_slide.visibility(now, 0.0, &self.theme);
         let panel_columns = panel_back > 0.0;
-        self.info.refresh(
-            &mut self.type_setter,
-            &self.theme,
-            &self.layout,
-            [self.ellipsis[0], self.ellipsis[1]],
-            snapshot,
-        );
+        self.info
+            .refresh(&mut self.type_setter, &self.theme, &self.layout, snapshot);
         // The chips of the selection take one row or two, counted as the update thread
         // counts them, so both sides place the scores card alike.
         let rows = self.info.chip_rows(&self.theme, &self.layout);
@@ -2428,6 +2417,7 @@ impl SongSelectView {
                     end = end.max(area.x + area.width);
                 }
                 let mut x = end + 14.0 * scale;
+                self.signs_end.set(0.0);
                 let limit = layout.logo_centre[0] - layout.logo_size * 0.5;
                 let height = buttons.back.height * 0.62;
                 let centre = buttons.back.y + buttons.back.height / 2.0 + up;
@@ -2440,8 +2430,7 @@ impl SongSelectView {
                         if x + width > limit {
                             break 'pills;
                         }
-                        let [r, g, b] = MOD_INKS[column.min(MOD_INKS.len() - 1)];
-                        let ink = Color { r, g, b, a: 1.0 };
+                        let ink = crate::mod_sign::ink(theme, column);
                         rect(
                             &Rect {
                                 x,
@@ -2449,10 +2438,11 @@ impl SongSelectView {
                                 width,
                                 height,
                             },
-                            faded(ink, 0.18),
-                            Look::Radius(7.0),
+                            crate::mod_sign::plate(theme, column),
+                            Look::Radius(crate::mod_sign::radius(height) / scale),
                         );
                         left(line, x + 8.0 * scale, centre, ink);
+                        self.signs_end.set(x + width);
                         x += width + 6.0 * scale;
                     }
                 }
@@ -2695,6 +2685,22 @@ impl SongSelectView {
                 .max(0.0),
             self.ellipsis[0],
         );
+    }
+
+    /// `room`, the footer's free part, without what the selected mods' signs took of it in
+    /// the frame drawn last.
+    pub fn after_signs(&self, room: Rect) -> Rect {
+        let end = self.signs_end.get();
+        let taken = if end > 0.0 {
+            (end + room.height / 2.0 - room.x).max(0.0)
+        } else {
+            0.0
+        };
+        Rect {
+            x: room.x + taken,
+            width: (room.width - taken).max(0.0),
+            ..room
+        }
     }
 
     /// Writes "HD DT1.05x  1.12x" for the active tiles, their details and the multiplier of

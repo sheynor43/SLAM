@@ -1097,6 +1097,7 @@ impl State {
                         &shown.content,
                         shown.leaving.as_deref(),
                         gpu.logo.as_ref(),
+                        &|_| None,
                         white,
                     );
                 }

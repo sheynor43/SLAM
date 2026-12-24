@@ -2008,6 +2008,12 @@ impl ModSelect {
                 self.hover = self.hover_at(x, y, layout);
                 None
             }
+            // Beside the panel: it closes, as the notification centre does.
+            I::PointerPress { x, y } if !layout.panel.contains(x, y) => {
+                self.pointer = Some((x, y));
+                self.close();
+                None
+            }
             I::PointerPress { x, y } => {
                 self.pointer = Some((x, y));
                 if self.closes_settings(x, y, false) {

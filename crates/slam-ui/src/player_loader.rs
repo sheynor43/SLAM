@@ -1567,11 +1567,8 @@ impl PlayerLoaderView {
                 .zip(widths)
                 .zip(self.mod_kinds)
             {
-                let tint = theme
-                    .mod_column_tints
-                    .get(usize::from(kind))
-                    .copied()
-                    .unwrap_or(theme.accent);
+                let kind = usize::from(kind);
+                let tint = crate::mod_sign::ink(&theme, kind);
                 let pill = Rect {
                     x,
                     y,
@@ -1583,8 +1580,8 @@ impl PlayerLoaderView {
                     shapes,
                     white,
                     &pill,
-                    faded(tint, 0.28),
-                    Look::Round,
+                    crate::mod_sign::plate(&theme, kind),
+                    Look::Radius(crate::mod_sign::radius(height) / scale),
                     &theme,
                     scale,
                 );

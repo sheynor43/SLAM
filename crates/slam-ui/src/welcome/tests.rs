@@ -86,6 +86,9 @@ fn page(step: usize) -> Page {
             tab: 1,
             scene: Scene::SongSelect,
             dot: 2,
+            names: ["Card", "Scores", "Mods", "Search", "List"]
+                .map(String::from)
+                .into(),
             title: "Mods".into(),
             note: "They change the rules".into(),
             key: Some(("F1".into(), "press".into(), false)),
@@ -234,7 +237,7 @@ fn a_slider_follows_the_pointer_past_its_ends() {
 #[test]
 fn the_guide_has_its_places_and_tabs() {
     let (mut welcome, content) = opened(3);
-    for dot in 0..Scene::SongSelect.places() {
+    for dot in 0..Scene::SongSelect.places().len() {
         let hit = Hit::Dot(dot as u8);
         assert_eq!(content.hit(content.place_of(hit).unwrap()), Some(hit));
     }
@@ -247,11 +250,17 @@ fn the_guide_has_its_places_and_tabs() {
         Scene::Skins,
     ] {
         let mut page = page(3);
-        if let Block::Guide { scene: shown, .. } = &mut page.blocks[0] {
+        if let Block::Guide {
+            scene: shown,
+            names,
+            ..
+        } = &mut page.blocks[0]
+        {
             *shown = scene;
+            names.truncate(scene.places().len());
         }
         let content = laid(&page, 1920.0, 1080.0);
-        let last = scene.places() as u8;
+        let last = scene.places().len() as u8;
         assert!(content.place_of(Hit::Dot(last - 1)).is_some(), "{scene:?}");
         assert_eq!(content.place_of(Hit::Dot(last)), None, "{scene:?}");
     }

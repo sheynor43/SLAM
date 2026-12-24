@@ -14,6 +14,7 @@ pub mod dropdown_views;
 pub mod feedback;
 pub mod file_assoc;
 pub mod gpu;
+pub mod guide_pictures;
 pub mod hud_layouts;
 pub mod hud_preview;
 pub mod i18n;

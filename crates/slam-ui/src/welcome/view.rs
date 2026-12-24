@@ -7,7 +7,7 @@ use slam_render::sprite::SpriteBatch;
 use slam_text::GlyphCache;
 
 use super::compose::{Ink, Piece, WelcomeContent};
-use super::{Hit, WelcomeFrame};
+use super::{Hit, Scene, WelcomeFrame};
 use crate::menu::Rect;
 use crate::menu::view::{LogoArt, push_whole};
 use crate::text::{push_icon, push_text};
@@ -25,8 +25,7 @@ const DIM: f32 = 0.62;
 const TURN: f32 = 36.0;
 const RISE: f32 = 14.0;
 const WINDOW_RISE: f32 = 26.0;
-/// A round of the lights that come on in turn, and of the dots' pulse.
-const ROUND_NS: u64 = 2_000_000_000;
+/// A round of the dots' pulse.
 const PULSE_NS: u64 = 1_800_000_000;
 
 pub struct WelcomeView {
@@ -45,7 +44,8 @@ impl WelcomeView {
         WelcomeView { theme }
     }
 
-    /// Records `content` as `frame` has it, over `leaving`, the page before.
+    /// Records `content` as `frame` has it, over `leaving`, the page before. `pictures` are
+    /// the game's screens that are loaded.
     #[allow(clippy::too_many_arguments)]
     pub fn push(
         &self,
@@ -56,6 +56,7 @@ impl WelcomeView {
         content: &WelcomeContent,
         leaving: Option<&WelcomeContent>,
         art: Option<&LogoArt>,
+        pictures: &dyn Fn(Scene) -> Option<AtlasRegion>,
         white: AtlasRegion,
     ) {
         let open = frame.openness;
@@ -102,6 +103,7 @@ impl WelcomeView {
             glyphs,
             frame,
             art,
+            pictures,
             white,
             full,
         };
@@ -148,7 +150,6 @@ impl WelcomeView {
             Ink::OnPrimary => on(theme.primary, theme),
             Ink::Primary => theme.primary,
             Ink::PrimaryLight => theme.primary_light,
-            Ink::Accent => theme.control_accent,
             Ink::Good => theme.success,
             Ink::Bg(step) => theme.bg[step.min(theme.bg.len() - 1)],
             Ink::Rail => theme.bg[0].mix(Color::rgb(0.0, 0.0, 0.0), 0.25),
@@ -157,7 +158,6 @@ impl WelcomeView {
             Ink::QuietWash => faded(theme.notice_detail, 0.14),
             Ink::Clear => Color::TRANSPARENT,
             Ink::Sky => theme.bg[1].mix(theme.primary, 0.34),
-            Ink::Dark(alpha) => faded(theme.bg[0], alpha),
         }
     }
 }
@@ -176,6 +176,7 @@ struct Pens<'a> {
     glyphs: &'a mut GlyphCache,
     frame: &'a WelcomeFrame,
     art: Option<&'a LogoArt>,
+    pictures: &'a dyn Fn(Scene) -> Option<AtlasRegion>,
     white: AtlasRegion,
     full: bool,
 }
@@ -372,20 +373,33 @@ impl Pens<'_> {
                 };
                 self.plate(&rect, 7.0 * unit, ink(Ink::Bg(3)));
             }
-            Piece::Beat { rect, index, of } => {
-                let rect = moved(rect, shift);
-                let round = ROUND_NS / 4 * u64::from(of).clamp(4, 8);
-                let lit = if self.full {
-                    let at = (self.frame.now_ns % round) as f32 / round as f32;
-                    // Bright as its turn comes, dying away until the next.
-                    let since = (at - f32::from(index) / f32::from(of.max(1))).rem_euclid(1.0);
-                    (1.0 - since * 2.5).max(0.0)
-                } else {
-                    f32::from(u8::from(index == 0))
-                };
-                let colour = theme.disabled_text.mix(theme.primary_light, lit);
-                let radius = rect.width.min(rect.height) / 2.0;
-                self.plate(&rect, radius, faded(colour, alpha));
+            Piece::Picture {
+                rect,
+                radius,
+                scene,
+                from,
+                part,
+            } => {
+                if let Some(picture) = (self.pictures)(scene) {
+                    let rect = moved(rect, shift);
+                    let whole = picture.uv;
+                    let tall = whole.v1 - whole.v0;
+                    let uv = slam_render::atlas::UvRect {
+                        v0: whole.v0 + tall * from,
+                        v1: whole.v0 + tall * (from + part),
+                        ..whole
+                    };
+                    self.shapes.push_shape(&Shape {
+                        radius,
+                        ..Shape::new(
+                            picture.texture,
+                            uv,
+                            [rect.x, rect.y],
+                            [rect.width, rect.height],
+                            faded(Color::WHITE, alpha),
+                        )
+                    });
+                }
             }
             Piece::Dot {
                 at,

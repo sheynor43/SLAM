@@ -618,6 +618,10 @@ impl SkinBuilderView {
                 line.text.push_str(base);
                 ts.lay_out_wrapped(line, face(look.0, look.1, s), width.max(1.0));
             }
+            // Two lines at most stand in the header.
+            if self.base[0].layout.lines().len() > 2 {
+                self.base[0].layout.clear();
+            }
         }
         let changed = frame.sources.iter().flatten().count();
         if self.changed_for != Some(changed) {
@@ -903,10 +907,13 @@ impl Draw<'_> {
             let turn = Affine::about(chevron, 1.0, turn, [0.0; 2]);
             pen.text.transform_from(first, &turn, [1.0; 4]);
         }
-        pen.left(&f.base, l.base.x, cy, faded(t.text, 0.68));
-        let x = l.base.x + f.base.layout.width() + 10.0 * s;
-        pen.alpha = whole * came(&t, moves.base.1, self.now_ns, 0.0);
-        pen.left(&self.view.base[0], x, cy, t.text);
+        // Without room for the name neither shows: the first source says it too.
+        if !self.view.base[0].layout.lines().is_empty() {
+            pen.left(&f.base, l.base.x, cy, faded(t.text, 0.68));
+            let x = l.base.x + f.base.layout.width() + 10.0 * s;
+            pen.alpha = whole * came(&t, moves.base.1, self.now_ns, 0.0);
+            pen.left(&self.view.base[0], x, cy, t.text);
+        }
         pen.alpha = alpha;
     }
 

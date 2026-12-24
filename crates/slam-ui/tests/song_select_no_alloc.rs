@@ -1395,6 +1395,17 @@ fn the_selected_mods_show_as_pills_and_the_hints_follow_the_setting() {
     let with_mods = shape_vertices(&mut rig(true), &make(true));
     // The pills, the badge on Mods, and the Pin and Reset buttons that come with mods.
     assert!(with_mods > plain, "{with_mods} vs {plain}");
+    // The line of key hints begins after them, and at the buttons without mods.
+    for mods in [false, true] {
+        let (mut rig, screen) = (rig(true), make(mods));
+        shape_vertices(&mut rig, &screen);
+        let room = screen
+            .snapshot()
+            .footer_room(1280.0, 720.0, &Theme::default());
+        let left = rig.view.after_signs(room);
+        assert_eq!(left.x > room.x, mods);
+        assert!((left.x + left.width - room.x - room.width).abs() < 0.01);
+    }
     // Key hints are a chip on Mods, Random and Options.
     let hidden = shape_vertices(&mut rig(false), &make(false));
     assert!(plain > hidden, "{plain} vs {hidden}");

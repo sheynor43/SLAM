@@ -989,3 +989,15 @@ fn matching_ignores_case_without_allocating() {
     assert!(!contains_ignore_case("Hidden", "time"));
     assert!(contains_ignore_case("anything", ""));
 }
+
+#[test]
+fn a_press_beside_the_panel_closes_it_and_one_on_its_empty_part_does_not() {
+    let l = layout();
+    let mut panel = open_panel();
+    let top = l.arranged(&panel.flow).panel.y;
+    let press = |y| I::PointerPress { x: 1.0, y };
+    assert_eq!(panel.input(press(top + 1.0), &l), None);
+    assert!(panel.is_open());
+    assert_eq!(panel.input(press(top - 5.0), &l), None);
+    assert!(!panel.is_open());
+}

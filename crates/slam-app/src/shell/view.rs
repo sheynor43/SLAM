@@ -154,6 +154,8 @@ pub(super) struct View<B: render::Backend> {
     pub(super) swap: LanguageSwap<Box<language::InterfaceViews>>,
     /// The language the views on show were laid out in (ADR-0210).
     pub(super) shown_language: String,
+    /// The welcome window's pictures (ADR-0269).
+    pub(super) guide: crate::guide_pictures::PictureView,
     /// The picture of the screen that fades over a new look (ADR-0271).
     pub(super) look: super::look_fade::LookFade<B::Device>,
     /// When the texts of a new language started fading in and for how long (ADR-0210).
@@ -738,6 +740,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         self.ranking.process(&mut r.device, &mut r.textures);
         self.ranking.acknowledge(snapshot.ranking_seq);
         self.skin_preview.process(&mut r.device, &mut r.textures);
+        self.guide.process(&mut r.device, &mut r.textures);
         self.skin_preview.advance(
             info.wait.woke_ns,
             snapshot.skin_preview_seq,
@@ -1689,6 +1692,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 &welcome.content,
                 welcome.leaving.as_deref(),
                 r.logo.as_ref(),
+                &|scene| self.guide.region(&welcome.pictures, scene),
                 r.white,
             );
             ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);
@@ -1752,6 +1756,16 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         }
         // The key hints of the screen, under the overlays.
         if let Some((room, centred)) = hint_room(snapshot, &self.theme, width, height) {
+            // The selected mods come first on the song select's footer.
+            let on_songs = matches!(
+                snapshot.layers.iter().flatten().last().map(|l| &l.view),
+                Some(ScreenView::SongSelect(_))
+            );
+            let room = if on_songs {
+                self.song_select.after_signs(room)
+            } else {
+                room
+            };
             self.key_hints.push(
                 &mut self.shapes,
                 &mut self.text,

@@ -131,6 +131,8 @@ pub enum Block {
         tab: usize,
         scene: Scene,
         dot: usize,
+        /// The places' names, listed beside the picture.
+        names: Vec<String>,
         title: String,
         note: String,
         /// The key that does it, a word under it, and whether the player has tried it.

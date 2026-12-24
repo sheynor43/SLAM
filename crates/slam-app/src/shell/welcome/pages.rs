@@ -251,8 +251,8 @@ pub(super) const GUIDE: [Tab; 5] = [
         scene: Scene::Skins,
         places: &[
             with_key("skin", Key::Bound(KeySlot::NextSkin)),
-            place("builder"),
-            place("hud"),
+            place("look"),
+            place("profile"),
         ],
     },
 ];
@@ -691,6 +691,11 @@ impl ShellState {
             tab: self.welcome.tab,
             scene: tab.scene,
             dot: self.welcome.dot,
+            names: tab
+                .places
+                .iter()
+                .map(|place| words.of(&format!("welcome-guide-{}-{}", tab.name, place.name)))
+                .collect(),
             title: words.of(&format!("welcome-guide-{}-{}", tab.name, place.name)),
             note: words.of(&format!("welcome-guide-{}-{}-note", tab.name, place.name)),
             key,

@@ -49,6 +49,9 @@ pub use footer_anim::{FooterAnim, FooterPresence};
 
 /// The part of the window's width the left column keeps at least.
 const LIST_LEFT_LIMIT: f32 = 0.38;
+/// The furthest the list reaches from the right edge, in heights of the window: a larger scale
+/// makes its texts and cards larger, not the list wider than this.
+const LIST_MOST_REACH: f32 = 0.66;
 
 /// The corner logo's size in reference pixels: lazer's song select shows its logo at 0.4
 /// (ADR-0186).
@@ -484,10 +487,11 @@ impl SongSelectLayout {
         // On a narrow or enlarged window the list keeps to the right of this much of the left
         // (the mockup's own 1920 px leave it 41 %).
         let least_x = width * LIST_LEFT_LIMIT;
-        let list_x = (width - m.arc_reach * scale).max(least_x + m.open_lift * scale);
+        let over = (m.arc_reach * scale - height * LIST_MOST_REACH).max(0.0);
+        let list_x = (width - m.arc_reach * scale + over).max(least_x + m.open_lift * scale);
         // The leftmost the cards reach (the open set), where the panel on the left ends.
         let list_left = list_x - m.open_lift * scale;
-        let search_x = (width - m.search_reach * scale).max(least_x);
+        let search_x = (width - m.search_reach * scale + over).max(least_x);
         let panel = width - m.search_right * scale - search_x;
         let hint_height = theme.song_detail_size * scale * 1.5;
         let header = Rect {

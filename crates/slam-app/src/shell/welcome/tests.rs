@@ -269,7 +269,7 @@ fn every_page_has_its_texts_in_both_languages() {
         }
         s.welcome.step = pages::GUIDE_STEP;
         for (tab, places) in GUIDE.iter().enumerate() {
-            assert_eq!(places.places.len(), places.scene.places());
+            assert_eq!(places.places.len(), places.scene.places().len());
             for dot in 0..places.places.len() {
                 (s.welcome.tab, s.welcome.dot) = (tab, dot);
                 check(&s);

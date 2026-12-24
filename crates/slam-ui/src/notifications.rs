@@ -20,7 +20,7 @@ use crate::text::{push_icon, push_text};
 use crate::theme::{Animations, Theme, faded, typography};
 use crate::toast::push_soft_shadow;
 use crate::toolbar::{ToolbarStyle, surfaces};
-use crate::widgets::{Look, draw, optical_top, push_shadow};
+use crate::widgets::{Look, draw, icon_centring, optical_top, push_shadow};
 
 mod motion;
 pub use motion::{CardVisual, GroupVisual, MAX_MOTION_CARDS};
@@ -659,7 +659,8 @@ fn prepare_row(
     PreparedItem {
         icon: Rect {
             x: pad_x,
-            y: cap_centre - ICON * scale / 2.0,
+            // Between the title and what is under it, for both.
+            y: (height - ICON * scale) / 2.0,
             width: ICON * scale,
             height: ICON * scale,
         },
@@ -1351,17 +1352,27 @@ impl NotificationView {
                         glyphs,
                         theme,
                     );
-                    push_soft_shadow(
-                        shapes,
-                        white,
-                        card,
-                        radius,
-                        theme.notice_card_shadow,
-                        theme,
-                        scale,
-                        alpha,
-                    );
-                    shapes.push_shape(&rounded(white, card, radius, faded(theme.bg[1], alpha)));
+                    // On the Fade style's tinted panel a plate of the background would be a
+                    // dark hole: a light wash instead.
+                    let tinted = theme.toolbar_style == ToolbarStyle::Fade;
+                    let fill = if tinted {
+                        faded(theme.text, 0.055 * alpha)
+                    } else {
+                        faded(theme.bg[1], alpha)
+                    };
+                    if !tinted {
+                        push_soft_shadow(
+                            shapes,
+                            white,
+                            card,
+                            radius,
+                            theme.notice_card_shadow,
+                            theme,
+                            scale,
+                            alpha,
+                        );
+                    }
+                    shapes.push_shape(&rounded(white, card, radius, fill));
                     card_of = Some((card, alpha));
                 }
             }
@@ -1426,17 +1437,19 @@ impl NotificationView {
                 entry.item.kind.colour(theme)
             };
             let icon = local(entry.icon);
+            let sign = entry.item.icon.unwrap_or_else(|| {
+                if entry.item.progress.is_some() {
+                    Icon::Download
+                } else {
+                    entry.item.kind.icon()
+                }
+            });
+            let [right, down] = icon_centring(sign);
             push_icon(
                 text,
                 glyphs,
-                entry.item.icon.unwrap_or_else(|| {
-                    if entry.item.progress.is_some() {
-                        Icon::Download
-                    } else {
-                        entry.item.kind.icon()
-                    }
-                }),
-                [icon.x, icon.y],
+                sign,
+                [icon.x + right * icon.width, icon.y + down * icon.width],
                 icon.width,
                 ink(tone),
                 theme,

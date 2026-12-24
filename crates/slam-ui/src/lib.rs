@@ -11,6 +11,7 @@ pub mod intro;
 pub mod key_hints;
 pub mod layout_swap;
 pub mod menu;
+pub mod mod_sign;
 pub mod notifications;
 pub mod outro;
 pub mod player_loader;

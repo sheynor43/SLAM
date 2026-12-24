@@ -993,18 +993,19 @@ impl BoardView {
         for i in 0..self.mod_count {
             let line = &self.mods[i];
             let w = line.layout.width() + 22.0 * s;
-            let tint = t
-                .mod_column_tints
-                .get(usize::from(self.mod_kinds[i]))
-                .copied()
-                .unwrap_or(t.accent);
+            let kind = usize::from(self.mod_kinds[i]);
+            let tint = crate::mod_sign::ink(&t, kind);
             let pill = Rect {
                 x,
                 y: mid - 15.0 * s,
                 width: w,
                 height: 30.0 * s,
             };
-            pen.rect(&pill, faded(tint, 0.28), 8.0);
+            pen.rect(
+                &pill,
+                crate::mod_sign::plate(&t, kind),
+                crate::mod_sign::radius(30.0),
+            );
             pen.centred(line, pill.centre(), tint);
             x += w + 8.0 * s;
         }

@@ -520,6 +520,16 @@ pub(super) fn run_with<B: render::Backend>(
     // The settings panel's skin preview images; it ends once the update side drops its link.
     let mut preview_thread = None;
     let mut preview_shown = None;
+    let guide_uploads = match crate::guide_pictures::spawn(limits) {
+        Ok((link, uploads)) => {
+            state.welcome.pictures = Some(link);
+            Some(uploads)
+        }
+        Err(e) => {
+            tracing::warn!("guide: no pictures: {e}");
+            None
+        }
+    };
     let preview_uploads = match crate::skin_preview::spawn(&TextureLoaderConfig::new(limits)) {
         Ok((link, uploads, shown, thread)) => {
             state = state.with_preview_link(link);
@@ -983,6 +993,7 @@ pub(super) fn run_with<B: render::Backend>(
         swap: LanguageSwap::default(),
         shown_language: localizer.language().to_string(),
         text_refresh: None,
+        guide: crate::guide_pictures::PictureView::new(guide_uploads),
         look: super::look_fade::LookFade::new(Arc::clone(&look_taken)),
         backgrounds,
         thumb_shown,

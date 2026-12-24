@@ -575,6 +575,22 @@ pub(crate) fn icon_ink(icon: slam_text::Icon) -> [f32; 2] {
         .unwrap_or([0.0, 24.0])
 }
 
+/// How far from the middle of its square an icon's drawing is moved to look centred there, as
+/// parts of the square's side. As [`icon_ink`], only the first call may allocate.
+pub(crate) fn icon_centring(icon: slam_text::Icon) -> [f32; 2] {
+    static OFF: std::sync::OnceLock<Vec<[f32; 2]>> = std::sync::OnceLock::new();
+    let all = OFF.get_or_init(|| {
+        slam_text::Icon::ALL
+            .iter()
+            .map(|i| {
+                let [x0, y0, x1, y1] = i.bounds();
+                [0.5 - (x0 + x1) / 48.0, 0.5 - (y0 + y1) / 48.0]
+            })
+            .collect()
+    });
+    all.get(usize::from(icon.id())).copied().unwrap_or([0.0; 2])
+}
+
 /// Half the height of capital letters in an em: the middle of a line of text, as the eye
 /// takes it, is this far over its baseline.
 const CAP_HALF: f32 = 0.35;

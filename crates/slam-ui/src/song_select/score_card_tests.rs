@@ -165,7 +165,7 @@ fn the_card_comes_after_a_rest_moves_to_the_next_score_and_leaves_out_missing_va
     assert_eq!(overlay.values[UNSTABLE_RATE].text, "");
     assert_eq!(overlay.pp.text, "");
     assert_eq!(overlay.speed.text, "speed 1.50\u{d7}");
-    assert_eq!(overlay.mods.text, "DT");
+    assert_eq!(overlay.mods.words(), "DT");
     assert!(
         overlay.date.text.contains("Month 11 2026"),
         "{}",
@@ -173,7 +173,7 @@ fn the_card_comes_after_a_rest_moves_to_the_next_score_and_leaves_out_missing_va
     );
     // The next score: the card stays and takes it over.
     assert!(at(&mut overlay, Some(1), 2_001));
-    assert_eq!(overlay.mods.text, "");
+    assert_eq!(overlay.mods.words(), "");
     assert_eq!(overlay.levels(2_001 * MS, &theme).0, 1.0);
     at(&mut overlay, None, 2_002);
     assert!(!at(&mut overlay, None, 4_000));
