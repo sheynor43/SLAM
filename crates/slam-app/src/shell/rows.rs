@@ -507,6 +507,17 @@ impl Rows {
         }
     }
 
+    /// The option count of the list `row` and the option `settings` choose; `None` for
+    /// another kind of row.
+    pub fn list_of(&self, row: Row, settings: &Settings) -> Option<(usize, usize)> {
+        match self.kind(row, settings) {
+            RowKind::Dropdown { options, selected } | RowKind::Segmented { options, selected } => {
+                Some((options, selected))
+            }
+            _ => None,
+        }
+    }
+
     /// Whether the toggle `row` is on in `settings`; `None` for another kind of row.
     pub fn toggle_of(&self, row: Row, settings: &Settings) -> Option<bool> {
         match self.kind(row, settings) {

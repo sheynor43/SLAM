@@ -98,6 +98,7 @@ fn round_trip_non_default() {
     s.gameplay.snaking_in = true;
     s.gameplay.snaking_out = true;
     s.gameplay.hit_lighting = false;
+    s.gameplay.hit_animations = false;
     s.gameplay.combo_bursts = false;
     s.gameplay.key_overlay = true;
     s.gameplay.key_overlay_animation = KeyOverlayAnimation::Lazer;

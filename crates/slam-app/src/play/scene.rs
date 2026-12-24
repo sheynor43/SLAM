@@ -112,6 +112,8 @@ pub struct PlaySettings {
     pub snaking: Snaking,
     /// Lazer's `HitLighting`.
     pub hit_lighting: bool,
+    /// Lazer's `HitAnimations`.
+    pub hit_animations: bool,
     /// Combo burst images and sounds at milestones.
     pub combo_bursts: bool,
     /// Lazer's `ShowCursorTrail`.
@@ -160,6 +162,7 @@ impl Default for PlaySettings {
             game_scale: 1.0,
             snaking: Snaking::default(),
             hit_lighting: true,
+            hit_animations: true,
             combo_bursts: true,
             cursor_trail: true,
             cursor_ripple: false,
@@ -796,7 +799,8 @@ pub fn prepare_with_huds(
                 Some(&loaded.beatmap_skin),
                 &loaded.skins,
             ),
-            style: CircleStyle::new(circle_mods, &windows, &loaded.skins),
+            style: CircleStyle::new(circle_mods, &windows, &loaded.skins)
+                .with_hit_animations(settings.hit_animations),
             config: CircleSkinConfig::new(&loaded.skins),
             kiai: slam_play::kiai::KiaiFlash::new(&beatmap.control_points),
         },
@@ -1952,7 +1956,7 @@ impl PlayScene {
                 .shape_renderer
                 .draw(device, &self.cover_shapes, &projection, texture);
         }
-        // Without the pause or fail menu the cursor is over the break's ring and the practice
+        // Without the pause or fail menu the cursor is over the break's line and the practice
         // bar: the player points at the bar with it.
         let over_play = paused <= 0.0;
         if over_play && !self.menu_shapes.is_empty() {

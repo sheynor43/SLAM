@@ -125,7 +125,10 @@ fn page(step: usize) -> Page {
     };
     Page {
         step,
-        steps: ["One", "Two", "Three", "Four", "Five", "Six", "Seven"].map(String::from),
+        steps: [
+            "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight",
+        ]
+        .map(String::from),
         subtitle: "Quick setup".into(),
         again: "Open again: the settings".into(),
         title: "A title".into(),

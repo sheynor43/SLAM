@@ -22,7 +22,7 @@ pub use scenes::Scene;
 pub use view::{MAX_WELCOME_GLYPHS, MAX_WELCOME_SHAPES, Pictures, WelcomeView};
 
 /// The steps of the window.
-pub const STEPS: usize = 7;
+pub const STEPS: usize = 8;
 /// The controls whose motion a page has.
 pub const MAX_CONTROLS: usize = 48;
 /// The blocks a page comes in by.

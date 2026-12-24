@@ -217,7 +217,7 @@ const SCENES: &[(&str, Scene)] = &[
     (
         "welcome-3",
         Scene::Welcome(crate::shell::WelcomePreview {
-            step: 2,
+            step: 3,
             tab: 0,
             place: 0,
             turned_ms: None,
@@ -226,7 +226,7 @@ const SCENES: &[(&str, Scene)] = &[
     (
         "welcome-4",
         Scene::Welcome(crate::shell::WelcomePreview {
-            step: 4,
+            step: 5,
             tab: 0,
             place: 0,
             turned_ms: None,
@@ -235,7 +235,7 @@ const SCENES: &[(&str, Scene)] = &[
     (
         "welcome-5",
         Scene::Welcome(crate::shell::WelcomePreview {
-            step: 5,
+            step: 6,
             tab: 1,
             place: 2,
             turned_ms: None,
@@ -244,7 +244,7 @@ const SCENES: &[(&str, Scene)] = &[
     (
         "welcome-6",
         Scene::Welcome(crate::shell::WelcomePreview {
-            step: 6,
+            step: 7,
             tab: 0,
             place: 0,
             turned_ms: None,
@@ -253,7 +253,7 @@ const SCENES: &[(&str, Scene)] = &[
     (
         "welcome-guide-1",
         Scene::Welcome(crate::shell::WelcomePreview {
-            step: 5,
+            step: 6,
             tab: 0,
             place: 1,
             turned_ms: None,
@@ -262,7 +262,7 @@ const SCENES: &[(&str, Scene)] = &[
     (
         "welcome-guide-3",
         Scene::Welcome(crate::shell::WelcomePreview {
-            step: 5,
+            step: 6,
             tab: 2,
             place: 1,
             turned_ms: None,
@@ -271,7 +271,7 @@ const SCENES: &[(&str, Scene)] = &[
     (
         "welcome-guide-4",
         Scene::Welcome(crate::shell::WelcomePreview {
-            step: 5,
+            step: 6,
             tab: 3,
             place: 1,
             turned_ms: None,
@@ -280,7 +280,7 @@ const SCENES: &[(&str, Scene)] = &[
     (
         "welcome-guide-5",
         Scene::Welcome(crate::shell::WelcomePreview {
-            step: 5,
+            step: 6,
             tab: 4,
             place: 1,
             turned_ms: None,
@@ -289,7 +289,7 @@ const SCENES: &[(&str, Scene)] = &[
     (
         "welcome-turning",
         Scene::Welcome(crate::shell::WelcomePreview {
-            step: 2,
+            step: 3,
             tab: 0,
             place: 0,
             turned_ms: Some(110),

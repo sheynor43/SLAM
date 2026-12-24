@@ -121,7 +121,7 @@ fn the_language_changes_at_once_and_is_saved() {
 
 #[test]
 fn a_slider_is_in_force_while_held_and_saved_let_go() {
-    let mut s = at_step(2);
+    let mut s = at_step(pages::OWN_STEP);
     s.take_save_request();
     let slide = |s: &mut ShellState, to, done| s.slide_welcome(12, to, done);
     slide(&mut s, 0.3, false);
@@ -196,7 +196,7 @@ fn a_found_game_is_offered_only_to_untouched_settings() {
 fn a_hit_key_is_exchanged_and_a_hotkeys_refused() {
     let left = KeySlot::Play(Actions::LEFT, 0);
     let right = KeySlot::Play(Actions::RIGHT, 0);
-    let mut s = at_step(2);
+    let mut s = at_step(pages::OWN_STEP);
     let (l, r) = (s.settings.key(left), s.settings.key(right));
     let Some(Combo {
         input: Input::Key(code),
@@ -315,7 +315,7 @@ fn another_songs_folder_is_looked_beside_again() {
 
 #[test]
 fn a_volume_key_is_heard_as_a_key_while_one_is_awaited() {
-    let mut s = at_step(2);
+    let mut s = at_step(pages::OWN_STEP);
     s.settings.hotkeys.volume_up = Some(Combo::plain(Input::Key(63)));
     let before = s.settings.audio.master_volume;
     click(&mut s, 1100, Hit::Control(pages::LEFT_KEY));
@@ -393,6 +393,8 @@ fn the_two_profiles_of_the_play_set_what_players_usually_turn() {
         play.beatmap_colours,
         play.beatmap_hitsounds,
         play.hit_lighting,
+        play.hit_animations,
+        play.cursor_trail,
         play.countdown,
         play.combo_bursts,
     ] {
@@ -416,4 +418,27 @@ fn the_sensitivity_is_offered_with_the_precise_mouse_only() {
     assert!(!places(&mut s, 1100));
     s.settings.input.high_precision_mouse = true;
     assert!(places(&mut s, 1200));
+}
+
+#[test]
+fn a_list_stepped_through_takes_effect_once_at_the_end() {
+    use slam_input::WindowMode;
+    let mut s = at_step(pages::SCREEN_STEP);
+    let mode = |s: &ShellState| {
+        let mode = s.live_settings().window.mode;
+        WindowMode::ALL.iter().position(|m| *m == mode).unwrap()
+    };
+    let (before, count) = (mode(&s), WindowMode::ALL.len());
+    for i in 0..2 {
+        s.welcome_event(WelcomeEvent::Arrow(60, 1), (1100 + i * 100) * MS);
+        run(&mut s, 1150 + i * 100, &[]);
+        assert_eq!(mode(&s), before, "not on the way");
+    }
+    run(&mut s, 2100, &[]);
+    assert_eq!(mode(&s), (before + 2) % count);
+    assert_eq!(s.welcome.pick, None);
+    // Leaving the step does not lose the choice.
+    s.welcome_event(WelcomeEvent::Arrow(60, -1), 2200 * MS);
+    s.welcome_event(WelcomeEvent::Next, 2250 * MS);
+    assert_eq!(mode(&s), (before + 1) % count);
 }

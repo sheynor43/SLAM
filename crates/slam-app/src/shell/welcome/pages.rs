@@ -15,9 +15,11 @@ use crate::settings::import::{Import, Item, Source};
 use crate::settings::{Combo, DrawRate, KeySlot, Settings};
 
 pub(super) const IMPORT_STEP: usize = 1;
-pub(super) const GAME_STEP: usize = 3;
-pub(super) const LOOK_STEP: usize = 4;
-pub(super) const GUIDE_STEP: usize = 5;
+pub(super) const SCREEN_STEP: usize = 2;
+pub(super) const OWN_STEP: usize = 3;
+pub(super) const GAME_STEP: usize = 4;
+pub(super) const LOOK_STEP: usize = 5;
+pub(super) const GUIDE_STEP: usize = 6;
 
 pub(super) const FOLDER: Id = 1;
 pub(super) const STABLE: Id = 2;
@@ -44,6 +46,16 @@ const SKINS: Id = 24;
 const COLOURS: Id = 25;
 const LIGHTING: Id = 26;
 const SOUNDS: Id = 27;
+const HIT_ANIMATIONS: Id = 28;
+const TRAIL: Id = 29;
+const SCREEN_MODE: Id = 60;
+const DISPLAY: Id = 61;
+pub(super) const FULLSCREEN_SIZE: Id = 62;
+const WINDOWED_SIZE: Id = 63;
+const DRIVER: Id = 64;
+const RENDERER: Id = 65;
+pub(super) const DEVICE: Id = 66;
+const MINIMISE: Id = 67;
 pub(super) const STANDARD: Id = 31;
 pub(super) const PERFORMANCE: Id = 32;
 pub(super) const USUAL: Id = 33;
@@ -69,6 +81,20 @@ pub(super) fn slider_row(id: Id) -> Option<Row> {
     })
 }
 
+/// The list that `id` steps through.
+pub(super) fn list_row(id: Id) -> Option<Row> {
+    Some(match id {
+        SCREEN_MODE => Row::ScreenMode,
+        DISPLAY => Row::Display,
+        FULLSCREEN_SIZE => Row::FullscreenSize,
+        WINDOWED_SIZE => Row::WindowedSize,
+        DRIVER => Row::VideoDriver,
+        RENDERER => Row::Renderer,
+        DEVICE => Row::Device,
+        _ => return None,
+    })
+}
+
 pub(super) fn toggle_row(id: Id) -> Option<Row> {
     Some(match id {
         MOUSE => Row::MouseButtons,
@@ -78,7 +104,10 @@ pub(super) fn toggle_row(id: Id) -> Option<Row> {
         SKINS => Row::BeatmapSkins,
         COLOURS => Row::BeatmapColours,
         LIGHTING => Row::HitLighting,
+        HIT_ANIMATIONS => Row::HitAnimations,
+        TRAIL => Row::CursorTrail,
         SOUNDS => Row::BeatmapHitsounds,
+        MINIMISE => Row::MinimiseOnFocusLoss,
         _ => return None,
     })
 }
@@ -187,6 +216,8 @@ pub(super) fn set_sport(settings: &mut Settings, sport: bool) {
         (&mut play.beatmap_colours, usual.beatmap_colours),
         (&mut play.beatmap_hitsounds, usual.beatmap_hitsounds),
         (&mut play.hit_lighting, usual.hit_lighting),
+        (&mut play.hit_animations, usual.hit_animations),
+        (&mut play.cursor_trail, usual.cursor_trail),
         (&mut play.combo_bursts, usual.combo_bursts),
         (&mut play.countdown, usual.countdown),
         (&mut play.restart_animation, usual.restart_animation),
@@ -315,6 +346,33 @@ const FEATURES: [(&str, Icon, Scene); 6] = [
     ("sounds", Icon::Audio, Scene::Sounds),
 ];
 
+/// The rows' texts and the options of the lists the system fills.
+struct ListTexts(
+    slam_ui::settings_screen::SettingsLabels,
+    Vec<(usize, Vec<String>)>,
+);
+
+impl ListTexts {
+    fn option(&self, row: Row, at: usize, state: &ShellState) -> String {
+        if matches!(row, Row::FullscreenSize | Row::WindowedSize) {
+            return state
+                .rows
+                .size_text(row, at, state.live_settings())
+                .unwrap_or_else(|| {
+                    // The display's own size.
+                    self.0.rows[Row::Device as usize]
+                        .options
+                        .first()
+                        .cloned()
+                        .unwrap_or_default()
+                });
+        }
+        let outside = self.1.iter().find(|(r, _)| *r == row as usize);
+        let options = outside.map_or(&self.0.rows[row as usize].options, |(_, texts)| texts);
+        options.get(at).cloned().unwrap_or_default()
+    }
+}
+
 /// The texts' source.
 struct Words<'a>(&'a Localizer);
 
@@ -336,12 +394,13 @@ impl ShellState {
         let words = Words(localizer);
         let step = self.welcome.step;
         const NAMES: [&str; STEPS] = [
-            "language", "import", "own", "game", "look", "guide", "features",
+            "language", "import", "screen", "own", "game", "look", "guide", "features",
         ];
         let blocks = match step {
             0 => self.language_blocks(&words),
             IMPORT_STEP => self.import_blocks(&words),
-            2 => self.own_blocks(&words, localizer),
+            SCREEN_STEP => self.screen_blocks(&words, localizer),
+            OWN_STEP => self.own_blocks(&words, localizer),
             GAME_STEP => self.game_blocks(&words),
             LOOK_STEP => self.look_blocks(&words),
             GUIDE_STEP => self.guide_blocks(&words, localizer),
@@ -401,9 +460,17 @@ impl ShellState {
 
     fn toggle(&self, id: Id, words: &Words, name: &str) -> Setting {
         Setting {
+            note: words.of(&format!("welcome-{name}-note")),
+            ..self.plain_toggle(id, words, name)
+        }
+    }
+
+    /// A toggle whose name says it all.
+    fn plain_toggle(&self, id: Id, words: &Words, name: &str) -> Setting {
+        Setting {
             id,
             label: words.of(&format!("welcome-{name}")),
-            note: words.of(&format!("welcome-{name}-note")),
+            note: String::new(),
             value: Value::Toggle(
                 toggle_row(id)
                     .and_then(|row| self.rows.toggle_of(row, self.live_settings()))
@@ -588,6 +655,60 @@ impl ShellState {
         facts
     }
 
+    /// The list `id` as a stepper: its option as picked, or as the settings have it. `None`
+    /// when there is nothing to choose between.
+    fn stepper(&self, id: Id, note: String, texts: &ListTexts) -> Option<Setting> {
+        let row = list_row(id)?;
+        let (count, now) = self.rows.list_of(row, self.live_settings())?;
+        if count < 2 {
+            return None;
+        }
+        let at = match self.welcome.pick {
+            Some(pick) if pick.id == id => pick.option,
+            _ => now,
+        };
+        Some(Setting {
+            id,
+            label: texts.0.rows[row as usize].label.clone(),
+            note,
+            value: Value::Stepper(texts.option(row, at, self)),
+        })
+    }
+
+    fn screen_blocks(&self, words: &Words, localizer: &Localizer) -> Vec<Block> {
+        use slam_input::WindowMode;
+        let texts = ListTexts(
+            self.rows.labels(localizer),
+            self.rows.outside_options(localizer),
+        );
+        let of = |id| self.stepper(id, String::new(), &texts);
+        let size = match self.live_settings().window.mode {
+            WindowMode::Fullscreen => of(FULLSCREEN_SIZE),
+            WindowMode::Windowed => of(WINDOWED_SIZE),
+            _ => None,
+        };
+        let screen = [of(SCREEN_MODE), size, of(DISPLAY)];
+        // One system has the drivers, the other the renderers.
+        let driver = if cfg!(windows) { RENDERER } else { DRIVER };
+        let after = words.of("welcome-next-start");
+        let other = [of(DEVICE), self.stepper(driver, after, &texts)];
+        let mut blocks = vec![Block::Settings(vec![
+            (
+                words.of("welcome-screen"),
+                screen.into_iter().flatten().collect(),
+            ),
+            (
+                words.of("welcome-sound"),
+                other.into_iter().flatten().collect(),
+            ),
+        ])];
+        blocks.push(Block::Settings(vec![(
+            String::new(),
+            vec![self.toggle(MINIMISE, words, "minimise")],
+        )]));
+        blocks
+    }
+
     fn own_blocks(&self, words: &Words, localizer: &Localizer) -> Vec<Block> {
         let settings = self.live_settings();
         let labels = keybinds::key_labels(localizer);
@@ -711,22 +832,19 @@ impl ShellState {
                 ),
                 (words.of("welcome-mouse-card"), mouse),
             ]),
-            Block::Settings(vec![
-                (
-                    String::new(),
-                    vec![
-                        self.toggle(SKINS, words, "map-skins"),
-                        self.toggle(COLOURS, words, "map-colours"),
-                    ],
-                ),
-                (
-                    String::new(),
-                    vec![
-                        self.toggle(SOUNDS, words, "map-sounds"),
-                        self.toggle(LIGHTING, words, "lighting"),
-                    ],
-                ),
-            ]),
+            // Named so that they need no note: three cards of them fit.
+            Block::Settings(
+                [
+                    [(SKINS, "map-skins"), (COLOURS, "map-colours")],
+                    [(SOUNDS, "map-sounds"), (LIGHTING, "lighting")],
+                    [(HIT_ANIMATIONS, "hit-animations"), (TRAIL, "trail")],
+                ]
+                .map(|card| {
+                    let toggles = card.map(|(id, name)| self.plain_toggle(id, words, name));
+                    (String::new(), toggles.into())
+                })
+                .into(),
+            ),
         ]
     }
 

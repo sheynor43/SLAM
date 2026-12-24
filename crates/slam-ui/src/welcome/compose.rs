@@ -1082,6 +1082,11 @@ impl Pen {
                         ink: Ink::Text,
                     });
                     y += 78.0;
+                    if !setting.note.is_empty() {
+                        let at = [left, y - 8.0];
+                        y +=
+                            self.paragraph(&setting.note, (13.5, body), at, right - left, Ink::Dim);
+                    }
                 }
                 Value::Keys(keys, waiting) => {
                     let mut end = right;

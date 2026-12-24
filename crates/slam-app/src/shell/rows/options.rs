@@ -47,7 +47,9 @@ pub fn display_texts(localizer: &Localizer, entries: Vec<(String, [i32; 4])>) ->
             }
             None => localizer.format("settings-option-display", Some(&args)),
         }
-        .into_owned()
+        // A display may have no name of its own.
+        .trim_start_matches([' ', '\u{b7}'])
+        .to_owned()
     })
 }
 
@@ -280,6 +282,22 @@ impl Rows {
     ) -> Option<(usize, &crate::displays::SizeLists)> {
         let shown = self.displays.shown(settings.window.display)?;
         Some((shown, &self.displays.displays[shown]))
+    }
+
+    /// Option `at` of a resolution row as text; `None` for the display's own size.
+    pub(in crate::shell) fn size_text(
+        &self,
+        row: Row,
+        at: usize,
+        settings: &Settings,
+    ) -> Option<String> {
+        let (_, sizes) = self.shown_display(settings)?;
+        let size = if row == Row::FullscreenSize {
+            *sizes.fullscreen.get(at)?
+        } else {
+            sizes.windowed.get(at).copied()
+        };
+        size.map(|[width, height]| format!("{width} \u{d7} {height}"))
     }
 
     /// The option count and choice of the display and resolution rows for `settings`.

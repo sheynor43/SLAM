@@ -707,6 +707,7 @@ pub(super) fn run_with<B: render::Backend>(
                 dim: options.dim,
                 snaking: options.snaking(),
                 hit_lighting: options.hit_lighting,
+                hit_animations: options.hit_animations,
                 combo_bursts: options.combo_bursts,
                 key_overlay: options.key_overlay,
                 hud_animations: options.hud_animations,

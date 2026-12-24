@@ -58,6 +58,8 @@ pub struct PlayOptions {
     pub snaking_out: bool,
     /// Hit lighting on hits.
     pub hit_lighting: bool,
+    /// Lazer's `HitAnimations`.
+    pub hit_animations: bool,
     /// Combo burst images and sounds at milestones.
     pub combo_bursts: bool,
     /// The key overlay and its animation; `None` is off (ADR-0113).
@@ -385,6 +387,7 @@ pub(crate) fn apply_options(config: &mut LoaderConfig, options: PlayOptions, sam
     config.settings.scores_profile = options.rules;
     config.settings.snaking = options.snaking();
     config.settings.hit_lighting = options.hit_lighting;
+    config.settings.hit_animations = options.hit_animations;
     config.settings.combo_bursts = options.combo_bursts;
     config.settings.key_overlay = options.key_overlay;
     config.settings.hud_animations = options.hud_animations;
@@ -630,6 +633,7 @@ mod tests {
             snaking_in: false,
             snaking_out: false,
             hit_lighting: true,
+            hit_animations: true,
             combo_bursts: true,
             key_overlay: None,
             hud_animations: true,
@@ -873,6 +877,7 @@ mod tests {
                 snaking_in: on,
                 snaking_out: !on,
                 hit_lighting: on,
+                hit_animations: on,
                 combo_bursts: on,
                 key_overlay: on.then_some(slam_play::key_overlay::KeyAnimation::Lazer.into()),
                 cursor_trail: on,
@@ -889,6 +894,7 @@ mod tests {
                 }
             );
             assert_eq!(view.judgements.style.hit_lighting, on);
+            assert_eq!(view.circles.style.hit_animations, on);
             assert_eq!(view.cursor.trail_shown(), on);
             assert_eq!(view.resume.trail_shown(), on);
             link.free(Trash::Prepared(prepared));

@@ -214,6 +214,8 @@ pub enum Row {
     /// The gameplay cursor sends a ring out at each press (ADR-0159).
     CursorRipple,
     HitLighting,
+    /// Lazer's hit animations (ADR-0279).
+    HitAnimations,
     ComboBursts,
     /// Where the menu sounds come from (ADR-0120).
     MenuSounds,
@@ -327,7 +329,7 @@ pub enum Row {
 }
 
 impl Row {
-    pub const ALL: [Row; 197] = [
+    pub const ALL: [Row; 198] = [
         Row::QuickSetup,
         Row::OpenDataFolder,
         Row::MoveDataFolder,
@@ -461,6 +463,7 @@ impl Row {
         Row::CursorTrail,
         Row::CursorRipple,
         Row::HitLighting,
+        Row::HitAnimations,
         Row::ComboBursts,
         Row::MenuSounds,
         Row::MenuSoundsVolume,
@@ -711,6 +714,7 @@ impl Row {
             Row::SnakingIn => Some("settings-gameplay-snaking-in-hint"),
             Row::SnakingOut => Some("settings-gameplay-snaking-out-hint"),
             Row::HitLighting => Some("settings-gameplay-hit-lighting-hint"),
+            Row::HitAnimations => Some("settings-gameplay-hit-animations-hint"),
             Row::ComboBursts => Some("settings-gameplay-combo-bursts-hint"),
             Row::HudAnimations => Some("settings-gameplay-hud-animations-hint"),
             Row::HoldToConfirm => Some("settings-gameplay-hold-to-confirm-hint"),
@@ -936,6 +940,7 @@ impl Row {
             | Row::CursorTrail
             | Row::CursorRipple => "settings-group-cursor",
             Row::HitLighting
+            | Row::HitAnimations
             | Row::ComboBursts
             | Row::MenuBackground
             | Row::PauseMenuStyle
@@ -1139,6 +1144,7 @@ impl Row {
             | Row::CursorTrail
             | Row::CursorRipple
             | Row::HitLighting
+            | Row::HitAnimations
             | Row::ComboBursts
             | Row::SkipButton => section::SKIN,
             Row::MenuSounds | Row::MenuSoundsVolume | Row::MenuSoundsReset => section::SOUNDS,
@@ -1343,6 +1349,7 @@ impl Row {
             Row::SnakingIn => "settings-gameplay-snaking-in",
             Row::SnakingOut => "settings-gameplay-snaking-out",
             Row::HitLighting => "settings-gameplay-hit-lighting",
+            Row::HitAnimations => "settings-gameplay-hit-animations",
             Row::ComboBursts => "settings-gameplay-combo-bursts",
             Row::KeyOverlay => "settings-gameplay-key-overlay",
             Row::KeyOverlayAnimation => "settings-gameplay-key-overlay-animation",

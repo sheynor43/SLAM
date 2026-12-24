@@ -75,7 +75,23 @@ struct LaidFor {
     folder: Arc<str>,
     sets: usize,
     volumes: [f64; 3],
+    /// The displays' and the output devices' lists, and the window as it is: the player may
+    /// switch it with keys.
+    lists: (u64, usize),
+    window: slam_input::WindowState,
 }
+
+/// An option stepped to and not in force yet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Pick {
+    pub(super) id: Id,
+    pub(super) option: usize,
+    due_ns: u64,
+}
+
+/// A list stepped through takes effect this long after the last step: each resolution or
+/// device on the way would blink or stop the music.
+const PICK_NS: u64 = 800_000_000;
 
 #[derive(Default)]
 pub(super) struct WelcomeSide {
@@ -104,6 +120,7 @@ pub(super) struct WelcomeSide {
     pub(super) place: usize,
     pub(super) tried: bool,
     pub(super) feature: usize,
+    pub(super) pick: Option<Pick>,
     laid: Option<LaidFor>,
     dirty: bool,
     next_layout_ns: u64,
@@ -146,6 +163,7 @@ impl ShellState {
             ..WelcomeSide::default()
         };
         self.look_for_games();
+        self.device_list_request = true;
         if let Some(content) = self.lay_out_welcome() {
             self.welcome.window.open(content, now_ns, &self.theme);
             self.ui_sounds.push(MenuSound::Open);
@@ -172,6 +190,7 @@ impl ShellState {
     }
 
     fn close_welcome(&mut self, now_ns: u64) {
+        self.apply_pick();
         self.edit_from_welcome(true, |settings, _| settings.general.welcome_seen = true);
         self.welcome.waiting = None;
         self.welcome.window.close(now_ns, &self.theme);
@@ -228,6 +247,11 @@ impl ShellState {
                 audio.music_volume,
                 audio.hitsound_volume,
             ],
+            lists: (
+                self.rows.display_generation(),
+                self.rows.device_choice(self.live_settings()).0,
+            ),
+            window: self.live_settings().window.state(),
         }
     }
 
@@ -323,10 +347,24 @@ impl ShellState {
 
     fn turn_welcome(&mut self, step: usize) {
         if step != self.welcome.step {
+            self.apply_pick();
             self.welcome.go(step);
             self.show_place(0, 0);
             self.ui_sounds.push(MenuSound::Click);
         }
+    }
+
+    /// Puts the option stepped to in force.
+    fn apply_pick(&mut self) {
+        let Some(pick) = self.welcome.pick.take() else {
+            return;
+        };
+        let Some(row) = pages::list_row(pick.id) else {
+            return;
+        };
+        self.edit_from_welcome(true, |settings, rows| {
+            rows.apply(settings, row as usize, RowValue::Choice(pick.option));
+        });
     }
 
     fn show_place(&mut self, tab: usize, place: usize) {
@@ -430,7 +468,26 @@ impl ShellState {
                     self.ui_sounds.push(MenuSound::ClickSoft);
                 }
             }
-            WelcomeEvent::Arrow(..) => {}
+            WelcomeEvent::Arrow(id, way) => {
+                let Some(row) = pages::list_row(id) else {
+                    return;
+                };
+                if self.welcome.pick.is_some_and(|pick| pick.id != id) {
+                    self.apply_pick();
+                }
+                let Some((count, now)) = self.rows.list_of(row, self.live_settings()) else {
+                    return;
+                };
+                let from = self.welcome.pick.map_or(now, |pick| pick.option);
+                let count = count.max(1) as i32;
+                self.welcome.pick = Some(Pick {
+                    id,
+                    option: (from as i32 + i32::from(way)).rem_euclid(count) as usize,
+                    due_ns: now_ns.saturating_add(PICK_NS),
+                });
+                self.welcome.dirty = true;
+                self.ui_sounds.push(MenuSound::ClickSoft);
+            }
             WelcomeEvent::Tab(tab) if tab != self.welcome.tab && tab < GUIDE.len() => {
                 self.show_place(tab, 0);
                 self.ui_sounds.push(MenuSound::ClickSoft);
@@ -604,6 +661,9 @@ impl ShellState {
                 pictures.hide();
             }
             return;
+        }
+        if self.welcome.pick.is_some_and(|pick| now_ns >= pick.due_ns) {
+            self.apply_pick();
         }
         // Another songs folder may be another installation's.
         if self.welcome.window.is_open() && self.welcome.looked_beside != self.settings.paths.songs

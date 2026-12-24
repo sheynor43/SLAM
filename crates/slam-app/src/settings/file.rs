@@ -1249,6 +1249,13 @@ fn from_table(mut table: Table) -> Loaded {
     cx.field(
         &mut gameplay,
         "gameplay",
+        "hit_animations",
+        &mut settings.gameplay.hit_animations,
+        |_| Ok(()),
+    );
+    cx.field(
+        &mut gameplay,
+        "gameplay",
         "combo_bursts",
         &mut settings.gameplay.combo_bursts,
         |_| Ok(()),

@@ -511,6 +511,7 @@ fn specs_show_the_settings() {
         (Row::SnakingIn, false),
         (Row::SnakingOut, false),
         (Row::HitLighting, true),
+        (Row::HitAnimations, true),
         (Row::ComboBursts, true),
         (Row::KeyOverlay, false),
         (Row::HudAnimations, true),

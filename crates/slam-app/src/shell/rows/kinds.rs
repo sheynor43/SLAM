@@ -599,6 +599,9 @@ impl Rows {
             Row::HitLighting => RowKind::Toggle {
                 value: s.gameplay.hit_lighting,
             },
+            Row::HitAnimations => RowKind::Toggle {
+                value: s.gameplay.hit_animations,
+            },
             Row::ComboBursts => RowKind::Toggle {
                 value: s.gameplay.combo_bursts,
             },

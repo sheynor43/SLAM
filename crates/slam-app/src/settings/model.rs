@@ -1544,6 +1544,9 @@ pub struct Gameplay {
     pub snaking_out: bool,
     /// Hit lighting on hit circles and slider ends (lazer's `OsuSetting.HitLighting`).
     pub hit_lighting: bool,
+    /// Hit circles and slider ends grow and fade when hit (lazer's
+    /// `OsuRulesetSetting.HitAnimations`); off: they are gone almost at once.
+    pub hit_animations: bool,
     /// Shows combo burst images and plays their sounds at combo milestones.
     pub combo_bursts: bool,
     /// Shows the key overlay during play (lazer's `OsuSetting.KeyOverlay`, ADR-0113).
@@ -1641,6 +1644,7 @@ impl Default for Gameplay {
             snaking_in: false,
             snaking_out: false,
             hit_lighting: true,
+            hit_animations: true,
             combo_bursts: true,
             key_overlay: false,
             key_overlay_animation: KeyOverlayAnimation::default(),
@@ -1857,7 +1861,7 @@ pub enum BreakDisplay {
     /// The skin's section pass or fail (stable), the default.
     #[default]
     Section,
-    /// SLAM's ring with the time left.
+    /// SLAM's line with the time left (ADR-0278).
     Slam,
 }
 

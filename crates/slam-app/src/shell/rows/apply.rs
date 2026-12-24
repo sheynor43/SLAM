@@ -144,6 +144,7 @@ impl Rows {
             (Row::SnakingIn, RowValue::Toggle(v)) => settings.gameplay.snaking_in = v,
             (Row::SnakingOut, RowValue::Toggle(v)) => settings.gameplay.snaking_out = v,
             (Row::HitLighting, RowValue::Toggle(v)) => settings.gameplay.hit_lighting = v,
+            (Row::HitAnimations, RowValue::Toggle(v)) => settings.gameplay.hit_animations = v,
             (Row::ComboBursts, RowValue::Toggle(v)) => settings.gameplay.combo_bursts = v,
             (Row::KeyOverlay, RowValue::Toggle(v)) => settings.gameplay.key_overlay = v,
             (Row::HudAnimations, RowValue::Toggle(v)) => settings.gameplay.hud_animations = v,
