@@ -309,3 +309,12 @@ fn the_settings_do_not_take_back_what_is_being_dragged() {
     m.set_config(kept);
     assert_eq!(m.config(), kept);
 }
+
+#[test]
+fn the_tempo_shows_without_a_sound() {
+    let mut m = metronome(1);
+    m.show(&points(), 0.0);
+    assert_eq!((m.state().bpm, m.state().beats), (120.0, 4));
+    m.show(&points(), 6000.0);
+    assert_eq!((m.state().bpm, m.state().beats), (240.0, 3));
+}

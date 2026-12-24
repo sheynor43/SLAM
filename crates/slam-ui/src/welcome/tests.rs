@@ -178,7 +178,7 @@ fn every_way_out_closes_and_the_buttons_step() {
     assert_eq!(click(&mut welcome, Hit::Close), Some(WelcomeEvent::Close));
     assert_eq!(click(&mut welcome, Hit::Skip), Some(WelcomeEvent::Close));
     assert_eq!(click(&mut welcome, Hit::Back), Some(WelcomeEvent::Step(0)));
-    assert_eq!(click(&mut welcome, Hit::Next), Some(WelcomeEvent::Step(2)));
+    assert_eq!(click(&mut welcome, Hit::Next), Some(WelcomeEvent::Next));
     assert_eq!(
         click(&mut welcome, Hit::Step(4)),
         Some(WelcomeEvent::Step(4))

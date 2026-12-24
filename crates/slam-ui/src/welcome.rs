@@ -164,7 +164,9 @@ pub enum Hit {
 pub enum WelcomeEvent {
     /// The cross, Escape or "Skip".
     Close,
-    /// To this step; [`STEPS`] is past the last: done.
+    /// The main button: on with what the page offers.
+    Next,
+    /// To this step, and nothing else.
     Step(usize),
     Control(Id),
     /// A slider at this place of its track; `done` once it is let go.
@@ -456,7 +458,7 @@ impl Welcome {
         Some(match pressed {
             Hit::Close | Hit::Skip => WelcomeEvent::Close,
             Hit::Back => WelcomeEvent::Step(step.saturating_sub(1)),
-            Hit::Next => WelcomeEvent::Step(step + 1),
+            Hit::Next => WelcomeEvent::Next,
             Hit::Step(to) => WelcomeEvent::Step(usize::from(to)),
             Hit::Control(id) => WelcomeEvent::Control(id),
             Hit::Slider(_) => return None,

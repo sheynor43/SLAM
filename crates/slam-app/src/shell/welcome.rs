@@ -86,6 +86,8 @@ pub(super) struct WelcomeSide {
     pub(super) step: usize,
     pub(super) games: Option<Games>,
     looking: Option<mpsc::Receiver<Games>>,
+    /// The songs folder the games were looked for beside.
+    looked_beside: Option<PathBuf>,
     /// The game chosen to take the settings of; `chosen`: by the player.
     pub(super) source: Option<Source>,
     chosen: bool,
@@ -140,8 +142,18 @@ impl ShellState {
             fresh: self.settings == untouched,
             ..WelcomeSide::default()
         };
+        self.look_for_games();
+        if let Some(content) = self.lay_out_welcome() {
+            self.welcome.window.open(content, now_ns, &self.theme);
+            self.ui_sounds.push(MenuSound::Open);
+        }
+    }
+
+    /// Looks for the other games beside the songs folder there is now, on a thread.
+    fn look_for_games(&mut self) {
         let (tell, hear) = mpsc::channel();
         let songs = self.settings.paths.songs.clone();
+        self.welcome.looked_beside.clone_from(&songs);
         let looking = std::thread::Builder::new()
             .name("slam-games".into())
             .spawn(move || {
@@ -153,10 +165,6 @@ impl ShellState {
                 tracing::warn!("welcome: cannot look for other games: {e}");
                 self.welcome.games = Some(Games::default());
             }
-        }
-        if let Some(content) = self.lay_out_welcome() {
-            self.welcome.window.open(content, now_ns, &self.theme);
-            self.ui_sounds.push(MenuSound::Open);
         }
     }
 
@@ -299,7 +307,7 @@ impl ShellState {
         match scancode {
             KEY_ESCAPE => self.close_welcome(now_ns),
             KEY_RETURN | KEY_KEYPAD_ENTER => {
-                self.welcome_event(WelcomeEvent::Step(step + 1), now_ns);
+                self.welcome_event(WelcomeEvent::Next, now_ns);
             }
             KEY_LEFT if step > 0 => self.turn_welcome(step - 1),
             // Without what the button does on the way: an arrow brings nothing over.
@@ -345,17 +353,17 @@ impl ShellState {
     fn welcome_event(&mut self, event: WelcomeEvent, now_ns: u64) {
         match event {
             WelcomeEvent::Close => self.close_welcome(now_ns),
-            WelcomeEvent::Step(to) => {
-                let next = to == self.welcome.step + 1;
-                if next && self.welcome.step == pages::IMPORT_STEP {
+            WelcomeEvent::Next => {
+                if self.welcome.step == pages::IMPORT_STEP {
                     self.import_from_welcome();
                 }
-                if to >= STEPS {
+                if self.welcome.step + 1 == STEPS {
                     self.close_welcome(now_ns);
                 } else {
-                    self.turn_welcome(to);
+                    self.turn_welcome(self.welcome.step + 1);
                 }
             }
+            WelcomeEvent::Step(to) => self.turn_welcome(to.min(STEPS - 1)),
             WelcomeEvent::Control(id) => self.press_welcome(id),
             WelcomeEvent::Slide { id, to, done } => self.slide_welcome(id, to, done),
             WelcomeEvent::Arrow(pages::SKIN, way) => {
@@ -473,14 +481,15 @@ impl ShellState {
             return;
         };
         self.keep_known_skin(&mut import);
-        let skin = import.skin.clone();
+        // The same skin chosen already keeps its profile.
+        let skin = import
+            .skin
+            .take()
+            .filter(|name| *name != self.settings.skin.name);
         self.edit_from_welcome(true, |settings, _| import.apply(settings));
-        // The menus and the presets follow a skin chosen this way (ADR-0201); a profile made
-        // over another skin goes (ADR-0194).
+        // The menus and the presets follow a skin chosen this way (ADR-0201), and the profile
+        // of the one before goes (ADR-0194).
         if let Some(skin) = skin {
-            for settings in std::iter::once(&mut self.settings).chain(self.editing.as_mut()) {
-                settings.skin.profile = None;
-            }
             self.select_skin(skin);
         }
         self.welcome.imported = Some(source);
@@ -509,6 +518,11 @@ impl ShellState {
         if !self.welcome.window.shows(now_ns, &self.theme) {
             snapshot.welcome = None;
             return;
+        }
+        // Another songs folder may be another installation's.
+        if self.welcome.window.is_open() && self.welcome.looked_beside != self.settings.paths.songs
+        {
+            self.look_for_games();
         }
         if let Some(games) = self
             .welcome

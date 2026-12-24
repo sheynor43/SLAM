@@ -91,6 +91,14 @@ enum Strength {
     Part,
 }
 
+/// The beatmap's tempo at `time`; before the first timing point, that one's.
+fn bpm_at(points: &[TimingPoint], time: f64) -> f32 {
+    let beat_length = active_point(points, time)
+        .or(points.first())
+        .map_or(TimingPoint::DEFAULT_BEAT_LENGTH, |p| p.beat_length);
+    (60_000.0 / beat_length) as f32
+}
+
 /// One click of a timing point: which, and where it is in the bar.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Click {
@@ -500,6 +508,13 @@ impl Metronome {
         self.sounded = f64::NEG_INFINITY;
     }
 
+    /// Shows the tempo and the bar at `time` without a sound. Does not allocate.
+    pub fn show(&mut self, points: &[TimingPoint], time: f64) {
+        let click = Click::at(points, time, self.state.config.division);
+        self.state.bpm = bpm_at(points, time);
+        self.state.beats = click.beats;
+    }
+
     /// Clicks what falls due as the play goes on to `time`, heard with its music `lead_ms` of
     /// the beatmap from now. Does not allocate.
     pub fn play(
@@ -511,10 +526,7 @@ impl Metronome {
         sink: &mut impl VoiceSink,
     ) {
         let config = self.state.config;
-        let beat_length = active_point(points, time)
-            .or(points.first())
-            .map_or(TimingPoint::DEFAULT_BEAT_LENGTH, |p| p.beat_length);
-        self.state.bpm = (60_000.0 / beat_length) as f32;
+        self.state.bpm = bpm_at(points, time);
         let ahead = time + lead_ms.max(0.0);
         let click = Click::at(points, ahead, config.division);
         if let Some((last, _)) = self.last

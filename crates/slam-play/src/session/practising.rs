@@ -170,17 +170,20 @@ impl PlaySession {
         }
         let size = self.input.layout().window_size();
         self.metronome.follow(self.pointer, size);
+        // The global offset makes up for a delay of the device's, which the click has too: it
+        // goes with the music, not with the play.
+        let time = time.map(|time| time - self.offsets.global_ms * self.speed.rate);
         match time.filter(|_| self.practising()) {
-            // The global offset makes up for a delay of the device's, which the click has too:
-            // it goes with the music, not with the play.
-            Some(time) => self.metronome.play(
-                &self.timing,
-                time - self.offsets.global_ms * self.speed.rate,
-                lead_ms,
-                now_ns,
-                sink,
-            ),
-            None => self.metronome.rest(),
+            Some(time) => self
+                .metronome
+                .play(&self.timing, time, lead_ms, now_ns, sink),
+            None => {
+                self.metronome.rest();
+                // Quiet in an attempt that counts, its panel still says the tempo.
+                if let Some(time) = time {
+                    self.metronome.show(&self.timing, time);
+                }
+            }
         }
     }
 

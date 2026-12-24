@@ -13,7 +13,7 @@ use slam_play::input::{Binding, Bindings, Input};
 
 use super::dirs::{Os, absolute_env};
 use super::keys::{key_from_name, key_name};
-use super::model::{InputSettings, Settings};
+use super::model::{Combo, InputSettings, KeySlot, Settings};
 use super::stable::{self, Fs, RealFs};
 
 /// The game settings come from.
@@ -215,7 +215,15 @@ fn read_stable(folder: &Path, fs: &dyn Fs, user: Option<&str>) -> Option<Import>
         music_volume: ini.share("VolumeMusic", 100.0),
         hitsound_volume: ini.share("VolumeEffect", 100.0),
         effects_volume: ini.share("VolumeEffect", 100.0),
-        keys: KEY_SETTINGS.map(|(setting, _)| stable_key(ini.text(setting)?)),
+        // F11 and the like are SLAM's own.
+        keys: KEY_SETTINGS.map(|(setting, action)| {
+            stable_key(ini.text(setting)?).filter(|key| {
+                key.is_none_or(|code| {
+                    let combo = Combo::plain(Input::Key(code));
+                    Settings::key_allowed(KeySlot::Play(action, 0), combo)
+                })
+            })
+        }),
         mouse_buttons: ini.flag("MouseDisableButtons").map(|off| !off),
         sensitivity: ini
             .number("MouseSpeed")
@@ -245,7 +253,10 @@ fn read_lazer(folder: &Path, fs: &dyn Fs) -> Option<Import> {
         master_volume: framework.share("VolumeUniversal", 1.0),
         music_volume: framework.share("VolumeMusic", 1.0),
         effects_volume: framework.share("VolumeEffect", 1.0),
-        hitsound_volume: game.share("HitsoundVolume", 1.0),
+        // Lazer plays hitsounds at the effects' volume; some versions have their own.
+        hitsound_volume: game
+            .share("HitsoundVolume", 1.0)
+            .or_else(|| framework.share("VolumeEffect", 1.0)),
         sensitivity: framework
             .number("CursorSensitivity")
             .map(InputSettings::clean_sensitivity),
@@ -453,6 +464,16 @@ impl Import {
             settings.skin.name.clone_from(skin);
         }
         self.apply_keys(&mut settings.input);
+        // One input does one thing: a hotkey on a key that came over goes, as when the player
+        // binds it.
+        for code in self.keys.iter().flatten().flatten() {
+            let combo = Combo::plain(Input::Key(*code));
+            for slot in KeySlot::HOTKEYS {
+                if settings.key(slot) == Some(combo) {
+                    settings.clear_key(slot);
+                }
+            }
+        }
     }
 
     /// The imported keys replace the keyboard bindings of their actions and take their inputs

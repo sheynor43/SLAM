@@ -3501,6 +3501,10 @@ fn the_metronome_turned_on_makes_practice_and_sounds_in_nothing_else() {
     d.session.hold_practice(false, d.now);
     d.run(50);
     assert!(d.snapshot.practice.metronome.open);
+    assert!(
+        d.snapshot.practice.metronome.bpm > 0.0,
+        "quiet, it says the tempo"
+    );
     assert!(d.snapshot.practice.open, "the panel keeps the bar");
     assert!(!d.session.is_practising());
     click(&mut d, PanelLayout::new(640.0, 480.0).toggle);

@@ -135,7 +135,8 @@ impl ShellState {
             .as_ref()
             .filter(|p| p.motion.is_open())
             .and_then(|p| p.screen.listening_row())
-            .is_some();
+            .is_some()
+            || self.welcome.waiting.is_some();
         if listening {
             return false;
         }

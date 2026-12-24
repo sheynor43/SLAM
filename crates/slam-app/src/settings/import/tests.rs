@@ -368,3 +368,33 @@ fn lazer_storage_ini_moves_the_data() {
     let import = read(Source::Lazer, Path::new(&folder), &fs, None).unwrap();
     assert_eq!(import.dim, Some(0.2));
 }
+
+#[test]
+fn a_key_that_comes_over_leaves_its_hotkey_and_a_reserved_one_stays() {
+    let mut settings = Settings::default();
+    settings.hotkeys.practice = Some(Combo::plain(Input::Key(225)));
+    let import = Import {
+        keys: [Some(Some(225)), None, None],
+        ..Import::default()
+    };
+    import.apply(&mut settings);
+    assert_eq!(settings.hotkeys.practice, None);
+    let left = KeySlot::Play(Actions::LEFT, 0);
+    assert_eq!(settings.key(left), Some(Combo::plain(Input::Key(225))));
+
+    let fs = FakeFs::default().file("/osu!/osu!.a.cfg", "keyOsuLeft = F11\nkeyOsuRight = D");
+    let read = read(Source::Stable, Path::new("/osu!"), &fs, None).unwrap();
+    assert_eq!(read.keys, [None, Some(Some(7)), None]);
+}
+
+#[test]
+fn lazers_hitsounds_are_at_the_effects_volume() {
+    let fs = FakeFs::default()
+        .file("/lazer/game.ini", "DimLevel = 0.5")
+        .file("/lazer/framework.ini", "VolumeEffect = 0.2");
+    let read = read(Source::Lazer, Path::new("/lazer"), &fs, None).unwrap();
+    assert_eq!(
+        (read.hitsound_volume, read.effects_volume),
+        (Some(0.2), Some(0.2))
+    );
+}

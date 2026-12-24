@@ -157,6 +157,10 @@ fn settings_come_over_only_by_the_button_and_once() {
     run(&mut s, 1300, &[key(KEY_RIGHT)]);
     assert_eq!(s.settings, before);
     run(&mut s, 1400, &[key(KEY_LEFT)]);
+    run(&mut s, 1450, &[]);
+    click(&mut s, 1460, Hit::Step(2));
+    assert_eq!((&s.settings, s.welcome.step), (&before, 2), "nor a step");
+    s.turn_welcome(1);
     run(&mut s, 1500, &[]);
     click(&mut s, 1600, Hit::Next);
     assert_eq!((s.welcome.step, s.settings.audio.music_volume), (2, 0.25));
@@ -165,7 +169,7 @@ fn settings_come_over_only_by_the_button_and_once() {
     // Changed since: going through the step again does not undo it.
     s.settings.audio.music_volume = 0.7;
     s.turn_welcome(1);
-    s.welcome_event(WelcomeEvent::Step(2), 1700 * MS);
+    s.welcome_event(WelcomeEvent::Next, 1700 * MS);
     assert_eq!(s.settings.audio.music_volume, 0.7);
 }
 
@@ -273,4 +277,43 @@ fn every_page_has_its_texts_in_both_languages() {
             }
         }
     }
+}
+
+#[test]
+fn another_songs_folder_is_looked_beside_again() {
+    let mut s = at_step(0);
+    assert!(s.welcome.looking.is_none());
+    s.settings.paths.songs = Some("/nowhere/osu!/Songs".into());
+    s.welcome.games = None;
+    run(&mut s, 1100, &[]);
+    assert_eq!(s.welcome.looked_beside, s.settings.paths.songs);
+    assert!(s.welcome.looking.is_some() || s.welcome.games.is_some());
+}
+
+#[test]
+fn a_volume_key_is_heard_as_a_key_while_one_is_awaited() {
+    let mut s = at_step(2);
+    s.settings.hotkeys.volume_up = Some(Combo::plain(Input::Key(63)));
+    let before = s.settings.audio.master_volume;
+    click(&mut s, 1100, Hit::Control(pages::LEFT_KEY));
+    run(&mut s, 1200, &[key(63)]);
+    assert_eq!(s.welcome.refused, Some(KeySlot::VolumeUp));
+    assert_eq!(s.settings.audio.master_volume, before);
+}
+
+#[test]
+fn the_same_skin_coming_over_keeps_its_profile() {
+    let mut s = at_step(1);
+    s.settings.skin.profile = Some("mine".into());
+    s.welcome.source = Some(Source::Stable);
+    s.welcome.games = Some(Games {
+        stable: Some(Import {
+            skin: Some(None),
+            ..Import::default()
+        }),
+        ..Games::default()
+    });
+    s.welcome_event(WelcomeEvent::Next, 1100 * MS);
+    assert_eq!(s.welcome.imported, Some(Source::Stable));
+    assert_eq!(s.settings.skin.profile.as_deref(), Some("mine"));
 }
