@@ -1430,6 +1430,8 @@ impl SongSelectView {
             }
             place(search_from, frame_parts[1]);
             if list.sets.is_empty() {
+                // In place of the list, they come and go as its first card does.
+                let empty_from = mark();
                 if snapshot.status == SongSelectStatus::Ready {
                     let y = layout.list.y + theme.song_set_height * scale / 2.0;
                     left(&self.empty, layout.list.x, y, theme.disabled_text);
@@ -1457,6 +1459,10 @@ impl SongSelectView {
                         theme.text,
                     );
                 }
+                place(
+                    empty_from,
+                    crate::choreography::song_select_card(pose.stage, 0),
+                );
             } else {
                 if snapshot.row_count == 0 {
                     let y = layout.list.y + theme.song_set_height * scale / 2.0;
