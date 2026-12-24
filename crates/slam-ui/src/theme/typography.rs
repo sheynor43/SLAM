@@ -11,8 +11,7 @@ pub const fn units(px: f32) -> f32 {
     px * (768.0 / 1080.0)
 }
 
-/// How much larger the notices (the toast and the notifications' list) are than their mockup:
-/// their text reads as the settings' does.
+/// How much larger the toast is than its mockup: its text reads as the settings' does.
 pub const NOTICE_SCALE: f32 = 1.25;
 
 pub const XS: f32 = units(11.0);
