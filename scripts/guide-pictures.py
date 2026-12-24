@@ -15,6 +15,8 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LANGUAGES = ["en", "ru"]
 SCREENS = ["menu", "songs", "game", "options", "skins", "pins", "builder", "hud", "presets", "sounds"]
+# Those the guide comes closer to; they are kept in full size as well.
+CLOSE = ["menu", "songs", "game", "options", "skins"]
 # Artist, title, mapper, tempo, the background's two colours.
 SONGS = [
     ("Paper Lanterns", "Slow Tide", "marrow", 92, "#1b2a4a", "#4f86b8"),
@@ -113,7 +115,6 @@ def main():
 [general]
 language = "{language}"
 intro = false
-menu_scale = 1.2
 file_associations_offered = true
 [window]
 mode = "fullscreen"
@@ -142,15 +143,18 @@ songs = "{work}/Songs"
         folder = f"{work}/Songs/5 Violet Static - Afterimage"
         subprocess.run([slam, "screenshot", f"{folder}/Violet Static - Afterimage (marrow) [Hard].osu",
                         "--time", "21400", "--practice", "--size", "1920x1080", "--dim", "60",
-                        "--game-scale", "1.2", "--language", language, "--any-renderer",
+                        "--language", language, "--any-renderer",
                         "--out", f"{base}/game"], env=env, stdout=subprocess.DEVNULL, check=True)
         shot = os.path.join(base, "game", os.listdir(f"{base}/game")[0])
         shutil.move(shot, f"{base}/out/game.png")
         place = os.path.join(ROOT, "assets", "guide", language)
         os.makedirs(place, exist_ok=True)
         for screen in SCREENS:
-            subprocess.run(["magick", f"{base}/out/{screen}.png", "-resize", "1280x720", "-quality", "86",
-                            "-sampling-factor", "4:4:4", f"{place}/{screen}.jpg"], check=True)
+            sizes = [("", "960x540")] + [("-close", "1920x1080")] * (screen in CLOSE)
+            for ending, size in sizes:
+                subprocess.run(["magick", f"{base}/out/{screen}.png", "-filter", "Lanczos", "-resize", size,
+                                "-quality", "90", "-sampling-factor", "4:4:4",
+                                f"{place}/{screen}{ending}.jpg"], check=True)
             print(f"{place}/{screen}.jpg")
     if "--keep" in sys.argv:
         print(work)

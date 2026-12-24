@@ -1692,7 +1692,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 &welcome.content,
                 welcome.leaving.as_deref(),
                 r.logo.as_ref(),
-                &|scene| self.guide.region(&welcome.pictures, scene),
+                &|scene, close| self.guide.region(&welcome.pictures, scene, close),
                 r.white,
             );
             ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);

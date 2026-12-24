@@ -1,13 +1,13 @@
 //! Draws the window from its layout and its motion. Nothing here allocates.
 
 use slam_render::Color;
-use slam_render::atlas::AtlasRegion;
+use slam_render::atlas::{AtlasRegion, UvRect};
 use slam_render::shape::{Gradient, Shape, ShapeBatch};
 use slam_render::sprite::SpriteBatch;
 use slam_text::GlyphCache;
 
 use super::compose::{Ink, Piece, WelcomeContent};
-use super::{Hit, Scene, WelcomeFrame};
+use super::{Camera, Hit, Scene, WHOLE, WelcomeFrame};
 use crate::menu::Rect;
 use crate::menu::view::{LogoArt, push_whole};
 use crate::text::{push_icon, push_text};
@@ -25,8 +25,15 @@ const DIM: f32 = 0.62;
 const TURN: f32 = 36.0;
 const RISE: f32 = 14.0;
 const WINDOW_RISE: f32 = 26.0;
-/// A round of the dots' pulse.
+/// How much of the guide's picture is left of its light beside the place it shows.
+const DARK: f32 = 0.36;
+/// How much closer than the whole the camera is once only the picture for near shows.
+const NEAR: f32 = 0.3;
+/// A round of the pulse of the guide's place.
 const PULSE_NS: u64 = 1_800_000_000;
+
+/// The game's screens that are loaded: a scene's, or the one to see it from near.
+pub type Pictures<'a> = &'a dyn Fn(Scene, bool) -> Option<AtlasRegion>;
 
 pub struct WelcomeView {
     theme: Theme,
@@ -56,7 +63,7 @@ impl WelcomeView {
         content: &WelcomeContent,
         leaving: Option<&WelcomeContent>,
         art: Option<&LogoArt>,
-        pictures: &dyn Fn(Scene) -> Option<AtlasRegion>,
+        pictures: Pictures<'_>,
         white: AtlasRegion,
     ) {
         let open = frame.openness;
@@ -176,7 +183,7 @@ struct Pens<'a> {
     glyphs: &'a mut GlyphCache,
     frame: &'a WelcomeFrame,
     art: Option<&'a LogoArt>,
-    pictures: &'a dyn Fn(Scene) -> Option<AtlasRegion>,
+    pictures: Pictures<'a>,
     white: AtlasRegion,
     full: bool,
 }
@@ -238,6 +245,79 @@ impl Pens<'_> {
             height: size,
         };
         self.plate(&rect, size / 2.0, colour);
+    }
+
+    /// The guide's picture as `camera` sees it: its place lit and edged, the rest darker.
+    fn screen(
+        &mut self,
+        rect: &Rect,
+        radius: f32,
+        scene: Scene,
+        camera: Camera,
+        unit: f32,
+        alpha: f32,
+    ) {
+        let [x, y, size, left, top, width, height] = camera;
+        // The one for near comes in over the other on the way there.
+        let near = ((1.0 - size) / NEAR).clamp(0.0, 1.0);
+        let far = (self.pictures)(scene, false);
+        let close = (self.pictures)(scene, true).filter(|_| near > 0.0);
+        let layers = [far.map(|p| (p, 1.0)), close.map(|p| (p, near))];
+        if far.is_none() && close.is_none() {
+            return;
+        }
+        let place_of = |[x0, y0, x1, y1]: [f32; 4]| Rect {
+            x: rect.x + rect.width * x0,
+            y: rect.y + rect.height * y0,
+            width: rect.width * (x1 - x0),
+            height: rect.height * (y1 - y0),
+        };
+        // A part of what shows, 0 to 1, as a rounded piece of the pictures.
+        let mut part = |part: [f32; 4], radius: f32, colour: Color| {
+            let [x0, y0, x1, y1] = part;
+            let at = place_of(part);
+            for (picture, opacity) in layers.into_iter().flatten() {
+                let whole = picture.uv;
+                let (wide, tall) = (whole.u1 - whole.u0, whole.v1 - whole.v0);
+                self.shapes.push_shape(&Shape {
+                    radius,
+                    ..Shape::new(
+                        picture.texture,
+                        UvRect {
+                            u0: whole.u0 + wide * (x + size * x0),
+                            v0: whole.v0 + tall * (y + size * y0),
+                            u1: whole.u0 + wide * (x + size * x1),
+                            v1: whole.v0 + tall * (y + size * y1),
+                        },
+                        [at.x, at.y],
+                        [at.width, at.height],
+                        faded(colour, alpha * opacity),
+                    )
+                });
+            }
+        };
+        part([0.0, 0.0, 1.0, 1.0], radius, Color::rgb(DARK, DARK, DARK));
+        let (dx, dy) = (4.0 * unit / rect.width, 4.0 * unit / rect.height);
+        let place = [
+            ((left - x) / size - dx).clamp(0.0, 1.0),
+            ((top - y) / size - dy).clamp(0.0, 1.0),
+            ((left + width - x) / size + dx).clamp(0.0, 1.0),
+            ((top + height - y) / size + dy).clamp(0.0, 1.0),
+        ];
+        let corner = 9.0 * unit;
+        part(place, corner, Color::WHITE);
+        let edge = place_of(place);
+        let theme = &self.view.theme;
+        let pulse = if self.full {
+            let t = (self.frame.now_ns % PULSE_NS) as f32 / PULSE_NS as f32;
+            0.5 + 0.5 * (t * std::f32::consts::TAU).sin()
+        } else {
+            0.5
+        };
+        let glow = faded(theme.primary, (0.08 + 0.14 * pulse) * alpha);
+        self.plate(&edge, corner, glow);
+        let colour = faded(theme.primary_light, (0.7 + 0.3 * pulse) * alpha);
+        self.outline(&edge, corner, 2.0 * unit, colour);
     }
 
     /// Records `piece`; `live` on the page there is, which the pointer and motion are of.
@@ -380,11 +460,11 @@ impl Pens<'_> {
                 from,
                 part,
             } => {
-                if let Some(picture) = (self.pictures)(scene) {
+                if let Some(picture) = (self.pictures)(scene, false) {
                     let rect = moved(rect, shift);
                     let whole = picture.uv;
                     let tall = whole.v1 - whole.v0;
-                    let uv = slam_render::atlas::UvRect {
+                    let uv = UvRect {
                         v0: whole.v0 + tall * from,
                         v1: whole.v0 + tall * (from + part),
                         ..whole
@@ -401,30 +481,21 @@ impl Pens<'_> {
                     });
                 }
             }
-            Piece::Dot {
-                at,
-                size,
-                index,
-                control,
+            Piece::Screen {
+                rect,
+                radius,
+                scene,
             } => {
+                let camera = if live { self.frame.camera } else { WHOLE };
+                let rect = moved(rect, shift);
+                self.screen(&rect, radius, scene, camera, unit, alpha);
+            }
+            Piece::Mark { rect, control, hit } => {
                 let on = self.control(content, control, live);
-                let at = [at[0] + shift[0], at[1] + shift[1]];
-                let colour = theme.primary.mix(theme.control_accent, on);
-                let light = self.light(Hit::Dot(index), live);
-                let pulse = if self.full {
-                    // One after another, so that they read as a set.
-                    let late = u64::from(index) * PULSE_NS / 6;
-                    let t = ((self.frame.now_ns + PULSE_NS - late) % PULSE_NS) as f32;
-                    0.5 + 0.5 * (t / PULSE_NS as f32 * std::f32::consts::TAU).sin()
-                } else {
-                    0.0
-                };
-                let size = size * (1.0 + 0.18 * on);
-                let halo = size * (1.45 + 0.3 * pulse + 0.2 * light);
-                self.disc(at, halo, faded(colour, (0.36 - 0.12 * pulse) * alpha));
-                // A dark edge parts it from a plate of its own colour.
-                self.disc(at, size + 5.0 * unit, ink(Ink::Bg(0)));
-                self.disc(at, size, faded(colour, alpha));
+                let rect = moved(rect, shift);
+                let light = 0.25 * self.light(hit, live);
+                let colour = theme.bg[3].mix(theme.primary, on).mix(theme.text, light);
+                self.plate(&rect, rect.height / 2.0, faded(colour, alpha));
             }
             Piece::Icon {
                 rect,

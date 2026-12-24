@@ -41,6 +41,12 @@ pub const MINI_CELLS: u16 = 6;
 pub const FILTER_CELLS: u16 = 8;
 /// Cells of a line of preset chips.
 pub const CHIP_CELLS: u16 = 6;
+/// The room at each side of a chip's content, in cells.
+pub const CHIP_PAD: f32 = 1.5;
+/// The plus of the add chip as it is seen (its picture has edges of its own) and the gap
+/// after it, in cells.
+pub const CHIP_PLUS: f32 = 1.75 * 14.0 / 24.0;
+pub const CHIP_PLUS_GAP: f32 = 0.75;
 /// The gap between chips, in cells.
 pub const CHIP_GAP: f32 = 1.0;
 /// Cells of the empty state's picture, heading and paragraph.

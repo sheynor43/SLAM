@@ -19,10 +19,10 @@ mod view;
 
 pub use compose::WelcomeContent;
 pub use scenes::Scene;
-pub use view::{MAX_WELCOME_GLYPHS, MAX_WELCOME_SHAPES, WelcomeView};
+pub use view::{MAX_WELCOME_GLYPHS, MAX_WELCOME_SHAPES, Pictures, WelcomeView};
 
 /// The steps of the window.
-pub const STEPS: usize = 6;
+pub const STEPS: usize = 7;
 /// The controls whose motion a page has.
 pub const MAX_CONTROLS: usize = 48;
 /// The blocks a page comes in by.
@@ -125,16 +125,18 @@ pub enum Block {
     Place(Icon, String, String, Badge, (Id, String)),
     /// Choices under one another beside a card of what the chosen one changes.
     Import(Vec<Choice>, String, Vec<Fact>),
-    /// The guide: tabs, a picture with places to point at, and what the chosen one is.
+    /// The guide, a place at a time: tabs, a picture that comes closer to the place, what
+    /// it is, and what to do there.
     Guide {
         tabs: Vec<String>,
         tab: usize,
         scene: Scene,
-        dot: usize,
-        /// The places' names, listed beside the picture.
-        names: Vec<String>,
+        /// Which of the scene's places is shown.
+        place: usize,
         title: String,
         note: String,
+        /// What to do, one after another.
+        how: Vec<String>,
         /// The key that does it, a word under it, and whether the player has tried it.
         key: Option<(String, String, bool)>,
     },
@@ -170,7 +172,8 @@ pub enum Hit {
     Slider(Id),
     Arrow(Id, i8),
     Tab(u8),
-    Dot(u8),
+    /// A place of the guide's screen.
+    Place(u8),
     Feature(u8),
 }
 
@@ -181,6 +184,8 @@ pub enum WelcomeEvent {
     Close,
     /// The main button: on with what the page offers.
     Next,
+    /// The button beside it: back where the player was.
+    Back,
     /// To this step, and nothing else.
     Step(usize),
     Control(Id),
@@ -192,9 +197,17 @@ pub enum WelcomeEvent {
     },
     Arrow(Id, i8),
     Tab(usize),
-    Dot(usize),
+    Place(usize),
     Feature(usize),
 }
+
+/// What of the guide's picture shows and what is lit on it, as parts of its width and
+/// height: the left, the top and the size of what shows, then the left, the top, the width
+/// and the height of the place.
+pub(crate) type Camera = [f32; 7];
+
+/// All of the picture, all of it lit.
+pub(crate) const WHOLE: Camera = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0];
 
 /// The motion of the window as the draw side needs it.
 #[derive(Clone, Copy, Debug)]
@@ -210,6 +223,7 @@ pub struct WelcomeFrame {
     pub controls: [f32; MAX_CONTROLS],
     /// Where the rail's plate is, in steps.
     pub rail: f32,
+    pub camera: Camera,
     pub hover: Option<Hit>,
     /// The one pointed at before, and how lit both are.
     pub hovered: Option<Hit>,
@@ -227,6 +241,7 @@ impl Default for WelcomeFrame {
             blocks: [1.0; MAX_BLOCKS],
             controls: [0.0; MAX_CONTROLS],
             rail: 0.0,
+            camera: WHOLE,
             hover: None,
             hovered: None,
             light: [0.0; 2],
@@ -244,6 +259,8 @@ const STAGGER_MS: f32 = 40.0;
 const BLOCK_MS: f32 = 260.0;
 const CONTROL_MS: f32 = 180.0;
 const LIGHT_MS: f32 = 120.0;
+/// The guide's picture goes to another place.
+const CAMERA_MS: f32 = 560.0;
 
 fn ns(ms: f32) -> u64 {
     Theme::ns(ms)
@@ -267,6 +284,7 @@ pub struct Welcome {
     block_ns: [u64; MAX_BLOCKS],
     controls: [Towards; MAX_CONTROLS],
     rail: Towards,
+    camera: [Towards; 7],
     hover: Option<Hit>,
     hovered: Option<Hit>,
     light: [Towards; 2],
@@ -288,6 +306,7 @@ impl Default for Welcome {
             block_ns: [0; MAX_BLOCKS],
             controls: [Towards::default(); MAX_CONTROLS],
             rail: Towards::default(),
+            camera: WHOLE.map(|value| Towards::rest(value, 0)),
             hover: None,
             hovered: None,
             light: [Towards::default(); 2],
@@ -392,6 +411,16 @@ impl Welcome {
                 control.aim(value, now_ns, ns(CONTROL_MS), ease_out_cubic);
             }
         }
+        if let Some((scene, to)) = content.camera() {
+            let shown = self.content.as_ref().and_then(|before| before.camera());
+            // Another screen is seen whole first.
+            if turned || shown.is_none_or(|(before, _)| before != scene) {
+                self.camera = WHOLE.map(|value| Towards::rest(value, now_ns));
+            }
+            for (part, to) in self.camera.iter_mut().zip(to) {
+                part.aim(to, now_ns, ns(CAMERA_MS), ease_in_out_cubic);
+            }
+        }
         if turned {
             self.block_ns = [now_ns; MAX_BLOCKS];
             let step = content.step();
@@ -483,17 +512,16 @@ impl Welcome {
         if content.hit(at) != Some(pressed) {
             return None;
         }
-        let step = content.step();
         Some(match pressed {
             Hit::Close | Hit::Skip => WelcomeEvent::Close,
-            Hit::Back => WelcomeEvent::Step(step.saturating_sub(1)),
+            Hit::Back => WelcomeEvent::Back,
             Hit::Next => WelcomeEvent::Next,
             Hit::Step(to) => WelcomeEvent::Step(usize::from(to)),
             Hit::Control(id) => WelcomeEvent::Control(id),
             Hit::Slider(_) => return None,
             Hit::Arrow(id, way) => WelcomeEvent::Arrow(id, way),
             Hit::Tab(tab) => WelcomeEvent::Tab(usize::from(tab)),
-            Hit::Dot(dot) => WelcomeEvent::Dot(usize::from(dot)),
+            Hit::Place(place) => WelcomeEvent::Place(usize::from(place)),
             Hit::Feature(i) => WelcomeEvent::Feature(usize::from(i)),
         })
     }
@@ -528,6 +556,10 @@ impl Welcome {
                 if full { ns(TURN_MS) } else { 0 },
                 ease_in_out_cubic,
             ),
+            camera: self.camera.map(|part| {
+                let length = if full { ns(CAMERA_MS) } else { 0 };
+                part.at(now_ns, length, ease_in_out_cubic)
+            }),
             hover: self.hover,
             hovered: self.hovered,
             light: [at(&self.light[0], LIGHT_MS), at(&self.light[1], LIGHT_MS)],

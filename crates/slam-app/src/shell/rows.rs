@@ -507,6 +507,14 @@ impl Rows {
         }
     }
 
+    /// Whether the toggle `row` is on in `settings`; `None` for another kind of row.
+    pub fn toggle_of(&self, row: Row, settings: &Settings) -> Option<bool> {
+        match self.kind(row, settings) {
+            RowKind::Toggle { value } => Some(value),
+            _ => None,
+        }
+    }
+
     /// The widget of row `row` with the values of `settings`, for the quick settings of the
     /// screen before play (ADR-0190); `None` for a row without a value to change.
     pub fn quick_widget(&self, row: Row, settings: &Settings) -> Option<RowWidget> {
@@ -627,6 +635,7 @@ impl Rows {
                     screen.set_skin_actions(i, skin_actions_enabled(selected));
                 }
                 Row::FileAssociations => screen.set_hint(i, true),
+                Row::DiscordPresence => screen.set_disabled(i, !crate::discord::registered()),
                 Row::Sensitivity => {
                     screen.set_disabled(i, !high_precision);
                     screen.set_hint(i, !high_precision);

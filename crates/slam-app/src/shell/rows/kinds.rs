@@ -128,7 +128,7 @@ impl Rows {
                 selected: 0,
             },
             Row::DiscordPresence => RowKind::Toggle {
-                value: s.general.discord_presence,
+                value: s.general.discord_presence && crate::discord::registered(),
             },
             Row::FileAssociations => RowKind::Toggle {
                 value: s.general.file_associations,

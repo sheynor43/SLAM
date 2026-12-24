@@ -9,8 +9,8 @@ use slam_text::{FontRegistry, Icon, NORMAL_WIDTH};
 
 use super::scenes::{ASPECT, Scene};
 use super::{
-    Badge, Block, Choice, Fact, Feature, Hit, Id, MAX_BLOCKS, MAX_CONTROLS, Mark, Page, STEPS,
-    Setting, Swatch, Value,
+    Badge, Block, Camera, Choice, Fact, Feature, Hit, Id, MAX_BLOCKS, MAX_CONTROLS, Mark, Page,
+    STEPS, Setting, Swatch, Value,
 };
 use crate::menu::Rect;
 use crate::menu::view::{Face, Line, Typesetter};
@@ -115,12 +115,17 @@ pub(super) enum Piece {
         from: f32,
         part: f32,
     },
-    /// A place of the guide's picture to point at.
-    Dot {
-        at: [f32; 2],
-        size: f32,
-        index: u8,
+    /// The guide's picture, by the camera, its place lit.
+    Screen {
+        rect: Rect,
+        radius: f32,
+        scene: Scene,
+    },
+    /// One of the marks of how far through a screen's places the player is.
+    Mark {
+        rect: Rect,
         control: usize,
+        hit: Hit,
     },
     Icon {
         rect: Rect,
@@ -163,6 +168,7 @@ pub struct WelcomeContent {
     pub(super) lines: Vec<Line>,
     hits: Vec<(Rect, Hit)>,
     controls: Vec<f32>,
+    camera: Option<(Scene, Camera)>,
     keys: [u64; MAX_BLOCKS],
 }
 
@@ -180,8 +186,12 @@ const CAPS: u16 = 700;
 /// The steps a text is made smaller by to fit.
 const FIT_STEPS: [f32; 4] = [1.0, 0.92, 0.85, 0.78];
 
-/// The widest the guide's picture gets; its places are listed beside it.
-const GUIDE_PICTURE: f32 = 640.0;
+/// The width of the guide's picture; what it shows is told beside it.
+const GUIDE_PICTURE: f32 = 592.0;
+/// How much wider than its place the part of the picture that shows is, and the least of the
+/// picture that does: closer, it would be blurred.
+const GUIDE_AROUND: f32 = 1.7;
+const GUIDE_CLOSEST: f32 = 0.35;
 
 /// The colour schemes in a row.
 const SWATCHES: usize = 7;
@@ -220,6 +230,7 @@ impl WelcomeContent {
             lines: Vec::with_capacity(96),
             hits: Vec::with_capacity(48),
             controls: Vec::with_capacity(MAX_CONTROLS),
+            camera: None,
             block: None,
             alpha: 1.0,
         };
@@ -234,11 +245,16 @@ impl WelcomeContent {
         let mut hasher = DefaultHasher::new();
         (&page.title, &page.lead).hash(&mut hasher);
         keys[0] = hasher.finish();
+        // The guide's words come in by themselves, under its picture that stays.
+        if let [Block::Guide { .. }] = page.blocks[..] {
+            keys[2] = words_of_guide(&page.blocks[0]);
+        }
         let Pen {
             parts,
             lines,
             hits,
             controls,
+            camera,
             ..
         } = pen;
         WelcomeContent {
@@ -250,6 +266,7 @@ impl WelcomeContent {
             lines,
             hits,
             controls,
+            camera,
             keys,
         }
     }
@@ -265,6 +282,11 @@ impl WelcomeContent {
 
     pub(super) fn control(&self, index: usize) -> f32 {
         self.controls.get(index).copied().unwrap_or(0.0)
+    }
+
+    /// The guide's picture and where on it the camera goes.
+    pub(super) fn camera(&self) -> Option<(Scene, Camera)> {
+        self.camera
     }
 
     /// Changes when the texts of block `index` do.
@@ -329,8 +351,8 @@ fn texts_of(block: &Block) -> u64 {
                 (&f.name, &f.value, f.changes).hash(&mut h);
             }
         }
-        // The picture and the names stay as the player goes from place to place.
-        Block::Guide { tab, names, .. } => (tab, names).hash(&mut h),
+        // The picture stays as the player goes from place to place.
+        Block::Guide { tab, tabs, .. } => (tab, tabs).hash(&mut h),
         Block::Features(items, chosen) => {
             chosen.hash(&mut h);
             for f in items {
@@ -339,6 +361,26 @@ fn texts_of(block: &Block) -> u64 {
         }
     }
     h.finish()
+}
+
+/// As [`texts_of`], of what the guide tells about its place.
+fn words_of_guide(block: &Block) -> u64 {
+    let mut h = DefaultHasher::new();
+    if let Block::Guide {
+        title, note, how, ..
+    } = block
+    {
+        (title, note, how).hash(&mut h);
+    }
+    h.finish()
+}
+
+/// Where the camera goes to show `place`, which is left with some room around it.
+fn camera_to(place: [f32; 4]) -> Camera {
+    let [x, y, w, h] = place;
+    let size = (w.max(h) * GUIDE_AROUND).clamp(GUIDE_CLOSEST, 1.0);
+    let from = |start: f32, long: f32| (start + (long - size) / 2.0).clamp(0.0, 1.0 - size);
+    [from(x, w), from(y, h), size, x, y, w, h]
 }
 
 /// Lays pieces out one after another. Places and sizes are the mockup's pixels from the
@@ -353,6 +395,7 @@ pub(super) struct Pen {
     lines: Vec<Line>,
     hits: Vec<(Rect, Hit)>,
     controls: Vec<f32>,
+    camera: Option<(Scene, Camera)>,
     block: Option<u8>,
     alpha: f32,
 }
@@ -733,59 +776,7 @@ impl Pen {
                 height + 24.0
             }
             Block::Import(items, title, facts) => self.import(items, title, facts, [x, y], room),
-            Block::Guide {
-                tabs,
-                tab,
-                scene,
-                dot,
-                names,
-                title,
-                note,
-                key,
-            } => {
-                self.tabs(tabs, *tab, [x, y]);
-                let (card, gap) = (100.0, 14.0);
-                let top = y + 52.0;
-                let height = (bottom - card - gap - top).min(GUIDE_PICTURE / ASPECT);
-                let width = height * ASPECT;
-                self.picture(*scene, [x, top, width, height]);
-                // A place's number on the picture and its row beside it move together.
-                let controls: Vec<usize> = (0..scene.places().len())
-                    .map(|i| self.control(f32::from(u8::from(i == *dot))))
-                    .collect();
-                for (i, place) in scene.places().iter().enumerate() {
-                    let place = [x + width * place[0], top + height * place[1]];
-                    self.dot(i, place, 22.0, controls[i]);
-                    let area = self.rect([place[0] - 18.0, place[1] - 18.0, 36.0, 36.0]);
-                    self.hits.push((area, Hit::Dot(i as u8)));
-                }
-                let left = x + width + gap;
-                let count = names.len().max(1) as f32;
-                let row = ((height + 8.0) / count - 8.0).min(62.0);
-                for (i, name) in names.iter().enumerate().take(controls.len()) {
-                    let area = [left, top + i as f32 * (row + 8.0), x + room - left, row];
-                    self.plate(area, 10.0, Ink::Bg(1), Some(Hit::Dot(i as u8)));
-                    let rect = self.rect(area);
-                    self.put(Piece::Chosen {
-                        rect,
-                        radius: 10.0 * self.unit,
-                        control: controls[i],
-                    });
-                    let middle = area[1] + row / 2.0;
-                    self.dot(i, [left + 24.0, middle], 22.0, controls[i]);
-                    let (line, tall) = self.fitted(name, 15.0, self.strong, area[2] - 58.0);
-                    let at = self.rect([left + 46.0, middle - tall / 2.0, 0.0, 0.0]);
-                    let ink = if i == *dot { Ink::Text } else { Ink::Dim };
-                    self.put(Piece::Text {
-                        line,
-                        at: [at.x, at.y],
-                        ink,
-                    });
-                }
-                let under = top + height + gap;
-                self.explained(title, note, key.as_ref(), [x, under, room, card]);
-                bottom - y
-            }
+            Block::Guide { .. } => self.guide(block, [x, y], room, bottom),
             Block::Features(items, chosen) => self.features(items, *chosen, [x, y], room, bottom),
         }
     }
@@ -831,19 +822,6 @@ impl Pen {
         }
         let rows = items.len().div_ceil(SWATCHES) as f32;
         rows * (height + gap) - gap + 24.0
-    }
-
-    /// A place's number, its middle at `place`.
-    fn dot(&mut self, index: usize, place: [f32; 2], size: f32, control: usize) {
-        let rect = self.rect([place[0], place[1], 0.0, 0.0]);
-        self.put(Piece::Dot {
-            at: [rect.x, rect.y],
-            size: size * self.unit,
-            index: index as u8,
-            control,
-        });
-        let number = (index + 1).to_string();
-        self.label(&number, (13.0, CAPS), place, Align::Middle, Ink::OnPrimary);
     }
 
     /// The part of `scene`'s picture that fills `area`.
@@ -1254,45 +1232,101 @@ impl Pen {
         }
     }
 
-    /// What the chosen place is, and the key that does it.
-    fn explained(
-        &mut self,
-        title: &str,
-        note: &str,
-        key: Option<&(String, String, bool)>,
-        [x, y, w, h]: [f32; 4],
-    ) {
+    /// The guide: the picture, beside it what the place on it is and the key that does it,
+    /// and under both what to do, one card after another.
+    fn guide(&mut self, block: &Block, [x, y]: [f32; 2], room: f32, bottom: f32) -> f32 {
+        let Block::Guide {
+            tabs,
+            tab,
+            scene,
+            place,
+            title,
+            note,
+            how,
+            key,
+        } = block
+        else {
+            return 0.0;
+        };
         let (strong, body) = (self.strong, self.body);
-        self.plate([x, y, w, h], 12.0, Ink::Bg(1), None);
-        let mut room = w - 36.0;
-        if let Some((key, word, done)) = key {
-            let cap = (self.width_of(key, 16.0, strong) + 24.0).max(52.0);
-            let wide = cap.max(self.width_of(word, 13.0, body));
-            let middle = x + w - 18.0 - wide / 2.0;
-            let ink = if *done { Ink::Good } else { Ink::Primary };
-            let area = [middle - cap / 2.0, y + 16.0, cap, 42.0];
-            self.plate(area, 9.0, ink, None);
-            let inner = [area[0] + 2.0, area[1] + 2.0, cap - 4.0, 38.0];
-            self.plate(inner, 7.5, Ink::Bg(3), None);
-            let at = [middle, y + 37.0];
-            self.label(key, (16.0, strong), at, Align::Middle, Ink::Text);
-            let ink = if *done { Ink::Good } else { Ink::Dim };
-            self.label(word, (13.0, body), [middle, y + 75.0], Align::Middle, ink);
-            room -= wide + 22.0;
+        self.tabs(tabs, *tab, [x, y]);
+        let (gap, top) = (14.0, y + 52.0);
+        let (width, height) = (GUIDE_PICTURE, GUIDE_PICTURE / ASPECT);
+        let area = [x, top, width, height];
+        self.plate(area, 12.0, Ink::Sky, None);
+        let rect = self.rect(area);
+        self.put(Piece::Screen {
+            rect,
+            radius: 12.0 * self.unit,
+            scene: *scene,
+        });
+        let places = scene.places();
+        if let Some(place) = places.get(*place) {
+            self.camera = Some((*scene, camera_to(*place)));
         }
-        let (first, a) = self.measure(title, 17.0, strong, room);
-        let (second, b) = self.measure(note, 14.5, body, room);
-        let rect = self.rect([x + 18.0, y + (h - a - b - 3.0) / 2.0, 0.0, 0.0]);
-        self.put(Piece::Text {
-            line: first,
-            at: [rect.x, rect.y],
-            ink: Ink::Text,
-        });
-        self.put(Piece::Text {
-            line: second,
-            at: [rect.x, rect.y + (a + 3.0) * self.unit],
-            ink: Ink::Dim,
-        });
+
+        let left = x + width + gap;
+        let wide = x + room - left;
+        self.plate([left, top, wide, height], 12.0, Ink::Bg(1), None);
+        let (inner, room_in) = (left + 18.0, wide - 36.0);
+        // How far through this screen the player is; each mark leads to its place.
+        let count = places.len().max(1) as f32;
+        let mark = (room_in - 6.0 * (count - 1.0)) / count;
+        for i in 0..places.len() {
+            let control = self.control(f32::from(u8::from(i <= *place)));
+            let at = inner + i as f32 * (mark + 6.0);
+            let rect = self.rect([at, top + 18.0, mark, 4.0]);
+            let hit = Hit::Place(i as u8);
+            self.put(Piece::Mark { rect, control, hit });
+            let area = self.rect([at - 3.0, top + 6.0, mark + 6.0, 28.0]);
+            self.hits.push((area, hit));
+        }
+
+        // The words change with the place, the picture does not.
+        self.block = self.block.map(|block| block + 1);
+        let mut line = top + 40.0;
+        line += self.paragraph(title, (22.0, strong), [inner, line], room_in, Ink::Text) + 6.0;
+        self.paragraph(note, (15.5, body), [inner, line], room_in, Ink::Dim);
+        if let Some((key, word, done)) = key {
+            let cap = (self.width_of(key, 15.0, strong) + 24.0).max(48.0);
+            let edge = if *done { Ink::Good } else { Ink::Primary };
+            let area = [inner, top + height - 18.0 - 40.0, cap, 40.0];
+            self.plate(area, 9.0, edge, None);
+            let face = [area[0] + 2.0, area[1] + 2.0, cap - 4.0, 36.0];
+            self.plate(face, 7.5, Ink::Bg(3), None);
+            let centre = area[1] + 20.0;
+            let at = [inner + cap / 2.0, centre];
+            self.label(key, (15.0, strong), at, Align::Middle, Ink::Text);
+            let ink = if *done { Ink::Good } else { Ink::Dim };
+            let at = [inner + cap + 12.0, centre];
+            self.label(word, (13.5, body), at, Align::Left, ink);
+        }
+
+        let under = top + height + gap;
+        let arrow = 30.0;
+        let count = how.len().max(1) as f32;
+        let card = (room - arrow * (count - 1.0)) / count;
+        let texts: Vec<(usize, f32)> = how
+            .iter()
+            .map(|text| self.measure(text, 15.5, body, card - 36.0))
+            .collect();
+        let tall = texts.iter().map(|(_, tall)| *tall).fold(0.0, f32::max);
+        let tall = (tall + 40.0).max(96.0).min(bottom - under);
+        for (i, (line, own)) in texts.into_iter().enumerate() {
+            let left = x + i as f32 * (card + arrow);
+            self.plate([left, under, card, tall], 12.0, Ink::Bg(1), None);
+            let at = self.rect([left + 18.0, under + (tall - own) / 2.0, 0.0, 0.0]);
+            self.put(Piece::Text {
+                line,
+                at: [at.x, at.y],
+                ink: Ink::Text,
+            });
+            if i > 0 {
+                let at = [left - arrow / 2.0, under + tall / 2.0];
+                self.icon(Icon::ChevronRight, at, 18.0, Ink::PrimaryLight);
+            }
+        }
+        bottom - y
     }
 
     fn features(
@@ -1310,17 +1344,18 @@ impl Pen {
         let mut top = y;
         for (row, pair) in items.chunks(2).enumerate() {
             let before = self.lines.len();
-            let height = pair
+            let own: Vec<f32> = pair
                 .iter()
                 .map(|f| {
                     self.measure(&f.title, 16.0, strong, texts).1
                         + self.measure(&f.note, 13.5, body, texts).1
                         + self.measure(&f.place, 12.8, strong, texts).1
-                        + 24.0
+                        + 4.0
                 })
-                .fold(0.0, f32::max);
+                .collect();
+            let height = own.iter().copied().fold(0.0, f32::max) + 20.0;
             self.lines.truncate(before);
-            for (i, feature) in pair.iter().enumerate() {
+            for (i, (feature, own)) in pair.iter().zip(own).enumerate() {
                 let index = row * 2 + i;
                 let left = x + i as f32 * (width + gap);
                 let area = [left, top, width, height];
@@ -1337,7 +1372,7 @@ impl Pen {
                 self.plate(square, 11.0, Ink::Bg(2), None);
                 self.icon(feature.icon, [left + 35.0, middle], 21.0, Ink::PrimaryLight);
                 let at = left + 70.0;
-                let mut line = top + 10.0;
+                let mut line = middle - own / 2.0;
                 line +=
                     self.paragraph(&feature.title, (16.0, strong), [at, line], texts, Ink::Text);
                 line += self.paragraph(

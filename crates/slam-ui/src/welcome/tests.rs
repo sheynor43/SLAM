@@ -85,12 +85,12 @@ fn page(step: usize) -> Page {
             tabs: ["Menu", "Song select", "Play"].map(String::from).into(),
             tab: 1,
             scene: Scene::SongSelect,
-            dot: 2,
-            names: ["Card", "Scores", "Mods", "Search", "List"]
-                .map(String::from)
-                .into(),
+            place: 2,
             title: "Mods".into(),
             note: "They change the rules".into(),
+            how: ["Open them", "Pick some", "Close them"]
+                .map(String::from)
+                .into(),
             key: Some(("F1".into(), "press".into(), false)),
         }],
         5 => vec![Block::Swatches(
@@ -125,7 +125,7 @@ fn page(step: usize) -> Page {
     };
     Page {
         step,
-        steps: ["One", "Two", "Three", "Four", "Five", "Six"].map(String::from),
+        steps: ["One", "Two", "Three", "Four", "Five", "Six", "Seven"].map(String::from),
         subtitle: "Quick setup".into(),
         again: "Open again: the settings".into(),
         title: "A title".into(),
@@ -190,7 +190,7 @@ fn every_way_out_closes_and_the_buttons_step() {
     let (mut welcome, _) = opened(1);
     assert_eq!(click(&mut welcome, Hit::Close), Some(WelcomeEvent::Close));
     assert_eq!(click(&mut welcome, Hit::Skip), Some(WelcomeEvent::Close));
-    assert_eq!(click(&mut welcome, Hit::Back), Some(WelcomeEvent::Step(0)));
+    assert_eq!(click(&mut welcome, Hit::Back), Some(WelcomeEvent::Back));
     assert_eq!(click(&mut welcome, Hit::Next), Some(WelcomeEvent::Next));
     assert_eq!(
         click(&mut welcome, Hit::Step(4)),
@@ -237,8 +237,8 @@ fn a_slider_follows_the_pointer_past_its_ends() {
 #[test]
 fn the_guide_has_its_places_and_tabs() {
     let (mut welcome, content) = opened(3);
-    for dot in 0..Scene::SongSelect.places().len() {
-        let hit = Hit::Dot(dot as u8);
+    for place in 0..Scene::SongSelect.places().len() {
+        let hit = Hit::Place(place as u8);
         assert_eq!(content.hit(content.place_of(hit).unwrap()), Some(hit));
     }
     assert_eq!(click(&mut welcome, Hit::Tab(0)), Some(WelcomeEvent::Tab(0)));
@@ -250,19 +250,13 @@ fn the_guide_has_its_places_and_tabs() {
         Scene::Skins,
     ] {
         let mut page = page(3);
-        if let Block::Guide {
-            scene: shown,
-            names,
-            ..
-        } = &mut page.blocks[0]
-        {
+        if let Block::Guide { scene: shown, .. } = &mut page.blocks[0] {
             *shown = scene;
-            names.truncate(scene.places().len());
         }
         let content = laid(&page, 1920.0, 1080.0);
         let last = scene.places().len() as u8;
-        assert!(content.place_of(Hit::Dot(last - 1)).is_some(), "{scene:?}");
-        assert_eq!(content.place_of(Hit::Dot(last)), None, "{scene:?}");
+        assert!(content.place_of(Hit::Place(last - 1)).is_some());
+        assert_eq!(content.place_of(Hit::Place(last)), None, "{scene:?}");
     }
 }
 
@@ -352,4 +346,52 @@ fn every_colour_scheme_can_be_pressed_and_its_name_fits() {
     let first = content.place_of(Hit::Control(40)).unwrap();
     let eighth = content.place_of(Hit::Control(47)).unwrap();
     assert!(first[0] == eighth[0] && first[1] < eighth[1], "in rows");
+}
+
+#[test]
+fn the_guide_comes_closer_to_each_place_and_sees_another_screen_whole_first() {
+    let theme = Theme::default();
+    let shown = |scene: Scene, place: usize| {
+        let mut page = page(3);
+        if let Block::Guide {
+            scene: s, place: p, ..
+        } = &mut page.blocks[0]
+        {
+            (*s, *p) = (scene, place);
+        }
+        laid(&page, 1920.0, 1080.0)
+    };
+    for scene in Scene::ALL {
+        for place in 0..scene.places().len() {
+            let (_, [x, y, size, left, top, w, h]) = shown(scene, place).camera().unwrap();
+            assert!(x >= 0.0 && y >= 0.0 && x + size <= 1.001 && y + size <= 1.001);
+            let inside = left >= x - 0.001
+                && top >= y - 0.001
+                && left + w <= x + size + 0.001
+                && top + h <= y + size + 0.001;
+            assert!(inside, "{scene:?} {place}");
+        }
+    }
+    let mut welcome = Welcome::default();
+    welcome.open(shown(Scene::Menu, 0), 0, &theme);
+    assert_eq!(welcome.frame(0, &theme).camera, WHOLE);
+    let first = welcome.frame(SECOND, &theme);
+    assert!(first.camera[2] < 1.0);
+    // Another place of the screen: from where it is, its words anew, the picture still.
+    let mut next = page(3);
+    if let Block::Guide {
+        scene,
+        place,
+        title,
+        ..
+    } = &mut next.blocks[0]
+    {
+        (*scene, *place, *title) = (Scene::Menu, 2, "Music".into());
+    }
+    welcome.show(laid(&next, 1920.0, 1080.0), SECOND);
+    let frame = welcome.frame(SECOND, &theme);
+    assert_eq!(frame.camera, first.camera);
+    assert_eq!((frame.blocks[1], frame.blocks[2]), (1.0, 0.0));
+    welcome.show(shown(Scene::Play, 0), 2 * SECOND);
+    assert_eq!(welcome.frame(2 * SECOND, &theme).camera, WHOLE);
 }

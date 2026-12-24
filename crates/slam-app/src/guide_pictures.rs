@@ -1,6 +1,9 @@
 //! The pictures of the welcome window's guide (ADR-0269): the game's own screens in the
 //! player's language, in the binary. Loaded when a page that shows them opens and let go with
 //! the window; the drawing threads never wait for them.
+//!
+//! A screen the guide comes closer to has a second picture, as large as the screen it was
+//! taken from: the small one alone would be blurred there, the large one jagged as a whole.
 
 use std::io;
 
@@ -24,9 +27,13 @@ macro_rules! pictures {
 type Files = &'static [(&'static str, &'static [u8])];
 
 const ENGLISH: Files = pictures!("en": "menu", "songs", "game", "options", "skins", "pins",
-    "builder", "hud", "presets", "sounds");
+    "builder", "hud", "presets", "sounds", "menu-close", "songs-close", "game-close",
+    "options-close", "skins-close");
 const RUSSIAN: Files = pictures!("ru": "menu", "songs", "game", "options", "skins", "pins",
-    "builder", "hud", "presets", "sounds");
+    "builder", "hud", "presets", "sounds", "menu-close", "songs-close", "game-close",
+    "options-close", "skins-close");
+/// What the names of the pictures to see from near end with.
+const CLOSE: &str = "-close";
 /// How many files a language has.
 const FILES: usize = ENGLISH.len();
 const _: () = assert!(RUSSIAN.len() == FILES);
@@ -42,9 +49,16 @@ fn files(language: &str) -> Files {
     }
 }
 
-/// `scene`'s picture among `handles`.
-pub fn picture_of(handles: &Handles, scene: Scene) -> Option<TextureHandle> {
-    let at = ENGLISH.iter().position(|(name, _)| *name == scene.file())?;
+/// `scene`'s picture among `handles`, the one to see from near when `close`.
+pub fn picture_of(handles: &Handles, scene: Scene, close: bool) -> Option<TextureHandle> {
+    let file = scene.file();
+    let at = ENGLISH.iter().position(|(name, _)| {
+        if close {
+            name.strip_suffix(CLOSE) == Some(file)
+        } else {
+            *name == file
+        }
+    })?;
     handles[at]
 }
 
@@ -129,8 +143,8 @@ impl PictureView {
         }
     }
 
-    pub fn region(&self, handles: &Handles, scene: Scene) -> Option<AtlasRegion> {
-        let handle = picture_of(handles, scene)?;
+    pub fn region(&self, handles: &Handles, scene: Scene, close: bool) -> Option<AtlasRegion> {
+        let handle = picture_of(handles, scene, close)?;
         match self.0.as_ref()?.get(handle) {
             TextureState::Ready(region) => Some(region),
             _ => None,
@@ -146,16 +160,21 @@ mod tests {
     fn every_scene_has_its_picture_in_every_language() {
         for files in [ENGLISH, RUSSIAN] {
             for scene in Scene::ALL {
-                let (_, bytes) = files
-                    .iter()
-                    .find(|(name, _)| *name == scene.file())
-                    .unwrap_or_else(|| panic!("{scene:?}"));
-                let limits = slam_render::image::ImageLimits {
-                    max_side: 4096,
-                    max_bytes: 64 << 20,
+                let size = |file: String| {
+                    let (_, bytes) = files.iter().find(|(name, _)| *name == file)?;
+                    let limits = slam_render::image::ImageLimits {
+                        max_side: 4096,
+                        max_bytes: 64 << 20,
+                    };
+                    let image = slam_render::image::decode_image(bytes, limits).unwrap();
+                    Some((image.size.width, image.size.height))
                 };
-                let image = slam_render::image::decode_image(bytes, limits).unwrap();
-                assert_eq!((image.size.width, image.size.height), (1280, 720));
+                assert_eq!(size(scene.file().into()), Some((960, 540)), "{scene:?}");
+                // Those the guide comes closer to.
+                if !scene.places().is_empty() {
+                    let close = size(format!("{}{CLOSE}", scene.file()));
+                    assert_eq!(close, Some((1920, 1080)), "{scene:?}");
+                }
             }
         }
         let names = |files: Files| files.iter().map(|(name, _)| *name).collect::<Vec<_>>();

@@ -692,19 +692,22 @@ impl TabletView {
         };
         let line = &self.lines[0];
         let cell = rect.height / 4.5;
-        let side = 1.75 * cell;
-        let gap = 0.75 * cell;
-        let total = line.layout.width() + if add { side + gap } else { 0.0 };
+        let (seen, gap) = (
+            super::tablet::CHIP_PLUS * cell,
+            super::tablet::CHIP_PLUS_GAP * cell,
+        );
+        let total = line.layout.width() + if add { seen + gap } else { 0.0 };
         let mut x = rect.x + (rect.width - total).max(0.0) / 2.0;
         if add {
+            let side = seen * 24.0 / 14.0;
             let boxed = Rect {
-                x,
+                x: x - (side - seen) / 2.0,
                 y: rect.y + (rect.height - side) / 2.0,
                 width: side,
                 height: side,
             };
             p.icon(Icon::Plus, &boxed, 1.0, ink);
-            x += side + gap;
+            x += seen + gap;
         }
         let boxed = Rect { x, ..*rect };
         p.line_optical(line, &boxed, 0.0, ink);

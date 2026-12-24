@@ -1098,7 +1098,7 @@ fn reset_layout_clears_the_positions_and_a_resize_keeps_right_edge_items_right()
         l.bar.x + l.bar.width - (l.notifications.x + l.notifications.width)
     };
     let wide = right_gap(&s);
-    assert!(wide > 100.0);
+    assert!(wide > 100.0 * s.toolbar_target_layout().scale);
     s.reset_toolbar_layout();
     assert!(s.live_settings().general.toolbar_layout.is_empty());
     assert!(right_gap(&s) < wide);
@@ -2042,10 +2042,9 @@ fn the_miniature_places_an_item_freely_with_parting_and_snapping() {
         let factor = editor.factor();
         let scale = editor.bar.scale;
         if snap_on {
-            assert!(
-                (slot.offset / 16.0 - (slot.offset / 16.0).round()).abs() < 1e-3,
-                "{slot:?}"
-            );
+            // The miniature keeps hundredths of its own units.
+            let off = slot.offset - (slot.offset / 16.0).round() * 16.0;
+            assert!(off.abs() <= f64::from(0.005 / factor) + 1e-3, "{slot:?}");
         } else {
             // The anchor and the offset put the item back where it was let go.
             let units = slot.offset as f32 * factor * scale;

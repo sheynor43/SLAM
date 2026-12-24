@@ -20,6 +20,12 @@ use worker::Msg;
 /// replaces it with the real ID.
 pub const DISCORD_APP_ID: &str = "0";
 
+/// Whether there is an application to show a status by. Its setting cannot be changed
+/// without one.
+pub fn registered() -> bool {
+    DISCORD_APP_ID != "0"
+}
+
 /// What the player is doing, as far as the status tells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scene {
@@ -129,7 +135,7 @@ pub struct Discord {
 impl Discord {
     /// Starts the thread, unless the application ID is not filled in yet.
     pub fn spawn() -> Discord {
-        let tx = if DISCORD_APP_ID == "0" {
+        let tx = if !registered() {
             None
         } else {
             worker::spawn(DISCORD_APP_ID)

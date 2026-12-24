@@ -517,7 +517,7 @@ fn specs_show_the_settings() {
         (Row::RestartAnimation, true),
         (Row::Intro, true),
         (Row::IntroVoice, true),
-        (Row::DiscordPresence, true),
+        (Row::DiscordPresence, crate::discord::registered()),
         (Row::FileAssociations, false),
         (Row::Effects, true),
         (Row::AlwaysPlayFirstComboBreak, true),
@@ -750,7 +750,7 @@ fn the_interface_rows_edit_their_settings() {
             min: 75.0,
             max: 150.0,
             step: 5.0,
-            value: 100.0
+            value: 80.0
         }
     );
     assert_eq!(
@@ -2662,4 +2662,16 @@ fn device_offsets_are_rounded_on_save() {
     s.timing.device_offsets.insert("pipewire:a".into(), 12.4);
     round_for_save(&mut s);
     assert_eq!(s.timing.device_offsets["pipewire:a"], 12.0);
+}
+
+/// Without an application of its own at Discord the status has nothing to show.
+#[test]
+fn the_discord_status_cannot_be_changed_until_it_works() {
+    let settings = Settings::default();
+    let (rows, _) = with_displays();
+    let screen = opened(&rows, &settings);
+    assert_eq!(
+        screen.is_disabled(index(Row::DiscordPresence)),
+        !crate::discord::registered()
+    );
 }

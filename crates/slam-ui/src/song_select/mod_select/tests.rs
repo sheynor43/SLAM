@@ -1001,3 +1001,19 @@ fn a_press_beside_the_panel_closes_it_and_one_on_its_empty_part_does_not() {
     assert_eq!(panel.input(press(top - 5.0), &l), None);
     assert!(!panel.is_open());
 }
+
+/// ADR-0275: at a large menu scale the tiles keep the room their names need.
+#[test]
+fn a_large_menu_scale_leaves_the_mods_names_whole() {
+    let at = |ui_scale: f32| {
+        let theme = Theme::new(Default::default(), ui_scale);
+        let mut layout = ModSelectLayout::new(1920.0, 1080.0, &theme);
+        layout.place([4, 7, 3, 3, 0]);
+        layout
+    };
+    let usual = at(0.8);
+    for large in [at(1.0), at(1.25), at(1.5)] {
+        assert!((usual.scale - large.scale).abs() < 1e-3);
+        assert!((large.name_width(2, true) - usual.name_width(2, true)).abs() < 0.1);
+    }
+}

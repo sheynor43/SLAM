@@ -325,7 +325,8 @@ const ROW_GAPS: [f32; 3] = [4.0, 4.0, 6.0];
 
 impl BuilderLayout {
     pub fn new(width: f32, height: f32, theme: &Theme) -> BuilderLayout {
-        let s = mockup_scale(width, height, theme);
+        // Its four panels have no more room than at the menu scale of 1 (ADR-0275).
+        let s = mockup_scale(width, height, theme) / theme.ui_scale.max(1.0);
         let rect = |x: f32, y: f32, width: f32, height: f32| Rect {
             x,
             y,

@@ -1617,7 +1617,7 @@ fn song_select_row_heights_out_of_range_or_nan_fall_back() {
 fn the_interface_settings_default_and_read_by_name() {
     let d = Settings::default();
     assert_eq!(d.general.colour_scheme, ColourScheme::Slam);
-    assert_eq!((d.general.menu_scale, d.general.game_scale), (1.0, 1.0));
+    assert_eq!((d.general.menu_scale, d.general.game_scale), (0.8, 1.0));
     assert_eq!(d.general.menu_background, MenuBackground::Beatmap);
     assert_eq!(d.audio.menu_sounds, MenuSounds::Slam);
     let loaded = file::from_toml_str(

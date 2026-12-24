@@ -341,11 +341,10 @@ pub struct SongSelectView {
     presets: Vec<Line>,
     /// How many of `presets` hold a label.
     preset_count: usize,
-    /// When the footer started sliding in, and when the view was last drawn.
-    footer_since: u64,
+    /// The footer's way in and out of the window.
+    footer_slide: super::footer_anim::FooterSlide,
     /// The footer buttons' hover, press, flash and slide state (ADR-0175).
     footer_anim: super::FooterAnim,
-    last_push: Option<u64>,
     /// [`SongSelectLabels::pp_suffix`].
     pp_suffix: String,
     /// The query, for the query it was laid out for.
@@ -413,9 +412,8 @@ impl SongSelectView {
     /// interface would play the cards' and texts' entrance again (ADR-0230). Does not
     /// allocate.
     pub fn carry_motion(&mut self, old: &mut SongSelectView) {
-        self.footer_since = old.footer_since;
+        self.footer_slide = old.footer_slide;
         self.footer_anim = old.footer_anim;
-        self.last_push = old.last_push;
         self.fades = old.fades;
         self.fade_next = old.fade_next;
         self.expansion = old.expansion;
@@ -664,9 +662,8 @@ impl SongSelectView {
                 })
                 .collect(),
             preset_count: 0,
-            footer_since: 0,
+            footer_slide: super::footer_anim::FooterSlide::default(),
             footer_anim: super::FooterAnim::default(),
-            last_push: None,
             pp_suffix: labels.pp_suffix.clone(),
             search: Line::new(""),
             search_for: None,
@@ -1182,21 +1179,10 @@ impl SongSelectView {
         if rows != self.layout.chip_rows {
             self.layout = self.layout.with_chip_rows(rows, &self.theme);
         }
-        // The footer slides in with the screen: from the first frame it shows, or the first
-        // after the screen was away (ADR-0175).
-        let entered = pose.opacity > 0.0
-            && self.last_push.is_none_or(|last| {
-                now.saturating_sub(last) > Theme::ns(self.theme.song_footer_away_ms)
-            });
-        if entered {
-            self.footer_since = now;
-        }
-        self.last_push = Some(now);
-        let footer_slide = crate::anim::ease_out_quint(crate::anim::progress(
-            self.footer_since,
-            now,
-            (self.theme.footer_slide_ms.max(0.0) * 1.0e6) as u64,
-        ));
+        // The footer slides in with the screen (ADR-0175) and out of it to the menu, from
+        // where it is.
+        let to_menu = matches!(pose.stage, crate::screen::Stage::Leave { back: true, .. });
+        let footer_down = self.footer_slide.step(to_menu, now, &self.theme);
         let target = self.layout.footer.buttons(snapshot.footer);
         self.footer_anim.update(
             now,
@@ -2136,7 +2122,7 @@ impl SongSelectView {
             layer.set(1.0 - panel_back);
             let footer_from = mark();
             let bar = layout.footer.bar;
-            let up = (1.0 - footer_slide) * bar.height;
+            let up = footer_down * bar.height;
             super::card::push_panel(
                 &mut skewed,
                 white,
@@ -2447,7 +2433,13 @@ impl SongSelectView {
                     }
                 }
             }
-            place(footer_from, frame_parts[2]);
+            // Its way to the menu is its own; the storyboard has the others.
+            let footer_part = if to_menu {
+                crate::choreography::PartPose::REST
+            } else {
+                frame_parts[2]
+            };
+            place(footer_from, footer_part);
             layer.set(1.0);
         }
         // The beating logo in the corner, over the list's texts and under the mod select

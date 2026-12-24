@@ -175,7 +175,12 @@ pub fn measure_chip(
     // As the mockup's preset chip: 14 px text, 14 px at each side, 36 px high.
     let face = theme.value_face(layout.scale);
     type_setter.lay_out_face(&mut line, face);
-    line.layout.width() / cell + if with_icon { 4.5 } else { 3.0 }
+    let icon = if with_icon {
+        super::super::tablet::CHIP_PLUS + super::super::tablet::CHIP_PLUS_GAP
+    } else {
+        0.0
+    };
+    line.layout.width() / cell + icon + 2.0 * super::super::tablet::CHIP_PAD
 }
 
 /// How many cells each of the `rows` grows by in the panel as laid out under `layout` (the

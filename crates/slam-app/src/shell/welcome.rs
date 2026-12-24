@@ -101,7 +101,7 @@ pub(super) struct WelcomeSide {
     pub(super) waiting: Option<KeySlot>,
     pub(super) refused: Option<KeySlot>,
     pub(super) tab: usize,
-    pub(super) dot: usize,
+    pub(super) place: usize,
     pub(super) tried: bool,
     pub(super) feature: usize,
     laid: Option<LaidFor>,
@@ -289,7 +289,7 @@ impl ShellState {
         }
         // The guide's key, tried.
         if self.welcome.step == pages::GUIDE_STEP && !self.welcome.tried {
-            let place = GUIDE[self.welcome.tab].places[self.welcome.dot];
+            let place = GUIDE[self.welcome.tab].places[self.welcome.place];
             let pressed = Combo {
                 // A modifier's own key is held by its own press.
                 mods: if (224..=231).contains(&scancode) {
@@ -312,9 +312,11 @@ impl ShellState {
             KEY_RETURN | KEY_KEYPAD_ENTER => {
                 self.welcome_event(WelcomeEvent::Next, now_ns);
             }
-            KEY_LEFT if step > 0 => self.turn_welcome(step - 1),
+            KEY_LEFT => self.welcome_event(WelcomeEvent::Back, now_ns),
             // Without what the button does on the way: an arrow brings nothing over.
-            KEY_RIGHT if step + 1 < STEPS => self.turn_welcome(step + 1),
+            KEY_RIGHT if !self.walk_guide(true) && step + 1 < STEPS => {
+                self.turn_welcome(step + 1);
+            }
             _ => {}
         }
     }
@@ -322,8 +324,43 @@ impl ShellState {
     fn turn_welcome(&mut self, step: usize) {
         if step != self.welcome.step {
             self.welcome.go(step);
+            self.show_place(0, 0);
             self.ui_sounds.push(MenuSound::Click);
         }
+    }
+
+    fn show_place(&mut self, tab: usize, place: usize) {
+        self.welcome.tab = tab;
+        self.welcome.place = place;
+        self.welcome.tried = false;
+        self.welcome.dirty = true;
+    }
+
+    /// Goes to the guide's next place, or the one before; `false` when there is none that
+    /// way, or on another step.
+    fn walk_guide(&mut self, forward: bool) -> bool {
+        if self.welcome.step != pages::GUIDE_STEP {
+            return false;
+        }
+        let (tab, place) = (self.welcome.tab, self.welcome.place);
+        let to = if forward {
+            if place + 1 < GUIDE[tab].places.len() {
+                (tab, place + 1)
+            } else if tab + 1 < GUIDE.len() {
+                (tab + 1, 0)
+            } else {
+                return false;
+            }
+        } else if place > 0 {
+            (tab, place - 1)
+        } else if tab > 0 {
+            (tab - 1, GUIDE[tab - 1].places.len() - 1)
+        } else {
+            return false;
+        };
+        self.show_place(to.0, to.1);
+        self.ui_sounds.push(MenuSound::Click);
+        true
     }
 
     /// Binds `input` to `slot`; the other hit's key is exchanged for it, a hotkey's refused.
@@ -356,6 +393,19 @@ impl ShellState {
     fn welcome_event(&mut self, event: WelcomeEvent, now_ns: u64) {
         match event {
             WelcomeEvent::Close => self.close_welcome(now_ns),
+            WelcomeEvent::Next if self.walk_guide(true) => {}
+            WelcomeEvent::Back if self.walk_guide(false) => {}
+            WelcomeEvent::Back => {
+                let Some(step) = self.welcome.step.checked_sub(1) else {
+                    return;
+                };
+                self.turn_welcome(step);
+                if step == pages::GUIDE_STEP {
+                    // Where the player left it.
+                    let last = GUIDE.len() - 1;
+                    self.show_place(last, GUIDE[last].places.len() - 1);
+                }
+            }
             WelcomeEvent::Next => {
                 if self.welcome.step == pages::IMPORT_STEP {
                     self.import_from_welcome();
@@ -382,16 +432,11 @@ impl ShellState {
             }
             WelcomeEvent::Arrow(..) => {}
             WelcomeEvent::Tab(tab) if tab != self.welcome.tab && tab < GUIDE.len() => {
-                self.welcome.tab = tab;
-                self.welcome.dot = 0;
-                self.welcome.tried = false;
-                self.welcome.dirty = true;
+                self.show_place(tab, 0);
                 self.ui_sounds.push(MenuSound::ClickSoft);
             }
-            WelcomeEvent::Dot(dot) if dot < GUIDE[self.welcome.tab].places.len() => {
-                self.welcome.dot = dot;
-                self.welcome.tried = false;
-                self.welcome.dirty = true;
+            WelcomeEvent::Place(place) if place < GUIDE[self.welcome.tab].places.len() => {
+                self.show_place(self.welcome.tab, place);
                 self.ui_sounds.push(MenuSound::ClickSoft);
             }
             WelcomeEvent::Feature(feature) => {
@@ -399,7 +444,7 @@ impl ShellState {
                 self.welcome.dirty = true;
                 self.ui_sounds.push(MenuSound::ClickSoft);
             }
-            WelcomeEvent::Tab(_) | WelcomeEvent::Dot(_) => {}
+            WelcomeEvent::Tab(_) | WelcomeEvent::Place(_) => {}
         }
     }
 
@@ -438,6 +483,12 @@ impl ShellState {
                 });
                 MenuSound::ClickSoft
             }
+            pages::USUAL | pages::SPORT => {
+                self.edit_from_welcome(true, |settings, _| {
+                    pages::set_sport(settings, id == pages::SPORT);
+                });
+                MenuSound::ClickSoft
+            }
             _ if pages::scheme_of(id).is_some() => {
                 self.edit_from_welcome(true, |settings, _| {
                     if let Some(scheme) = pages::scheme_of(id) {
@@ -450,7 +501,10 @@ impl ShellState {
                 let Some(row) = pages::toggle_row(id) else {
                     return;
                 };
-                let on = !pages::toggled(row, self.live_settings());
+                let on = !self
+                    .rows
+                    .toggle_of(row, self.live_settings())
+                    .unwrap_or(false);
                 self.edit_from_welcome(true, |settings, rows| {
                     rows.apply(settings, row as usize, RowValue::Toggle(on));
                 });
@@ -617,7 +671,7 @@ impl ShellState {
 pub(crate) struct WelcomePreview {
     pub(crate) step: usize,
     pub(crate) tab: usize,
-    pub(crate) dot: usize,
+    pub(crate) place: usize,
     /// How long ago the player came to the step from the one before; `None`: long ago.
     pub(crate) turned_ms: Option<u64>,
 }
@@ -660,7 +714,7 @@ impl ShellState {
         let mut window = Welcome::default();
         window.open(content, 0, &self.theme);
         self.welcome.step = preview.step;
-        (self.welcome.tab, self.welcome.dot) = (preview.tab, preview.dot);
+        (self.welcome.tab, self.welcome.place) = (preview.tab, preview.place);
         let content = self.lay_out_welcome()?;
         let since = preview
             .turned_ms

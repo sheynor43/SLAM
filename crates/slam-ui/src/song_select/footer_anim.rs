@@ -4,6 +4,7 @@
 //! effects every amount jumps to its target.
 
 use super::footer::{FooterButton, FooterButtons, MAX_PRESETS};
+use crate::anim::{ease_in_cubic, ease_out_quint, progress};
 use crate::theme::Theme;
 
 /// Buttons that have a hover and a press amount: Back, Mods, Random, Options, the presets,
@@ -129,6 +130,62 @@ impl FooterAnim {
 
     pub fn presence(&self) -> &FooterPresence {
         &self.presence
+    }
+}
+
+/// Where the footer bar is between its place and under the window. It goes on from where it
+/// was last seen, however often the player turns back between the menu and the song select:
+/// a storyboard turned back starts from its middle, which showed the bar at once.
+#[derive(Clone, Copy, Debug)]
+pub struct FooterSlide {
+    from: f32,
+    down: bool,
+    since_ns: u64,
+    seen: Option<(u64, f32)>,
+}
+
+impl Default for FooterSlide {
+    fn default() -> Self {
+        FooterSlide {
+            from: 1.0,
+            down: true,
+            since_ns: 0,
+            seen: None,
+        }
+    }
+}
+
+/// The way down, as a part of `Theme::footer_slide_ms`: as long as the other parts leave.
+const DOWN: f32 = 0.7;
+
+impl FooterSlide {
+    /// How far down the bar is at `now_ns`: 0 in its place, 1 out of sight. `leaving`: the
+    /// screen goes back to the menu. Call once a frame while the screen is drawn.
+    pub fn step(&mut self, leaving: bool, now_ns: u64, theme: &Theme) -> f32 {
+        let away = Theme::ns(theme.song_footer_away_ms);
+        let last = match self.seen {
+            Some((seen_ns, down)) if now_ns.saturating_sub(seen_ns) <= away => down,
+            // The screen was away: the bar comes from under the window.
+            _ => {
+                (self.down, self.from) = (true, 1.0);
+                1.0
+            }
+        };
+        if leaving != self.down {
+            self.down = leaving;
+            self.from = last;
+            self.since_ns = now_ns;
+        }
+        let ms = theme.footer_slide_ms.max(0.0);
+        let down = if leaving {
+            let t = progress(self.since_ns, now_ns, Theme::ns(ms * DOWN));
+            self.from + (1.0 - self.from) * ease_in_cubic(t)
+        } else {
+            let t = progress(self.since_ns, now_ns, Theme::ns(ms));
+            self.from * (1.0 - ease_out_quint(t))
+        };
+        self.seen = Some((now_ns, down));
+        down
     }
 }
 
@@ -277,5 +334,40 @@ mod tests {
         assert_eq!(b.hover(FooterButton::Back), 1.0);
         assert_eq!(b.presence().presets[1], 1.0);
         assert_eq!(b.presence().reset, 1.0);
+    }
+
+    #[test]
+    fn the_bar_never_jumps_however_often_the_player_turns_back() {
+        let theme = Theme::default();
+        let mut slide = FooterSlide::default();
+        let frame = 4 * MS;
+        let mut now = 1000 * MS;
+        assert_eq!(slide.step(false, now, &theme), 1.0, "from under the window");
+        for _ in 0..200 {
+            now += frame;
+            slide.step(false, now, &theme);
+        }
+        let mut last = slide.step(false, now, &theme);
+        assert_eq!(last, 0.0);
+        // Turned back at all sorts of moments.
+        for (leaving, frames) in [(true, 30), (false, 7), (true, 90), (false, 20), (true, 3)] {
+            for _ in 0..frames {
+                now += frame;
+                let down = slide.step(leaving, now, &theme);
+                assert!((down - last).abs() < 0.08, "{last} to {down}");
+                last = down;
+            }
+        }
+        // Out of sight, and back before the screen counts as away: it still slides in.
+        for _ in 0..90 {
+            now += frame;
+            last = slide.step(true, now, &theme);
+        }
+        assert_eq!(last, 1.0);
+        now += 100 * MS;
+        assert_eq!(slide.step(false, now, &theme), 1.0);
+        // Away for long, whatever it was before.
+        now += 1000 * MS;
+        assert_eq!(slide.step(false, now, &theme), 1.0);
     }
 }

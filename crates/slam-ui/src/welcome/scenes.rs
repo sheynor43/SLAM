@@ -1,6 +1,6 @@
 //! The pictures of the guide and of the features: the game's own screens, taken from it
 //! (`scripts/guide-pictures.py`). The application loads them; here is what they are called
-//! and where on them the guide points.
+//! and where on them what the guide shows is.
 
 /// What a picture shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -53,20 +53,40 @@ impl Scene {
         }
     }
 
-    /// The places the guide points at, as parts of the picture's width and height.
-    pub fn places(self) -> &'static [[f32; 2]] {
+    /// The places the guide shows, one after another: left, top, width and height as parts
+    /// of the picture's.
+    pub fn places(self) -> &'static [[f32; 4]] {
         match self {
-            Scene::Menu => &[[0.235, 0.45], [0.60, 0.45], [0.305, 0.032], [0.975, 0.09]],
-            Scene::SongSelect => &[
-                [0.40, 0.11],
-                [0.40, 0.48],
-                [0.118, 0.905],
-                [0.80, 0.10],
-                [0.80, 0.37],
+            Scene::Menu => &[
+                [0.372, 0.405, 0.396, 0.195],
+                [0.297, 0.449, 0.076, 0.106],
+                [0.404, 0.002, 0.205, 0.040],
+                [0.976, 0.004, 0.023, 0.034],
             ],
-            Scene::Play => &[[0.80, 0.06], [0.63, 0.955], [0.185, 0.85], [0.50, 0.16]],
-            Scene::Settings => &[[0.37, 0.15], [0.06, 0.42], [0.25, 0.73], [0.315, 0.63]],
-            Scene::Skins => &[[0.36, 0.53], [0.36, 0.30], [0.36, 0.78]],
+            Scene::SongSelect => &[
+                [0.630, 0.124, 0.370, 0.625],
+                [0.630, 0.047, 0.370, 0.077],
+                [0.006, 0.047, 0.308, 0.240],
+                [0.047, 0.955, 0.070, 0.038],
+                [0.006, 0.289, 0.308, 0.088],
+            ],
+            Scene::Play => &[
+                [0.857, 0.003, 0.143, 0.107],
+                [0.411, 0.975, 0.180, 0.025],
+                [0.0, 0.0, 1.0, 1.0],
+                [0.187, 0.830, 0.628, 0.146],
+            ],
+            Scene::Settings => &[
+                [0.048, 0.084, 0.210, 0.038],
+                [0.006, 0.083, 0.024, 0.475],
+                [0.050, 0.469, 0.205, 0.071],
+                [0.050, 0.432, 0.205, 0.038],
+            ],
+            Scene::Skins => &[
+                [0.050, 0.306, 0.205, 0.068],
+                [0.050, 0.204, 0.205, 0.102],
+                [0.050, 0.469, 0.205, 0.069],
+            ],
             _ => &[],
         }
     }

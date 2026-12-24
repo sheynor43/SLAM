@@ -730,7 +730,10 @@ impl Row {
             Row::SkinApplyInPlay => Some("settings-skin-apply-in-play-hint"),
             Row::HudLayout => Some("settings-skin-hud-layout-hint"),
             Row::HudMeterScale => Some("settings-skin-hud-meter-scale-hint"),
-            Row::DiscordPresence => Some("settings-feedback-discord-hint"),
+            Row::DiscordPresence if crate::discord::registered() => {
+                Some("settings-feedback-discord-hint")
+            }
+            Row::DiscordPresence => Some("settings-feedback-discord-soon"),
             Row::UpdatesChannel => Some("settings-updates-channel-hint"),
             Row::Sensitivity => Some("settings-input-sensitivity-hint"),
             Row::Rules => Some("settings-gameplay-rules-hint"),

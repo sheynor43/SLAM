@@ -365,7 +365,7 @@ fn the_card_hangs_from_the_chips_right_edge() {
 }
 
 #[test]
-fn the_pill_is_centred_between_the_groups_and_overlaps_nothing_in_both_languages() {
+fn the_pill_is_centred_in_the_window_and_overlaps_nothing_in_both_languages() {
     use crate::toolbar::{Target, ToolbarPlayer};
     for (w, h) in [(1280.0, 720.0), (1920.0, 1080.0)] {
         let theme = view_theme(ToolbarPlayer::Pill);
@@ -376,10 +376,10 @@ fn the_pill_is_centred_between_the_groups_and_overlaps_nothing_in_both_languages
                 assert!(pill.width > 0.0 && layout.is_pill());
                 let centre = pill.x + pill.width / 2.0;
                 let (left, right) = layout.pill_room();
-                assert!(
-                    (centre - (left + right) / 2.0).abs() < 1.0,
-                    "{centre} in {left}..{right}"
-                );
+                // As near the window's middle as the groups leave it.
+                let half = pill.width / 2.0;
+                let wanted = (w / 2.0).clamp(left + half, (right - half).max(left + half));
+                assert!((centre - wanted).abs() < 1.0, "{centre} in {left}..{right}");
                 for item in [
                     Target::Settings,
                     Target::Home,
@@ -777,7 +777,7 @@ fn the_pills_position_is_a_share_of_the_room_between_the_groups() {
         let middle = pill_layout(1280.0, pins, [1.0, 0.5]);
         let (left, right) = middle.pill_room();
         let pill = middle.player;
-        assert!((pill.x + pill.width / 2.0 - (left + right) / 2.0).abs() < 0.01);
+        assert!((pill.x + pill.width / 2.0 - 640.0).abs() < 0.01);
         let start = pill_layout(1280.0, pins, [1.0, 0.0]).player;
         let end = pill_layout(1280.0, pins, [1.0, 1.0]).player;
         assert!((start.x - left).abs() < 0.01);
@@ -994,5 +994,18 @@ fn the_pill_holds_its_texts_without_a_hole() {
         let nothing = layout.with_player_text([0.0, 110.0]).pill_parts();
         assert!(nothing.text.width >= 110.0 * bar);
         assert!(nothing.text.width <= 120.0 * bar);
+    }
+}
+
+/// By default the pill is in the middle of the window, whatever the groups beside it take.
+#[test]
+fn the_pill_stands_in_the_middle_of_the_window() {
+    for (width, scale) in [(1920.0, 0.8), (1920.0, 1.5), (1280.0, 1.0)] {
+        let theme = view_theme(crate::toolbar::ToolbarPlayer::Pill).with_ui_scale(scale);
+        let layout = ToolbarLayout::new(width, width * 9.0 / 16.0, &theme, 0)
+            .with_player_text([80.0, 90.0])
+            .with_player_look([1.0, 0.5]);
+        let middle = layout.player.x + layout.player.width / 2.0;
+        assert!((middle - width / 2.0).abs() < 0.5, "{middle} of {width}");
     }
 }

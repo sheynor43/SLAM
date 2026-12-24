@@ -15,7 +15,9 @@ use crate::settings::import::{Import, Item, Source};
 use crate::settings::{Combo, DrawRate, KeySlot, Settings};
 
 pub(super) const IMPORT_STEP: usize = 1;
-pub(super) const GUIDE_STEP: usize = 4;
+pub(super) const GAME_STEP: usize = 3;
+pub(super) const LOOK_STEP: usize = 4;
+pub(super) const GUIDE_STEP: usize = 5;
 
 pub(super) const FOLDER: Id = 1;
 pub(super) const STABLE: Id = 2;
@@ -33,8 +35,19 @@ const HINTS: Id = 21;
 const PRACTICE: Id = 22;
 const DRAW: Id = 14;
 const MENU_DRAW: Id = 15;
+const HUD_SIZE: Id = 16;
+const CURSOR_SIZE: Id = 17;
+const DIM: Id = 18;
+const SENSITIVITY: Id = 19;
+const PRECISE: Id = 23;
+const SKINS: Id = 24;
+const COLOURS: Id = 25;
+const LIGHTING: Id = 26;
+const SOUNDS: Id = 27;
 pub(super) const STANDARD: Id = 31;
 pub(super) const PERFORMANCE: Id = 32;
+pub(super) const USUAL: Id = 33;
+pub(super) const SPORT: Id = 34;
 /// The first colour scheme; the others follow it.
 pub(super) const SCHEME: Id = 40;
 /// Of what cannot be chosen.
@@ -48,6 +61,10 @@ pub(super) fn slider_row(id: Id) -> Option<Row> {
         MASTER => Row::MasterVolume,
         MUSIC => Row::MusicVolume,
         HITSOUNDS => Row::HitsoundVolume,
+        HUD_SIZE => Row::GameScale,
+        CURSOR_SIZE => Row::CursorSize,
+        DIM => Row::Dim,
+        SENSITIVITY => Row::Sensitivity,
         _ => return None,
     })
 }
@@ -57,16 +74,13 @@ pub(super) fn toggle_row(id: Id) -> Option<Row> {
         MOUSE => Row::MouseButtons,
         HINTS => Row::ShowHotkeyHints,
         PRACTICE => Row::Practice,
+        PRECISE => Row::HighPrecisionMouse,
+        SKINS => Row::BeatmapSkins,
+        COLOURS => Row::BeatmapColours,
+        LIGHTING => Row::HitLighting,
+        SOUNDS => Row::BeatmapHitsounds,
         _ => return None,
     })
-}
-
-pub(super) fn toggled(row: Row, settings: &Settings) -> bool {
-    match row {
-        Row::MouseButtons => settings.gameplay.mouse_buttons,
-        Row::ShowHotkeyHints => settings.general.show_hotkey_hints,
-        _ => settings.gameplay.practice,
-    }
 }
 
 pub(super) fn key_slot(id: Id) -> Option<KeySlot> {
@@ -160,6 +174,37 @@ fn performs(settings: &Settings, on: bool) -> bool {
     set == *settings
 }
 
+/// The two profiles of the play's settings. `sport`: a black background and nothing that
+/// takes the eyes off the objects, or that the player did not mean to press; otherwise all of
+/// it as SLAM comes. Sizes, the skin, the keys and the mouse's precision are the player's own.
+pub(super) fn set_sport(settings: &mut Settings, sport: bool) {
+    let usual = Settings::default().gameplay;
+    let play = &mut settings.gameplay;
+    play.dim = if sport { 1.0 } else { usual.dim };
+    for (setting, usual) in [
+        (&mut play.mouse_buttons, usual.mouse_buttons),
+        (&mut play.beatmap_skins, usual.beatmap_skins),
+        (&mut play.beatmap_colours, usual.beatmap_colours),
+        (&mut play.beatmap_hitsounds, usual.beatmap_hitsounds),
+        (&mut play.hit_lighting, usual.hit_lighting),
+        (&mut play.combo_bursts, usual.combo_bursts),
+        (&mut play.countdown, usual.countdown),
+        (&mut play.restart_animation, usual.restart_animation),
+        (&mut play.cursor_ripple, usual.cursor_ripple),
+        (&mut play.snaking_in, usual.snaking_in),
+        (&mut play.snaking_out, usual.snaking_out),
+    ] {
+        *setting = !sport && usual;
+    }
+}
+
+/// Whether `settings` are as [`set_sport`] leaves them.
+fn plays(settings: &Settings, sport: bool) -> bool {
+    let mut set = settings.clone();
+    set_sport(&mut set, sport);
+    set == *settings
+}
+
 /// A key the guide names.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Key {
@@ -178,7 +223,11 @@ impl Key {
     }
 }
 
-/// A place of the guide: its texts are `welcome-guide-<name>` and `…-note`.
+/// What there is to do at a place of the guide, one after another.
+const HOW: usize = 3;
+
+/// A place of the guide: its texts are `welcome-guide-<tab>-<name>`, `…-note` and `…-1` to
+/// [`HOW`].
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Place {
     pub(super) name: &'static str,
@@ -209,8 +258,8 @@ pub(super) const GUIDE: [Tab; 5] = [
         name: "menu",
         scene: Scene::Menu,
         places: &[
-            with_key("settings", Key::Bound(KeySlot::ToggleSettings)),
             place("play"),
+            with_key("settings", Key::Bound(KeySlot::ToggleSettings)),
             place("music"),
             place("notices"),
         ],
@@ -219,11 +268,11 @@ pub(super) const GUIDE: [Tab; 5] = [
         name: "songs",
         scene: Scene::SongSelect,
         places: &[
-            place("card"),
-            place("scores"),
-            with_key("mods", Key::Fixed(KEY_F1)),
-            place("search"),
             place("list"),
+            place("search"),
+            place("card"),
+            with_key("mods", Key::Fixed(KEY_F1)),
+            place("scores"),
         ],
     },
     Tab {
@@ -232,8 +281,8 @@ pub(super) const GUIDE: [Tab; 5] = [
         places: &[
             place("score"),
             place("errors"),
-            with_key("practice", Key::Bound(KeySlot::Practice)),
             place("pause"),
+            with_key("practice", Key::Bound(KeySlot::Practice)),
         ],
     },
     Tab {
@@ -286,12 +335,15 @@ impl ShellState {
     pub(super) fn welcome_page(&self, localizer: &Localizer) -> Page {
         let words = Words(localizer);
         let step = self.welcome.step;
-        const NAMES: [&str; STEPS] = ["language", "import", "own", "look", "guide", "features"];
+        const NAMES: [&str; STEPS] = [
+            "language", "import", "own", "game", "look", "guide", "features",
+        ];
         let blocks = match step {
             0 => self.language_blocks(&words),
             IMPORT_STEP => self.import_blocks(&words),
             2 => self.own_blocks(&words, localizer),
-            3 => self.look_blocks(&words),
+            GAME_STEP => self.game_blocks(&words),
+            LOOK_STEP => self.look_blocks(&words),
             GUIDE_STEP => self.guide_blocks(&words, localizer),
             _ => vec![Block::Features(
                 FEATURES
@@ -334,11 +386,16 @@ impl ShellState {
         let (min, max, _, value) = slider_row(id)
             .and_then(|row| self.rows.slider_of(row, self.live_settings()))
             .unwrap_or((0.0, 1.0, 1.0, 0.0));
+        let text = match id {
+            CURSOR_SIZE => format!("{:.0}%", value * 100.0),
+            SENSITIVITY => format!("{value:.2}×"),
+            _ => format!("{value:.0}%"),
+        };
         Setting {
             id,
             label,
             note,
-            value: Value::Slider(((value - min) / (max - min)) as f32, format!("{value:.0}%")),
+            value: Value::Slider(((value - min) / (max - min)) as f32, text),
         }
     }
 
@@ -348,7 +405,9 @@ impl ShellState {
             label: words.of(&format!("welcome-{name}")),
             note: words.of(&format!("welcome-{name}-note")),
             value: Value::Toggle(
-                toggle_row(id).is_some_and(|row| toggled(row, self.live_settings())),
+                toggle_row(id)
+                    .and_then(|row| self.rows.toggle_of(row, self.live_settings()))
+                    .unwrap_or(false),
             ),
         }
     }
@@ -597,7 +656,6 @@ impl ShellState {
                             ),
                             value: Value::Keys(vec![key(LEFT_KEY), key(RIGHT_KEY)], waiting),
                         },
-                        self.toggle(MOUSE, words, "mouse"),
                     ],
                 ),
             ]),
@@ -613,6 +671,62 @@ impl ShellState {
                 Badge::Quiet(words.of("welcome-soon")),
             ),
             Block::Choices(vec![judging("lazer", true), judging("stable", false)]),
+        ]
+    }
+
+    fn game_blocks(&self, words: &Words) -> Vec<Block> {
+        let settings = self.live_settings();
+        let profile = |id, name: &str, icon| Choice {
+            id,
+            mark: Mark::Icon(icon),
+            title: words.of(&format!("welcome-profile-{name}")),
+            note: words.of(&format!("welcome-profile-{name}-note")),
+            badge: Badge::None,
+            selected: plays(settings, id == SPORT),
+            enabled: true,
+        };
+        let size = |id, name: &str| {
+            let label = words.of(&format!("welcome-{name}"));
+            self.slider(id, label, String::new())
+        };
+        let mut mouse = vec![self.toggle(PRECISE, words, "precise")];
+        if settings.input.high_precision_mouse {
+            mouse.push(size(SENSITIVITY, "item-sensitivity"));
+        }
+        mouse.push(self.toggle(MOUSE, words, "mouse"));
+        vec![
+            Block::Caption(words.of("welcome-profile"), Badge::None),
+            Block::Choices(vec![
+                profile(USUAL, "usual", Icon::Mods),
+                profile(SPORT, "sport", Icon::Power),
+            ]),
+            Block::Settings(vec![
+                (
+                    words.of("welcome-sizes"),
+                    vec![
+                        size(HUD_SIZE, "hud-size"),
+                        size(CURSOR_SIZE, "item-cursor"),
+                        size(DIM, "item-dim"),
+                    ],
+                ),
+                (words.of("welcome-mouse-card"), mouse),
+            ]),
+            Block::Settings(vec![
+                (
+                    String::new(),
+                    vec![
+                        self.toggle(SKINS, words, "map-skins"),
+                        self.toggle(COLOURS, words, "map-colours"),
+                    ],
+                ),
+                (
+                    String::new(),
+                    vec![
+                        self.toggle(SOUNDS, words, "map-sounds"),
+                        self.toggle(LIGHTING, words, "lighting"),
+                    ],
+                ),
+            ]),
         ]
     }
 
@@ -669,7 +783,9 @@ impl ShellState {
 
     fn guide_blocks(&self, words: &Words, localizer: &Localizer) -> Vec<Block> {
         let tab = &GUIDE[self.welcome.tab];
-        let place = tab.places[self.welcome.dot];
+        let place = tab.places[self.welcome.place];
+        let text =
+            |part: &str| words.of(&format!("welcome-guide-{}-{}{part}", tab.name, place.name));
         let key = place
             .key
             .and_then(|key| key.combo(&self.settings))
@@ -690,14 +806,10 @@ impl ShellState {
                 .collect(),
             tab: self.welcome.tab,
             scene: tab.scene,
-            dot: self.welcome.dot,
-            names: tab
-                .places
-                .iter()
-                .map(|place| words.of(&format!("welcome-guide-{}-{}", tab.name, place.name)))
-                .collect(),
-            title: words.of(&format!("welcome-guide-{}-{}", tab.name, place.name)),
-            note: words.of(&format!("welcome-guide-{}-{}-note", tab.name, place.name)),
+            place: self.welcome.place,
+            title: text(""),
+            note: text("-note"),
+            how: (1..=HOW).map(|i| text(&format!("-{i}"))).collect(),
             key,
         }]
     }

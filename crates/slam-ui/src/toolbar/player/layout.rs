@@ -172,13 +172,25 @@ impl ToolbarLayout {
     /// The pill's position (0 to 1, as `general.toolbar_player_position`) that puts its
     /// left edge at `x`; the middle when the pill fills the room.
     pub fn pill_position_at(&self, x: f32) -> f32 {
-        let (left, right) = self.pill_room();
-        let spare = right - left - self.player.width;
-        if spare <= 0.0 {
+        let [left, middle, right] = self.pill_places(self.player.width);
+        if right <= left {
             0.5
+        } else if x < middle {
+            ((x - left) / (middle - left) * 0.5).clamp(0.0, 0.5)
+        } else if right > middle {
+            (0.5 + (x - middle) / (right - middle) * 0.5).clamp(0.5, 1.0)
         } else {
-            ((x - left) / spare).clamp(0.0, 1.0)
+            0.5
         }
+    }
+
+    /// The left edges of a pill `width` wide at the positions 0, 0.5 and 1: the middle one is
+    /// the window's, as far as the groups beside leave it (ADR-0275).
+    fn pill_places(&self, width: f32) -> [f32; 3] {
+        let (left, right) = self.pill_room();
+        let last = (right - width).max(left);
+        let middle = self.bar.x + (self.bar.width - width) / 2.0;
+        [left, middle.clamp(left, last), last]
     }
 
     pub(in crate::toolbar) fn place_player(&mut self) {
@@ -219,7 +231,12 @@ impl ToolbarLayout {
                 + design::QUEUE_GAP;
             let natural = ((fixed + texts) * bar).min(design::PILL_MAX * bar);
             let width = natural.min(free);
-            let x = left + self.look[1] * (free - width).max(0.0);
+            let [first, middle, last] = self.pill_places(width);
+            let x = if self.look[1] < 0.5 {
+                first + (middle - first) * self.look[1] * 2.0
+            } else {
+                middle + (last - middle) * (self.look[1] * 2.0 - 1.0)
+            };
             self.player = Rect {
                 x,
                 width,

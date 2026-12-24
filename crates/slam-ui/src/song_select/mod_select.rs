@@ -207,7 +207,10 @@ impl ModSelectLayout {
         // As large as the window is wide enough for: the columns stand side by side.
         let full = theme.scale(height);
         let fit = (width / (ModMock::FULL_WIDTH * full)).clamp(ModMock::LEAST_FIT, 1.0);
-        let scale = full * fit;
+        // The names keep whole at a large menu scale (ADR-0275).
+        let usual = height / theme.reference_height;
+        let most = (width / ModMock::FULL_WIDTH).max(usual * ModMock::LEAST_FIT);
+        let scale = (full * fit).min(most);
         let margin = m.margin * scale;
         // Under the toolbar (ADR-0168), with the song's header seen above.
         let top = (m.top * scale).max((theme.toolbar_extent() + m.title_top) * full);

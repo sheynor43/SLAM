@@ -309,7 +309,7 @@ impl Default for General {
             welcome_seen: false,
             colour_scheme: ColourScheme::default(),
             volume_overlay: OverlayStyle::Rings,
-            menu_scale: 1.0,
+            menu_scale: 0.8,
             game_scale: 1.0,
             menu_background: MenuBackground::default(),
             menu_cursor: CursorStyle::Slam,

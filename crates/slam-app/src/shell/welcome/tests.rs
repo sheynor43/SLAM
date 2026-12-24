@@ -229,14 +229,38 @@ fn the_guides_key_is_tried_without_doing_its_work() {
     let mut s = at_step(pages::GUIDE_STEP);
     click(&mut s, 1100, Hit::Tab(1));
     run(&mut s, 1200, &[]);
-    click(&mut s, 1300, Hit::Dot(2));
+    click(&mut s, 1300, Hit::Place(3));
     run(&mut s, 1400, &[key(58)]);
     assert!(s.welcome.tried);
     assert!(!s.song_select.mods().is_open());
     // Another place waits for its own key.
     run(&mut s, 1500, &[]);
-    click(&mut s, 1600, Hit::Dot(0));
+    click(&mut s, 1600, Hit::Place(0));
     assert!(!s.welcome.tried);
+}
+
+#[test]
+fn the_buttons_walk_the_guide_place_by_place() {
+    let mut s = at_step(pages::GUIDE_STEP);
+    let places: usize = GUIDE.iter().map(|tab| tab.places.len()).sum();
+    for i in 1..places {
+        s.welcome_event(WelcomeEvent::Next, (1100 + i as u64) * MS);
+        assert_eq!(s.welcome.step, pages::GUIDE_STEP, "{i}");
+    }
+    let last = (GUIDE.len() - 1, GUIDE[GUIDE.len() - 1].places.len() - 1);
+    assert_eq!((s.welcome.tab, s.welcome.place), last);
+    s.welcome_event(WelcomeEvent::Next, 1200 * MS);
+    assert_eq!(s.welcome.step, pages::GUIDE_STEP + 1);
+    s.welcome_event(WelcomeEvent::Back, 1300 * MS);
+    assert_eq!(
+        (s.welcome.tab, s.welcome.place),
+        last,
+        "back where it was left"
+    );
+    for _ in 0..places {
+        s.welcome_event(WelcomeEvent::Back, 1400 * MS);
+    }
+    assert_eq!(s.welcome.step, pages::GUIDE_STEP - 1);
 }
 
 #[test]
@@ -270,8 +294,8 @@ fn every_page_has_its_texts_in_both_languages() {
         s.welcome.step = pages::GUIDE_STEP;
         for (tab, places) in GUIDE.iter().enumerate() {
             assert_eq!(places.places.len(), places.scene.places().len());
-            for dot in 0..places.places.len() {
-                (s.welcome.tab, s.welcome.dot) = (tab, dot);
+            for place in 0..places.places.len() {
+                (s.welcome.tab, s.welcome.place) = (tab, place);
                 check(&s);
             }
         }
@@ -319,7 +343,7 @@ fn the_same_skin_coming_over_keeps_its_profile() {
 
 #[test]
 fn the_performance_mode_turns_the_motion_off_and_the_standard_one_back_on() {
-    let mut s = at_step(3);
+    let mut s = at_step(pages::LOOK_STEP);
     s.settings.gameplay.dim = 0.31;
     let before = s.settings.clone();
     click(&mut s, 1100, Hit::Control(pages::PERFORMANCE));
@@ -334,7 +358,7 @@ fn the_performance_mode_turns_the_motion_off_and_the_standard_one_back_on() {
 
 #[test]
 fn a_colour_scheme_is_in_force_at_once() {
-    let mut s = at_step(3);
+    let mut s = at_step(pages::LOOK_STEP);
     let all = slam_ui::theme::ColourScheme::ALL;
     for (i, scheme) in all.into_iter().enumerate() {
         s.press_welcome(pages::SCHEME + i as Id);
@@ -345,7 +369,7 @@ fn a_colour_scheme_is_in_force_at_once() {
 #[test]
 fn the_frame_limits_go_by_their_stops_to_no_limit() {
     use crate::settings::DrawRate;
-    let mut s = at_step(3);
+    let mut s = at_step(pages::LOOK_STEP);
     s.slide_welcome(14, 0.0, true);
     assert_eq!(s.settings.frame.draw, DrawRate::Hz(60.0));
     s.slide_welcome(14, 4.0 / 11.0, true);
@@ -353,4 +377,43 @@ fn the_frame_limits_go_by_their_stops_to_no_limit() {
     s.slide_welcome(15, 1.0, true);
     assert_eq!(s.settings.frame.menu_draw, DrawRate::Unlimited);
     assert_eq!(s.settings.frame.draw, DrawRate::Hz(240.0));
+}
+
+#[test]
+fn the_two_profiles_of_the_play_set_what_players_usually_turn() {
+    let mut s = at_step(pages::GAME_STEP);
+    s.settings.gameplay.cursor_size = 0.7;
+    let before = s.settings.clone();
+    click(&mut s, 1100, Hit::Control(pages::SPORT));
+    let play = &s.settings.gameplay;
+    assert_eq!((play.dim, play.cursor_size), (1.0, 0.7));
+    for on in [
+        play.mouse_buttons,
+        play.beatmap_skins,
+        play.beatmap_colours,
+        play.beatmap_hitsounds,
+        play.hit_lighting,
+        play.countdown,
+        play.combo_bursts,
+    ] {
+        assert!(!on);
+    }
+    run(&mut s, 1200, &[]);
+    click(&mut s, 1300, Hit::Control(pages::USUAL));
+    assert_eq!(s.settings, before, "nothing else is touched");
+}
+
+#[test]
+fn the_sensitivity_is_offered_with_the_precise_mouse_only() {
+    let mut s = at_step(pages::GAME_STEP);
+    s.settings.input.high_precision_mouse = false;
+    let places = |s: &mut ShellState, at: u64| {
+        s.welcome.dirty = true;
+        run(s, at, &[]);
+        let content = Arc::clone(s.welcome.window.content().unwrap());
+        content.place_of(Hit::Slider(19)).is_some()
+    };
+    assert!(!places(&mut s, 1100));
+    s.settings.input.high_precision_mouse = true;
+    assert!(places(&mut s, 1200));
 }

@@ -201,7 +201,7 @@ const SCENES: &[(&str, Scene)] = &[
         Scene::Welcome(crate::shell::WelcomePreview {
             step: 0,
             tab: 0,
-            dot: 0,
+            place: 0,
             turned_ms: None,
         }),
     ),
@@ -210,7 +210,7 @@ const SCENES: &[(&str, Scene)] = &[
         Scene::Welcome(crate::shell::WelcomePreview {
             step: 1,
             tab: 0,
-            dot: 0,
+            place: 0,
             turned_ms: None,
         }),
     ),
@@ -219,70 +219,70 @@ const SCENES: &[(&str, Scene)] = &[
         Scene::Welcome(crate::shell::WelcomePreview {
             step: 2,
             tab: 0,
-            dot: 0,
+            place: 0,
             turned_ms: None,
         }),
     ),
     (
         "welcome-4",
         Scene::Welcome(crate::shell::WelcomePreview {
-            step: 3,
+            step: 4,
             tab: 0,
-            dot: 0,
+            place: 0,
             turned_ms: None,
         }),
     ),
     (
         "welcome-5",
         Scene::Welcome(crate::shell::WelcomePreview {
-            step: 4,
+            step: 5,
             tab: 1,
-            dot: 2,
+            place: 2,
             turned_ms: None,
         }),
     ),
     (
         "welcome-6",
         Scene::Welcome(crate::shell::WelcomePreview {
-            step: 5,
+            step: 6,
             tab: 0,
-            dot: 0,
+            place: 0,
             turned_ms: None,
         }),
     ),
     (
         "welcome-guide-1",
         Scene::Welcome(crate::shell::WelcomePreview {
-            step: 4,
+            step: 5,
             tab: 0,
-            dot: 1,
+            place: 1,
             turned_ms: None,
         }),
     ),
     (
         "welcome-guide-3",
         Scene::Welcome(crate::shell::WelcomePreview {
-            step: 4,
+            step: 5,
             tab: 2,
-            dot: 1,
+            place: 1,
             turned_ms: None,
         }),
     ),
     (
         "welcome-guide-4",
         Scene::Welcome(crate::shell::WelcomePreview {
-            step: 4,
+            step: 5,
             tab: 3,
-            dot: 1,
+            place: 1,
             turned_ms: None,
         }),
     ),
     (
         "welcome-guide-5",
         Scene::Welcome(crate::shell::WelcomePreview {
-            step: 4,
+            step: 5,
             tab: 4,
-            dot: 1,
+            place: 1,
             turned_ms: None,
         }),
     ),
@@ -291,7 +291,7 @@ const SCENES: &[(&str, Scene)] = &[
         Scene::Welcome(crate::shell::WelcomePreview {
             step: 2,
             tab: 0,
-            dot: 0,
+            place: 0,
             turned_ms: Some(110),
         }),
     ),
@@ -1097,7 +1097,7 @@ impl State {
                         &shown.content,
                         shown.leaving.as_deref(),
                         gpu.logo.as_ref(),
-                        &|_| None,
+                        &|_, _| None,
                         white,
                     );
                 }
