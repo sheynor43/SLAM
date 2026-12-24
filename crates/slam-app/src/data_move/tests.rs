@@ -48,6 +48,21 @@ fn filled(name: &str) -> Temp {
 }
 
 #[test]
+fn the_installed_game_stays_where_its_shortcuts_find_it() {
+    let temp = filled("installed");
+    temp.write("old/app/SLAM.AppImage", "game");
+    temp.write("old/installs.json", "[]");
+    let dirs = temp.dirs();
+    let to = plan(&dirs, &temp.0.join("disk")).unwrap();
+    begin(&dirs, &to, &|_| {}).unwrap();
+    assert_eq!(finish_in(&dirs), Some(Report::Moved(to)));
+    assert_eq!(temp.read("old/app/SLAM.AppImage").as_deref(), Some("game"));
+    assert_eq!(temp.read("old/installs.json").as_deref(), Some("[]"));
+    assert!(!temp.0.join("disk/app").exists());
+    assert_eq!(temp.read("disk/scores/a.json").as_deref(), Some("score"));
+}
+
+#[test]
 fn a_move_copies_switches_and_then_deletes_the_old_files() {
     let temp = filled("whole");
     let dirs = temp.dirs();

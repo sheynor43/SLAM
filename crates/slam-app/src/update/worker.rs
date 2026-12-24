@@ -56,6 +56,14 @@ impl<F: Fetch> Worker<F> {
         emit(Event::State(state));
     }
 
+    fn available(&self, found: &Found) -> Available {
+        Available {
+            version: found.version.to_string(),
+            page_url: found.page_url.clone(),
+            installable: found.asset.is_some() && self.config.target.is_some(),
+        }
+    }
+
     fn check(&mut self, channel: Channel, manual: bool, emit: &mut dyn FnMut(Event)) {
         if !verify::key_is_set(&self.config.key) {
             Self::state(emit, State::Unavailable);
@@ -67,7 +75,7 @@ impl<F: Fetch> Worker<F> {
             .get(&self.config.releases_url, MAX_LIST)
             .map_err(|e| e.to_string())
             .and_then(|json| {
-                release::select(&json, channel, &self.config.current, release::asset_name)
+                release::select(&json, channel, &self.config.current, release::asset_names)
                     .map_err(|e| e.0)
             });
         match answer {
@@ -77,24 +85,20 @@ impl<F: Fetch> Worker<F> {
             }
             Ok(Some(found)) => {
                 tracing::info!("update: {} is available", found.tag);
-                let installable = found.asset.is_some() && self.config.target.is_some();
-                let available = Available {
-                    version: found.version.to_string(),
-                    page_url: found.page_url.clone(),
-                    installable,
-                };
+                let available = self.available(&found);
                 self.found = Some(found);
                 Self::state(emit, State::Available(available));
             }
             Err(e) => {
                 tracing::warn!("update: check failed: {e}");
-                // A start-up check says nothing when it fails.
+                // A check the player did not ask for says nothing when it fails, and what an
+                // earlier one found is still there.
                 Self::state(
                     emit,
-                    if manual {
-                        State::Failed(Failure::Network)
-                    } else {
-                        State::Idle
+                    match &self.found {
+                        _ if manual => State::Failed(Failure::Network),
+                        Some(found) => State::Available(self.available(found)),
+                        None => State::Idle,
                     },
                 );
             }
@@ -263,7 +267,9 @@ mod tests {
     }
 
     fn tag_json(version: &str) -> Vec<u8> {
-        let name = release::asset_name(&format!("v{version}")).unwrap_or_default();
+        let name = release::asset_names(&format!("v{version}"))
+            .pop()
+            .unwrap_or_default();
         format!(
             r#"[{{"tag_name":"v{version}","prerelease":true,"html_url":"page","assets":[
             {{"name":"{name}","browser_download_url":"https://x/file"}},
@@ -343,6 +349,21 @@ mod tests {
         );
         assert_eq!(states(&mut worker, Command::Install), [Event::Installed]);
         assert_eq!(fs::read(&app).unwrap(), b"new build bytes");
+    }
+
+    #[test]
+    fn a_silent_check_without_the_network_keeps_what_was_found() {
+        let dir = Temp::new("silent");
+        let (_, public) = test_key();
+        let mut worker = Worker::new(config(&dir, public, None), mock("0.2.0-alpha", b"x", None));
+        let found = states(&mut worker, check()).pop();
+        assert!(matches!(found, Some(Event::State(State::Available(_)))));
+        worker.fetch = Mock::default();
+        let silent = Command::Check {
+            channel: Channel::Prerelease,
+            manual: false,
+        };
+        assert_eq!(states(&mut worker, silent).pop(), found);
     }
 
     #[cfg(target_os = "linux")]
