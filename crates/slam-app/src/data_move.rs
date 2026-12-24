@@ -92,6 +92,9 @@ fn stays(name: &std::ffi::OsStr) -> bool {
         || name == "slam.toml.tmp"
         || name == crate::settings::dirs::PORTABLE_MARKER
         || MARKERS.iter().any(|marker| name == *marker)
+        // The installed game and the list of where it is (ADR-0284): shortcuts name them.
+        || name == crate::setup::APP_FOLDER
+        || name == crate::setup::INSTALLS
 }
 
 /// Everything in `root` that moves, a folder before what is in it.

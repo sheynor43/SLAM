@@ -306,7 +306,7 @@ impl ShellState {
             InputKind::MouseButton {
                 button: MouseButton::Left,
                 down: false,
-            } => self.welcome.window.release(self.cursor),
+            } => self.welcome.window.release(self.cursor, now_ns),
             _ => None,
         };
         if let Some(event) = event {
@@ -537,7 +537,8 @@ impl ShellState {
                 self.welcome.dirty = true;
                 self.ui_sounds.push(MenuSound::ClickSoft);
             }
-            WelcomeEvent::Tab(_) | WelcomeEvent::Place(_) => {}
+            // Aside is the installer's.
+            WelcomeEvent::Tab(_) | WelcomeEvent::Place(_) | WelcomeEvent::Aside => {}
         }
     }
 

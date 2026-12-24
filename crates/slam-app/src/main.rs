@@ -7,11 +7,27 @@
 use std::process::ExitCode;
 
 use slam_app::settings::Dirs;
-use slam_app::{bench, click, i18n, logging, play, replay_stats, screenshot, shell};
+use slam_app::{bench, click, i18n, logging, play, replay_stats, screenshot, setup, shell};
 
 fn main() -> ExitCode {
     attach_parent_console();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let exe = slam_app::file_assoc::exe_path();
+    // The installer is the game under another name (ADR-0284).
+    if setup::wanted(&args, exe.as_deref()) {
+        #[cfg(windows)]
+        if let Some(exe) = exe.as_deref()
+            && setup::leave_installed_folder(exe, &args)
+        {
+            return ExitCode::SUCCESS;
+        }
+        let ended = run_setup();
+        #[cfg(windows)]
+        if let Some(exe) = exe.as_deref() {
+            setup::leave_temp(exe);
+        }
+        return ended;
+    }
     if logging::starts_the_game(&args) {
         return run_game(args);
     }
@@ -112,6 +128,18 @@ fn main() -> ExitCode {
     }
 }
 
+/// Runs the installer. It leaves the game's log alone: what it does is told in its window.
+fn run_setup() -> ExitCode {
+    logging::init_console();
+    match setup::window::run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            logging::report_fatal(&e, None, None);
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// Runs the game with its log in `logs/slam.log` (ADR-0143). A panic of the main thread
 /// or an error that ends the game is shown in the error dialog.
 fn run_game(args: Vec<String>) -> ExitCode {
@@ -153,6 +181,9 @@ fn run_game(args: Vec<String>) -> ExitCode {
     };
     logging::install_panic_hook();
     logging::log_start(&args);
+    if let Some(exe) = slam_app::file_assoc::exe_path() {
+        setup::refresh_version(&exe);
+    }
     let ended = std::panic::catch_unwind(move || {
         logging::debug_panic();
         shell::run(shell::load_settings(parsed.songs), parsed.open)

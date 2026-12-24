@@ -8,6 +8,7 @@ pub mod check;
 pub mod compare;
 pub mod corpus;
 mod hud_layouts;
+mod installer;
 mod intro;
 mod loader;
 

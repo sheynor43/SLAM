@@ -428,11 +428,13 @@ impl ShellState {
         }
     }
 
-    /// Sends the start-up check, takes the updater's news, shows it on the open settings
+    /// Sends the checks that are due, takes the updater's news, shows it on the open settings
     /// panel and in a toast (ADR-0185). Does not allocate when nothing changed.
     pub(super) fn receive_updates(&mut self, now_ns: u64) {
         let settings = self.settings.updates;
-        self.updates.start(settings.check, settings.channel);
+        let playing = matches!(self.stack.top(), AppScreen::Play(_) | AppScreen::Loader(_));
+        self.updates
+            .tick(settings.check, settings.channel, now_ns, playing);
         let polled = self.updates.poll();
         if let Some(variant) = polled.toast {
             self.show_notice(variant, now_ns);

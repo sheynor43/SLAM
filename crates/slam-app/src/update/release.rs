@@ -44,18 +44,21 @@ pub struct Found {
     pub asset: Option<AssetRef>,
 }
 
-/// The name of the release file for this platform, `None` where there is no package.
-pub fn asset_name(tag: &str) -> Option<String> {
-    asset_name_for(tag, std::env::consts::OS, std::env::consts::ARCH)
+/// The names the release file for this platform may have, the wanted one first; none where
+/// there is no package. The name without the tag never changes, so that shortcuts to it hold
+/// (ADR-0284); releases up to 0.1.5-alpha have only the one with it.
+pub fn asset_names(tag: &str) -> Vec<String> {
+    asset_names_for(tag, std::env::consts::OS, std::env::consts::ARCH)
 }
 
-/// [`asset_name`] for `os` and `arch` as `std::env::consts` spells them.
-pub fn asset_name_for(tag: &str, os: &str, arch: &str) -> Option<String> {
-    match (os, arch) {
-        ("linux", "x86_64") => Some(format!("SLAM-{tag}-x86_64.AppImage")),
-        ("windows", "x86_64") => Some(format!("SLAM-{tag}-windows-x64.zip")),
-        _ => None,
-    }
+/// [`asset_names`] for `os` and `arch` as `std::env::consts` spells them.
+pub fn asset_names_for(tag: &str, os: &str, arch: &str) -> Vec<String> {
+    let end = match (os, arch) {
+        ("linux", "x86_64") => "x86_64.AppImage",
+        ("windows", "x86_64") => "windows-x64.zip",
+        _ => return Vec::new(),
+    };
+    vec![format!("SLAM-{end}"), format!("SLAM-{tag}-{end}")]
 }
 
 /// The version a tag names: `v0.1.5-alpha` is 0.1.5-alpha.
@@ -69,13 +72,13 @@ pub struct BadAnswer(pub String);
 
 /// The newest release of `json` (the API's list) on `channel` that is newer than `current`.
 /// Drafts and tags that are not versions are skipped; the stable channel also skips
-/// pre-releases. `asset` is the file `asset_name` names, if the release has it and its
+/// pre-releases. `asset` is the first file `asset_names` names that the release has with its
 /// signature.
 pub fn select(
     json: &[u8],
     channel: Channel,
     current: &Version,
-    asset_name: impl Fn(&str) -> Option<String>,
+    asset_names: impl Fn(&str) -> Vec<String>,
 ) -> Result<Option<Found>, BadAnswer> {
     let releases: Vec<Release> =
         serde_json::from_slice(json).map_err(|e| BadAnswer(e.to_string()))?;
@@ -89,9 +92,8 @@ pub fn select(
     let Some((version, release)) = newest.filter(|(v, _)| v > current) else {
         return Ok(None);
     };
-    let wanted = asset_name(&release.tag_name);
     let find = |name: &str| release.assets.iter().find(|a| a.name == name);
-    let asset = wanted.and_then(|name| {
+    let asset = asset_names(&release.tag_name).into_iter().find_map(|name| {
         let file = find(&name)?;
         let sig = find(&format!("{name}.sig"))?;
         Some(AssetRef {
@@ -132,8 +134,8 @@ mod tests {
         .into_bytes()
     }
 
-    fn name(tag: &str) -> Option<String> {
-        asset_name_for(tag, "linux", "x86_64")
+    fn name(tag: &str) -> Vec<String> {
+        asset_names_for(tag, "linux", "x86_64")
     }
 
     fn v(text: &str) -> Version {
@@ -201,15 +203,30 @@ mod tests {
     }
 
     #[test]
+    fn the_name_without_the_tag_is_preferred() {
+        let json = br#"[{"tag_name":"v0.3.0-alpha","prerelease":true,"assets":[
+            {"name":"SLAM-v0.3.0-alpha-x86_64.AppImage","browser_download_url":"old"},
+            {"name":"SLAM-v0.3.0-alpha-x86_64.AppImage.sig","browser_download_url":"old.sig"},
+            {"name":"SLAM-Setup-x86_64.AppImage","browser_download_url":"setup"},
+            {"name":"SLAM-x86_64.AppImage","browser_download_url":"new"},
+            {"name":"SLAM-x86_64.AppImage.sig","browser_download_url":"new.sig"}]}]"#;
+        let found = select(json, Channel::Prerelease, &v("0.1.0"), name)
+            .unwrap()
+            .unwrap();
+        let asset = found.asset.unwrap();
+        assert_eq!((&*asset.url, &*asset.sig_url), ("new", "new.sig"));
+    }
+
+    #[test]
     fn asset_names_follow_the_platform() {
         assert_eq!(
-            asset_name_for("v1.0.0", "windows", "x86_64").as_deref(),
-            Some("SLAM-v1.0.0-windows-x64.zip")
+            asset_names_for("v1.0.0", "windows", "x86_64"),
+            ["SLAM-windows-x64.zip", "SLAM-v1.0.0-windows-x64.zip"]
         );
         assert_eq!(
-            asset_name_for("v1.0.0", "linux", "x86_64").as_deref(),
-            Some("SLAM-v1.0.0-x86_64.AppImage")
+            asset_names_for("v1.0.0", "linux", "x86_64"),
+            ["SLAM-x86_64.AppImage", "SLAM-v1.0.0-x86_64.AppImage"]
         );
-        assert_eq!(asset_name_for("v1.0.0", "macos", "aarch64"), None);
+        assert!(asset_names_for("v1.0.0", "macos", "aarch64").is_empty());
     }
 }

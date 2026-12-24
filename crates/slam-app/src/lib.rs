@@ -46,6 +46,7 @@ pub mod screen_scaling;
 pub mod screenshot;
 pub mod screenshots;
 pub mod settings;
+pub mod setup;
 pub mod shell;
 pub mod skin_builder;
 pub mod skin_export;

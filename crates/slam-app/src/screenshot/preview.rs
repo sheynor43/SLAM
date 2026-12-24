@@ -179,6 +179,8 @@ enum Scene {
     },
     /// The welcome window over the main menu (ADR-0269).
     Welcome(crate::shell::WelcomePreview),
+    /// The installer's window in one of its states (ADR-0284), for 920x580.
+    Installer(usize),
     /// The window of a skin change with the default skin's circle, `at_ms` after a press
     /// that stepped `step` from another skin.
     SkinOsd {
@@ -196,6 +198,17 @@ impl Scene {
 
 /// The names of the PNGs and what they show, in the order they are drawn.
 const SCENES: &[(&str, Scene)] = &[
+    (super::installer::NAMES[0], Scene::Installer(0)),
+    (super::installer::NAMES[1], Scene::Installer(1)),
+    (super::installer::NAMES[2], Scene::Installer(2)),
+    (super::installer::NAMES[3], Scene::Installer(3)),
+    (super::installer::NAMES[4], Scene::Installer(4)),
+    (super::installer::NAMES[5], Scene::Installer(5)),
+    (super::installer::NAMES[6], Scene::Installer(6)),
+    (super::installer::NAMES[7], Scene::Installer(7)),
+    (super::installer::NAMES[8], Scene::Installer(8)),
+    (super::installer::NAMES[9], Scene::Installer(9)),
+    (super::installer::NAMES[10], Scene::Installer(10)),
     (
         "welcome-1",
         Scene::Welcome(crate::shell::WelcomePreview {
@@ -1102,6 +1115,31 @@ impl State {
                         white,
                     );
                 }
+            }
+            Scene::Installer(index) => {
+                let page = super::installer::page(index, &self.language);
+                let theme = self.views.theme;
+                let content = Arc::new(slam_ui::welcome::WelcomeContent::new(
+                    &page,
+                    Arc::clone(&self.fonts),
+                    &theme,
+                    width,
+                    height,
+                ));
+                let mut window = slam_ui::welcome::Welcome::default();
+                window.open(Arc::clone(&content), 0, &theme);
+                slam_ui::welcome::WelcomeView::new(theme).push(
+                    &mut self.shapes,
+                    &mut self.text,
+                    &mut self.glyphs,
+                    &window.frame(NOW_NS, &theme),
+                    &content,
+                    None,
+                    None,
+                    gpu.logo.as_ref(),
+                    &|_, _| None,
+                    white,
+                );
             }
             Scene::Notifications {
                 empty,
