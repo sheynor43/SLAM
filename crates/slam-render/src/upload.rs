@@ -33,8 +33,8 @@ pub struct TextureLoaderConfig {
     pub budget: usize,
     /// Handles alive at once.
     pub max_textures: u32,
-    /// Atlas pages; an atlas image that finds no room fails with
-    /// [`LoadError::AtlasFull`].
+    /// Atlas pages; an atlas image that finds no room gets a texture of its own
+    /// (ADR-0291).
     pub max_pages: u32,
     /// Atlas page size, clamped to the device limit.
     pub page_size: Extent,
@@ -94,8 +94,6 @@ pub enum LoadError {
     Decode,
     #[error("the image exceeds the size limits")]
     TooLarge,
-    #[error("no atlas page has room for the image")]
-    AtlasFull,
     /// Also every later image of an atlas page whose creation failed: the page keeps
     /// its place among `max_pages` until it is full.
     #[error("the device failed to create or write the texture")]
@@ -142,6 +140,8 @@ pub struct LoaderStats {
     /// Images accepted for upload: decoded PNGs and valid ready pixels.
     pub decoded: AtomicU64,
     pub failed: AtomicU64,
+    /// Atlas images that found the atlas full and got a texture of their own (ADR-0291).
+    pub overflowed: AtomicU64,
 }
 
 enum Command {
@@ -481,7 +481,39 @@ impl Loader {
         let padded = Extent::new(size.width + 2 * b, size.height + 2 * b);
         let fits_page =
             padded.width <= self.page_size.width && padded.height <= self.page_size.height;
-        if kind == TextureKind::Standalone || !fits_page {
+        // Where in the atlas the image goes: nowhere for a standalone one, one larger than a
+        // page, or one that finds the atlas full (ADR-0291), which gets a texture of its own.
+        let placed = if kind == TextureKind::Standalone || !fits_page {
+            None
+        } else {
+            let found = self
+                .pages
+                .iter_mut()
+                .enumerate()
+                .find_map(|(i, packer)| packer.allocate(padded).map(|o| (i, o)));
+            match found {
+                Some(found) => Some(found),
+                None if self.pages.len() < self.max_pages => {
+                    let mut packer = ShelfPacker::new(self.page_size);
+                    let corner = packer
+                        .allocate(padded)
+                        .expect("an image that fits a page fits an empty one");
+                    self.pages.push(packer);
+                    let page = self.pages.len() - 1;
+                    self.outbox.push_back(Job::NewPage {
+                        page: page as u32,
+                        size: self.page_size,
+                    });
+                    Some((page, corner))
+                }
+                None => {
+                    tracing::debug!("texture {handle:?}: the atlas is full, a texture of its own");
+                    self.stats.overflowed.fetch_add(1, Ordering::Relaxed);
+                    None
+                }
+            }
+        };
+        let Some((page, corner)) = placed else {
             self.outbox.push_back(Job::Upload(Upload {
                 handle,
                 page: None,
@@ -493,32 +525,6 @@ impl Loader {
                 clear_radius,
             }));
             return;
-        }
-        let found = self
-            .pages
-            .iter_mut()
-            .enumerate()
-            .find_map(|(i, packer)| packer.allocate(padded).map(|o| (i, o)));
-        let (page, corner) = match found {
-            Some(found) => found,
-            None if self.pages.len() < self.max_pages => {
-                let mut packer = ShelfPacker::new(self.page_size);
-                let corner = packer
-                    .allocate(padded)
-                    .expect("an image that fits a page fits an empty one");
-                self.pages.push(packer);
-                let page = self.pages.len() - 1;
-                self.outbox.push_back(Job::NewPage {
-                    page: page as u32,
-                    size: self.page_size,
-                });
-                (page, corner)
-            }
-            None => {
-                tracing::warn!("texture {handle:?}: the atlas is full");
-                self.fail(handle, LoadError::AtlasFull);
-                return;
-            }
         };
         let mut pixels = Vec::new();
         extrude(&mut pixels, &image.pixels, size, b, BPP as usize);
@@ -1523,27 +1529,38 @@ mod tests {
     }
 
     #[test]
-    fn a_full_atlas_fails_further_images() {
+    fn an_image_that_finds_the_atlas_full_gets_a_texture_of_its_own() {
         let mut rig = Rig::new(config(1 << 20));
-        // Each fills a 64x64 page with its border.
+        // The first fills a 64x64 page with its border, the second half of the other.
         let a = rig
             .requests
             .load(png(62, 62, 1), TextureKind::Atlas)
             .unwrap();
         let b = rig
             .requests
-            .load(png(62, 62, 2), TextureKind::Atlas)
+            .load(png(30, 30, 2), TextureKind::Atlas)
             .unwrap();
         let c = rig
             .requests
             .load(png(62, 62, 3), TextureKind::Atlas)
             .unwrap();
+        // Still room for it on the second page: the atlas goes first.
+        let d = rig
+            .requests
+            .load(png(10, 10, 4), TextureKind::Atlas)
+            .unwrap();
         rig.settle();
-        assert_ne!(rig.ready(a).texture, rig.ready(b).texture);
-        assert_eq!(
-            rig.uploads.get(c),
-            TextureState::Failed(LoadError::AtlasFull)
-        );
+        let (a, b, d) = (rig.ready(a), rig.ready(b), rig.ready(d));
+        assert_ne!(a.texture, b.texture);
+        assert_eq!(d.texture, b.texture);
+        let own = rig.ready(c);
+        assert_ne!(own.texture, a.texture);
+        assert_ne!(own.texture, b.texture);
+        // The whole texture, without the atlas's border.
+        assert_eq!((own.size.width, own.size.height), (62, 62));
+        assert_eq!(own.origin, Origin::default());
+        assert_eq!(own.uv, crate::atlas::UvRect::FULL);
+        assert_eq!(rig.loader.stats.overflowed.load(Ordering::Relaxed), 1);
     }
 
     #[test]
