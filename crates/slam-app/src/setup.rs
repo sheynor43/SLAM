@@ -170,8 +170,135 @@ pub fn refresh_version(exe: &Path) {
             tracing::warn!("install: cannot note the version: {e}");
         }
     }
+    // And in Installed apps, which an update from the game does not touch either.
+    #[cfg(windows)]
+    if ours
+        && let Some(places) = links::windows::Places::detect()
+        && let Err(e) = links::windows::refresh_entry(&places, folder, version)
+    {
+        tracing::warn!("install: cannot note the version in Installed apps: {e}");
+    }
 }
 
+/// Whether the installer at `exe` is the game of one of the `installed` folders: Windows
+/// neither deletes nor replaces a running file, so it must work from a copy.
+pub fn runs_from(exe: &Path, installed: &[Installed]) -> bool {
+    let Some(folder) = exe.parent() else {
+        return false;
+    };
+    installed.iter().any(|game| {
+        game.folder
+            .as_os_str()
+            .eq_ignore_ascii_case(folder.as_os_str())
+            && exe
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case(EXE))
+    })
+}
+
+/// The installer's own temporary folder, `slam-setup-<process>` in the system's: the copy of
+/// itself it works from when started from the installed game, and the licences it writes
+/// out. Taken away when the installer ends ([`leave_temp`]) or by a later run.
+#[cfg(windows)]
+pub fn temp_folder(process: u32) -> PathBuf {
+    std::env::temp_dir().join(format!("{TEMP_PREFIX}{process}"))
+}
+
+/// The start of the names of the installer's temporary folders.
+#[cfg(windows)]
+const TEMP_PREFIX: &str = "slam-setup-";
+
+/// Whether `name` is the name of an installer's temporary folder: the prefix and a number.
+fn is_temp_name(name: &str) -> bool {
+    name.strip_prefix("slam-setup-")
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Takes away the temporary folders earlier runs left, all but the one `exe` runs from.
+#[cfg(windows)]
+fn clean_temp(exe: &Path) {
+    let Ok(entries) = fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let ours = entry.file_name().to_str().is_some_and(is_temp_name);
+        // One still in use (a copy running from it) stays: a later run takes it.
+        if ours && !exe.starts_with(&path) && entry.file_type().is_ok_and(|t| t.is_dir()) {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
+}
+
+/// Started from an installed game (its Uninstall button in Installed apps), the installer
+/// starts again from a copy in its temporary folder, its symbols beside it, and leaves:
+/// `true` when it did. Folders earlier runs left are taken away first.
+#[cfg(windows)]
+pub fn leave_installed_folder(exe: &Path, args: &[String]) -> bool {
+    clean_temp(exe);
+    let Some(config) = crate::settings::Dirs::installed().map(|dirs| dirs.config) else {
+        return false;
+    };
+    if !runs_from(exe, &installed(&config)) {
+        return false;
+    }
+    let folder = temp_folder(std::process::id());
+    let copy = folder.join("SLAM-Setup.exe");
+    let copied = fs::create_dir_all(&folder).and_then(|()| fs::copy(exe, &copy));
+    if let Err(e) = copied {
+        tracing::warn!("install: cannot copy the installer out of the game: {e}");
+        return false;
+    }
+    let symbols = exe.with_file_name("slam.pdb");
+    if symbols.is_file() {
+        let _ = fs::copy(&symbols, folder.join("slam.pdb"));
+    }
+    let mut args = args.to_vec();
+    if !args.iter().any(|arg| arg == "--setup") {
+        args.push("--setup".to_owned());
+    }
+    // Not in the game's folder: Windows does not delete a folder a process works in.
+    match std::process::Command::new(&copy)
+        .args(&args)
+        .current_dir(std::env::temp_dir())
+        .spawn()
+    {
+        Ok(_) => true,
+        Err(e) => {
+            tracing::warn!("install: cannot start the copy: {e}");
+            false
+        }
+    }
+}
+
+/// When the installer ends: its temporary folders go a moment after it has, as a running
+/// file cannot go while it runs. The one it ran from too, if it is a copy.
+#[cfg(windows)]
+pub fn leave_temp(exe: &Path) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut folders = vec![temp_folder(std::process::id())];
+    if let Some(from) = exe.parent().filter(|from| {
+        from.file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(is_temp_name)
+    }) {
+        folders.push(from.to_path_buf());
+    }
+    let mut script = String::from("ping -n 3 127.0.0.1 >nul");
+    for folder in folders.iter().filter(|folder| folder.is_dir()) {
+        script.push_str(&format!(" & rmdir /s /q \"{}\"", folder.display()));
+    }
+    if script.contains("rmdir") {
+        // As written: cmd does not read the quotes Rust's own escaping would make.
+        let _ = std::process::Command::new("cmd")
+            .args(["/d", "/c"])
+            .raw_arg(&script)
+            .current_dir(std::env::temp_dir())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+}
 /// Where the game goes unless the player says otherwise.
 pub fn default_folder() -> Option<PathBuf> {
     #[cfg(windows)]

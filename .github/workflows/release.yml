@@ -131,6 +131,9 @@ jobs:
     name: Portable zip
     runs-on: windows-latest
     timeout-minutes: 60
+    env:
+      # The C runtime inside slam.exe: no VC++ Redistributable to install (ADR-0293).
+      RUSTFLAGS: -D warnings -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v7
       - name: Install toolchain
@@ -151,10 +154,14 @@ jobs:
           7z a -tzip SLAM-windows-x64.zip "$dir"
           # The name the releases up to 0.1.5-alpha look for when they update themselves.
           cp SLAM-windows-x64.zip "SLAM-${GITHUB_REF_NAME//\//-}-windows-x64.zip"
+          # The installer is the game under its own name (ADR-0284).
+          cp target/release/slam.exe SLAM-Setup.exe
       - uses: actions/upload-artifact@v7
         with:
           name: windows
-          path: SLAM-*.zip
+          path: |
+            SLAM-*.zip
+            SLAM-Setup.exe
           if-no-files-found: error
 
   publish:
@@ -189,13 +196,13 @@ jobs:
             exit 0
           fi
           cargo build --release --locked --manifest-path tools/sign-release/Cargo.toml
-          tools/sign-release/target/release/sign-release sign SLAM-*.AppImage SLAM-*.zip
+          tools/sign-release/target/release/sign-release sign SLAM-*.AppImage SLAM-*.zip SLAM-Setup.exe
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           shopt -s nullglob
-          files=(SLAM-*.AppImage SLAM-*.zip SLAM-*.sig)
+          files=(SLAM-*.AppImage SLAM-*.zip SLAM-Setup.exe SLAM-*.sig)
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --prerelease --title "SLAM $GITHUB_REF_NAME" --notes-file packaging/release-notes.md \
             "${files[@]}"

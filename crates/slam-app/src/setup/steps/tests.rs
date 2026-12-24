@@ -14,8 +14,30 @@ use crate::setup::{APP_FOLDER, EXE, Record, installed};
 
 struct Temp(PathBuf);
 
+/// The registry branch of a test's Installed apps entry: the player's own is never touched.
+#[cfg(windows)]
+fn test_branch(root: &std::path::Path) -> String {
+    let name = root.file_name().and_then(|n| n.to_str()).unwrap_or("slam");
+    format!(r"Software\SLAM-test-{name}")
+}
+
 impl Drop for Temp {
     fn drop(&mut self) {
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            let branch: Vec<u16> = std::ffi::OsStr::new(&test_branch(&self.0))
+                .encode_wide()
+                .chain(Some(0))
+                .collect();
+            // SAFETY: a NUL-terminated path of the test's own key.
+            unsafe {
+                windows_sys::Win32::System::Registry::RegDeleteTreeW(
+                    windows_sys::Win32::System::Registry::HKEY_CURRENT_USER,
+                    branch.as_ptr(),
+                )
+            };
+        }
         let _ = fs::remove_dir_all(&self.0);
     }
 }
@@ -40,6 +62,12 @@ fn env(name: &str) -> (Temp, Env) {
             desktop: None,
             bin: Some(root.join("bin")),
             fuse: true,
+        },
+        #[cfg(windows)]
+        places: crate::setup::links::windows::Places {
+            start_menu: Some(root.join("Start Menu")),
+            desktop: Some(root.join("Desktop")),
+            uninstall: format!(r"{}\Uninstall", test_branch(&root)),
         },
     };
     (Temp(root), env)
@@ -81,7 +109,7 @@ fn next(setup: &mut Setup, env: &Env) -> Option<Request> {
 
 /// What the shortcuts come to where they can be made.
 fn no_trouble() -> Option<Trouble> {
-    (!cfg!(target_os = "linux")).then_some(Trouble::Links)
+    (!cfg!(any(target_os = "linux", windows))).then_some(Trouble::Links)
 }
 
 fn install(env: &Env) -> Setup {
@@ -424,4 +452,13 @@ fn a_game_that_cannot_be_removed_keeps_its_shortcuts() {
         }
     }
     mode(0o755);
+}
+
+#[test]
+fn windows_language_ids_are_russian_whatever_the_country() {
+    // ru-RU, ru-MD, en-US, uk-UA.
+    assert!(is_russian_language_id(0x0419));
+    assert!(is_russian_language_id(0x0819));
+    assert!(!is_russian_language_id(0x0409));
+    assert!(!is_russian_language_id(0x0422));
 }

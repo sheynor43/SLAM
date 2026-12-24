@@ -15,7 +15,18 @@ fn main() -> ExitCode {
     let exe = slam_app::file_assoc::exe_path();
     // The installer is the game under another name (ADR-0284).
     if setup::wanted(&args, exe.as_deref()) {
-        return run_setup();
+        #[cfg(windows)]
+        if let Some(exe) = exe.as_deref()
+            && setup::leave_installed_folder(exe, &args)
+        {
+            return ExitCode::SUCCESS;
+        }
+        let ended = run_setup();
+        #[cfg(windows)]
+        if let Some(exe) = exe.as_deref() {
+            setup::leave_temp(exe);
+        }
+        return ended;
     }
     if logging::starts_the_game(&args) {
         return run_game(args);

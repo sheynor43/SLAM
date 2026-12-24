@@ -100,14 +100,32 @@ pub struct Setup {
 
 /// The language of the player's system, of those the game speaks.
 fn system_language() -> &'static str {
+    if system_is_russian() { "ru" } else { "en" }
+}
+
+/// Whether the system speaks Russian: its locale variables.
+#[cfg(not(windows))]
+fn system_is_russian() -> bool {
     let set = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()));
-    if set.is_some_and(|value| legal::is_russian(&value)) {
-        "ru"
-    } else {
-        "en"
-    }
+    set.is_some_and(|value| legal::is_russian(&value))
+}
+
+/// Whether the system speaks Russian: the language of Windows' own interface, which `LANG`
+/// does not tell there.
+#[cfg(windows)]
+fn system_is_russian() -> bool {
+    // SAFETY: no arguments; reads the user's setting.
+    let language = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
+    is_russian_language_id(language)
+}
+
+/// Whether a Windows language id is Russian, whatever the country (its low ten bits).
+#[cfg(any(windows, test))]
+pub(super) fn is_russian_language_id(id: u16) -> bool {
+    const LANG_RUSSIAN: u16 = 0x19;
+    id & 0x3ff == LANG_RUSSIAN
 }
 
 /// The game's folder within the one the player picked: itself when it is empty, has the game

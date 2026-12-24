@@ -23,6 +23,8 @@ pub struct Env {
     pub payload: Payload,
     #[cfg(target_os = "linux")]
     pub places: super::links::linux::Places,
+    #[cfg(windows)]
+    pub places: super::links::windows::Places,
 }
 
 impl Env {
@@ -32,6 +34,8 @@ impl Env {
             payload: Payload::of(crate::file_assoc::exe_path()?),
             #[cfg(target_os = "linux")]
             places: super::links::linux::Places::detect()?,
+            #[cfg(windows)]
+            places: super::links::windows::Places::detect()?,
         })
     }
 }
@@ -125,8 +129,48 @@ mod shortcuts {
     }
 }
 
+/// The Start menu, the desktop and Installed apps.
+#[cfg(windows)]
+mod shortcuts {
+    use super::*;
+    use crate::setup::Record;
+    use crate::setup::links::windows::{self, Entry};
+
+    /// What Installed apps shows of the game in `folder`.
+    fn entry(folder: &Path) -> Entry {
+        let record = Record::read(folder).unwrap_or_default();
+        Entry {
+            size: size_of(folder, &record),
+            version: record.version,
+            folder: folder.to_path_buf(),
+        }
+    }
+
+    fn folder_of(exe: &Path) -> &Path {
+        exe.parent().unwrap_or(exe)
+    }
+
+    pub fn apply(env: &Env, exe: &Path, links: Links) -> io::Result<()> {
+        let folder = folder_of(exe);
+        windows::install(&env.places, folder, links, &entry(folder))
+    }
+    pub fn follow(env: &Env, from: &Path, to: &Path, links: Links) -> io::Result<()> {
+        let to_folder = folder_of(to);
+        windows::follow(
+            &env.places,
+            folder_of(from),
+            to_folder,
+            links,
+            &entry(to_folder),
+        )
+    }
+    pub fn forget(env: &Env, exe: &Path) -> io::Result<()> {
+        windows::forget(&env.places, folder_of(exe))
+    }
+}
+
 /// Not made yet on this system (#510).
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 mod shortcuts {
     use super::*;
 
@@ -200,6 +244,17 @@ pub fn perform(
             if matches!(action, Action::Reinstall(_)) {
                 minor(
                     shortcuts::apply(env, &installed.exe(), links),
+                    Trouble::Links,
+                );
+            } else {
+                // Installed apps shows the version just put in place.
+                #[cfg(windows)]
+                minor(
+                    super::links::windows::refresh_entry(
+                        &env.places,
+                        &installed.folder,
+                        &env.payload.version,
+                    ),
                     Trouble::Links,
                 );
             }

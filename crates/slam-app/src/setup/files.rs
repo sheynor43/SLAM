@@ -36,11 +36,18 @@ pub struct Payload {
 }
 
 impl Payload {
-    /// The game this process is: the installer copies itself.
+    /// The game this process is: the installer copies itself. On Windows its licences and
+    /// symbols go beside it too (ADR-0284): from beside the installer when it was unpacked
+    /// from the zip, the licences from inside it when it came alone.
     pub fn of(exe: PathBuf) -> Payload {
+        #[cfg(windows)]
+        let extras = windows_extras(&exe);
+        let mut files = vec![(EXE.to_owned(), exe)];
+        #[cfg(windows)]
+        files.extend(extras);
         Payload {
             version: env!("CARGO_PKG_VERSION").to_owned(),
-            files: vec![(EXE.to_owned(), exe)],
+            files,
         }
     }
 
@@ -53,6 +60,47 @@ impl Payload {
     }
 }
 
+/// The licences of this build, inside the program: a `LICENSE` beside the installer may be
+/// anything (a downloads folder).
+#[cfg(windows)]
+const LICENCES: [(&str, &[u8]); 2] = [
+    ("LICENSE", include_bytes!("../../../../LICENSE")),
+    (
+        "THIRD_PARTY_NOTICES",
+        include_bytes!("../../../../THIRD_PARTY_NOTICES"),
+    ),
+];
+
+/// The symbols for the panic backtraces in the game's log (ADR-0143).
+#[cfg(windows)]
+const SYMBOLS: &str = "slam.pdb";
+
+/// The files beside the game on Windows: the symbols when they are beside the installer (the
+/// zip, or the copy it works from), and the licences written out of it into its temporary
+/// folder.
+#[cfg(windows)]
+fn windows_extras(exe: &Path) -> Vec<(String, PathBuf)> {
+    let beside = exe.parent().unwrap_or(Path::new("."));
+    let mut extras = Vec::new();
+    let symbols = beside.join(SYMBOLS);
+    if symbols.is_file() {
+        extras.push((SYMBOLS.to_owned(), symbols));
+    }
+    // A folder of each call's own: a file being copied is never written over.
+    static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let out = crate::setup::temp_folder(std::process::id()).join(call.to_string());
+    for (name, text) in LICENCES {
+        let written = out.join(name);
+        let source = fs::create_dir_all(&out)
+            .and_then(|()| fs::write(&written, text))
+            .map(|()| written)
+            .inspect_err(|e| tracing::warn!("install: cannot write out {name}: {e}"))
+            .ok();
+        extras.extend(source.map(|source| (name.to_owned(), source)));
+    }
+    extras
+}
 /// The nearest folder on the way to `folder` that is there.
 fn nearest(folder: &Path) -> Option<&Path> {
     folder

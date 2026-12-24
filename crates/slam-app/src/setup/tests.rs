@@ -444,3 +444,75 @@ fn a_file_that_cannot_be_put_in_place_leaves_the_old_list() {
     assert_eq!(Record::read(&folder).unwrap().version, "1");
     assert_eq!(names(&folder).len(), 2);
 }
+
+#[test]
+fn the_installer_knows_when_it_is_the_installed_game_itself() {
+    let game = Installed {
+        folder: PathBuf::from("/games/SLAM"),
+        record: Record::default(),
+    };
+    let installed = [game];
+    assert!(runs_from(&Path::new("/games/SLAM").join(EXE), &installed));
+    // Its own file elsewhere, or another file in the game's folder.
+    assert!(!runs_from(
+        Path::new("/downloads/SLAM-Setup.exe"),
+        &installed
+    ));
+    assert!(!runs_from(
+        &Path::new("/games/SLAM").join("SLAM-Setup.exe"),
+        &installed
+    ));
+    assert!(!runs_from(&Path::new("/games/SLAM").join(EXE), &[]));
+}
+
+/// On Windows' own disk: a folder the player may not write to is refused before anything is
+/// copied, and names with spaces, Cyrillic or longer than the old 260 characters install.
+#[cfg(windows)]
+#[test]
+fn windows_folders_are_checked_and_long_or_cyrillic_ones_install() {
+    let program_files = std::env::var_os("ProgramFiles").map(PathBuf::from).unwrap();
+    // A standard user cannot write there; an administrator's test run can.
+    let admin = check(&program_files, 0).is_ok();
+    if !admin {
+        assert_eq!(
+            check(&program_files.join("SLAM"), 1),
+            Err(Refusal::ReadOnly)
+        );
+    }
+    assert_eq!(check(Path::new("relative"), 0), Err(Refusal::Relative));
+    let root = std::env::temp_dir().join(format!("slam-win-paths-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let mut long = root.join("Игры с пробелом");
+    while long.as_os_str().len() < 300 {
+        long.push("очень длинная папка");
+    }
+    let source = root.join("SLAM-Setup.exe");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(&source, b"the game").unwrap();
+    let payload = Payload {
+        version: "1".into(),
+        files: vec![(EXE.to_owned(), source)],
+    };
+    assert!(check(&long, 0).is_ok());
+    install(
+        &payload,
+        &long,
+        Links::default(),
+        &AtomicBool::new(false),
+        &|_| {},
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(long.join(EXE)).unwrap(), b"the game");
+    remove(&long).unwrap();
+    assert!(!long.join(EXE).exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn only_the_installers_own_temporary_folders_are_taken_away() {
+    assert!(is_temp_name("slam-setup-4242"));
+    // A download, a folder of another program, or the prefix alone.
+    assert!(!is_temp_name("SLAM-Setup-1.0.exe"));
+    assert!(!is_temp_name("slam-setup-backup"));
+    assert!(!is_temp_name("slam-setup-"));
+}
