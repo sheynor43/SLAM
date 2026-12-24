@@ -1,0 +1,276 @@
+use slam_osu::replay::Actions;
+use slam_ui::welcome::Hit;
+
+use super::*;
+
+const MS: u64 = 1_000_000;
+
+fn state(language: &str) -> ShellState {
+    let localizer = Localizer::builtin().unwrap();
+    localizer.set_language(language).unwrap();
+    let mut state = ShellState::new(Theme::default(), 1920.0, 1080.0, 1.0)
+        .with_settings(Settings::default())
+        .with_fonts(Arc::new(FontRegistry::with_builtin()))
+        .with_welcome();
+    state.set_localizer(Arc::new(localizer));
+    state
+}
+
+/// The window open at `step`, with what is found of the other games set by the test.
+fn at_step(step: usize) -> ShellState {
+    let mut s = state("en");
+    run(&mut s, 100, &[]);
+    assert!(s.welcome_open());
+    s.welcome.looking = None;
+    s.welcome.games = Some(Games::default());
+    s.turn_welcome(step);
+    run(&mut s, 1000, &[]);
+    s
+}
+
+fn run(s: &mut ShellState, ms: u64, kinds: &[InputKind]) -> ShellSnapshot {
+    let events: Vec<InputEvent> = kinds
+        .iter()
+        .map(|kind| InputEvent {
+            time_ns: ms * MS,
+            kind: *kind,
+        })
+        .collect();
+    let mut snapshot = ShellSnapshot::default();
+    s.tick(ms * MS, &events, &mut snapshot);
+    snapshot
+}
+
+fn key(scancode: u16) -> InputKind {
+    InputKind::Key {
+        scancode,
+        down: true,
+    }
+}
+
+fn click(s: &mut ShellState, ms: u64, hit: Hit) {
+    let [x, y] = s
+        .welcome
+        .window
+        .content()
+        .unwrap()
+        .place_of(hit)
+        .unwrap_or_else(|| panic!("{hit:?} is not there"));
+    let button = |down| InputKind::MouseButton {
+        button: MouseButton::Left,
+        down,
+    };
+    run(
+        s,
+        ms,
+        &[InputKind::MouseMove { x, y }, button(true), button(false)],
+    );
+}
+
+#[test]
+fn it_opens_by_itself_once() {
+    let mut s = state("en");
+    assert!(run(&mut s, 100, &[]).welcome.is_some());
+    run(&mut s, 1000, &[key(KEY_ESCAPE)]);
+    assert!(!s.welcome_open());
+    let saved = s.take_save_request().expect("the choice is saved");
+    assert!(saved.general.welcome_seen);
+    assert!(run(&mut s, 3000, &[]).welcome.is_none(), "it is gone");
+
+    let mut again = ShellState::new(Theme::default(), 1920.0, 1080.0, 1.0)
+        .with_settings(*saved)
+        .with_welcome();
+    assert!(run(&mut again, 100, &[]).welcome.is_none());
+}
+
+#[test]
+fn the_settings_button_opens_it_again() {
+    let mut s = state("en");
+    s.settings.general.welcome_seen = true;
+    s = s.with_welcome();
+    run(&mut s, 100, &[]);
+    s.open_settings(200 * MS);
+    s.settings_action(
+        Some(SettingsAction::Pressed {
+            row: Row::QuickSetup as usize,
+        }),
+        300 * MS,
+    );
+    run(&mut s, 400, &[]);
+    assert!(s.welcome_open() && !s.settings_open());
+    assert_eq!(s.welcome.step, 0);
+}
+
+#[test]
+fn nothing_under_it_takes_the_input() {
+    let mut s = at_step(0);
+    run(&mut s, 1100, &[key(KEY_RETURN)]);
+    assert_eq!(s.welcome.step, 1);
+    run(&mut s, 1200, &[key(KEY_LEFT)]);
+    assert_eq!(s.welcome.step, 0);
+    assert!(matches!(s.stack.top(), AppScreen::Menu(menu) if !menu.is_open()));
+}
+
+#[test]
+fn the_language_changes_at_once_and_is_saved() {
+    let mut s = at_step(0);
+    click(&mut s, 1100, Hit::Control(pages::LANGUAGE + 1));
+    assert_eq!(s.settings.general.language.as_deref(), Some("ru"));
+    assert!(s.take_save_request().is_some());
+    assert!(s.welcome_open(), "it stays");
+}
+
+#[test]
+fn a_slider_is_in_force_while_held_and_saved_let_go() {
+    let mut s = at_step(2);
+    s.take_save_request();
+    let slide = |s: &mut ShellState, to, done| s.slide_welcome(12, to, done);
+    slide(&mut s, 0.3, false);
+    assert!((s.live_settings().audio.music_volume - 0.3).abs() < 1e-9);
+    assert!(s.take_save_request().is_none());
+    slide(&mut s, 0.4, true);
+    assert!((s.settings.audio.music_volume - 0.4).abs() < 1e-9);
+    assert!(s.take_save_request().is_some());
+    assert!(s.editing.is_none());
+}
+
+#[test]
+fn settings_come_over_only_by_the_button_and_once() {
+    let mut s = at_step(1);
+    s.welcome.games = Some(Games {
+        found: import::Found {
+            stable: Some("/games/osu!".into()),
+            lazer: None,
+        },
+        stable: Some(Import {
+            music_volume: Some(0.25),
+            skin: Some(Some("not among SLAM's".into())),
+            ..Import::default()
+        }),
+        lazer: None,
+    });
+    s.welcome.dirty = true;
+    run(&mut s, 1100, &[]);
+    let before = s.settings.clone();
+    // Nothing is chosen in settings the player has changed; an arrow brings nothing over.
+    click(&mut s, 1200, Hit::Control(pages::STABLE));
+    run(&mut s, 1300, &[key(KEY_RIGHT)]);
+    assert_eq!(s.settings, before);
+    run(&mut s, 1400, &[key(KEY_LEFT)]);
+    run(&mut s, 1500, &[]);
+    click(&mut s, 1600, Hit::Next);
+    assert_eq!((s.welcome.step, s.settings.audio.music_volume), (2, 0.25));
+    assert_eq!(s.settings.skin.name, before.skin.name, "an unknown skin");
+    assert_eq!(s.welcome.imported, Some(Source::Stable));
+    // Changed since: going through the step again does not undo it.
+    s.settings.audio.music_volume = 0.7;
+    s.turn_welcome(1);
+    s.welcome_event(WelcomeEvent::Step(2), 1700 * MS);
+    assert_eq!(s.settings.audio.music_volume, 0.7);
+}
+
+#[test]
+fn a_found_game_is_offered_only_to_untouched_settings() {
+    for (touched, offered) in [(false, Some(Source::Stable)), (true, None)] {
+        let mut s = state("en");
+        if touched {
+            s.settings.audio.music_volume = 0.123;
+        }
+        run(&mut s, 100, &[]);
+        let (tell, hear) = mpsc::channel();
+        tell.send(Games {
+            stable: Some(Import::default()),
+            ..Games::default()
+        })
+        .unwrap();
+        s.welcome.looking = Some(hear);
+        run(&mut s, 200, &[]);
+        assert_eq!(s.welcome.source, offered);
+    }
+}
+
+#[test]
+fn a_hit_key_is_exchanged_and_a_hotkeys_refused() {
+    let left = KeySlot::Play(Actions::LEFT, 0);
+    let right = KeySlot::Play(Actions::RIGHT, 0);
+    let mut s = at_step(2);
+    let (l, r) = (s.settings.key(left), s.settings.key(right));
+    let Some(Combo {
+        input: Input::Key(code),
+        ..
+    }) = r
+    else {
+        panic!("{r:?}");
+    };
+    click(&mut s, 1100, Hit::Control(pages::LEFT_KEY));
+    assert_eq!(s.welcome.waiting, Some(left));
+    run(&mut s, 1200, &[key(code)]);
+    assert_eq!((s.settings.key(left), s.settings.key(right)), (r, l));
+    assert_eq!(s.welcome.waiting, None);
+
+    // Escape only stops the wait.
+    click(&mut s, 1300, Hit::Control(pages::LEFT_KEY));
+    run(&mut s, 1400, &[key(KEY_ESCAPE)]);
+    assert!(s.welcome_open() && s.welcome.waiting.is_none());
+
+    let taken = Combo::plain(Input::Key(63));
+    s.settings.hotkeys.toggle_fps = Some(taken);
+    click(&mut s, 1500, Hit::Control(pages::LEFT_KEY));
+    run(&mut s, 1600, &[key(63)]);
+    assert_eq!(s.settings.key(left), r);
+    assert_eq!(s.welcome.refused, Some(KeySlot::ToggleFps));
+}
+
+#[test]
+fn the_guides_key_is_tried_without_doing_its_work() {
+    let mut s = at_step(3);
+    click(&mut s, 1100, Hit::Tab(1));
+    run(&mut s, 1200, &[]);
+    click(&mut s, 1300, Hit::Dot(2));
+    run(&mut s, 1400, &[key(58)]);
+    assert!(s.welcome.tried);
+    assert!(!s.song_select.mods().is_open());
+    // Another place waits for its own key.
+    run(&mut s, 1500, &[]);
+    click(&mut s, 1600, Hit::Dot(0));
+    assert!(!s.welcome.tried);
+}
+
+#[test]
+fn every_page_has_its_texts_in_both_languages() {
+    for language in ["en", "ru"] {
+        let mut s = state(language);
+        run(&mut s, 100, &[]);
+        let localizer = Arc::clone(s.localizer.as_ref().unwrap());
+        let games = Games {
+            found: import::Found {
+                stable: Some("/a".into()),
+                lazer: Some("/b".into()),
+            },
+            stable: Some(Import::default()),
+            lazer: Some(Import::default()),
+        };
+        s.welcome.games = Some(games);
+        let check = |s: &ShellState| {
+            let page = format!("{:?}", s.welcome_page(&localizer));
+            for bad in ["\"welcome-", "\"settings-"] {
+                assert!(!page.contains(bad), "{language}: {page}");
+            }
+        };
+        for step in 0..STEPS {
+            s.welcome.step = step;
+            for source in [None, Some(Source::Stable), Some(Source::Lazer)] {
+                s.welcome.source = source;
+                check(&s);
+            }
+        }
+        s.welcome.step = pages::GUIDE_STEP;
+        for (tab, places) in GUIDE.iter().enumerate() {
+            assert_eq!(places.places.len(), places.scene.places());
+            for dot in 0..places.places.len() {
+                (s.welcome.tab, s.welcome.dot) = (tab, dot);
+                check(&s);
+            }
+        }
+    }
+}

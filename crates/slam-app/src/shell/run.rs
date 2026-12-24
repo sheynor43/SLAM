@@ -261,6 +261,10 @@ pub(super) fn run_with<B: render::Backend>(
         IntroKind::FadeIn
     };
     state = state.with_intro(intro_kind, Arc::clone(&shown));
+    // The tours walk the screens themselves.
+    if std::env::var_os("SLAM_TOUR").is_none() {
+        state = state.with_welcome();
+    }
     let intro_view = IntroView::new(&registry, theme);
     // Laid out again in another language by the `slam-language` thread (ADR-0091).
     let language::InterfaceViews {

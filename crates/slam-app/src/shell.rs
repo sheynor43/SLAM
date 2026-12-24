@@ -140,6 +140,7 @@ mod update;
 mod updates;
 mod view;
 mod volume;
+mod welcome;
 
 pub use draw_rate::DrawRateSwitch;
 pub use intro::IntroEvents;
@@ -150,6 +151,7 @@ pub use otd::Demo as TabletDemo;
 pub use run::{GameArgs, USAGE, interface_theme, load_settings, parse_args, run};
 pub(crate) use tick::PlayerView;
 pub use tick::{LayerSnapshot, PanelView, ScreenView, ShellSnapshot};
+pub(crate) use welcome::WelcomePreview;
 
 use blur::{
     BlurKey, BlurSlot, blur_backgrounds, blurred_region, push_around, toolbar_glass_height,
@@ -400,6 +402,8 @@ pub struct ShellState {
     /// The practice key while it is held over the play (ADR-0265).
     practice_key: Option<Input>,
     notifications: notifications::NotificationSide,
+    /// The welcome window over the screens (ADR-0269).
+    welcome: welcome::WelcomeSide,
     /// What the skin toast says, and the xorshift that picks the random skin (ADR-0201).
     toast_text: slam_ui::toast::ToastText,
     skin_rng: u64,
@@ -686,6 +690,7 @@ impl ShellState {
             toast_path: None,
             practice_key: None,
             notifications: notifications::NotificationSide::default(),
+            welcome: welcome::WelcomeSide::default(),
             toast_text: slam_ui::toast::ToastText::default(),
             skin_rng: now_ns() | 1,
             skin_osd: slam_ui::skin_osd::SkinOsd::default(),
@@ -1123,6 +1128,7 @@ impl ShellState {
     fn on_menu_links(&self) -> bool {
         matches!(self.stack.top(), AppScreen::Menu(menu) if menu.links_hovered())
             && !self.settings_open()
+            && !self.welcome_open()
             && !self.notifications.panel.is_open()
             && !self.toolbar.popup_open()
             && !self.toolbar.pin_menu_open()
@@ -1155,6 +1161,7 @@ impl ShellState {
         if self.intro.is_some()
             || self.stack.in_transition(now_ns)
             || self.panel.is_some()
+            || self.welcome_open()
             || self.notifications.panel.is_open()
             || self.toolbar.popup_open()
             || self.toolbar.pin_menu_open()
@@ -1361,6 +1368,9 @@ impl ShellState {
             }
             // Before the intro and the screens: lazer takes the volume keys first.
             if self.volume_input(event.kind, now_ns) {
+                continue;
+            }
+            if self.welcome_input(event.kind, now_ns) {
                 continue;
             }
             if self.notification_input(event.kind, now_ns) {
@@ -1676,6 +1686,7 @@ impl ShellState {
             }
         }
         let blocked = self.settings_open()
+            || self.welcome_open()
             || self.toolbar.popup_open()
             || self.notifications.panel.is_open()
             || self.menu_focus_lost();

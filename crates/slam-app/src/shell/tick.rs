@@ -130,6 +130,8 @@ pub struct ShellSnapshot {
     /// The notification centre (ADR-0210), with shared prepared card geometry.
     pub notifications: Option<Arc<slam_ui::notifications::NotificationContent>>,
     pub notifications_frame: slam_ui::notifications::NotificationPanelFrame,
+    /// The welcome window (ADR-0269), while it shows.
+    pub welcome: Option<welcome::WelcomeShown>,
     /// The menus' toolbar (ADR-0168).
     pub toolbar: slam_ui::toolbar::ToolbarFrame,
     /// The texts of the playing track, for the toolbar's player (ADR-0178).
@@ -183,6 +185,7 @@ impl ShellState {
         self.tick_file_assoc(now_ns);
         self.tick_sounds_page(now_ns);
         self.tick_volume(now_ns, snapshot);
+        self.tick_welcome(now_ns, snapshot);
         self.tick_notifications(now_ns, snapshot);
         self.tick_toolbar(now_ns, snapshot);
         self.tick_loader(now_ns);

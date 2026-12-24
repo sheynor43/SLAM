@@ -1517,20 +1517,22 @@ fn the_feedback_rows_are_buttons_in_the_last_section() {
 }
 
 #[test]
-fn the_data_folder_button_leads_the_first_section() {
-    assert_eq!(Row::ALL[0], Row::OpenDataFolder);
+fn the_quick_setup_button_leads_the_first_section() {
+    assert_eq!(Row::ALL[0], Row::QuickSetup);
+    assert_eq!(Row::ALL[1], Row::OpenDataFolder);
     assert_eq!(Row::OpenDataFolder.section(), section::GENERAL);
     assert_eq!(section::GENERAL, 0);
     assert_eq!(SECTION_KEYS[0], "settings-section-general");
     let first = Row::ALL.iter().find(|row| row.section() == 0);
-    assert_eq!(first, Some(&Row::OpenDataFolder));
+    assert_eq!(first, Some(&Row::QuickSetup));
     let s = Settings::default();
     let rows = Rows::new(&s);
     assert_eq!(choice_kind(rows.specs(&s)[0].kind), RowKind::Button);
     let labels = rows.labels(&Localizer::builtin().unwrap());
     assert_eq!(labels.sections[0], "General");
-    assert_eq!(labels.rows[0].label, "Game folder");
-    assert_eq!(labels.rows[0].button, "Open game folder");
+    assert_eq!(labels.rows[0].button, "Open the quick setup");
+    assert_eq!(labels.rows[1].label, "Game folder");
+    assert_eq!(labels.rows[1].button, "Open game folder");
 }
 
 #[test]

@@ -1,0 +1,452 @@
+//! Draws the window from its layout and its motion. Nothing here allocates.
+
+use slam_render::Color;
+use slam_render::atlas::AtlasRegion;
+use slam_render::shape::{Gradient, Shape, ShapeBatch};
+use slam_render::sprite::SpriteBatch;
+use slam_text::GlyphCache;
+
+use super::compose::{Ink, Piece, WelcomeContent};
+use super::{Hit, WelcomeFrame};
+use crate::menu::Rect;
+use crate::menu::view::{LogoArt, push_whole};
+use crate::text::{push_icon, push_text};
+use crate::theme::{Animations, Theme, faded};
+use crate::widgets::{fill, push_cross, push_shadow, rounded};
+
+/// Room for the glyphs and the shapes of a page and the one that goes.
+pub const MAX_WELCOME_GLYPHS: usize = 8192;
+pub const MAX_WELCOME_SHAPES: usize = 1536;
+
+/// How dark the screens behind get.
+const DIM: f32 = 0.62;
+/// How far a page comes from and goes to at a step, and a block and the window rise, in the
+/// mockup's pixels.
+const TURN: f32 = 36.0;
+const RISE: f32 = 14.0;
+const WINDOW_RISE: f32 = 26.0;
+/// A round of the lights that come on in turn, and of the dots' pulse.
+const ROUND_NS: u64 = 2_000_000_000;
+const PULSE_NS: u64 = 1_800_000_000;
+
+pub struct WelcomeView {
+    theme: Theme,
+}
+
+/// Where a part is drawn and how opaque.
+#[derive(Clone, Copy)]
+struct Place {
+    shift: [f32; 2],
+    alpha: f32,
+}
+
+impl WelcomeView {
+    pub fn new(theme: Theme) -> WelcomeView {
+        WelcomeView { theme }
+    }
+
+    /// Records `content` as `frame` has it, over `leaving`, the page before.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push(
+        &self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        frame: &WelcomeFrame,
+        content: &WelcomeContent,
+        leaving: Option<&WelcomeContent>,
+        art: Option<&LogoArt>,
+        white: AtlasRegion,
+    ) {
+        let open = frame.openness;
+        if open <= 0.0 {
+            return;
+        }
+        let full = self.theme.animations == Animations::Full;
+        let screen = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: content.screen[0],
+            height: content.screen[1],
+        };
+        let black = Color::rgb(0.0, 0.0, 0.0);
+        fill(shapes, white, &screen, faded(black, DIM * open));
+        let unit = content.unit;
+        let moved = |px: f32| if full { px * unit } else { 0.0 };
+        let rise = moved(WINDOW_RISE) * (1.0 - open);
+        let still = Place {
+            shift: [0.0, rise],
+            alpha: open,
+        };
+        let window = Rect {
+            y: content.window.y + rise,
+            ..content.window
+        };
+        let shape = Shape {
+            radius: 18.0 * unit,
+            ..Shape::new(
+                white.texture,
+                white.uv,
+                [window.x, window.y],
+                [window.width, window.height],
+                self.theme.bg[0],
+            )
+        };
+        push_shadow(shapes, &shape, &self.theme, 1.6 * unit, open);
+
+        let way = if frame.forward { 1.0 } else { -1.0 };
+        let mut pens = Pens {
+            view: self,
+            shapes,
+            text,
+            glyphs,
+            frame,
+            art,
+            white,
+            full,
+        };
+        for part in content.parts.iter().filter(|p| p.block.is_none()) {
+            pens.part(content, &part.piece, part.alpha, still, true);
+        }
+        if let Some(before) = leaving.filter(|_| frame.turn < 1.0) {
+            // Out of the way before the new texts are strong.
+            let gone = (1.0 - 1.6 * frame.turn).max(0.0);
+            let place = Place {
+                shift: [-way * moved(TURN) * frame.turn, rise],
+                alpha: open * gone * gone,
+            };
+            for part in before.parts.iter().filter(|p| p.block.is_some()) {
+                pens.part(before, &part.piece, part.alpha, place, false);
+            }
+        }
+        for part in &content.parts {
+            let Some(block) = part.block else {
+                continue;
+            };
+            let come = frame.blocks[usize::from(block).min(frame.blocks.len() - 1)];
+            if come <= 0.0 {
+                continue;
+            }
+            let place = Place {
+                shift: [
+                    way * moved(TURN) * (1.0 - frame.turn),
+                    rise + moved(RISE) * (1.0 - come),
+                ],
+                alpha: open * come,
+            };
+            pens.part(content, &part.piece, part.alpha, place, true);
+        }
+    }
+
+    /// The colour of `ink`.
+    fn ink(&self, ink: Ink) -> Color {
+        let theme = &self.theme;
+        match ink {
+            Ink::Text => theme.text,
+            Ink::Dim => theme.notice_detail,
+            Ink::Faint => theme.disabled_text,
+            Ink::OnPrimary => on(theme.primary, theme),
+            Ink::Primary => theme.primary,
+            Ink::PrimaryLight => theme.primary_light,
+            Ink::Accent => theme.control_accent,
+            Ink::Good => theme.success,
+            Ink::Bg(step) => theme.bg[step.min(theme.bg.len() - 1)],
+            Ink::Rail => theme.bg[0].mix(Color::rgb(0.0, 0.0, 0.0), 0.25),
+            Ink::Wash => faded(theme.primary, 0.22),
+            Ink::GoodWash => faded(theme.success, 0.14),
+            Ink::QuietWash => faded(theme.notice_detail, 0.14),
+            Ink::Clear => Color::TRANSPARENT,
+            Ink::Sky => theme.bg[1].mix(theme.primary, 0.34),
+            Ink::Dark(alpha) => faded(theme.bg[0], alpha),
+        }
+    }
+}
+
+/// The ink that reads on `plate`: dark on a light colour, light on a dark one.
+fn on(plate: Color, theme: &Theme) -> Color {
+    let luma = 0.2126 * plate.r + 0.7152 * plate.g + 0.0722 * plate.b;
+    if luma > 0.42 { theme.bg[0] } else { theme.text }
+}
+
+/// The batches a part goes to.
+struct Pens<'a> {
+    view: &'a WelcomeView,
+    shapes: &'a mut ShapeBatch,
+    text: &'a mut SpriteBatch,
+    glyphs: &'a mut GlyphCache,
+    frame: &'a WelcomeFrame,
+    art: Option<&'a LogoArt>,
+    white: AtlasRegion,
+    full: bool,
+}
+
+fn moved(rect: Rect, [dx, dy]: [f32; 2]) -> Rect {
+    Rect {
+        x: rect.x + dx,
+        y: rect.y + dy,
+        ..rect
+    }
+}
+
+impl Pens<'_> {
+    /// How lit what `hit` names is by the pointer.
+    fn light(&self, hit: Hit, live: bool) -> f32 {
+        if !live {
+            0.0
+        } else if self.frame.hover == Some(hit) {
+            self.frame.light[0]
+        } else if self.frame.hovered == Some(hit) {
+            self.frame.light[1]
+        } else {
+            0.0
+        }
+    }
+
+    /// A control's value: on its way on the page there is, at its place on the one that goes.
+    fn control(&self, content: &WelcomeContent, index: usize, live: bool) -> f32 {
+        if live {
+            self.frame.controls[index]
+        } else {
+            content.control(index)
+        }
+    }
+
+    fn plate(&mut self, rect: &Rect, radius: f32, colour: Color) {
+        rounded(self.shapes, self.white, rect, radius, colour);
+    }
+
+    fn outline(&mut self, rect: &Rect, radius: f32, width: f32, colour: Color) {
+        self.shapes.push_shape(&Shape {
+            radius,
+            outline: width,
+            ..Shape::new(
+                self.white.texture,
+                self.white.uv,
+                [rect.x, rect.y],
+                [rect.width, rect.height],
+                colour,
+            )
+        });
+    }
+
+    fn disc(&mut self, [x, y]: [f32; 2], size: f32, colour: Color) {
+        let rect = Rect {
+            x: x - size / 2.0,
+            y: y - size / 2.0,
+            width: size,
+            height: size,
+        };
+        self.plate(&rect, size / 2.0, colour);
+    }
+
+    /// Records `piece`; `live` on the page there is, which the pointer and motion are of.
+    fn part(
+        &mut self,
+        content: &WelcomeContent,
+        piece: &Piece,
+        alpha: f32,
+        place: Place,
+        live: bool,
+    ) {
+        let view = self.view;
+        let theme = &view.theme;
+        let unit = content.unit;
+        let alpha = alpha * place.alpha;
+        let ink = |ink: Ink| faded(view.ink(ink), alpha);
+        let shift = place.shift;
+        match *piece {
+            Piece::Plate {
+                rect,
+                radius,
+                ink: colour,
+                hit,
+            } => {
+                let rect = moved(rect, shift);
+                match colour {
+                    Ink::Clear => {}
+                    Ink::Sky => self.shapes.push_shape(&Shape {
+                        radius,
+                        gradient: Some(Gradient::Vertical(ink(Ink::Bg(1)))),
+                        ..Shape::new(
+                            self.white.texture,
+                            self.white.uv,
+                            [rect.x, rect.y],
+                            [rect.width, rect.height],
+                            ink(Ink::Sky),
+                        )
+                    }),
+                    _ => self.plate(&rect, radius, ink(colour)),
+                }
+                if let Some(hit) = hit {
+                    let pressed = live && self.frame.pressed == Some(hit);
+                    let light = self.light(hit, live) * if pressed { 0.13 } else { 0.07 };
+                    if light > 0.0 {
+                        self.plate(&rect, radius, faded(theme.text, light * alpha));
+                    }
+                }
+            }
+            Piece::Chosen {
+                rect,
+                radius,
+                control,
+            } => {
+                let on = self.control(content, control, live);
+                if on > 0.0 {
+                    let rect = moved(rect, shift);
+                    let wash = faded(theme.primary, 0.13 * on * alpha);
+                    self.plate(&rect, radius, wash);
+                    self.outline(&rect, radius, 2.0 * unit, faded(ink(Ink::Primary), on));
+                }
+            }
+            Piece::Radio { rect, control } => {
+                let on = self.control(content, control, live);
+                let rect = moved(rect, shift);
+                let edge = theme.disabled_text.mix(theme.primary, on);
+                self.outline(&rect, rect.width / 2.0, 2.0 * unit, faded(edge, alpha));
+                if on > 0.0 {
+                    let size = 10.0 * unit * on;
+                    self.disc(rect.centre(), size, faded(ink(Ink::Primary), on));
+                }
+            }
+            Piece::Rail { rect, width } => {
+                let rect = moved(rect, shift);
+                let from = self.shapes.len();
+                self.plate(&rect, 18.0 * unit, ink(Ink::Rail));
+                self.shapes.clip_x_from(from, rect.x, rect.x + width);
+            }
+            Piece::RailPlate { first, pitch } => {
+                let mut rect = moved(first, shift);
+                rect.y += pitch * self.frame.rail;
+                self.plate(&rect, 10.0 * unit, faded(theme.text, 0.05 * alpha));
+            }
+            Piece::RailSquare { first, pitch } => {
+                let mut rect = moved(first, shift);
+                rect.y += pitch * self.frame.rail;
+                self.plate(&rect, 9.0 * unit, ink(Ink::Primary));
+            }
+            Piece::Toggle { rect, control } => {
+                let on = self.control(content, control, live);
+                let rect = moved(rect, shift);
+                let colour = theme.bg[3].mix(theme.primary, on);
+                self.plate(&rect, rect.height / 2.0, faded(colour, alpha));
+                let run = rect.width - rect.height;
+                let at = [
+                    rect.x + rect.height / 2.0 + run * on,
+                    rect.y + rect.height / 2.0,
+                ];
+                self.disc(at, rect.height - 7.0 * unit, ink(Ink::Text));
+            }
+            Piece::Track { rect, control, hit } => {
+                let to = self.control(content, control, live).clamp(0.0, 1.0);
+                let rect = moved(rect, shift);
+                let radius = rect.height / 2.0;
+                self.plate(&rect, radius, ink(Ink::Bg(3)));
+                let done = Rect {
+                    width: rect.width * to,
+                    ..rect
+                };
+                self.plate(&done, radius, ink(Ink::Primary));
+                let size = (18.0 + 4.0 * self.light(hit, live)) * unit;
+                let at = [rect.x + rect.width * to, rect.y + radius];
+                self.disc(at, size, ink(Ink::Text));
+            }
+            Piece::TabPlate {
+                row,
+                count,
+                control,
+            } => {
+                let at = self.control(content, control, live);
+                let row = moved(row, shift);
+                let width = row.width / count.max(1) as f32;
+                let inset = 3.0 * unit;
+                let rect = Rect {
+                    x: row.x + width * at + inset,
+                    y: row.y + inset,
+                    width: width - 2.0 * inset,
+                    height: row.height - 2.0 * inset,
+                };
+                self.plate(&rect, 7.0 * unit, ink(Ink::Bg(3)));
+            }
+            Piece::Beat { rect, index, of } => {
+                let rect = moved(rect, shift);
+                let round = ROUND_NS / 4 * u64::from(of).clamp(4, 8);
+                let lit = if self.full {
+                    let at = (self.frame.now_ns % round) as f32 / round as f32;
+                    // Bright as its turn comes, dying away until the next.
+                    let since = (at - f32::from(index) / f32::from(of.max(1))).rem_euclid(1.0);
+                    (1.0 - since * 2.5).max(0.0)
+                } else {
+                    f32::from(u8::from(index == 0))
+                };
+                let colour = theme.disabled_text.mix(theme.primary_light, lit);
+                let radius = rect.width.min(rect.height) / 2.0;
+                self.plate(&rect, radius, faded(colour, alpha));
+            }
+            Piece::Dot {
+                at,
+                size,
+                index,
+                control,
+            } => {
+                let on = self.control(content, control, live);
+                let at = [at[0] + shift[0], at[1] + shift[1]];
+                let colour = theme.primary.mix(theme.control_accent, on);
+                let light = self.light(Hit::Dot(index), live);
+                let pulse = if self.full {
+                    // One after another, so that they read as a set.
+                    let late = u64::from(index) * PULSE_NS / 6;
+                    let t = ((self.frame.now_ns + PULSE_NS - late) % PULSE_NS) as f32;
+                    0.5 + 0.5 * (t / PULSE_NS as f32 * std::f32::consts::TAU).sin()
+                } else {
+                    0.0
+                };
+                let size = size * (1.0 + 0.18 * on);
+                let halo = size * (1.45 + 0.3 * pulse + 0.2 * light);
+                self.disc(at, halo, faded(colour, (0.36 - 0.12 * pulse) * alpha));
+                // A dark edge parts it from a plate of its own colour.
+                self.disc(at, size + 5.0 * unit, ink(Ink::Bg(0)));
+                self.disc(at, size, faded(colour, alpha));
+            }
+            Piece::Icon {
+                rect,
+                icon,
+                ink: colour,
+            } => {
+                push_icon(
+                    self.text,
+                    self.glyphs,
+                    icon,
+                    [rect.x + shift[0], rect.y + shift[1]],
+                    rect.width,
+                    ink(colour),
+                    theme,
+                );
+            }
+            Piece::Cross { rect, ink: colour } => {
+                let rect = moved(rect, shift);
+                let side = rect.width * 1.15;
+                push_cross(self.shapes, self.white, rect.centre(), side, ink(colour));
+            }
+            Piece::Logo { at, size } => {
+                let at = [at[0] + shift[0], at[1] + shift[1]];
+                if let Some(art) = self.art {
+                    push_whole(self.shapes, art.layers(size), &theme.logo, at, size, alpha);
+                }
+            }
+            Piece::Text {
+                line,
+                at,
+                ink: colour,
+            } => {
+                push_text(
+                    self.text,
+                    &content.lines[line].layout,
+                    [at[0] + shift[0], at[1] + shift[1]],
+                    ink(colour),
+                    self.glyphs,
+                    theme,
+                );
+            }
+        }
+    }
+}

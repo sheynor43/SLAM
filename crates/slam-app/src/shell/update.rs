@@ -397,6 +397,7 @@ impl Update for Shell {
         // play stands still in its menu meanwhile.
         let panel = playing
             && (self.state.settings_open()
+                || self.state.welcome_open()
                 || (self.state.settings_allowed() && self.state.toggles_settings(events)));
         // On from the menus, so the first letter typed on the song select is not lost while
         // the window applies the wish after its next event.

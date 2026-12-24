@@ -1,0 +1,615 @@
+//! The welcome window in the shell (ADR-0269): the quick setup over the screens. It opens by
+//! itself once, at the first start with it, and from the settings after that; what the
+//! player changes is in force and saved at once, the settings of another game come over only
+//! when asked to. Closed at any moment, it keeps what was chosen.
+
+use std::sync::mpsc;
+
+use slam_play::input::Input;
+use slam_ui::settings_screen::RowValue;
+use slam_ui::welcome::{Id, STEPS, Welcome, WelcomeContent, WelcomeEvent, WelcomeFrame};
+
+use super::*;
+use crate::menu_sounds::MenuSound;
+use crate::settings::import::{self, Import, Source};
+use crate::settings::{Combo, KeySlot};
+
+mod pages;
+
+use pages::GUIDE;
+
+/// The least time between two layouts: a slider held or the scale on its way asks for one
+/// every tick, more often than any screen shows them.
+const LAYOUT_NS: u64 = 8_000_000;
+
+const KEY_RETURN: u16 = 40;
+const KEY_KEYPAD_ENTER: u16 = 88;
+
+/// What the draw side shows of the window.
+#[derive(Clone, Debug)]
+pub struct WelcomeShown {
+    pub content: Arc<WelcomeContent>,
+    pub leaving: Option<Arc<WelcomeContent>>,
+    pub frame: WelcomeFrame,
+}
+
+/// What was found of the other games, read off the update thread.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Games {
+    pub(super) found: import::Found,
+    pub(super) stable: Option<Import>,
+    pub(super) lazer: Option<Import>,
+}
+
+impl Games {
+    /// Looks for the games and reads their settings: file work.
+    fn look(songs: Option<&Path>) -> Games {
+        let found = import::detect(songs);
+        let user = import::user_name(&|name| std::env::var_os(name));
+        let read = |source, folder: &Option<PathBuf>| {
+            let fs = crate::settings::stable::RealFs;
+            import::read(source, folder.as_deref()?, &fs, user.as_deref())
+        };
+        Games {
+            stable: read(Source::Stable, &found.stable),
+            lazer: read(Source::Lazer, &found.lazer),
+            found,
+        }
+    }
+
+    pub(super) fn of(&self, source: Source) -> Option<&Import> {
+        match source {
+            Source::Stable => self.stable.as_ref(),
+            Source::Lazer => self.lazer.as_ref(),
+        }
+    }
+}
+
+/// What a page was laid out for, besides what the window itself changes.
+#[derive(Clone, PartialEq)]
+struct LaidFor {
+    language: u64,
+    size: [f32; 2],
+    theme: Theme,
+    folder: Arc<str>,
+    sets: usize,
+    volumes: [f64; 3],
+}
+
+#[derive(Default)]
+pub(super) struct WelcomeSide {
+    pub(super) window: Welcome,
+    /// To open once the main menu is there.
+    due: bool,
+    /// The settings' button asked for it.
+    pub(super) request: bool,
+    pub(super) step: usize,
+    pub(super) games: Option<Games>,
+    looking: Option<mpsc::Receiver<Games>>,
+    /// The game chosen to take the settings of; `chosen`: by the player.
+    pub(super) source: Option<Source>,
+    chosen: bool,
+    /// The settings are as they come: the game found may be offered first.
+    fresh: bool,
+    pub(super) imported: Option<Source>,
+    /// The key row that waits for a key, and what holds the key it could not take.
+    pub(super) waiting: Option<KeySlot>,
+    pub(super) refused: Option<KeySlot>,
+    pub(super) tab: usize,
+    pub(super) dot: usize,
+    pub(super) tried: bool,
+    pub(super) feature: usize,
+    laid: Option<LaidFor>,
+    dirty: bool,
+    next_layout_ns: u64,
+}
+
+impl WelcomeSide {
+    fn go(&mut self, step: usize) {
+        self.step = step;
+        self.waiting = None;
+        self.refused = None;
+        self.dirty = true;
+    }
+}
+
+impl ShellState {
+    /// Opens the window by itself, once, if this is the first start with it.
+    pub fn with_welcome(mut self) -> Self {
+        self.welcome.due = !self.settings.general.welcome_seen;
+        self
+    }
+
+    pub fn welcome_open(&self) -> bool {
+        self.welcome.window.is_open()
+    }
+
+    /// Opens the window on its first step. Allocates, and starts a thread that looks for
+    /// the other games (navigation).
+    pub(super) fn open_welcome(&mut self, now_ns: u64) {
+        self.close_popup();
+        self.close_settings(now_ns);
+        let toolbar = self.toolbar_layout();
+        self.toolbar.pointer(-1.0, -1.0, &toolbar);
+        let untouched = Settings {
+            paths: self.settings.paths.clone(),
+            ..Settings::default()
+        };
+        self.welcome = WelcomeSide {
+            window: std::mem::take(&mut self.welcome.window),
+            fresh: self.settings == untouched,
+            ..WelcomeSide::default()
+        };
+        let (tell, hear) = mpsc::channel();
+        let songs = self.settings.paths.songs.clone();
+        let looking = std::thread::Builder::new()
+            .name("slam-games".into())
+            .spawn(move || {
+                let _ = tell.send(Games::look(songs.as_deref()));
+            });
+        match looking {
+            Ok(_) => self.welcome.looking = Some(hear),
+            Err(e) => {
+                tracing::warn!("welcome: cannot look for other games: {e}");
+                self.welcome.games = Some(Games::default());
+            }
+        }
+        if let Some(content) = self.lay_out_welcome() {
+            self.welcome.window.open(content, now_ns, &self.theme);
+            self.ui_sounds.push(MenuSound::Open);
+        }
+    }
+
+    fn close_welcome(&mut self, now_ns: u64) {
+        self.edit_from_welcome(true, |settings, _| settings.general.welcome_seen = true);
+        self.welcome.waiting = None;
+        self.welcome.window.close(now_ns, &self.theme);
+        self.ui_sounds.push(MenuSound::Close);
+    }
+
+    /// Changes the settings: in force at once, saved when `done` (a slider let go).
+    fn edit_from_welcome(&mut self, done: bool, change: impl FnOnce(&mut Settings, &Rows)) {
+        let editing = self.editing.get_or_insert_with(|| self.settings.clone());
+        change(editing, &self.rows);
+        self.welcome.dirty = true;
+        if done
+            && panel::commit_settings(
+                &mut self.settings,
+                &mut self.editing,
+                &mut self.save_request,
+            )
+        {
+            self.settings_changed = true;
+        }
+    }
+
+    fn lay_out_welcome(&mut self) -> Option<Arc<WelcomeContent>> {
+        if self.localizer.is_none() {
+            self.localizer = Localizer::builtin().ok().map(Arc::new);
+        }
+        let page = self.welcome_page(self.localizer.as_deref()?);
+        let fonts = self
+            .fonts
+            .clone()
+            .unwrap_or_else(|| Arc::new(FontRegistry::with_builtin()));
+        self.welcome.laid = Some(self.welcome_laid_for());
+        self.welcome.dirty = false;
+        let [width, height] = self.size;
+        Some(Arc::new(WelcomeContent::new(
+            &page,
+            fonts,
+            &self.theme,
+            width,
+            height,
+        )))
+    }
+
+    fn welcome_laid_for(&self) -> LaidFor {
+        let audio = &self.live_settings().audio;
+        LaidFor {
+            language: self.localizer.as_ref().map_or(0, |l| l.generation()),
+            size: self.size,
+            theme: self.theme,
+            folder: Arc::clone(&self.songs_folder),
+            sets: self.song_select.list().sets.len(),
+            volumes: [
+                audio.master_volume,
+                audio.music_volume,
+                audio.hitsound_volume,
+            ],
+        }
+    }
+
+    /// Input for the window: it takes everything while it is open.
+    pub(super) fn welcome_input(&mut self, input: InputKind, now_ns: u64) -> bool {
+        if !self.welcome.window.is_open() {
+            return false;
+        }
+        if self.welcome.waiting.is_none() && self.hotkey(input) == Some(KeySlot::Screenshot) {
+            self.request_screenshot();
+            return true;
+        }
+        let event = match input {
+            InputKind::Key {
+                scancode,
+                down: true,
+            } => {
+                self.welcome_key(scancode, now_ns);
+                None
+            }
+            InputKind::MouseMove { .. } => {
+                let before = self.welcome.window.hover();
+                let event = self.welcome.window.pointer(self.cursor, now_ns);
+                let hover = self.welcome.window.hover();
+                if hover != before && hover.is_some() {
+                    self.ui_sounds.push(MenuSound::Hover);
+                }
+                event
+            }
+            InputKind::MouseButton {
+                button: MouseButton::Left,
+                down: true,
+            } => {
+                if self.welcome.waiting.take().is_some() {
+                    self.welcome.dirty = true;
+                }
+                self.welcome.window.press(self.cursor, now_ns)
+            }
+            InputKind::MouseButton {
+                button: MouseButton::Left,
+                down: false,
+            } => self.welcome.window.release(self.cursor),
+            _ => None,
+        };
+        if let Some(event) = event {
+            self.welcome_event(event, now_ns);
+        }
+        true
+    }
+
+    fn welcome_key(&mut self, scancode: u16, now_ns: u64) {
+        if let Some(slot) = self.welcome.waiting {
+            if scancode != KEY_ESCAPE {
+                self.bind_from_welcome(slot, Input::Key(scancode));
+            }
+            self.welcome.waiting = None;
+            self.welcome.dirty = true;
+            return;
+        }
+        // The guide's key, tried.
+        if self.welcome.step == pages::GUIDE_STEP && !self.welcome.tried {
+            let place = GUIDE[self.welcome.tab].places[self.welcome.dot];
+            let pressed = Combo {
+                // A modifier's own key is held by its own press.
+                mods: if (224..=231).contains(&scancode) {
+                    Mods::NONE
+                } else {
+                    self.mods()
+                },
+                input: Input::Key(scancode),
+            };
+            if place.key.and_then(|key| key.combo(&self.settings)) == Some(pressed) {
+                self.welcome.tried = true;
+                self.welcome.dirty = true;
+                self.ui_sounds.push(MenuSound::ToggleOn);
+                return;
+            }
+        }
+        let step = self.welcome.step;
+        match scancode {
+            KEY_ESCAPE => self.close_welcome(now_ns),
+            KEY_RETURN | KEY_KEYPAD_ENTER => {
+                self.welcome_event(WelcomeEvent::Step(step + 1), now_ns);
+            }
+            KEY_LEFT if step > 0 => self.turn_welcome(step - 1),
+            // Without what the button does on the way: an arrow brings nothing over.
+            KEY_RIGHT if step + 1 < STEPS => self.turn_welcome(step + 1),
+            _ => {}
+        }
+    }
+
+    fn turn_welcome(&mut self, step: usize) {
+        if step != self.welcome.step {
+            self.welcome.go(step);
+            self.ui_sounds.push(MenuSound::Click);
+        }
+    }
+
+    /// Binds `input` to `slot`; the other hit's key is exchanged for it, a hotkey's refused.
+    fn bind_from_welcome(&mut self, slot: KeySlot, input: Input) {
+        let combo = Combo::plain(input);
+        if !Settings::key_allowed(slot, combo) {
+            self.ui_sounds.push(MenuSound::Denied);
+            return;
+        }
+        self.welcome.refused = None;
+        let conflict = self.live_settings().key_conflict(slot, combo);
+        if let Some(other) = conflict.filter(|other| other.is_hotkey()) {
+            self.welcome.refused = Some(other);
+            self.ui_sounds.push(MenuSound::Denied);
+            return;
+        }
+        self.ui_sounds.push(MenuSound::ToggleOn);
+        self.edit_from_welcome(true, |settings, _| {
+            let old = settings.key(slot);
+            if let Some(other) = conflict {
+                settings.clear_key(other);
+            }
+            settings.bind_key(slot, combo);
+            if let (Some(other), Some(old)) = (conflict, old.filter(|old| *old != combo)) {
+                settings.bind_key(other, old);
+            }
+        });
+    }
+
+    fn welcome_event(&mut self, event: WelcomeEvent, now_ns: u64) {
+        match event {
+            WelcomeEvent::Close => self.close_welcome(now_ns),
+            WelcomeEvent::Step(to) => {
+                let next = to == self.welcome.step + 1;
+                if next && self.welcome.step == pages::IMPORT_STEP {
+                    self.import_from_welcome();
+                }
+                if to >= STEPS {
+                    self.close_welcome(now_ns);
+                } else {
+                    self.turn_welcome(to);
+                }
+            }
+            WelcomeEvent::Control(id) => self.press_welcome(id),
+            WelcomeEvent::Slide { id, to, done } => self.slide_welcome(id, to, done),
+            WelcomeEvent::Arrow(pages::SKIN, way) => {
+                let (count, now) = self.rows.skin_choice(&self.settings);
+                if count > 1 {
+                    let count = count as i32;
+                    let to = (now as i32 + i32::from(way)).rem_euclid(count) as usize;
+                    let name = to.checked_sub(1).and_then(|i| self.rows.skins().get(i));
+                    self.select_skin(name.cloned());
+                    self.welcome.dirty = true;
+                    self.ui_sounds.push(MenuSound::ClickSoft);
+                }
+            }
+            WelcomeEvent::Arrow(..) => {}
+            WelcomeEvent::Tab(tab) if tab != self.welcome.tab && tab < GUIDE.len() => {
+                self.welcome.tab = tab;
+                self.welcome.dot = 0;
+                self.welcome.tried = false;
+                self.welcome.dirty = true;
+                self.ui_sounds.push(MenuSound::ClickSoft);
+            }
+            WelcomeEvent::Dot(dot) if dot < GUIDE[self.welcome.tab].places.len() => {
+                self.welcome.dot = dot;
+                self.welcome.tried = false;
+                self.welcome.dirty = true;
+                self.ui_sounds.push(MenuSound::ClickSoft);
+            }
+            WelcomeEvent::Feature(feature) => {
+                self.welcome.feature = feature;
+                self.welcome.dirty = true;
+                self.ui_sounds.push(MenuSound::ClickSoft);
+            }
+            WelcomeEvent::Tab(_) | WelcomeEvent::Dot(_) => {}
+        }
+    }
+
+    fn press_welcome(&mut self, id: Id) {
+        let sound = match id {
+            pages::LANGUAGE.. => {
+                let language = usize::from(id - pages::LANGUAGE);
+                self.edit_from_welcome(true, |settings, rows| {
+                    rows.apply(settings, Row::Language as usize, RowValue::Choice(language));
+                });
+                MenuSound::ClickSoft
+            }
+            pages::FOLDER => {
+                self.pick_folder();
+                MenuSound::Click
+            }
+            pages::STABLE | pages::LAZER | pages::NOTHING => {
+                self.welcome.source = match id {
+                    pages::STABLE => Some(Source::Stable),
+                    pages::LAZER => Some(Source::Lazer),
+                    _ => None,
+                };
+                self.welcome.chosen = true;
+                self.welcome.dirty = true;
+                MenuSound::ClickSoft
+            }
+            pages::LEFT_KEY | pages::RIGHT_KEY => {
+                self.welcome.waiting = pages::key_slot(id);
+                self.welcome.refused = None;
+                self.welcome.dirty = true;
+                MenuSound::Click
+            }
+            _ => {
+                let Some(row) = pages::toggle_row(id) else {
+                    return;
+                };
+                let on = !pages::toggled(row, self.live_settings());
+                self.edit_from_welcome(true, |settings, rows| {
+                    rows.apply(settings, row as usize, RowValue::Toggle(on));
+                });
+                if on {
+                    MenuSound::ToggleOn
+                } else {
+                    MenuSound::ToggleOff
+                }
+            }
+        };
+        self.ui_sounds.push(sound);
+    }
+
+    fn slide_welcome(&mut self, id: Id, to: f32, done: bool) {
+        let Some(row) = pages::slider_row(id) else {
+            return;
+        };
+        let Some((min, max, step, before)) = self.rows.slider_of(row, self.live_settings()) else {
+            return;
+        };
+        let value = min + ((max - min) * f64::from(to) / step).round() * step;
+        if value != before {
+            self.ui_sounds.push_at(MenuSound::SliderStep, to);
+        }
+        self.edit_from_welcome(done, |settings, rows| {
+            rows.apply(settings, row as usize, RowValue::Slider(value));
+        });
+    }
+
+    /// Takes the settings of the game chosen, once.
+    fn import_from_welcome(&mut self) {
+        let Some(source) = self.welcome.source else {
+            return;
+        };
+        if self.welcome.imported == Some(source) {
+            return;
+        }
+        let Some(mut import) = self
+            .welcome
+            .games
+            .as_ref()
+            .and_then(|games| games.of(source))
+            .cloned()
+        else {
+            return;
+        };
+        self.keep_known_skin(&mut import);
+        let skin = import.skin.clone();
+        self.edit_from_welcome(true, |settings, _| import.apply(settings));
+        // The menus and the presets follow a skin chosen this way (ADR-0201); a profile made
+        // over another skin goes (ADR-0194).
+        if let Some(skin) = skin {
+            for settings in std::iter::once(&mut self.settings).chain(self.editing.as_mut()) {
+                settings.skin.profile = None;
+            }
+            self.select_skin(skin);
+        }
+        self.welcome.imported = Some(source);
+        self.ui_sounds.push(MenuSound::Notify);
+    }
+
+    /// Leaves out a skin that is not among SLAM's: its folder may be another installation's.
+    pub(super) fn keep_known_skin(&self, import: &mut Import) {
+        if let Some(Some(name)) = &import.skin
+            && !self.rows.skins().contains(name)
+        {
+            import.skin = None;
+        }
+    }
+
+    /// Once per tick: opens it when it is due, takes what was found, lays the page out again
+    /// after a change and hands the draw side its frame.
+    pub(super) fn tick_welcome(&mut self, now_ns: u64, snapshot: &mut ShellSnapshot) {
+        let request = std::mem::take(&mut self.welcome.request);
+        let settled = self.intro.is_none()
+            && matches!(self.stack.top(), AppScreen::Menu(_))
+            && !self.stack.in_transition(now_ns);
+        if request || (self.welcome.due && settled) {
+            self.open_welcome(now_ns);
+        }
+        if !self.welcome.window.shows(now_ns, &self.theme) {
+            snapshot.welcome = None;
+            return;
+        }
+        if let Some(games) = self
+            .welcome
+            .looking
+            .as_ref()
+            .and_then(|l| l.try_recv().ok())
+        {
+            if !self.welcome.chosen && self.welcome.fresh {
+                self.welcome.source = if games.stable.is_some() {
+                    Some(Source::Stable)
+                } else {
+                    games.lazer.is_some().then_some(Source::Lazer)
+                };
+            }
+            self.welcome.games = Some(games);
+            self.welcome.looking = None;
+            self.welcome.dirty = true;
+        }
+        if self.welcome.window.is_open()
+            && now_ns >= self.welcome.next_layout_ns
+            && (self.welcome.dirty || self.welcome.laid != Some(self.welcome_laid_for()))
+        {
+            self.welcome.next_layout_ns = now_ns.saturating_add(LAYOUT_NS);
+            if let Some(content) = self.lay_out_welcome() {
+                self.welcome.window.show(content, now_ns);
+                // What is under the pointer may be something else now.
+                if !self.welcome.window.holds_slider() {
+                    self.welcome.window.pointer(self.cursor, now_ns);
+                }
+            }
+        }
+        let window = &self.welcome.window;
+        snapshot.welcome = window.content().map(|content| WelcomeShown {
+            content: Arc::clone(content),
+            leaving: window.leaving(now_ns, &self.theme).cloned(),
+            frame: window.frame(now_ns, &self.theme),
+        });
+    }
+}
+
+/// What a preview shows of the window.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WelcomePreview {
+    pub(crate) step: usize,
+    pub(crate) tab: usize,
+    pub(crate) dot: usize,
+    /// How long ago the player came to the step from the one before; `None`: long ago.
+    pub(crate) turned_ms: Option<u64>,
+}
+
+impl ShellState {
+    /// The window at `now_ns` with sample games, for the previews.
+    pub(crate) fn preview_welcome(
+        &mut self,
+        preview: WelcomePreview,
+        now_ns: u64,
+    ) -> Option<WelcomeShown> {
+        let stable = Import {
+            master_volume: Some(1.0),
+            music_volume: Some(0.3),
+            hitsound_volume: Some(0.3),
+            keys: [Some(Some(22)), Some(Some(7)), None],
+            mouse_buttons: Some(false),
+            sensitivity: Some(1.0),
+            dim: Some(1.0),
+            cursor_size: Some(1.0),
+            skin: Some(None),
+            beatmap_skins: Some(false),
+            snaking_in: Some(true),
+            hit_lighting: Some(false),
+            key_overlay: Some(true),
+            ..Import::default()
+        };
+        self.welcome.games = Some(Games {
+            found: import::Found {
+                stable: Some("/home/player/osu!".into()),
+                lazer: None,
+            },
+            stable: Some(stable),
+            lazer: None,
+        });
+        self.songs_folder = Arc::from("/home/player/osu!/Songs");
+        self.welcome.source = Some(Source::Stable);
+        self.welcome.step = preview.step.saturating_sub(1);
+        let content = self.lay_out_welcome()?;
+        let mut window = Welcome::default();
+        window.open(content, 0, &self.theme);
+        self.welcome.step = preview.step;
+        (self.welcome.tab, self.welcome.dot) = (preview.tab, preview.dot);
+        let content = self.lay_out_welcome()?;
+        let since = preview
+            .turned_ms
+            .map_or(1, |ms| now_ns.saturating_sub(ms * 1_000_000));
+        window.show(content, since);
+        Some(WelcomeShown {
+            content: Arc::clone(window.content()?),
+            leaving: window.leaving(now_ns, &self.theme).cloned(),
+            frame: window.frame(now_ns, &self.theme),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

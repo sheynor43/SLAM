@@ -377,6 +377,13 @@ fn from_table(mut table: Table) -> Loaded {
         &mut settings.general.menu_links,
         |_| Ok(()),
     );
+    cx.field(
+        &mut general,
+        "general",
+        "welcome_seen",
+        &mut settings.general.welcome_seen,
+        |_| Ok(()),
+    );
     let mut animations: Option<String> = None;
     cx.opt(&mut general, "general", "animations", &mut animations);
     if let Some(name) = animations {

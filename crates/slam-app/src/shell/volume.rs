@@ -169,7 +169,7 @@ impl ShellState {
                 let taken = if self.mods().contains(Mods::ALT) {
                     self.volume.adjust(&mut levels, amount, precise, now_ns);
                     true
-                } else if self.notifications.panel.is_open() {
+                } else if self.notifications.panel.is_open() || self.welcome_open() {
                     false
                 } else {
                     let layout = self.volume_layout(now_ns);

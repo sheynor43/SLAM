@@ -167,3 +167,89 @@ fn prepared_notification_cards_draw_and_scroll_without_allocating() {
         }
     });
 }
+
+#[test]
+fn the_welcome_window_moves_and_turns_its_pages_without_allocating() {
+    use slam_ui::welcome::{
+        Badge, Block, Choice, MAX_WELCOME_GLYPHS, MAX_WELCOME_SHAPES, Page, Scene, Setting, Value,
+        Welcome, WelcomeContent, WelcomeView,
+    };
+    let theme = Theme::default();
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
+    let laid = |step, blocks| {
+        let page = Page {
+            step,
+            title: "A title".into(),
+            blocks,
+            ..Page::default()
+        };
+        let fonts = Arc::clone(&registry);
+        Arc::new(WelcomeContent::new(&page, fonts, &theme, 1280.0, 720.0))
+    };
+    let first = laid(
+        0,
+        vec![
+            Block::Choices(vec![Choice {
+                title: "One".into(),
+                selected: true,
+                enabled: true,
+                badge: Badge::Good("found".into()),
+                ..Choice::default()
+            }]),
+            Block::Settings(vec![(
+                "Sound".into(),
+                vec![Setting {
+                    id: 1,
+                    label: "Volume".into(),
+                    note: String::new(),
+                    value: Value::Slider(0.5, "50%".into()),
+                }],
+            )]),
+        ],
+    );
+    let second = laid(
+        1,
+        vec![Block::Guide {
+            tabs: vec!["Menu".into(), "Songs".into()],
+            tab: 0,
+            scene: Scene::SongSelect,
+            dot: 1,
+            title: "Mods".into(),
+            note: "What they do".into(),
+            key: Some(("F1".into(), "press".into(), false)),
+        }],
+    );
+    let mut window = Welcome::default();
+    window.open(first, 0, &theme);
+    let view = WelcomeView::new(theme);
+    let mut shapes = ShapeBatch::with_capacity(MAX_WELCOME_SHAPES);
+    let mut text = SpriteBatch::with_capacity(MAX_WELCOME_GLYPHS);
+    let mut frame = |window: &mut Welcome, now_ns: u64| {
+        shapes.clear();
+        text.clear();
+        window.pointer([now_ns as f32 / 2e6 % 1280.0, 300.0], now_ns);
+        let leaving = window.leaving(now_ns, &theme).cloned();
+        let content = Arc::clone(window.content().unwrap());
+        view.push(
+            &mut shapes,
+            &mut text,
+            &mut glyphs,
+            &window.frame(now_ns, &theme),
+            &content,
+            leaving.as_deref(),
+            None,
+            white(),
+        );
+    };
+    // Warm: the glyphs of both pages are rasterised.
+    frame(&mut window, 900_000_000);
+    window.show(second, 1_000_000_000);
+    frame(&mut window, 1_150_000_000);
+    frame(&mut window, 2_000_000_000);
+    assert_no_alloc(|| {
+        for i in 0..40 {
+            frame(&mut window, 1_000_000_000 + i * 20_000_000);
+        }
+    });
+}

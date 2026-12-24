@@ -1870,7 +1870,8 @@ fn pressing_the_data_folder_row_reaches_the_open_call() {
     let mut snap = ShellSnapshot::default();
     s.tick(0, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
     s.tick(TRANSITION_NS, &[], &mut snap);
-    // The General section is the first: its button holds the focus when the panel opens.
+    // The quick setup's button holds the focus when the panel opens; this one is next.
+    s.tick(LATER, &[key(KEY_DOWN)], &mut snap);
     assert_eq!(settings_screen(&s).focus(), Row::OpenDataFolder as usize);
     // The open call is a no-op under test; pressing must go through it without a panic, with
     // and without a known folder.
@@ -1878,7 +1879,7 @@ fn pressing_the_data_folder_row_reaches_the_open_call() {
     let mut none = state().with_data_dir(None);
     none.tick(0, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
     none.tick(TRANSITION_NS, &[], &mut snap);
-    none.tick(LATER, &[key(KEY_ENTER)], &mut snap);
+    none.tick(LATER, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
 }
 
 const KEY_F12: u16 = 69;
@@ -1992,7 +1993,7 @@ fn the_log_file_button_follows_the_folder_button_and_reaches_the_open_call() {
     s.tick(0, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
     s.tick(TRANSITION_NS, &[], &mut snap);
     assert_eq!(Row::OpenLogFile as usize, Row::OpenDataFolder as usize + 1);
-    s.tick(LATER, &[key(KEY_DOWN)], &mut snap);
+    s.tick(LATER, &[key(KEY_DOWN), key(KEY_DOWN)], &mut snap);
     assert_eq!(settings_screen(&s).focus(), Row::OpenLogFile as usize);
     // The open call is a no-op under test; pressing goes through it, with and without a
     // known data folder, and the screen stays open.
@@ -2001,7 +2002,11 @@ fn the_log_file_button_follows_the_folder_button_and_reaches_the_open_call() {
     let mut none = state().with_data_dir(None);
     none.tick(0, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
     none.tick(TRANSITION_NS, &[], &mut snap);
-    none.tick(LATER, &[key(KEY_DOWN), key(KEY_ENTER)], &mut snap);
+    none.tick(
+        LATER,
+        &[key(KEY_DOWN), key(KEY_DOWN), key(KEY_ENTER)],
+        &mut snap,
+    );
     assert!(none.settings_open());
 }
 

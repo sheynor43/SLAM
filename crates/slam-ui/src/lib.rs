@@ -29,4 +29,5 @@ pub mod toast;
 pub mod toolbar;
 pub(crate) mod typing;
 pub mod volume;
+pub mod welcome;
 pub mod widgets;

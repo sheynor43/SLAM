@@ -160,6 +160,9 @@ pub struct General {
     pub show_hotkey_hints: bool,
     /// The main menu's tile of the project's links.
     pub menu_links: bool,
+    /// Whether the welcome window was shown and closed (ADR-0269): it opens by itself until
+    /// then.
+    pub welcome_seen: bool,
     /// The interface colour scheme (ADR-0117).
     #[serde(serialize_with = "serialize_colour_scheme")]
     pub colour_scheme: ColourScheme,
@@ -303,6 +306,7 @@ impl Default for General {
             animation_speed: 1.0,
             show_hotkey_hints: true,
             menu_links: true,
+            welcome_seen: false,
             colour_scheme: ColourScheme::default(),
             volume_overlay: OverlayStyle::Rings,
             menu_scale: 1.0,

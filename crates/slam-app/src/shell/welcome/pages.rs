@@ -1,0 +1,598 @@
+//! What the welcome window's pages say: the texts and values of each step.
+
+use slam_osu::replay::Actions;
+use slam_text::Icon;
+use slam_ui::i18n::{BUILTIN_LANGUAGES, FluentArgs, Localizer};
+use slam_ui::welcome::{
+    Badge, Block, Choice, Fact, Feature, Id, Mark, Page, STEPS, Scene, Setting, Value,
+};
+
+use super::super::keybinds;
+use super::super::rows::Row;
+use super::super::*;
+use crate::settings::import::{Import, Item, Source};
+use crate::settings::{Combo, KeySlot, Settings};
+
+pub(super) const IMPORT_STEP: usize = 1;
+pub(super) const GUIDE_STEP: usize = 3;
+
+pub(super) const FOLDER: Id = 1;
+pub(super) const STABLE: Id = 2;
+pub(super) const LAZER: Id = 3;
+pub(super) const NOTHING: Id = 4;
+pub(super) const LEFT_KEY: Id = 5;
+pub(super) const RIGHT_KEY: Id = 6;
+pub(super) const SKIN: Id = 7;
+const SCALE: Id = 10;
+const MASTER: Id = 11;
+const MUSIC: Id = 12;
+const HITSOUNDS: Id = 13;
+const MOUSE: Id = 20;
+const HINTS: Id = 21;
+const PRACTICE: Id = 22;
+/// Of what cannot be chosen.
+const SOON: Id = 30;
+/// The first language; the others follow it, up to the last id.
+pub(super) const LANGUAGE: Id = 100;
+
+pub(super) fn slider_row(id: Id) -> Option<Row> {
+    Some(match id {
+        SCALE => Row::MenuScale,
+        MASTER => Row::MasterVolume,
+        MUSIC => Row::MusicVolume,
+        HITSOUNDS => Row::HitsoundVolume,
+        _ => return None,
+    })
+}
+
+pub(super) fn toggle_row(id: Id) -> Option<Row> {
+    Some(match id {
+        MOUSE => Row::MouseButtons,
+        HINTS => Row::ShowHotkeyHints,
+        PRACTICE => Row::Practice,
+        _ => return None,
+    })
+}
+
+pub(super) fn toggled(row: Row, settings: &Settings) -> bool {
+    match row {
+        Row::MouseButtons => settings.gameplay.mouse_buttons,
+        Row::ShowHotkeyHints => settings.general.show_hotkey_hints,
+        _ => settings.gameplay.practice,
+    }
+}
+
+pub(super) fn key_slot(id: Id) -> Option<KeySlot> {
+    match id {
+        LEFT_KEY => Some(KeySlot::Play(Actions::LEFT, 0)),
+        RIGHT_KEY => Some(KeySlot::Play(Actions::RIGHT, 0)),
+        _ => None,
+    }
+}
+
+/// A key the guide names.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Key {
+    /// Always this one.
+    Fixed(u16),
+    /// As the player bound it.
+    Bound(KeySlot),
+}
+
+impl Key {
+    pub(super) fn combo(self, settings: &Settings) -> Option<Combo> {
+        match self {
+            Key::Fixed(code) => Some(Combo::plain(slam_play::input::Input::Key(code))),
+            Key::Bound(slot) => settings.key(slot),
+        }
+    }
+}
+
+/// A place of the guide: its texts are `welcome-guide-<name>` and `…-note`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Place {
+    pub(super) name: &'static str,
+    pub(super) key: Option<Key>,
+}
+
+const fn place(name: &'static str) -> Place {
+    Place { name, key: None }
+}
+
+const fn with_key(name: &'static str, key: Key) -> Place {
+    Place {
+        name,
+        key: Some(key),
+    }
+}
+
+pub(super) struct Tab {
+    pub(super) name: &'static str,
+    pub(super) scene: Scene,
+    pub(super) places: &'static [Place],
+}
+
+const KEY_F1: u16 = 58;
+
+pub(super) const GUIDE: [Tab; 5] = [
+    Tab {
+        name: "menu",
+        scene: Scene::Menu,
+        places: &[
+            with_key("settings", Key::Bound(KeySlot::ToggleSettings)),
+            place("play"),
+            place("music"),
+            place("notices"),
+        ],
+    },
+    Tab {
+        name: "songs",
+        scene: Scene::SongSelect,
+        places: &[
+            place("card"),
+            place("scores"),
+            with_key("mods", Key::Fixed(KEY_F1)),
+            place("search"),
+            place("list"),
+        ],
+    },
+    Tab {
+        name: "game",
+        scene: Scene::Play,
+        places: &[
+            place("score"),
+            place("errors"),
+            with_key("practice", Key::Bound(KeySlot::Practice)),
+            place("pause"),
+        ],
+    },
+    Tab {
+        name: "options",
+        scene: Scene::Settings,
+        places: &[
+            place("find"),
+            place("sections"),
+            place("pin"),
+            place("reset"),
+        ],
+    },
+    Tab {
+        name: "skins",
+        scene: Scene::Skins,
+        places: &[
+            with_key("skin", Key::Bound(KeySlot::NextSkin)),
+            place("builder"),
+            place("hud"),
+        ],
+    },
+];
+
+const FEATURES: [(&str, Icon, Scene); 6] = [
+    ("pins", Icon::Pin, Scene::Pins),
+    ("builder", Icon::Pen, Scene::Builder),
+    ("hud", Icon::Layers, Scene::Hud),
+    ("practice", Icon::Repeat, Scene::Practice),
+    ("presets", Icon::Mods, Scene::Presets),
+    ("sounds", Icon::Audio, Scene::Sounds),
+];
+
+/// The texts' source.
+struct Words<'a>(&'a Localizer);
+
+impl Words<'_> {
+    fn of(&self, key: &str) -> String {
+        self.0.format(key, None).into_owned()
+    }
+
+    fn with(&self, key: &str, name: &'static str, value: impl Into<String>) -> String {
+        let mut args = FluentArgs::new();
+        args.set(name, value.into());
+        self.0.format(key, Some(&args)).into_owned()
+    }
+}
+
+impl ShellState {
+    /// The page of the step the player is on. Allocates.
+    pub(super) fn welcome_page(&self, localizer: &Localizer) -> Page {
+        let words = Words(localizer);
+        let step = self.welcome.step;
+        const NAMES: [&str; STEPS] = ["language", "import", "own", "guide", "features"];
+        let blocks = match step {
+            0 => self.language_blocks(&words),
+            IMPORT_STEP => self.import_blocks(&words),
+            2 => self.own_blocks(&words, localizer),
+            GUIDE_STEP => self.guide_blocks(&words, localizer),
+            _ => vec![Block::Features(
+                FEATURES
+                    .iter()
+                    .map(|(name, icon, scene)| Feature {
+                        icon: *icon,
+                        title: words.of(&format!("welcome-feature-{name}")),
+                        note: words.of(&format!("welcome-feature-{name}-note")),
+                        place: words.of(&format!("welcome-feature-{name}-place")),
+                        scene: *scene,
+                    })
+                    .collect(),
+                self.welcome.feature.min(FEATURES.len() - 1),
+            )],
+        };
+        let takes = self.welcome.source.is_some()
+            && self.welcome.source != self.welcome.imported
+            && step == IMPORT_STEP;
+        Page {
+            step,
+            steps: NAMES.map(|name| words.of(&format!("welcome-step-{name}"))),
+            subtitle: words.of("welcome-subtitle"),
+            again: words.of("welcome-again"),
+            title: words.of(&format!("welcome-title-{}", NAMES[step])),
+            lead: words.of(&format!("welcome-lead-{}", NAMES[step])),
+            blocks,
+            skip: words.of("welcome-skip"),
+            back: words.of("welcome-back"),
+            next: words.of(if takes {
+                "welcome-import-button"
+            } else if step + 1 == STEPS {
+                "welcome-done"
+            } else {
+                "welcome-next"
+            }),
+        }
+    }
+
+    fn slider(&self, id: Id, label: String, note: String) -> Setting {
+        let (min, max, _, value) = slider_row(id)
+            .and_then(|row| self.rows.slider_of(row, self.live_settings()))
+            .unwrap_or((0.0, 1.0, 1.0, 0.0));
+        Setting {
+            id,
+            label,
+            note,
+            value: Value::Slider(((value - min) / (max - min)) as f32, format!("{value:.0}%")),
+        }
+    }
+
+    fn toggle(&self, id: Id, words: &Words, name: &str) -> Setting {
+        Setting {
+            id,
+            label: words.of(&format!("welcome-{name}")),
+            note: words.of(&format!("welcome-{name}-note")),
+            value: Value::Toggle(
+                toggle_row(id).is_some_and(|row| toggled(row, self.live_settings())),
+            ),
+        }
+    }
+
+    fn language_blocks(&self, words: &Words) -> Vec<Block> {
+        let chosen = self.live_settings().general.language.as_deref();
+        let chosen = chosen.unwrap_or(slam_ui::i18n::FALLBACK_LANGUAGE);
+        let languages = BUILTIN_LANGUAGES
+            .iter()
+            .enumerate()
+            .map(|(i, language)| {
+                let tag = language.langid;
+                Choice {
+                    id: LANGUAGE + i as Id,
+                    mark: Mark::Text(tag.to_uppercase()),
+                    title: words.of(&format!("welcome-language-{tag}")),
+                    note: words.of(&format!("welcome-language-{tag}-note")),
+                    badge: Badge::None,
+                    selected: tag == chosen,
+                    enabled: true,
+                }
+            })
+            .collect();
+        let sets = self.song_select.list().sets.len();
+        let known = !self.songs_folder.is_empty();
+        let place = if known {
+            self.songs_folder.to_string()
+        } else {
+            words.of("welcome-folder-none")
+        };
+        let note = if known {
+            words.with("welcome-folder-sets", "count", grouped(sets))
+        } else {
+            words.of("welcome-folder-none-note")
+        };
+        let badge = if known {
+            Badge::Good(words.of("welcome-folder-found"))
+        } else {
+            Badge::None
+        };
+        let button = words.of(if known {
+            "welcome-folder-other"
+        } else {
+            "welcome-folder-choose"
+        });
+        vec![
+            Block::Caption(words.of("welcome-language"), Badge::None),
+            Block::Choices(languages),
+            Block::Caption(words.of("welcome-scale"), Badge::None),
+            Block::Settings(vec![(
+                String::new(),
+                vec![self.slider(
+                    SCALE,
+                    words.of("settings-general-menu-scale"),
+                    words.of("welcome-scale-note"),
+                )],
+            )]),
+            Block::Caption(words.of("welcome-folder"), Badge::None),
+            Block::Place(Icon::Library, place, note, badge, (FOLDER, button)),
+        ]
+    }
+
+    fn import_blocks(&self, words: &Words) -> Vec<Block> {
+        let side = &self.welcome;
+        let source = |id, source: Source, mark: &str, name: &str| {
+            let games = side.games.as_ref();
+            let folder = games.and_then(|games| {
+                games.of(source)?;
+                match source {
+                    Source::Stable => games.found.stable.as_deref(),
+                    Source::Lazer => games.found.lazer.as_deref(),
+                }
+            });
+            let badge = if side.imported == Some(source) {
+                Badge::Good(words.of("welcome-import-done"))
+            } else if folder.is_some() {
+                Badge::Good(words.of("welcome-import-found"))
+            } else if games.is_some() {
+                Badge::Quiet(words.of("welcome-import-missing"))
+            } else {
+                Badge::None
+            };
+            Choice {
+                id,
+                mark: Mark::Text(mark.into()),
+                title: words.of(&format!("welcome-import-{name}")),
+                note: folder.map_or_else(
+                    || words.of("welcome-import-missing-note"),
+                    |folder| folder.display().to_string(),
+                ),
+                badge,
+                selected: side.source == Some(source),
+                enabled: folder.is_some(),
+            }
+        };
+        let nothing = Choice {
+            id: NOTHING,
+            mark: Mark::Text("—".into()),
+            title: words.of("welcome-import-nothing"),
+            note: words.of("welcome-import-nothing-note"),
+            badge: Badge::None,
+            selected: side.source.is_none(),
+            enabled: true,
+        };
+        let library = Choice {
+            id: SOON,
+            mark: Mark::Icon(Icon::Library),
+            title: words.of("welcome-import-library"),
+            note: words.of("welcome-import-library-note"),
+            badge: Badge::Quiet(words.of("welcome-soon")),
+            ..Choice::default()
+        };
+        vec![
+            Block::Import(
+                vec![
+                    source(STABLE, Source::Stable, "S", "stable"),
+                    source(LAZER, Source::Lazer, "L", "lazer"),
+                    nothing,
+                ],
+                words.of("welcome-import-changes"),
+                self.import_facts(words),
+            ),
+            Block::Choices(vec![library]),
+        ]
+    }
+
+    /// What the game chosen brings: what it has, and what stays SLAM's own and why.
+    fn import_facts(&self, words: &Words) -> Vec<Fact> {
+        let side = &self.welcome;
+        let import = side
+            .source
+            .and_then(|source| side.games.as_ref()?.of(source).cloned());
+        let Some(mut import) = import else {
+            return vec![Fact {
+                changes: false,
+                name: words.of("welcome-import-no-changes"),
+                value: String::new(),
+            }];
+        };
+        self.keep_known_skin(&mut import);
+        let mut facts: Vec<Fact> = Item::ALL
+            .into_iter()
+            .filter_map(|item| {
+                let name = words.of(item_key(item));
+                if import.has(item) {
+                    let default = item == Item::Skin && import.skin == Some(None);
+                    let value = if default {
+                        words.of("settings-option-default-skin")
+                    } else if let Some(on) = switch_of(item, &import) {
+                        words.of(if on {
+                            "toolbar-value-on"
+                        } else {
+                            "toolbar-value-off"
+                        })
+                    } else {
+                        import.text(item).unwrap_or_default()
+                    };
+                    return Some(Fact {
+                        changes: true,
+                        name,
+                        value,
+                    });
+                }
+                // Lazer keeps these in its database.
+                (side.source == Some(Source::Lazer) && matches!(item, Item::Keys | Item::Skin))
+                    .then(|| Fact {
+                        changes: false,
+                        name,
+                        value: words.of("welcome-import-unread"),
+                    })
+            })
+            .collect();
+        facts.push(Fact {
+            changes: false,
+            name: words.of("welcome-item-offset"),
+            value: words.of("welcome-item-offset-note"),
+        });
+        facts
+    }
+
+    fn own_blocks(&self, words: &Words, localizer: &Localizer) -> Vec<Block> {
+        let settings = self.live_settings();
+        let labels = keybinds::key_labels(localizer);
+        let key = |id: Id| {
+            let combo = key_slot(id).and_then(|slot| settings.key(slot));
+            let text = if self.welcome.waiting == key_slot(id) {
+                words.of("welcome-key-press")
+            } else {
+                keybinds::key_text(&labels, keybinds::key_value(combo))
+            };
+            (id, text)
+        };
+        let waiting = [LEFT_KEY, RIGHT_KEY]
+            .into_iter()
+            .find(|id| self.welcome.waiting.is_some() && self.welcome.waiting == key_slot(*id));
+        let refused = self
+            .welcome
+            .refused
+            .and_then(Row::key_row)
+            .map(|row| words.of(Row::ALL[row].label_key()));
+        let (_, at) = self.rows.skin_choice(settings);
+        let skin = at
+            .checked_sub(1)
+            .and_then(|i| self.rows.skins().get(i))
+            .cloned()
+            .unwrap_or_else(|| words.of("settings-option-default-skin"));
+        let volume = |id, name: &str| {
+            self.slider(
+                id,
+                words.of(&format!("welcome-volume-{name}")),
+                String::new(),
+            )
+        };
+        let judging = |name: &str, selected| Choice {
+            id: SOON,
+            title: words.of(&format!("welcome-rules-{name}")),
+            note: words.of(&format!("welcome-rules-{name}-note")),
+            selected,
+            ..Choice::default()
+        };
+        vec![
+            Block::Settings(vec![
+                (
+                    words.of("welcome-volume"),
+                    vec![
+                        volume(MASTER, "master"),
+                        volume(MUSIC, "music"),
+                        volume(HITSOUNDS, "hitsounds"),
+                    ],
+                ),
+                (
+                    words.of("welcome-skin-keys"),
+                    vec![
+                        Setting {
+                            id: SKIN,
+                            label: words.of("welcome-skin"),
+                            note: String::new(),
+                            value: Value::Stepper(skin),
+                        },
+                        Setting {
+                            id: LEFT_KEY,
+                            label: words.of("welcome-keys"),
+                            note: refused.map_or_else(
+                                || words.of("welcome-keys-note"),
+                                |name| words.with("welcome-keys-taken", "name", name),
+                            ),
+                            value: Value::Keys(vec![key(LEFT_KEY), key(RIGHT_KEY)], waiting),
+                        },
+                        self.toggle(MOUSE, words, "mouse"),
+                    ],
+                ),
+            ]),
+            Block::Settings(vec![(
+                String::new(),
+                vec![
+                    self.toggle(HINTS, words, "hints"),
+                    self.toggle(PRACTICE, words, "practice"),
+                ],
+            )]),
+            Block::Caption(
+                words.of("welcome-rules"),
+                Badge::Quiet(words.of("welcome-soon")),
+            ),
+            Block::Choices(vec![judging("lazer", true), judging("stable", false)]),
+        ]
+    }
+
+    fn guide_blocks(&self, words: &Words, localizer: &Localizer) -> Vec<Block> {
+        let tab = &GUIDE[self.welcome.tab];
+        let place = tab.places[self.welcome.dot];
+        let key = place
+            .key
+            .and_then(|key| key.combo(&self.settings))
+            .map(|combo| {
+                let labels = keybinds::key_labels(localizer);
+                let name = keybinds::key_text(&labels, keybinds::key_value(Some(combo)));
+                let word = if self.welcome.tried {
+                    "welcome-guide-tried"
+                } else {
+                    "welcome-guide-try"
+                };
+                (name, words.of(word), self.welcome.tried)
+            });
+        vec![Block::Guide {
+            tabs: GUIDE
+                .iter()
+                .map(|tab| words.of(&format!("welcome-guide-tab-{}", tab.name)))
+                .collect(),
+            tab: self.welcome.tab,
+            scene: tab.scene,
+            dot: self.welcome.dot,
+            title: words.of(&format!("welcome-guide-{}-{}", tab.name, place.name)),
+            note: words.of(&format!("welcome-guide-{}-{}-note", tab.name, place.name)),
+            key,
+        }]
+    }
+}
+
+/// What `import` puts a switch to; `None` for what is not one, or is several.
+fn switch_of(item: Item, import: &Import) -> Option<bool> {
+    match item {
+        Item::MouseButtons => import.mouse_buttons,
+        Item::BeatmapSkins => import.beatmap_skins,
+        Item::Snaking => import.snaking_in,
+        Item::HitLighting => import.hit_lighting,
+        Item::KeyOverlay => import.key_overlay,
+        _ => None,
+    }
+}
+
+fn item_key(item: Item) -> &'static str {
+    match item {
+        Item::Volume => "welcome-volume",
+        Item::Keys => "welcome-keys",
+        Item::MouseButtons => "welcome-mouse",
+        Item::Sensitivity => "welcome-item-sensitivity",
+        Item::Dim => "welcome-item-dim",
+        Item::CursorSize => "welcome-item-cursor",
+        Item::Skin => "welcome-skin",
+        Item::BeatmapSkins => "welcome-item-beatmap-skins",
+        Item::Snaking => "welcome-item-snaking",
+        Item::HitLighting => "welcome-item-lighting",
+        Item::KeyOverlay => "welcome-item-key-overlay",
+    }
+}
+
+/// `n` with a thin gap between the thousands.
+fn grouped(n: usize) -> String {
+    let digits = n.to_string();
+    let mut text = String::with_capacity(digits.len() + digits.len() / 3 * 2);
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            text.push('\u{a0}');
+        }
+        text.push(digit);
+    }
+    text
+}

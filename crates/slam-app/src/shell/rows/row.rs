@@ -5,6 +5,8 @@ use super::*;
 /// A row of the screen; the screen's row index is the position in [`Row::ALL`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
+    /// Opens the welcome window (ADR-0269).
+    QuickSetup,
     /// Opens the game's data folder in the file manager.
     OpenDataFolder,
     /// Opens the log of this run, `logs/slam.log`, with the system's opener.
@@ -323,7 +325,8 @@ pub enum Row {
 }
 
 impl Row {
-    pub const ALL: [Row; 195] = [
+    pub const ALL: [Row; 196] = [
+        Row::QuickSetup,
         Row::OpenDataFolder,
         Row::OpenLogFile,
         Row::MasterVolume,
@@ -610,6 +613,7 @@ impl Row {
             | Row::MenuSoundsReset
             | Row::ResetAll
             | Row::ResetKeys
+            | Row::QuickSetup
             | Row::OpenDataFolder
             | Row::OpenLogFile
             | Row::UpdatesVersion
@@ -735,6 +739,7 @@ impl Row {
     pub fn icon(self) -> Option<ButtonIcon> {
         let icon = match self {
             Row::OpenDataFolder | Row::SongsFolder => Icon::Library,
+            Row::QuickSetup => Icon::Sliders,
             Row::OpenLogFile => Icon::File,
             Row::ConfigureTablet => Icon::Tablet,
             Row::Design => Icon::Layout,
@@ -797,7 +802,7 @@ impl Row {
     /// another within their section in [`Row::ALL`].
     pub fn group(self) -> &'static str {
         match self {
-            Row::OpenDataFolder | Row::OpenLogFile => "settings-group-game",
+            Row::QuickSetup | Row::OpenDataFolder | Row::OpenLogFile => "settings-group-game",
             Row::ResetAll => "settings-group-danger-zone",
             Row::MasterVolume | Row::MusicVolume | Row::EffectsVolume | Row::HitsoundVolume => {
                 "settings-group-volume"
@@ -1155,7 +1160,8 @@ impl Row {
             | Row::HudAnimations
             | Row::HoldToConfirm
             | Row::RestartAnimation => section::GAMEPLAY,
-            Row::OpenDataFolder
+            Row::QuickSetup
+            | Row::OpenDataFolder
             | Row::OpenLogFile
             | Row::ResetAll
             | Row::UpdatesCheck
@@ -1354,6 +1360,7 @@ impl Row {
             Row::HudLayout => "settings-skin-hud-layout",
             Row::HudMeterScale => "settings-skin-hud-meter-scale",
             Row::HudLayouts => "settings-skin-hud-layouts",
+            Row::QuickSetup => "settings-general-quick-setup",
             Row::OpenDataFolder => "settings-general-data-folder",
             Row::SongsFolder => "settings-library-songs-folder",
             Row::FeedbackHome => "settings-feedback-home",

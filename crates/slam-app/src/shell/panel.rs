@@ -717,6 +717,12 @@ impl ShellState {
                 self.refresh_updates();
             }
             Some(SettingsAction::Pressed { row })
+                if Row::ALL.get(row) == Some(&Row::QuickSetup) =>
+            {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                self.welcome.request = true;
+            }
+            Some(SettingsAction::Pressed { row })
                 if Row::ALL.get(row) == Some(&Row::OpenDataFolder) =>
             {
                 self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
@@ -801,10 +807,13 @@ impl ShellState {
 /// only the songs folder is kept.
 pub(crate) fn reset_all(settings: &mut Settings) {
     let paths = settings.paths.clone();
+    let welcome_seen = settings.general.welcome_seen;
     *settings = Settings {
         paths,
         ..Settings::default()
     };
+    // It was shown already.
+    settings.general.welcome_seen = welcome_seen;
 }
 
 /// Makes the edited settings the ones in force, and asks for them to be saved, if they

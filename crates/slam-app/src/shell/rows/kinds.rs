@@ -102,7 +102,8 @@ impl Rows {
             Row::FeedbackHome | Row::FeedbackBug | Row::FeedbackFeature => RowKind::Tile,
             // The main action of the updates group.
             Row::UpdatesStatus | Row::UpdatesInstall | Row::UpdatesRestart => RowKind::Primary,
-            Row::OpenDataFolder
+            Row::QuickSetup
+            | Row::OpenDataFolder
             | Row::OpenLogFile
             | Row::SongsFolder
             | Row::UpdatesPage

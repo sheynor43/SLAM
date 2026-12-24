@@ -493,6 +493,20 @@ impl Rows {
         Some(widget)
     }
 
+    /// The least, the most, the step and the value of `row`'s slider at `settings`; `None`
+    /// for another kind of row.
+    pub fn slider_of(&self, row: Row, settings: &Settings) -> Option<(f64, f64, f64, f64)> {
+        match self.kind(row, settings) {
+            RowKind::Slider {
+                min,
+                max,
+                step,
+                value,
+            } => Some((min, max, step, value)),
+            _ => None,
+        }
+    }
+
     /// The widget of row `row` with the values of `settings`, for the quick settings of the
     /// screen before play (ADR-0190); `None` for a row without a value to change.
     pub fn quick_widget(&self, row: Row, settings: &Settings) -> Option<RowWidget> {

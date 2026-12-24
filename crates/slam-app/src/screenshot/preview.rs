@@ -177,6 +177,8 @@ enum Scene {
         /// Scrolled to the details page (ADR-0161).
         scrolled: bool,
     },
+    /// The welcome window over the main menu (ADR-0269).
+    Welcome(crate::shell::WelcomePreview),
     /// The window of a skin change with the default skin's circle, `at_ms` after a press
     /// that stepped `step` from another skin.
     SkinOsd {
@@ -194,6 +196,96 @@ impl Scene {
 
 /// The names of the PNGs and what they show, in the order they are drawn.
 const SCENES: &[(&str, Scene)] = &[
+    (
+        "welcome-1",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 0,
+            tab: 0,
+            dot: 0,
+            turned_ms: None,
+        }),
+    ),
+    (
+        "welcome-2",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 1,
+            tab: 0,
+            dot: 0,
+            turned_ms: None,
+        }),
+    ),
+    (
+        "welcome-3",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 2,
+            tab: 0,
+            dot: 0,
+            turned_ms: None,
+        }),
+    ),
+    (
+        "welcome-4",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 3,
+            tab: 1,
+            dot: 2,
+            turned_ms: None,
+        }),
+    ),
+    (
+        "welcome-5",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 4,
+            tab: 0,
+            dot: 0,
+            turned_ms: None,
+        }),
+    ),
+    (
+        "welcome-guide-1",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 3,
+            tab: 0,
+            dot: 1,
+            turned_ms: None,
+        }),
+    ),
+    (
+        "welcome-guide-3",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 3,
+            tab: 2,
+            dot: 1,
+            turned_ms: None,
+        }),
+    ),
+    (
+        "welcome-guide-4",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 3,
+            tab: 3,
+            dot: 1,
+            turned_ms: None,
+        }),
+    ),
+    (
+        "welcome-guide-5",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 3,
+            tab: 4,
+            dot: 1,
+            turned_ms: None,
+        }),
+    ),
+    (
+        "welcome-turning",
+        Scene::Welcome(crate::shell::WelcomePreview {
+            step: 2,
+            tab: 0,
+            dot: 0,
+            turned_ms: Some(110),
+        }),
+    ),
     (
         "skin-osd",
         Scene::SkinOsd {
@@ -552,6 +644,8 @@ fn draw_scenes(
 }
 
 struct State {
+    fonts: Arc<FontRegistry>,
+    language: String,
     glyphs: GlyphCache,
     settings: Settings,
     rows: Rows,
@@ -628,6 +722,7 @@ impl State {
             &toast_long.text,
             Some(&localizer.format("toast-show-in-folder", None)),
         );
+        let fonts = Arc::clone(&registry);
         let glyphs = glyph_atlas(registry, &GlyphAtlasConfig::new(device.limits()))
             .map_err(|e| e.to_string())?;
         Ok(State {
@@ -642,6 +737,8 @@ impl State {
             shapes: ShapeBatch::with_capacity(64),
             text: SpriteBatch::with_capacity(64),
             stable: None,
+            fonts,
+            language: localizer.language().to_string(),
             results_en: Some(early_text(localizer)),
             results_extra: sample_extra(localizer),
             notifications,
@@ -969,6 +1066,31 @@ impl State {
                     5_000_000_000,
                     white,
                 );
+            }
+            Scene::Welcome(preview) => {
+                let mut state = crate::shell::ShellState::new(self.views.theme, width, height, 1.0)
+                    .with_fonts(Arc::clone(&self.fonts));
+                if let Ok(localizer) = Localizer::builtin()
+                    && localizer.set_language(&self.language).is_ok()
+                {
+                    let mut settings = crate::settings::Settings::default();
+                    settings.general.language = Some(self.language.clone());
+                    settings.general.menu_scale = self.views.theme.ui_scale;
+                    state = state.with_settings(settings);
+                    state.set_localizer(Arc::new(localizer));
+                }
+                if let Some(shown) = state.preview_welcome(preview, NOW_NS) {
+                    slam_ui::welcome::WelcomeView::new(self.views.theme).push(
+                        &mut self.shapes,
+                        &mut self.text,
+                        &mut self.glyphs,
+                        &shown.frame,
+                        &shown.content,
+                        shown.leaving.as_deref(),
+                        gpu.logo.as_ref(),
+                        white,
+                    );
+                }
             }
             Scene::Notifications {
                 empty,

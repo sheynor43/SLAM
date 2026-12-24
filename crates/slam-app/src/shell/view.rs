@@ -27,6 +27,7 @@ pub(super) const MAX_SHAPES: usize = 1024
     + slam_ui::results::stable::MAX_HEALTH_SEGMENTS
     + 16
     + MAX_VOLUME_SHAPES
+    + slam_ui::welcome::MAX_WELCOME_SHAPES
     + 256;
 
 /// Outlined glyphs of the startup intro's title (ADR-0114).
@@ -36,7 +37,8 @@ pub(super) const MAX_INTRO_OUTLINES: usize = 64;
 pub(super) const LEAVE_MUSIC_MS: f64 = 1_200.0;
 
 /// Glyph sprites of one frame: the texts of up to two layers and the FPS counter.
-pub(super) const MAX_GLYPH_SPRITES: usize = 8192 + MAX_FPS_GLYPHS + MAX_VOLUME_GLYPHS + 4096;
+pub(super) const MAX_GLYPH_SPRITES: usize =
+    8192 + MAX_FPS_GLYPHS + MAX_VOLUME_GLYPHS + 4096 + slam_ui::welcome::MAX_WELCOME_GLYPHS;
 
 /// The song select input of a mod hotkey.
 /// The least height of a full-plate thumbnail in pixels: the plate is wide and sharp
@@ -910,9 +912,9 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         }
         // The screens' layers and the settings panel's.
         // Six a screen, the flying logo, the toolbar's two, the notification centre and the
-        // settings panel's.
+        // settings panel's, the welcome window.
         const DRAW_LAYERS: usize =
-            6 * MAX_LAYERS + 1 + 2 + 2 + crate::panel_layers::PANEL_LAYER_COUNT;
+            6 * MAX_LAYERS + 1 + 2 + 2 + 1 + crate::panel_layers::PANEL_LAYER_COUNT;
         let mut ends = [(0_u32, 0_u32, false); DRAW_LAYERS];
         let mut clips: [Option<ScissorRect>; DRAW_LAYERS] = [None; DRAW_LAYERS];
         let mut layers = 0;
@@ -1649,6 +1651,21 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 &snapshot.notifications_frame,
                 content,
                 info.wait.woke_ns,
+                r.white,
+            );
+            ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);
+            layers += 1;
+        }
+        // The welcome window is over all of them.
+        if let Some(welcome) = &snapshot.welcome {
+            slam_ui::welcome::WelcomeView::new(self.theme).push(
+                &mut self.shapes,
+                &mut self.text,
+                &mut self.glyphs,
+                &welcome.frame,
+                &welcome.content,
+                welcome.leaving.as_deref(),
+                r.logo.as_ref(),
                 r.white,
             );
             ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);
