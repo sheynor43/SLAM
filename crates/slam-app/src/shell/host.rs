@@ -1080,6 +1080,24 @@ pub(super) fn open_audio(
         Box::new(mixer),
     )
     .map_err(|e| e.to_string())?;
+    let output = output_device(backend, device_id.as_deref(), listed.as_deref());
+    // The stream's own backend is the mode opened after any fallback.
+    tracing::info!(
+        "{}",
+        super::audio_log::Granted {
+            requested_backend: backend.name(),
+            backend: stream.backend().name(),
+            device: output
+                .name
+                .as_deref()
+                .or(device_id.as_deref())
+                .unwrap_or("default"),
+            sample_rate: stream.config().sample_rate,
+            requested_frames: settings.buffer_frames,
+            frames: stream.config().buffer_frames,
+        }
+        .line()
+    );
     let audio = Audio {
         output: Arc::clone(stream.position()),
         music: Arc::clone(player.position()),
@@ -1090,7 +1108,7 @@ pub(super) fn open_audio(
         sample_rate,
         counters: Arc::clone(stream.counters()),
         buffer_frames: stream.config().buffer_frames,
-        device: output_device(backend, device_id.as_deref(), listed.as_deref()),
+        device: output,
     };
     // Once the output is open: a failed open keeps the last backend that did.
     crate::feedback::set_audio(format!("{backend:?}"));
