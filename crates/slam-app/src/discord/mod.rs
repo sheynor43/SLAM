@@ -15,10 +15,9 @@ use slam_ui::i18n::{FluentArgs, Localizer};
 
 use worker::Msg;
 
-/// The application ID of "SLAM" on discord.com/developers. While it is `"0"`, the project
-/// owner has not registered the application yet and no connection is ever made; the owner
-/// replaces it with the real ID.
-pub const DISCORD_APP_ID: &str = "0";
+/// The application ID of "SLAM" on discord.com/developers; it is not a secret. A fork puts
+/// its own here, or `"0"` for no status: then no connection is ever made.
+pub const DISCORD_APP_ID: &str = "1585613954091192454";
 
 /// Whether there is an application to show a status by. Its setting cannot be changed
 /// without one.

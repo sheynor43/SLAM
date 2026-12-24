@@ -115,6 +115,7 @@ def main():
 [general]
 language = "{language}"
 intro = false
+discord_presence = false
 file_associations_offered = true
 [window]
 mode = "fullscreen"
