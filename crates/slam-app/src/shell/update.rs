@@ -458,6 +458,9 @@ impl Update for Shell {
             }
             _ => {
                 self.state.drop_practice_key();
+                if let Some(host) = &self.host {
+                    host.keep_last_play(now, &mut snapshot.play);
+                }
                 self.state.tick(now, events, snapshot)
             }
         };

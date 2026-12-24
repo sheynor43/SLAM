@@ -339,11 +339,7 @@ impl PlayHost {
             .as_mut()
             .filter(|game| game.ending == Ending::Playing)
         else {
-            // The play's last picture stays up while it leaves: every slot of the snapshot
-            // needs it, or the frames would take turns between it and older ones.
-            if now_ns < self.last_until_ns {
-                snapshot.clone_from(&*self.last_play);
-            }
+            self.keep_last_play(now_ns, snapshot);
             return MenuCues::default();
         };
         let audio = &mut self.audio;
@@ -375,6 +371,15 @@ impl PlayHost {
         }
         self.follow_play(snapshot);
         snapshot.menu_cues
+    }
+
+    /// Keeps the play's last picture up while it leaves: every slot of the snapshot needs it,
+    /// or the frames would take turns between it and older ones. Called on every tick, also
+    /// once the play is no longer the screen on top, as the screen it uncovers comes in over it.
+    pub(super) fn keep_last_play(&self, now_ns: u64, snapshot: &mut PlaySnapshot) {
+        if now_ns < self.last_until_ns {
+            snapshot.clone_from(&*self.last_play);
+        }
     }
 
     /// The metronome as the player just set it on the practice bar, for the settings.
