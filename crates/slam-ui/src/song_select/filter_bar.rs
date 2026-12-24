@@ -306,6 +306,10 @@ impl FilterLayout {
         let total = widths.iter().sum::<f32>();
         if self.wrapped && total > line && total > 0.0 {
             widths = widths.map(|w| w * line.max(0.0) / total);
+        } else if self.wrapped {
+            // Alone on their line they fill it, to the edge as the plates over and under.
+            let more = (line - total).max(0.0) / 3.0;
+            widths = widths.map(|w| w + more);
         }
         let mut x = row.x;
         let mut next = |width: f32| {
@@ -321,6 +325,9 @@ impl FilterLayout {
         self.sort = next(widths[0]);
         self.group = next(widths[1]);
         self.collection = next(widths[2]);
+        if self.wrapped {
+            self.collection.width += self.bleed;
+        }
         self.stars = if self.wrapped {
             Rect {
                 x: row.x,
@@ -375,6 +382,16 @@ impl FilterLayout {
         self.stars.x + self.stars.width - self.bleed
     }
 
+    /// The part of `menu`'s box its words and chevron are in: without what of the plate runs
+    /// past the row's end.
+    pub fn menu_content(&self, menu: Menu) -> Rect {
+        let mut bounds = self.menu_box(menu);
+        if self.wrapped && menu == Menu::Collection {
+            bounds.width -= self.bleed;
+        }
+        bounds
+    }
+
     pub fn menu_box(&self, menu: Menu) -> Rect {
         match menu {
             Menu::Sort => self.sort,
@@ -387,7 +404,7 @@ impl FilterLayout {
     pub fn dropdown(&self, menu: Menu, count: usize, scroll: usize) -> DropdownLayout {
         let m = SongMock::DEFAULT;
         let s = self.scale;
-        let bounds = self.menu_box(menu);
+        let bounds = self.menu_content(menu);
         let index = match menu {
             Menu::Sort => 0,
             Menu::Group => 1,

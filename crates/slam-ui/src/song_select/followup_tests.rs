@@ -207,11 +207,15 @@ fn a_narrow_row_wraps_the_range_to_a_second_line_and_the_boxes_never_vanish() {
         assert!(b.width > 20.0 * l.scale, "{b:?}");
     }
     // The three boxes share the first line inside the row.
-    assert!(f.collection.x + f.collection.width <= f.row.x + f.row.width + 1e-3);
+    let end = |f: &FilterLayout| {
+        let last = f.menu_content(Menu::Collection);
+        last.x + last.width
+    };
+    assert!(end(&f) <= f.row.x + f.row.width + 1e-3);
     // Wide texts cannot push them to nothing or off the line.
     let mut g = f;
     g.fit([10_000.0, 10_000.0, 10_000.0]);
-    assert!(g.collection.x + g.collection.width <= g.row.x + g.row.width + 1e-3);
+    assert!(end(&g) <= g.row.x + g.row.width + 1e-3);
     assert!(g.sort.width > 0.0 && g.group.width > 0.0 && g.collection.width > 0.0);
     // The list stands under the second line.
     assert!(l.list.y >= f.bottom());
@@ -572,4 +576,18 @@ fn the_filter_boxes_are_never_squeezed_under_their_words() {
         let track = 100.0 * (768.0 / 1080.0) * l.scale;
         assert!(f.track.width >= track, "{ui_scale}: {}", f.track.width);
     }
+}
+
+#[test]
+fn the_boxes_alone_on_their_line_fill_it() {
+    let l = SongSelectLayout::new(1920.0, 1080.0, &Theme::default());
+    let mut f = l.filters;
+    assert!(f.is_wrapped());
+    f.fit([150.0, 100.0, 120.0]);
+    // The words and the chevron keep in the row, the plate runs on as the range's under it.
+    let last = f.menu_content(Menu::Collection);
+    assert!((last.x + last.width - f.row.x - f.row.width).abs() < 1e-2);
+    let edge = |r: crate::menu::Rect| r.x + r.width;
+    assert!((edge(f.collection) - edge(f.stars)).abs() < 1e-2);
+    assert!(f.sort.width > f.collection.width - f.bleed);
 }

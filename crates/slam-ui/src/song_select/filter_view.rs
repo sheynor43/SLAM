@@ -476,6 +476,7 @@ impl FilterView {
         let shadows = m.shadow_filter;
         for menu in [Menu::Sort, Menu::Group, Menu::Collection] {
             let bounds = layout.menu_box(menu);
+            let content = layout.menu_content(menu);
             let open = snapshot.open.is_some_and(|(m, ..)| m == menu);
             panel(&bounds, radius, fill, &shadows);
             if open || snapshot.hover == Some(Part::Menu(menu)) {
@@ -483,7 +484,7 @@ impl FilterView {
             }
             let centre = bounds.y + bounds.height / 2.0;
             let chevron = Rect {
-                x: bounds.x + bounds.width - pad - size,
+                x: content.x + content.width - pad - size,
                 y: bounds.y,
                 width: size,
                 height: bounds.height,
