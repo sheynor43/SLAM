@@ -145,6 +145,12 @@ pub(super) enum Piece {
         at: [f32; 2],
         ink: Ink,
     },
+    /// The option of the stepper `id`: another takes its place with a slide.
+    Option {
+        id: Id,
+        line: usize,
+        at: [f32; 2],
+    },
 }
 
 /// A piece, the block it comes in with (`None`: the window's own, which stays) and how
@@ -284,6 +290,35 @@ impl WelcomeContent {
         self.controls.get(index).copied().unwrap_or(0.0)
     }
 
+    /// The stepper that shows another option here than in `before`.
+    pub(super) fn stepped_from(&self, before: &WelcomeContent) -> Option<Id> {
+        self.options().find_map(|(id, text, _)| {
+            let (_, old, _) = before.options().find(|(other, ..)| *other == id)?;
+            (old != text).then_some(id)
+        })
+    }
+
+    /// Every stepper's option: the text, and where it is.
+    pub(super) fn options(&self) -> impl Iterator<Item = (Id, &str, (usize, [f32; 2]))> {
+        self.parts.iter().filter_map(|part| match part.piece {
+            Piece::Option { id, line, at } => {
+                Some((id, self.lines[line].text.as_str(), (line, at)))
+            }
+            _ => None,
+        })
+    }
+
+    /// Where the lowest text of the page ends, in window pixels, for tests of what fits.
+    pub fn text_bottom(&self) -> f32 {
+        let texts = self.parts.iter().filter_map(|part| match part.piece {
+            Piece::Text { line, at, .. } if part.block.is_some() => {
+                Some(at[1] + self.lines[line].layout.height())
+            }
+            _ => None,
+        });
+        texts.fold(0.0, f32::max)
+    }
+
     /// The guide's picture and where on it the camera goes.
     pub(super) fn camera(&self) -> Option<(Scene, Camera)> {
         self.camera
@@ -353,6 +388,9 @@ fn texts_of(block: &Block) -> u64 {
         }
         // The picture stays as the player goes from place to place.
         Block::Guide { tab, tabs, .. } => (tab, tabs).hash(&mut h),
+        Block::Document {
+            tab, section, text, ..
+        } => (tab, section, text).hash(&mut h),
         Block::Features(items, chosen) => {
             chosen.hash(&mut h);
             for f in items {
@@ -777,6 +815,7 @@ impl Pen {
             }
             Block::Import(items, title, facts) => self.import(items, title, facts, [x, y], room),
             Block::Guide { .. } => self.guide(block, [x, y], room, bottom),
+            Block::Document { .. } => self.document(block, [x, y], room, bottom),
             Block::Features(items, chosen) => self.features(items, *chosen, [x, y], room, bottom),
         }
     }
@@ -1076,10 +1115,10 @@ impl Pen {
                         0.0,
                         0.0,
                     ]);
-                    self.put(Piece::Text {
+                    self.put(Piece::Option {
+                        id: setting.id,
                         line,
                         at: [at.x, at.y],
-                        ink: Ink::Text,
                     });
                     y += 78.0;
                     if !setting.note.is_empty() {
@@ -1235,6 +1274,70 @@ impl Pen {
             let at = [x + (i as f32 + 0.5) * width, y + 19.0];
             self.label(text, (14.0, strong), at, Align::Middle, ink);
         }
+    }
+
+    /// A document: its sections in a column, the text of the one shown beside them.
+    fn document(&mut self, block: &Block, [x, y]: [f32; 2], room: f32, bottom: f32) -> f32 {
+        let Block::Document {
+            tabs,
+            tab,
+            sections,
+            section,
+            text,
+            open: (id, open),
+        } = block
+        else {
+            return 0.0;
+        };
+        let (strong, body) = (self.strong, self.body);
+        self.tabs(tabs, *tab, [x, y]);
+        self.button(open, [x + room, y], 38.0, true, false, Hit::Control(*id));
+        let top = y + 52.0;
+        let (column, gap, row) = (244.0, 14.0, 44.0);
+        for (i, name) in sections.iter().enumerate() {
+            let at = top + i as f32 * row;
+            let area = [x, at, column, row - 4.0];
+            self.plate(area, 9.0, Ink::Clear, Some(Hit::Place(i as u8)));
+            let control = self.control(f32::from(u8::from(i == *section)));
+            let rect = self.rect(area);
+            self.put(Piece::Chosen {
+                rect,
+                radius: 9.0 * self.unit,
+                control,
+            });
+            let ink = if i == *section { Ink::Text } else { Ink::Dim };
+            let (line, tall) = self.fitted(name, 14.5, strong, column - 28.0);
+            let rect = self.rect([x + 14.0, at + (row - 4.0 - tall) / 2.0, 0.0, 0.0]);
+            self.put(Piece::Text {
+                line,
+                at: [rect.x, rect.y],
+                ink,
+            });
+        }
+        let left = x + column + gap;
+        let wide = room - column - gap;
+        self.plate([left, top, wide, bottom - top], 12.0, Ink::Bg(1), None);
+        let (inner, words) = (left + 22.0, wide - 44.0);
+        let mut line = top + 18.0;
+        if let Some(name) = sections.get(*section) {
+            line += self.paragraph(name, (20.0, strong), [inner, line], words, Ink::Text) + 10.0;
+        }
+        for (item, text) in text {
+            let indent = if *item { 18.0 } else { 0.0 };
+            let at = [inner + indent, line];
+            let tall = self.paragraph(text, (14.5, body), at, words - indent, Ink::Text);
+            if *item {
+                // Beside the item's first line.
+                self.plate(
+                    [inner + 3.0, line + 7.5, 5.0, 5.0],
+                    2.5,
+                    Ink::PrimaryLight,
+                    None,
+                );
+            }
+            line += tall + if *item { 7.0 } else { 11.0 };
+        }
+        bottom - y
     }
 
     /// The guide: the picture, beside it what the place on it is and the key that does it,

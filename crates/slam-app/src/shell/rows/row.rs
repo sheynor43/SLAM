@@ -99,6 +99,8 @@ pub enum Row {
     IntroVoice,
     /// Opens the interface's design settings page (ADR-0219).
     Design,
+    /// Which interface it is: SLAM's, and stable's once there is one (ADR-0282).
+    UiStyle,
     /// How the main menu's buttons come out (ADR-0186).
     MenuStyle,
     MenuLinks,
@@ -304,6 +306,8 @@ pub enum Row {
     FeedbackFeature,
     /// Opens the project page.
     FeedbackHome,
+    /// The legal documents, in the welcome window (ADR-0281).
+    Documents,
     /// Whether the Discord status shows what the player does; applies live (ADR-0170).
     DiscordPresence,
     /// Whether SLAM opens osu! files by double click; registers or removes the OS
@@ -329,7 +333,7 @@ pub enum Row {
 }
 
 impl Row {
-    pub const ALL: [Row; 198] = [
+    pub const ALL: [Row; 200] = [
         Row::QuickSetup,
         Row::OpenDataFolder,
         Row::MoveDataFolder,
@@ -397,6 +401,7 @@ impl Row {
         Row::Intro,
         Row::IntroVoice,
         Row::Design,
+        Row::UiStyle,
         Row::MenuStyle,
         Row::MenuLinks,
         Row::ColourScheme,
@@ -518,6 +523,7 @@ impl Row {
         Row::FeedbackBug,
         Row::FeedbackFeature,
         Row::FeedbackHome,
+        Row::Documents,
         Row::DiscordPresence,
         Row::FileAssociations,
         Row::UpdatesCheck,
@@ -629,6 +635,7 @@ impl Row {
             | Row::UpdatesRestart
             | Row::UpdatesPage
             | Row::FeedbackHome
+            | Row::Documents
             | Row::FeedbackBug
             | Row::FeedbackFeature => false,
             _ => true,
@@ -691,6 +698,7 @@ impl Row {
             Row::GameScale => Some("settings-general-game-scale-hint"),
             Row::MenuBackground => Some("settings-general-menu-background-hint"),
             Row::MenuStyle => Some("settings-general-menu-style-hint"),
+            Row::UiStyle => Some("settings-general-ui-style-hint"),
             Row::MenuLinks => Some("settings-general-menu-links-hint"),
             Row::ScreenMode => Some("settings-layout-screen-mode-hint"),
             Row::VideoDriver => Some("settings-layout-video-driver-hint"),
@@ -769,6 +777,7 @@ impl Row {
             Row::FeedbackBug => Icon::Bug,
             Row::FeedbackFeature => Icon::Mods,
             Row::FeedbackHome => Icon::Branch,
+            Row::Documents => Icon::File,
             _ => return None,
         };
         Some(ButtonIcon::Msdf(icon))
@@ -877,6 +886,7 @@ impl Row {
             Row::VideoDriver | Row::Renderer => "settings-group-renderer",
             Row::Intro
             | Row::IntroVoice
+            | Row::UiStyle
             | Row::MenuStyle
             | Row::MenuLinks
             | Row::ColourScheme
@@ -983,7 +993,9 @@ impl Row {
                 "settings-group-pause"
             }
             Row::SongsFolder => "settings-group-folders",
-            Row::FeedbackHome | Row::FeedbackBug | Row::FeedbackFeature => "settings-group-links",
+            Row::FeedbackHome | Row::FeedbackBug | Row::FeedbackFeature | Row::Documents => {
+                "settings-group-links"
+            }
             Row::DiscordPresence | Row::FileAssociations => "settings-group-integration",
             Row::UpdatesCheck
             | Row::UpdatesChannel
@@ -1061,7 +1073,8 @@ impl Row {
             | Row::IntroVoice
             | Row::Design
             | Row::GameScale => section::LAYOUT,
-            Row::MenuStyle
+            Row::UiStyle
+            | Row::MenuStyle
             | Row::MenuLinks
             | Row::ToolbarStyle
             | Row::ToolbarVisibility
@@ -1191,6 +1204,7 @@ impl Row {
             | Row::UpdatesPage => section::GENERAL,
             Row::SongsFolder => section::LIBRARY,
             Row::FeedbackHome
+            | Row::Documents
             | Row::FeedbackBug
             | Row::FeedbackFeature
             | Row::DiscordPresence
@@ -1363,6 +1377,7 @@ impl Row {
             Row::SkipButton => "settings-gameplay-skip-button",
             Row::ResultsStyle => "settings-general-results-style",
             Row::ResultsToolbar => "settings-general-results-toolbar",
+            Row::UiStyle => "settings-general-ui-style",
             Row::MenuStyle => "settings-general-menu-style",
             Row::MenuLinks => "settings-general-menu-links",
             Row::PauseMenuScale => "settings-gameplay-pause-menu-scale",
@@ -1383,6 +1398,7 @@ impl Row {
             Row::OpenDataFolder => "settings-general-data-folder",
             Row::SongsFolder => "settings-library-songs-folder",
             Row::FeedbackHome => "settings-feedback-home",
+            Row::Documents => "settings-feedback-documents",
             Row::FeedbackBug => "settings-feedback-bug",
             Row::FeedbackFeature => "settings-feedback-feature",
             Row::DiscordPresence => "settings-feedback-discord",

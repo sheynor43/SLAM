@@ -25,6 +25,8 @@ const DIM: f32 = 0.62;
 const TURN: f32 = 36.0;
 const RISE: f32 = 14.0;
 const WINDOW_RISE: f32 = 26.0;
+/// How far a stepper's options slide past each other.
+const SWAP: f32 = 46.0;
 /// How much of the guide's picture is left of its light beside the place it shows.
 const DARK: f32 = 0.36;
 /// How much closer than the whole the camera is once only the picture for near shows.
@@ -51,7 +53,8 @@ impl WelcomeView {
         WelcomeView { theme }
     }
 
-    /// Records `content` as `frame` has it, over `leaving`, the page before. `pictures` are
+    /// Records `content` as `frame` has it, over `leaving`, the page before; `swapped` is the
+    /// page with the option a stepper goes from. `pictures` are
     /// the game's screens that are loaded.
     #[allow(clippy::too_many_arguments)]
     pub fn push(
@@ -62,6 +65,7 @@ impl WelcomeView {
         frame: &WelcomeFrame,
         content: &WelcomeContent,
         leaving: Option<&WelcomeContent>,
+        swapped: Option<&WelcomeContent>,
         art: Option<&LogoArt>,
         pictures: Pictures<'_>,
         white: AtlasRegion,
@@ -105,6 +109,7 @@ impl WelcomeView {
         let way = if frame.forward { 1.0 } else { -1.0 };
         let mut pens = Pens {
             view: self,
+            swapped,
             shapes,
             text,
             glyphs,
@@ -178,6 +183,7 @@ fn on(plate: Color, theme: &Theme) -> Color {
 /// The batches a part goes to.
 struct Pens<'a> {
     view: &'a WelcomeView,
+    swapped: Option<&'a WelcomeContent>,
     shapes: &'a mut ShapeBatch,
     text: &'a mut SpriteBatch,
     glyphs: &'a mut GlyphCache,
@@ -522,6 +528,25 @@ impl Pens<'_> {
                 if let Some(art) = self.art {
                     push_whole(self.shapes, art.layers(size), &theme.logo, at, size, alpha);
                 }
+            }
+            Piece::Option { id, line, at } => {
+                let swap = self.frame.swap.filter(|(other, ..)| live && *other == id);
+                let (t, way) = swap.map_or((1.0, 0.0), |(_, t, way)| (t, way));
+                let mut push = |layout, [x, y]: [f32; 2], dx: f32, strength: f32| {
+                    let at = [x + shift[0] + dx * unit, y + shift[1]];
+                    let colour = faded(ink(Ink::Text), strength);
+                    push_text(self.text, layout, at, colour, self.glyphs, theme);
+                };
+                // The one before goes the way of the arrow, the new one follows it.
+                let old = self
+                    .swapped
+                    .filter(|_| t < 1.0)
+                    .and_then(|before| Some((before, before.options().find(|(o, ..)| *o == id)?)));
+                if let Some((before, (_, _, (line, at)))) = old {
+                    let gone = (1.0 - 1.6 * t).max(0.0);
+                    push(&before.lines[line].layout, at, -way * SWAP * t, gone);
+                }
+                push(&content.lines[line].layout, at, way * SWAP * (1.0 - t), t);
             }
             Piece::Text {
                 line,

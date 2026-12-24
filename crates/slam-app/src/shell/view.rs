@@ -1691,6 +1691,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 &welcome.frame,
                 &welcome.content,
                 welcome.leaving.as_deref(),
+                welcome.swapped.as_deref(),
                 r.logo.as_ref(),
                 &|scene, close| self.guide.region(&welcome.pictures, scene, close),
                 r.white,

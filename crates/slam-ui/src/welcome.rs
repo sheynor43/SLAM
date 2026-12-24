@@ -22,7 +22,7 @@ pub use scenes::Scene;
 pub use view::{MAX_WELCOME_GLYPHS, MAX_WELCOME_SHAPES, Pictures, WelcomeView};
 
 /// The steps of the window.
-pub const STEPS: usize = 8;
+pub const STEPS: usize = 9;
 /// The controls whose motion a page has.
 pub const MAX_CONTROLS: usize = 48;
 /// The blocks a page comes in by.
@@ -140,6 +140,17 @@ pub enum Block {
         /// The key that does it, a word under it, and whether the player has tried it.
         key: Option<(String, String, bool)>,
     },
+    /// A document to read: tabs of several, its sections beside the text of the one shown, and
+    /// a button that opens it elsewhere.
+    Document {
+        tabs: Vec<String>,
+        tab: usize,
+        sections: Vec<String>,
+        section: usize,
+        /// The paragraphs, and whether each is an item of a list.
+        text: Vec<(bool, String)>,
+        open: (Id, String),
+    },
     /// The features and the picture of the chosen one.
     Features(Vec<Feature>, usize),
 }
@@ -224,6 +235,8 @@ pub struct WelcomeFrame {
     /// Where the rail's plate is, in steps.
     pub rail: f32,
     pub camera: Camera,
+    /// A stepper on its way to another option: which, how far, and which way it goes.
+    pub swap: Option<(Id, f32, f32)>,
     pub hover: Option<Hit>,
     /// The one pointed at before, and how lit both are.
     pub hovered: Option<Hit>,
@@ -242,6 +255,7 @@ impl Default for WelcomeFrame {
             controls: [0.0; MAX_CONTROLS],
             rail: 0.0,
             camera: WHOLE,
+            swap: None,
             hover: None,
             hovered: None,
             light: [0.0; 2],
@@ -259,6 +273,8 @@ const STAGGER_MS: f32 = 40.0;
 const BLOCK_MS: f32 = 260.0;
 const CONTROL_MS: f32 = 180.0;
 const LIGHT_MS: f32 = 120.0;
+/// A stepper's text gives way to the next.
+const SWAP_MS: f32 = 240.0;
 /// The guide's picture goes to another place.
 const CAMERA_MS: f32 = 560.0;
 
@@ -269,6 +285,16 @@ fn ns(ms: f32) -> u64 {
 /// Where `x` is along `track`, 0 to 1.
 fn along(track: &Rect, x: f32) -> f32 {
     ((x - track.x) / track.width.max(1.0)).clamp(0.0, 1.0)
+}
+
+/// A stepper that shows another option than before.
+#[derive(Clone, Debug)]
+struct Swap {
+    id: Id,
+    /// The page with the option that goes.
+    from: Arc<WelcomeContent>,
+    since_ns: u64,
+    way: f32,
 }
 
 /// The window on the update side.
@@ -285,6 +311,9 @@ pub struct Welcome {
     controls: [Towards; MAX_CONTROLS],
     rail: Towards,
     camera: [Towards; 7],
+    swap: Option<Swap>,
+    /// The way of the arrow pressed last.
+    way: f32,
     hover: Option<Hit>,
     hovered: Option<Hit>,
     light: [Towards; 2],
@@ -307,6 +336,8 @@ impl Default for Welcome {
             controls: [Towards::default(); MAX_CONTROLS],
             rail: Towards::default(),
             camera: WHOLE.map(|value| Towards::rest(value, 0)),
+            swap: None,
+            way: 1.0,
             hover: None,
             hovered: None,
             light: [Towards::default(); 2],
@@ -382,6 +413,18 @@ impl Welcome {
         self.content.as_ref()
     }
 
+    /// The page with the stepper's option that goes, while it goes, for the draw side.
+    pub fn swapped(&self, now_ns: u64, theme: &Theme) -> Option<&Arc<WelcomeContent>> {
+        self.swapping(now_ns, theme).map(|swap| &swap.from)
+    }
+
+    fn swapping(&self, now_ns: u64, theme: &Theme) -> Option<&Swap> {
+        let length = Self::length(theme, SWAP_MS);
+        self.swap
+            .as_ref()
+            .filter(|swap| now_ns < swap.since_ns.saturating_add(length))
+    }
+
     /// The page on its way out, for the draw side.
     pub fn leaving(&self, now_ns: u64, theme: &Theme) -> Option<&Arc<WelcomeContent>> {
         let length = Self::length(theme, TURN_MS);
@@ -422,6 +465,7 @@ impl Welcome {
             }
         }
         if turned {
+            self.swap = None;
             self.block_ns = [now_ns; MAX_BLOCKS];
             let step = content.step();
             match self.content.take() {
@@ -438,6 +482,14 @@ impl Welcome {
             }
             self.turned_ns = now_ns;
         } else if let Some(before) = &self.content {
+            if let Some(id) = content.stepped_from(before) {
+                self.swap = Some(Swap {
+                    id,
+                    from: Arc::clone(before),
+                    since_ns: now_ns,
+                    way: self.way,
+                });
+            }
             for (i, since) in self.block_ns.iter_mut().enumerate() {
                 if before.block_key(i) != content.block_key(i) {
                     // Without the wait of a page that comes in.
@@ -519,7 +571,10 @@ impl Welcome {
             Hit::Step(to) => WelcomeEvent::Step(usize::from(to)),
             Hit::Control(id) => WelcomeEvent::Control(id),
             Hit::Slider(_) => return None,
-            Hit::Arrow(id, way) => WelcomeEvent::Arrow(id, way),
+            Hit::Arrow(id, way) => {
+                self.way = f32::from(way);
+                WelcomeEvent::Arrow(id, way)
+            }
             Hit::Tab(tab) => WelcomeEvent::Tab(usize::from(tab)),
             Hit::Place(place) => WelcomeEvent::Place(usize::from(place)),
             Hit::Feature(i) => WelcomeEvent::Feature(usize::from(i)),
@@ -559,6 +614,14 @@ impl Welcome {
             camera: self.camera.map(|part| {
                 let length = if full { ns(CAMERA_MS) } else { 0 };
                 part.at(now_ns, length, ease_in_out_cubic)
+            }),
+            swap: self.swapping(now_ns, theme).map(|swap| {
+                let t = progress(swap.since_ns, now_ns, Self::length(theme, SWAP_MS));
+                (
+                    swap.id,
+                    ease_out_cubic(t),
+                    if full { swap.way } else { 0.0 },
+                )
             }),
             hover: self.hover,
             hovered: self.hovered,

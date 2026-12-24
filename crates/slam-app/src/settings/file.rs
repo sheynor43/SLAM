@@ -384,6 +384,23 @@ fn from_table(mut table: Table) -> Loaded {
         &mut settings.general.welcome_seen,
         |_| Ok(()),
     );
+    cx.field(
+        &mut general,
+        "general",
+        "legal_accepted",
+        &mut settings.general.legal_accepted,
+        |_| Ok(()),
+    );
+    let mut ui_style: Option<String> = None;
+    cx.opt(&mut general, "general", "ui_style", &mut ui_style);
+    if let Some(name) = ui_style {
+        match crate::settings::UiStyle::from_name(&name) {
+            Some(style) => settings.general.ui_style = style,
+            None => cx.warn(format!(
+                "general.ui_style: unknown value \"{name}\", using the default"
+            )),
+        }
+    }
     let mut animations: Option<String> = None;
     cx.opt(&mut general, "general", "animations", &mut animations);
     if let Some(name) = animations {

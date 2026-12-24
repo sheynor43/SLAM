@@ -472,14 +472,22 @@ impl SettingsScreen {
         }
     }
 
+    /// Lets only the first `available` segments of segmented row `row` be chosen.
+    pub fn set_available(&mut self, row: usize, available: usize) {
+        if let Some(RowWidget::Segmented(g)) = self.widgets[..self.len].get_mut(row) {
+            g.set_available(available);
+        }
+    }
+
     /// Shows option `selected` in dropdown or segmented row `row`, changed from outside the
     /// screen (a reset to the default). Anything else is left alone.
     pub fn set_choice(&mut self, row: usize, selected: usize) {
         match self.widgets[..self.len].get_mut(row) {
             Some(RowWidget::Dropdown(d)) => *d = Dropdown::new(d.count(), selected),
             Some(RowWidget::Segmented(g)) => {
-                let bare = g.is_bare();
+                let (bare, available) = (g.is_bare(), g.available());
                 *g = Segmented::new(g.count(), selected);
+                g.set_available(available);
                 if bare {
                     *g = g.bare();
                 }

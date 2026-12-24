@@ -10,10 +10,12 @@ use slam_ui::settings_screen::RowValue;
 use slam_ui::welcome::{Id, STEPS, Welcome, WelcomeContent, WelcomeEvent, WelcomeFrame};
 
 use super::*;
+use crate::legal::{self, Document};
 use crate::menu_sounds::MenuSound;
 use crate::settings::import::{self, Import, Source};
 use crate::settings::{Combo, KeySlot};
 
+pub(super) use pages::DOCUMENTS_STEP;
 mod pages;
 
 use pages::GUIDE;
@@ -30,6 +32,8 @@ const KEY_KEYPAD_ENTER: u16 = 88;
 pub struct WelcomeShown {
     pub content: Arc<WelcomeContent>,
     pub leaving: Option<Arc<WelcomeContent>>,
+    /// The page with the option a stepper goes from, while it goes.
+    pub swapped: Option<Arc<WelcomeContent>>,
     pub pictures: crate::guide_pictures::Handles,
     pub frame: WelcomeFrame,
 }
@@ -100,8 +104,8 @@ pub(super) struct WelcomeSide {
     pub(super) window: Welcome,
     /// To open once the main menu is there.
     due: bool,
-    /// The settings' button asked for it.
-    pub(super) request: bool,
+    /// The settings' button asked for it, at this step.
+    pub(super) request: Option<usize>,
     pub(super) step: usize,
     pub(super) games: Option<Games>,
     looking: Option<mpsc::Receiver<Games>>,
@@ -116,6 +120,9 @@ pub(super) struct WelcomeSide {
     /// The key row that waits for a key, and what holds the key it could not take.
     pub(super) waiting: Option<KeySlot>,
     pub(super) refused: Option<KeySlot>,
+    /// The document read and its section.
+    pub(super) document: usize,
+    pub(super) section: usize,
     pub(super) tab: usize,
     pub(super) place: usize,
     pub(super) tried: bool,
@@ -136,18 +143,20 @@ impl WelcomeSide {
 }
 
 impl ShellState {
-    /// Opens the window by itself, once, if this is the first start with it.
+    /// Opens the window by itself, if this is the first start with it or the player has not
+    /// accepted the documents of now (ADR-0281).
     pub fn greet_once(&mut self) {
-        self.welcome.due = !self.settings.general.welcome_seen;
+        let general = &self.settings.general;
+        self.welcome.due = !general.welcome_seen || general.legal_accepted < legal::VERSION;
     }
 
     pub fn welcome_open(&self) -> bool {
         self.welcome.window.is_open()
     }
 
-    /// Opens the window on its first step. Allocates, and starts a thread that looks for
+    /// Opens the window on `step`. Allocates, and starts a thread that looks for
     /// the other games (navigation).
-    pub(super) fn open_welcome(&mut self, now_ns: u64) {
+    pub(super) fn open_welcome(&mut self, step: usize, now_ns: u64) {
         self.close_popup();
         self.close_settings(now_ns);
         let toolbar = self.toolbar_layout();
@@ -160,6 +169,7 @@ impl ShellState {
             pictures: self.welcome.pictures.take(),
             window: std::mem::take(&mut self.welcome.window),
             fresh: self.settings == untouched,
+            step,
             ..WelcomeSide::default()
         };
         self.look_for_games();
@@ -367,6 +377,14 @@ impl ShellState {
         });
     }
 
+    fn show_section(&mut self, document: usize, section: usize) {
+        if (document, section) != (self.welcome.document, self.welcome.section) {
+            (self.welcome.document, self.welcome.section) = (document, section);
+            self.welcome.dirty = true;
+            self.ui_sounds.push(MenuSound::ClickSoft);
+        }
+    }
+
     fn show_place(&mut self, tab: usize, place: usize) {
         self.welcome.tab = tab;
         self.welcome.place = place;
@@ -445,6 +463,11 @@ impl ShellState {
                 }
             }
             WelcomeEvent::Next => {
+                if self.welcome.step == DOCUMENTS_STEP {
+                    self.edit_from_welcome(true, |settings, _| {
+                        settings.general.legal_accepted = legal::VERSION;
+                    });
+                }
                 if self.welcome.step == pages::IMPORT_STEP {
                     self.import_from_welcome();
                 }
@@ -487,6 +510,12 @@ impl ShellState {
                 });
                 self.welcome.dirty = true;
                 self.ui_sounds.push(MenuSound::ClickSoft);
+            }
+            WelcomeEvent::Tab(tab) if self.welcome.step == DOCUMENTS_STEP => {
+                self.show_section(tab.min(Document::ALL.len() - 1), 0);
+            }
+            WelcomeEvent::Place(section) if self.welcome.step == DOCUMENTS_STEP => {
+                self.show_section(self.welcome.document, section);
             }
             WelcomeEvent::Tab(tab) if tab != self.welcome.tab && tab < GUIDE.len() => {
                 self.show_place(tab, 0);
@@ -540,6 +569,15 @@ impl ShellState {
                 });
                 MenuSound::ClickSoft
             }
+            pages::DOCUMENT => {
+                let language = self.live_settings().general.language.as_deref();
+                self.feedback_request = Some(crate::feedback::Kind::Document(
+                    Document::ALL[self.welcome.document],
+                    language.is_some_and(legal::is_russian),
+                ));
+                MenuSound::Click
+            }
+            pages::UI_SLAM => MenuSound::ClickSoft,
             pages::USUAL | pages::SPORT => {
                 self.edit_from_welcome(true, |settings, _| {
                     pages::set_sport(settings, id == pages::SPORT);
@@ -647,12 +685,16 @@ impl ShellState {
     /// Once per tick: opens it when it is due, takes what was found, lays the page out again
     /// after a change and hands the draw side its frame.
     pub(super) fn tick_welcome(&mut self, now_ns: u64, snapshot: &mut ShellSnapshot) {
-        let request = std::mem::take(&mut self.welcome.request);
+        let request = self.welcome.request.take();
         let settled = self.intro.is_none()
             && matches!(self.stack.top(), AppScreen::Menu(_))
             && !self.stack.in_transition(now_ns);
-        if request || (self.welcome.due && settled) {
-            self.open_welcome(now_ns);
+        if let Some(step) = request {
+            self.open_welcome(step, now_ns);
+        } else if self.welcome.due && settled {
+            // One who has seen the window only has the documents to read.
+            let seen = self.settings.general.welcome_seen;
+            self.open_welcome(if seen { DOCUMENTS_STEP } else { 0 }, now_ns);
         }
         if !self.welcome.window.shows(now_ns, &self.theme) {
             if snapshot.welcome.take().is_some()
@@ -720,6 +762,7 @@ impl ShellState {
         snapshot.welcome = window.content().map(|content| WelcomeShown {
             content: Arc::clone(content),
             leaving: window.leaving(now_ns, &self.theme).cloned(),
+            swapped: window.swapped(now_ns, &self.theme).cloned(),
             pictures,
             frame: window.frame(now_ns, &self.theme),
         });
@@ -783,6 +826,7 @@ impl ShellState {
         Some(WelcomeShown {
             content: Arc::clone(window.content()?),
             leaving: window.leaving(now_ns, &self.theme).cloned(),
+            swapped: window.swapped(now_ns, &self.theme).cloned(),
             pictures: Default::default(),
             frame: window.frame(now_ns, &self.theme),
         })

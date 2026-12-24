@@ -20,6 +20,7 @@ pub mod hud_preview;
 pub mod i18n;
 pub mod import;
 pub mod instance;
+pub mod legal;
 pub mod loader;
 pub mod local_time;
 pub mod logging;

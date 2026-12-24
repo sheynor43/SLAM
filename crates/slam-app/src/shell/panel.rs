@@ -725,7 +725,11 @@ impl ShellState {
                 if Row::ALL.get(row) == Some(&Row::QuickSetup) =>
             {
                 self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
-                self.welcome.request = true;
+                self.welcome.request = Some(0);
+            }
+            Some(SettingsAction::Pressed { row }) if Row::ALL.get(row) == Some(&Row::Documents) => {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                self.welcome.request = Some(super::welcome::DOCUMENTS_STEP);
             }
             Some(SettingsAction::Pressed { row })
                 if Row::ALL.get(row) == Some(&Row::OpenDataFolder) =>
@@ -819,12 +823,14 @@ impl ShellState {
 pub(crate) fn reset_all(settings: &mut Settings) {
     let paths = settings.paths.clone();
     let welcome_seen = settings.general.welcome_seen;
+    let legal_accepted = settings.general.legal_accepted;
     *settings = Settings {
         paths,
         ..Settings::default()
     };
     // It was shown already.
     settings.general.welcome_seen = welcome_seen;
+    settings.general.legal_accepted = legal_accepted;
 }
 
 /// Makes the edited settings the ones in force, and asks for them to be saved, if they

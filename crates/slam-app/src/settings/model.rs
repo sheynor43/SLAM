@@ -163,6 +163,10 @@ pub struct General {
     /// Whether the welcome window was shown and closed (ADR-0269): it opens by itself until
     /// then.
     pub welcome_seen: bool,
+    /// The version of the legal documents the player accepted (ADR-0281); 0: none.
+    pub legal_accepted: u32,
+    /// Which interface it is (ADR-0282).
+    pub ui_style: UiStyle,
     /// The interface colour scheme (ADR-0117).
     #[serde(serialize_with = "serialize_colour_scheme")]
     pub colour_scheme: ColourScheme,
@@ -307,6 +311,8 @@ impl Default for General {
             show_hotkey_hints: true,
             menu_links: true,
             welcome_seen: false,
+            legal_accepted: 0,
+            ui_style: UiStyle::default(),
             colour_scheme: ColourScheme::default(),
             volume_overlay: OverlayStyle::Rings,
             menu_scale: 0.8,
@@ -1695,6 +1701,30 @@ impl PauseMenuStyle {
     /// The value called `name`.
     pub fn from_name(name: &str) -> Option<PauseMenuStyle> {
         PauseMenuStyle::ALL.into_iter().find(|s| s.name() == name)
+    }
+}
+
+/// Which interface the menus have (ADR-0210, ADR-0282). Stable's is to come: the settings show
+/// it, and it cannot be chosen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiStyle {
+    #[default]
+    Slam,
+}
+
+impl UiStyle {
+    pub const ALL: [UiStyle; 1] = [UiStyle::Slam];
+
+    /// The name in the settings file.
+    pub fn name(self) -> &'static str {
+        match self {
+            UiStyle::Slam => "slam",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<UiStyle> {
+        UiStyle::ALL.into_iter().find(|style| style.name() == name)
     }
 }
 

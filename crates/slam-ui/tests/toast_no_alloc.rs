@@ -239,6 +239,7 @@ fn the_welcome_window_moves_and_turns_its_pages_without_allocating() {
             &window.frame(now_ns, &theme),
             &content,
             leaving.as_deref(),
+            window.swapped(now_ns, &theme).map(|page| &**page),
             None,
             &|_, _| Some(white()),
             white(),

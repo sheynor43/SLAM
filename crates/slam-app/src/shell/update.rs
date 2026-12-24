@@ -364,7 +364,7 @@ impl Update for Shell {
                     self.state.layouts_request = true;
                 }
                 if step.welcome {
-                    self.state.welcome.request = true;
+                    self.state.welcome.request = Some(0);
                 }
                 if step.builder {
                     self.state.builder_request = true;

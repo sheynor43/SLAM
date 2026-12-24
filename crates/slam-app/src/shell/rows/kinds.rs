@@ -99,7 +99,9 @@ impl Rows {
             Row::Sounds => RowKind::NavTo {
                 page: slam_ui::settings_screen::SOUNDS_SECTION,
             },
-            Row::FeedbackHome | Row::FeedbackBug | Row::FeedbackFeature => RowKind::Tile,
+            Row::FeedbackHome | Row::FeedbackBug | Row::FeedbackFeature | Row::Documents => {
+                RowKind::Tile
+            }
             // The main action of the updates group.
             Row::UpdatesStatus | Row::UpdatesInstall | Row::UpdatesRestart => RowKind::Primary,
             Row::QuickSetup
@@ -355,6 +357,8 @@ impl Rows {
             Row::MenuLinks => RowKind::Toggle {
                 value: s.general.menu_links,
             },
+            // SLAM's, and stable's, which cannot be chosen yet.
+            Row::UiStyle => choice(2, Some(0)),
             Row::MenuStyle => choice(
                 MenuStyle::ALL.len(),
                 MenuStyle::ALL

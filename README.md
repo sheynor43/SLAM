@@ -72,6 +72,11 @@ Or open an [issue](https://github.com/sheynor43/SLAM/issues/new) with:
 
 Issues are welcome in English or Russian.
 
+## Privacy and agreement
+SLAM has no accounts and no telemetry. The texts are short:
+- [Privacy policy](docs/legal/en/privacy.md)
+- [User agreement](docs/legal/en/agreement.md)
+
 ## Documentation
 The design documents are written in Russian.
 - [Architecture](docs/ARCHITECTURE.md)

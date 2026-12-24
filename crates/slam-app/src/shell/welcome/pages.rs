@@ -11,15 +11,17 @@ use slam_ui::welcome::{
 use super::super::keybinds;
 use super::super::rows::Row;
 use super::super::*;
+use crate::legal;
 use crate::settings::import::{Import, Item, Source};
 use crate::settings::{Combo, DrawRate, KeySlot, Settings};
 
-pub(super) const IMPORT_STEP: usize = 1;
-pub(super) const SCREEN_STEP: usize = 2;
-pub(super) const OWN_STEP: usize = 3;
-pub(super) const GAME_STEP: usize = 4;
-pub(super) const LOOK_STEP: usize = 5;
-pub(super) const GUIDE_STEP: usize = 6;
+pub(in crate::shell) const DOCUMENTS_STEP: usize = 1;
+pub(super) const IMPORT_STEP: usize = 2;
+pub(super) const SCREEN_STEP: usize = 3;
+pub(super) const OWN_STEP: usize = 4;
+pub(super) const GAME_STEP: usize = 5;
+pub(super) const LOOK_STEP: usize = 6;
+pub(super) const GUIDE_STEP: usize = 7;
 
 pub(super) const FOLDER: Id = 1;
 pub(super) const STABLE: Id = 2;
@@ -56,6 +58,11 @@ const DRIVER: Id = 64;
 const RENDERER: Id = 65;
 pub(super) const DEVICE: Id = 66;
 const MINIMISE: Id = 67;
+pub(super) const UI_SLAM: Id = 70;
+const MENU_STYLE: Id = 71;
+const PAUSE_STYLE: Id = 72;
+const RESULTS_STYLE: Id = 73;
+pub(super) const DOCUMENT: Id = 74;
 pub(super) const STANDARD: Id = 31;
 pub(super) const PERFORMANCE: Id = 32;
 pub(super) const USUAL: Id = 33;
@@ -91,6 +98,9 @@ pub(super) fn list_row(id: Id) -> Option<Row> {
         DRIVER => Row::VideoDriver,
         RENDERER => Row::Renderer,
         DEVICE => Row::Device,
+        MENU_STYLE => Row::MenuStyle,
+        PAUSE_STYLE => Row::PauseMenuStyle,
+        RESULTS_STYLE => Row::ResultsStyle,
         _ => return None,
     })
 }
@@ -394,10 +404,19 @@ impl ShellState {
         let words = Words(localizer);
         let step = self.welcome.step;
         const NAMES: [&str; STEPS] = [
-            "language", "import", "screen", "own", "game", "look", "guide", "features",
+            "language",
+            "documents",
+            "import",
+            "screen",
+            "own",
+            "game",
+            "look",
+            "guide",
+            "features",
         ];
         let blocks = match step {
             0 => self.language_blocks(&words),
+            DOCUMENTS_STEP => self.document_blocks(&words),
             IMPORT_STEP => self.import_blocks(&words),
             SCREEN_STEP => self.screen_blocks(&words, localizer),
             OWN_STEP => self.own_blocks(&words, localizer),
@@ -433,6 +452,8 @@ impl ShellState {
             back: words.of("welcome-back"),
             next: words.of(if takes {
                 "welcome-import-button"
+            } else if step == DOCUMENTS_STEP && !self.legal_accepted() {
+                "welcome-accept"
             } else if step + 1 == STEPS {
                 "welcome-done"
             } else {
@@ -523,6 +544,26 @@ impl ShellState {
         vec![
             Block::Caption(words.of("welcome-language"), Badge::None),
             Block::Choices(languages),
+            Block::Caption(words.of("welcome-ui"), Badge::None),
+            Block::Choices(vec![
+                Choice {
+                    id: UI_SLAM,
+                    mark: Mark::Text("S".into()),
+                    title: words.of("settings-option-ui-style-slam"),
+                    note: words.of("welcome-ui-slam-note"),
+                    badge: Badge::None,
+                    selected: true,
+                    enabled: true,
+                },
+                Choice {
+                    id: SOON,
+                    mark: Mark::Text("st".into()),
+                    title: words.of("settings-option-ui-style-stable"),
+                    note: words.of("welcome-ui-stable-note"),
+                    badge: Badge::Quiet(words.of("welcome-soon")),
+                    ..Choice::default()
+                },
+            ]),
             Block::Caption(words.of("welcome-scale"), Badge::None),
             Block::Settings(vec![(
                 String::new(),
@@ -535,6 +576,34 @@ impl ShellState {
             Block::Caption(words.of("welcome-folder"), Badge::None),
             Block::Place(Icon::Library, place, note, badge, (FOLDER, button)),
         ]
+    }
+
+    /// Whether the documents of now were accepted.
+    fn legal_accepted(&self) -> bool {
+        self.live_settings().general.legal_accepted >= legal::VERSION
+    }
+
+    fn document_blocks(&self, words: &Words) -> Vec<Block> {
+        let language = self.live_settings().general.language.as_deref();
+        let language = language.unwrap_or(slam_ui::i18n::FALLBACK_LANGUAGE);
+        let document = legal::Document::ALL[self.welcome.document];
+        let sections = legal::sections(document.text(language));
+        let section = self.welcome.section.min(sections.len().saturating_sub(1));
+        let text = sections.get(section).map_or(Vec::new(), |section| {
+            let text = section.text.iter();
+            text.map(|p| (p.item, p.text.replace("**", ""))).collect()
+        });
+        vec![Block::Document {
+            tabs: vec![
+                words.of("welcome-document-privacy"),
+                words.of("welcome-document-agreement"),
+            ],
+            tab: self.welcome.document,
+            sections: sections.iter().map(|s| s.heading.to_owned()).collect(),
+            section,
+            text,
+            open: (DOCUMENT, words.of("welcome-document-open")),
+        }]
     }
 
     fn import_blocks(&self, words: &Words) -> Vec<Block> {
@@ -706,6 +775,12 @@ impl ShellState {
             String::new(),
             vec![self.toggle(MINIMISE, words, "minimise")],
         )]));
+        blocks.push(Block::Caption(words.of("welcome-looks"), Badge::None));
+        let looks = [MENU_STYLE, PAUSE_STYLE, RESULTS_STYLE].map(of);
+        let card = |look| (String::new(), vec![look]);
+        blocks.push(Block::Settings(
+            looks.into_iter().flatten().map(card).collect(),
+        ));
         blocks
     }
 

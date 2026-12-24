@@ -126,7 +126,7 @@ fn page(step: usize) -> Page {
     Page {
         step,
         steps: [
-            "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight",
+            "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
         ]
         .map(String::from),
         subtitle: "Quick setup".into(),
@@ -397,4 +397,51 @@ fn the_guide_comes_closer_to_each_place_and_sees_another_screen_whole_first() {
     assert_eq!((frame.blocks[1], frame.blocks[2]), (1.0, 0.0));
     welcome.show(shown(Scene::Play, 0), 2 * SECOND);
     assert_eq!(welcome.frame(2 * SECOND, &theme).camera, WHOLE);
+}
+
+#[test]
+fn a_steppers_next_option_slides_in_the_way_of_the_arrow() {
+    let theme = Theme::default();
+    let with = |option: &str| {
+        let mut page = page(2);
+        if let Block::Settings(cards) = &mut page.blocks[0] {
+            cards[1].1[0].value = Value::Stepper(option.into());
+        }
+        laid(&page, 1920.0, 1080.0)
+    };
+    let mut welcome = Welcome::default();
+    welcome.open(with("One"), 0, &theme);
+    assert_eq!(welcome.frame(SECOND, &theme).swap, None);
+    assert_eq!(
+        click(&mut welcome, Hit::Arrow(10, -1)),
+        Some(WelcomeEvent::Arrow(10, -1))
+    );
+    welcome.show(with("Two"), SECOND);
+    let (id, t, way) = welcome.frame(SECOND, &theme).swap.unwrap();
+    assert_eq!((id, t, way), (10, 0.0, -1.0));
+    // The page laid out again for another reason does not begin it anew.
+    welcome.show(with("Two"), SECOND + ns(100.0));
+    let (_, t, _) = welcome.frame(SECOND + ns(100.0), &theme).swap.unwrap();
+    assert!(t > 0.4);
+    assert!(welcome.swapped(SECOND + ns(100.0), &theme).is_some());
+    assert_eq!(welcome.frame(2 * SECOND, &theme).swap, None);
+    assert!(welcome.swapped(2 * SECOND, &theme).is_none());
+}
+
+#[test]
+fn a_document_shows_its_sections_and_the_text_of_one() {
+    let mut page = page(3);
+    page.blocks = vec![Block::Document {
+        tabs: vec!["Privacy".into(), "Agreement".into()],
+        tab: 0,
+        sections: ["One", "Two", "Three"].map(String::from).into(),
+        section: 1,
+        text: vec![(false, "A paragraph.".into()), (true, "An item.".into())],
+        open: (77, "Open".into()),
+    }];
+    let content = laid(&page, 1920.0, 1080.0);
+    for hit in [Hit::Tab(1), Hit::Place(2), Hit::Control(77)] {
+        assert_eq!(content.hit(content.place_of(hit).unwrap()), Some(hit));
+    }
+    assert!(content.text_bottom() < content.window().y + content.window().height);
 }

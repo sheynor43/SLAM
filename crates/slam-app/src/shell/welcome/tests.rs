@@ -77,9 +77,18 @@ fn it_opens_by_itself_once() {
     assert!(saved.general.welcome_seen);
     assert!(run(&mut s, 3000, &[]).welcome.is_none(), "it is gone");
 
-    let mut again = ShellState::new(Theme::default(), 1920.0, 1080.0, 1.0).with_settings(*saved);
-    again.greet_once();
-    assert!(run(&mut again, 100, &[]).welcome.is_none());
+    let started = |settings: &Settings| {
+        let mut again =
+            ShellState::new(Theme::default(), 1920.0, 1080.0, 1.0).with_settings(settings.clone());
+        again.greet_once();
+        run(&mut again, 100, &[]);
+        again.welcome_open().then_some(again.welcome.step)
+    };
+    // Seen, but the documents are not accepted: they are what it opens on.
+    assert_eq!(started(&saved), Some(DOCUMENTS_STEP));
+    let mut accepted = *saved;
+    accepted.general.legal_accepted = legal::VERSION;
+    assert_eq!(started(&accepted), None);
 }
 
 #[test]
@@ -135,7 +144,7 @@ fn a_slider_is_in_force_while_held_and_saved_let_go() {
 
 #[test]
 fn settings_come_over_only_by_the_button_and_once() {
-    let mut s = at_step(1);
+    let mut s = at_step(pages::IMPORT_STEP);
     s.welcome.games = Some(Games {
         found: import::Found {
             stable: Some("/games/osu!".into()),
@@ -157,17 +166,24 @@ fn settings_come_over_only_by_the_button_and_once() {
     assert_eq!(s.settings, before);
     run(&mut s, 1400, &[key(KEY_LEFT)]);
     run(&mut s, 1450, &[]);
-    click(&mut s, 1460, Hit::Step(2));
-    assert_eq!((&s.settings, s.welcome.step), (&before, 2), "nor a step");
-    s.turn_welcome(1);
+    click(&mut s, 1460, Hit::Step(pages::SCREEN_STEP as u8));
+    assert_eq!(
+        (&s.settings, s.welcome.step),
+        (&before, pages::SCREEN_STEP),
+        "nor a step"
+    );
+    s.turn_welcome(pages::IMPORT_STEP);
     run(&mut s, 1500, &[]);
     click(&mut s, 1600, Hit::Next);
-    assert_eq!((s.welcome.step, s.settings.audio.music_volume), (2, 0.25));
+    assert_eq!(
+        (s.welcome.step, s.settings.audio.music_volume),
+        (pages::SCREEN_STEP, 0.25)
+    );
     assert_eq!(s.settings.skin.name, before.skin.name, "an unknown skin");
     assert_eq!(s.welcome.imported, Some(Source::Stable));
     // Changed since: going through the step again does not undo it.
     s.settings.audio.music_volume = 0.7;
-    s.turn_welcome(1);
+    s.turn_welcome(pages::IMPORT_STEP);
     s.welcome_event(WelcomeEvent::Next, 1700 * MS);
     assert_eq!(s.settings.audio.music_volume, 0.7);
 }
@@ -326,7 +342,7 @@ fn a_volume_key_is_heard_as_a_key_while_one_is_awaited() {
 
 #[test]
 fn the_same_skin_coming_over_keeps_its_profile() {
-    let mut s = at_step(1);
+    let mut s = at_step(pages::IMPORT_STEP);
     s.settings.skin.profile = Some("mine".into());
     s.welcome.source = Some(Source::Stable);
     s.welcome.games = Some(Games {
@@ -441,4 +457,45 @@ fn a_list_stepped_through_takes_effect_once_at_the_end() {
     s.welcome_event(WelcomeEvent::Arrow(60, -1), 2200 * MS);
     s.welcome_event(WelcomeEvent::Next, 2250 * MS);
     assert_eq!(mode(&s), (before + 1) % count);
+}
+
+#[test]
+fn the_documents_are_accepted_by_the_button_alone_and_asked_for_until_then() {
+    let mut s = at_step(DOCUMENTS_STEP);
+    // Reading them and going on with an arrow accepts nothing.
+    click(&mut s, 1100, Hit::Tab(1));
+    run(&mut s, 1150, &[]);
+    click(&mut s, 1200, Hit::Place(2));
+    assert_eq!((s.welcome.document, s.welcome.section), (1, 2));
+    run(&mut s, 1250, &[key(KEY_RIGHT)]);
+    assert_eq!(s.welcome.step, pages::IMPORT_STEP);
+    assert_eq!(s.settings.general.legal_accepted, 0);
+    s.close_welcome(1300 * MS);
+    s.greet_once();
+    assert!(s.welcome.due, "seen, and still to be accepted");
+    s.turn_welcome(DOCUMENTS_STEP);
+    s.welcome_event(WelcomeEvent::Next, 1400 * MS);
+    assert_eq!(s.settings.general.legal_accepted, legal::VERSION);
+    s.greet_once();
+    assert!(!s.welcome.due);
+}
+
+/// Every section is read whole: there is no scrolling.
+#[test]
+fn every_section_of_the_documents_fits_the_window() {
+    for language in ["en", "ru"] {
+        let mut s = state(language);
+        run(&mut s, 100, &[]);
+        s.settings.general.language = Some(language.into());
+        s.welcome.step = DOCUMENTS_STEP;
+        for (i, document) in Document::ALL.into_iter().enumerate() {
+            for section in 0..legal::sections(document.text(language)).len() {
+                (s.welcome.document, s.welcome.section) = (i, section);
+                let content = s.lay_out_welcome().unwrap();
+                let end = content.place_of(Hit::Next).unwrap()[1];
+                let room = end - content.text_bottom();
+                assert!(room > 20.0, "{language} {document:?} {section}: {room}");
+            }
+        }
+    }
 }
