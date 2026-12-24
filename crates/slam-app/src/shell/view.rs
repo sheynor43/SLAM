@@ -1535,13 +1535,17 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         }
         // The key hints of the screen go with it: aside under the notification centre and
         // the settings panel, and under their backdrops (ADR-0290).
-        if let Some((room, centred)) = hint_room(snapshot, &self.theme, width, height) {
+        let on_songs = matches!(
+            snapshot.layers.iter().flatten().last().map(|l| &l.view),
+            Some(ScreenView::SongSelect(_))
+        );
+        // The mod select panel lies over the footer while it leaves too: the line waits.
+        let under_mods = on_songs && self.song_select.mods_panel_shown(info.wait.woke_ns);
+        if let Some((room, centred)) =
+            hint_room(snapshot, &self.theme, width, height).filter(|_| !under_mods)
+        {
             let from = (self.shapes.len(), self.text.len());
             // The selected mods come first on the song select's footer.
-            let on_songs = matches!(
-                snapshot.layers.iter().flatten().last().map(|l| &l.view),
-                Some(ScreenView::SongSelect(_))
-            );
             let room = if on_songs {
                 self.song_select.after_signs(room)
             } else {
