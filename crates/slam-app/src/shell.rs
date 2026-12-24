@@ -1164,14 +1164,13 @@ impl ShellState {
     }
 
     /// The screen and state the key hints are for; `None` while something lies over the
-    /// screen (it has its own), in a transition and on screens without the line.
+    /// screen (it has its own), in a transition and on screens without the line. The
+    /// notification centre and the settings panel keep the screen's line (ADR-0290).
     fn hint_context(&self, now_ns: u64) -> Option<slam_ui::key_hints::HintContext> {
         use slam_ui::key_hints::HintContext;
         if self.intro.is_some()
             || self.stack.in_transition(now_ns)
-            || self.panel.is_some()
             || self.welcome_open()
-            || self.notifications.panel.is_open()
             || self.toolbar.popup_open()
             || self.toolbar.pin_menu_open()
             || self.toolbar.player_open()
