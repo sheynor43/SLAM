@@ -279,14 +279,14 @@ fn byte(x: f32) -> u8 {
     (x * 255.0 + 0.5).clamp(0.0, 255.0) as u8
 }
 
-/// The `Body` uniform block shared by `shaders/slider_prepass.wgsl` and
-/// `shaders/slider_body.wgsl`.
+/// The `Body` uniform block shared by `shaders/slider_prepass.wgsl`, `shaders/slider_clear.wgsl`
+/// and `shaders/slider_body.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BodyUniforms {
     /// Path coordinates to clip space, column-major.
     pub projection: [f32; 16],
-    /// Radius, snaking range start and end (path length), unused.
+    /// Radius, snaking range start and end (path length), the clear's margin (path units).
     pub path: [f32; 4],
     /// Composite rectangle in path coordinates: min x, min y, max x, max y.
     pub bounds: [f32; 4],
