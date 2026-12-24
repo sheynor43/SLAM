@@ -131,7 +131,11 @@ fn it_can_go_back_to_the_usual_folder() {
     let back = plan(&moved, &usual.data).unwrap();
     assert_eq!(back, usual.data);
     begin(&moved, &back, &|_| {}).unwrap();
+    assert!(usual.config.join(POINTER).exists());
     assert_eq!(finish_in(&usual), Some(Report::Moved(back)));
+    // Back in the usual folder there is no pointer, not one naming that folder.
+    assert!(!usual.config.join(POINTER).exists());
+    assert_eq!(read_pointer(&usual), None);
     assert_eq!(temp.read("old/scores/a.json").as_deref(), Some("score"));
     assert_eq!(temp.read("old/slam.toml").as_deref(), Some("settings"));
 }
@@ -328,4 +332,69 @@ fn stopped_while_finishing_it_goes_on_with_what_was_new() {
         temp.read("disk/scores/new.json").as_deref(),
         Some("new score")
     );
+}
+
+/// The data away in `disk`, and a move back to the usual folder begun but not finished.
+fn back_begun(name: &str) -> (Temp, Dirs) {
+    let temp = filled(name);
+    let usual = temp.dirs();
+    let away = plan(&usual, &temp.0.join("disk")).unwrap();
+    begin(&usual, &away, &|_| {}).unwrap();
+    finish_in(&usual).unwrap();
+    let moved = Dirs {
+        data: away,
+        ..usual.clone()
+    };
+    let back = plan(&moved, &usual.data).unwrap();
+    begin(&moved, &back, &|_| {}).unwrap();
+    (temp, usual)
+}
+
+#[test]
+fn stopped_after_going_back_only_the_old_files_are_left_to_delete() {
+    let (temp, usual) = back_begun("back-resume");
+    // The switch was done (the pointer is gone), the old files were not deleted yet.
+    let mut pending = Pending::read(&usual.config.join(PENDING)).unwrap();
+    switch(&usual, &mut pending).unwrap();
+    assert!(!usual.config.join(POINTER).exists());
+    assert!(temp.read("disk/scores/a.json").is_some());
+    assert!(matches!(finish_in(&usual), Some(Report::Moved(_))));
+    assert_eq!(temp.read("disk/scores/a.json"), None);
+    assert_eq!(temp.read("old/scores/a.json").as_deref(), Some("score"));
+}
+
+#[test]
+fn a_pointer_still_in_place_repeats_the_switch_and_deletes_nothing_before() {
+    let (temp, usual) = back_begun("back-repeat");
+    assert!(usual.config.join(POINTER).exists());
+    assert!(temp.read("disk/scores/a.json").is_some());
+    assert!(matches!(finish_in(&usual), Some(Report::Moved(_))));
+    assert!(!usual.config.join(POINTER).exists());
+    assert_eq!(temp.read("old/scores/a.json").as_deref(), Some("score"));
+    assert_eq!(temp.read("disk/scores/a.json"), None);
+}
+
+#[test]
+fn a_pointer_naming_the_usual_folder_from_an_earlier_version_counts_as_switched() {
+    let (temp, usual) = back_begun("back-compat");
+    // Switched by the earlier version: its pointer names the usual folder itself. Something
+    // only in the usual folder must not be taken for deleted in the old one.
+    temp.write("old/scores/only-here.json", "x");
+    let pointer = usual.config.join(POINTER);
+    write(&pointer, usual.data.to_str().unwrap().as_bytes()).unwrap();
+    assert!(matches!(finish_in(&usual), Some(Report::Moved(_))));
+    assert!(!pointer.exists());
+    assert_eq!(temp.read("old/scores/a.json").as_deref(), Some("score"));
+    assert_eq!(temp.read("old/scores/only-here.json").as_deref(), Some("x"));
+}
+
+#[test]
+fn an_unreadable_pointer_is_not_a_pointer_that_is_gone() {
+    let (temp, usual) = back_begun("back-unreadable");
+    // Not readable as a file, but there: the old files must stay.
+    let pointer = usual.config.join(POINTER);
+    fs::remove_file(&pointer).unwrap();
+    fs::create_dir(&pointer).unwrap();
+    assert!(!matches!(finish_in(&usual), Some(Report::Moved(_))));
+    assert!(temp.read("disk/scores/a.json").is_some());
 }
