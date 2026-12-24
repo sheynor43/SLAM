@@ -5,6 +5,7 @@
 
 pub mod dirs;
 pub mod file;
+pub mod import;
 pub mod keys;
 pub mod model;
 pub mod saver;
