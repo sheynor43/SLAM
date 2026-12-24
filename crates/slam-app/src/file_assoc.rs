@@ -59,6 +59,11 @@ pub const KINDS: [AssocKind; 4] = [
 ];
 
 impl AssocKind {
+    /// Whether the extension exists only because of SLAM (nobody else owns it).
+    pub fn own_extension(&self) -> bool {
+        self.suffix == "slamhud"
+    }
+
     /// The Windows ProgID of the kind.
     pub fn prog_id(&self) -> String {
         format!("SLAM.{}", self.suffix)
@@ -107,6 +112,77 @@ pub fn windows_entries(exe: &Path) -> Vec<RegEntry> {
         }
     }
     entries
+}
+
+/// What the registry holds for one extension key before it is unregistered.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExtState {
+    /// The key's default value, if set.
+    pub default: Option<String>,
+    /// Names of the values in the key, the default value (`""`) included.
+    pub values: Vec<String>,
+    /// Names of the subkeys.
+    pub subkeys: Vec<String>,
+    /// Names of the values in its `OpenWithProgids` subkey.
+    pub progids: Vec<String>,
+    /// Names of the subkeys of its `OpenWithProgids`.
+    pub progid_subkeys: Vec<String>,
+    /// Whether every list above was read whole; when not, nothing is deleted as a tree.
+    pub readable: bool,
+}
+
+/// One step of unregistering an extension, keys relative to `Software\Classes`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemoveStep {
+    /// Delete a value (`None`: the key's default value).
+    Value { key: String, name: Option<String> },
+    /// Delete a key with everything under it.
+    Tree { key: String },
+}
+
+/// What unregistering `ext` of the kind with ProgID `prog` removes. Our values always go;
+/// `.slamhud` is SLAM's own extension, so its key goes whole when nothing else is left in it.
+pub fn removal_plan(
+    prog: &str,
+    ext: &str,
+    own_extension: bool,
+    state: &ExtState,
+) -> Vec<RemoveStep> {
+    let dotted = format!(".{ext}");
+    let progids_key = format!("{dotted}\\OpenWithProgids");
+    let owned = state
+        .default
+        .as_deref()
+        .is_some_and(|d| d.eq_ignore_ascii_case(prog));
+    if own_extension && state.readable && state.progid_subkeys.is_empty() {
+        // A default of another type (not a string) reads as `None` but is in the values.
+        let has_default = state.values.iter().any(String::is_empty);
+        // An empty default string counts as ours.
+        let default_ours = match state.default.as_deref() {
+            Some(d) => d.is_empty() || d.eq_ignore_ascii_case(prog),
+            None => !has_default,
+        };
+        let others_in_progids = state.progids.iter().any(|n| !n.eq_ignore_ascii_case(prog));
+        let other_values = state.values.iter().any(|n| !n.is_empty());
+        let other_subkeys = state
+            .subkeys
+            .iter()
+            .any(|n| !n.eq_ignore_ascii_case("OpenWithProgids"));
+        if default_ours && !others_in_progids && !other_values && !other_subkeys {
+            return vec![RemoveStep::Tree { key: dotted }];
+        }
+    }
+    let mut plan = vec![RemoveStep::Value {
+        key: progids_key,
+        name: Some(prog.to_owned()),
+    }];
+    if owned {
+        plan.push(RemoveStep::Value {
+            key: dotted,
+            name: None,
+        });
+    }
+    plan
 }
 
 /// Every MIME type, in table order.

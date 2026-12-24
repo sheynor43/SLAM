@@ -5,14 +5,17 @@ use std::io;
 use std::path::Path;
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS};
+use windows_sys::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS,
+};
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ,
-    RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteTreeW, RegEnumKeyExW,
+    RegEnumValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW,
 };
 use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
 
-use super::{KINDS, RegEntry, windows_entries};
+use super::{ExtState, KINDS, RegEntry, RemoveStep, removal_plan, windows_entries};
 
 /// A nul-terminated UTF-16 string.
 fn wide(text: &str) -> Vec<u16> {
@@ -112,6 +115,80 @@ fn get(key: &str, name: Option<&str>) -> Option<String> {
     }
 }
 
+/// Names of the values (`values`) or subkeys of `key`; empty if the key is not there, `None`
+/// if it could not be read whole.
+fn names(key: &str, values: bool) -> Option<Vec<String>> {
+    let key = classes(key);
+    let mut handle: HKEY = null_mut();
+    let mut found = Vec::new();
+    // SAFETY: `key` is nul-terminated; `handle` is closed after the loop; each call writes at
+    // most `buffer.len()` UTF-16 units into `buffer` and reports the length it wrote.
+    unsafe {
+        match RegOpenKeyExW(HKEY_CURRENT_USER, key.as_ptr(), 0, KEY_READ, &mut handle) {
+            ERROR_SUCCESS => {}
+            ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => return Some(found),
+            _ => return None,
+        }
+        // A value name is up to 16383 units, a key name up to 255.
+        let mut buffer = vec![0u16; 16_384];
+        let mut complete = false;
+        for index in 0.. {
+            let mut len = buffer.len() as u32;
+            let code = if values {
+                RegEnumValueW(
+                    handle,
+                    index,
+                    buffer.as_mut_ptr(),
+                    &mut len,
+                    null(),
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                )
+            } else {
+                RegEnumKeyExW(
+                    handle,
+                    index,
+                    buffer.as_mut_ptr(),
+                    &mut len,
+                    null(),
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                )
+            };
+            if code == ERROR_NO_MORE_ITEMS {
+                complete = true;
+                break;
+            }
+            if code != ERROR_SUCCESS {
+                break;
+            }
+            found.push(String::from_utf16_lossy(&buffer[..len as usize]));
+        }
+        RegCloseKey(handle);
+        complete.then_some(found)
+    }
+}
+
+fn ext_state(dotted: &str) -> ExtState {
+    let progids_key = format!("{dotted}\\OpenWithProgids");
+    let values = names(dotted, true);
+    let subkeys = names(dotted, false);
+    let progids = names(&progids_key, true);
+    let progid_subkeys = names(&progids_key, false);
+    let readable =
+        values.is_some() && subkeys.is_some() && progids.is_some() && progid_subkeys.is_some();
+    ExtState {
+        default: get(dotted, None),
+        values: values.unwrap_or_default(),
+        subkeys: subkeys.unwrap_or_default(),
+        progids: progids.unwrap_or_default(),
+        progid_subkeys: progid_subkeys.unwrap_or_default(),
+        readable,
+    }
+}
+
 fn notify() {
     // SAFETY: with `SHCNF_IDLIST` and no items the call only tells the shell to reread its
     // associations.
@@ -132,30 +209,29 @@ pub fn unregister() -> io::Result<()> {
     for kind in KINDS {
         let prog = kind.prog_id();
         let tree = classes(&prog);
-        let value = wide(&prog);
         for ext in kind.extensions {
             let dotted = format!(".{ext}");
-            let with_progids = classes(&format!("{dotted}\\OpenWithProgids"));
-            let owned = get(&dotted, None).as_deref() == Some(prog.as_str());
-            let subkey = classes(&dotted);
-            // SAFETY: every string is nul-terminated and outlives the call.
-            unsafe {
-                let removed = check_gone(RegDeleteKeyValueW(
-                    HKEY_CURRENT_USER,
-                    with_progids.as_ptr(),
-                    value.as_ptr(),
-                ))
-                .and_then(|()| {
-                    if owned {
-                        check_gone(RegDeleteKeyValueW(
-                            HKEY_CURRENT_USER,
-                            subkey.as_ptr(),
-                            null(),
-                        ))
-                    } else {
-                        Ok(())
+            let plan = removal_plan(&prog, ext, kind.own_extension(), &ext_state(&dotted));
+            for step in plan {
+                let removed = match step {
+                    RemoveStep::Value { key, name } => {
+                        let key = classes(&key);
+                        let name = name.as_deref().map(wide);
+                        // SAFETY: every string is nul-terminated and outlives the call.
+                        check_gone(unsafe {
+                            RegDeleteKeyValueW(
+                                HKEY_CURRENT_USER,
+                                key.as_ptr(),
+                                name.as_ref().map_or(null(), |n| n.as_ptr()),
+                            )
+                        })
                     }
-                });
+                    RemoveStep::Tree { key } => {
+                        let key = classes(&key);
+                        // SAFETY: `key` is nul-terminated and outlives the call.
+                        check_gone(unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr()) })
+                    }
+                };
                 result = result.and(removed);
             }
         }
