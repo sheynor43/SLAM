@@ -1,5 +1,6 @@
 #[cfg(unix)]
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::Receiver;
+use std::sync::mpsc::channel;
 #[cfg(unix)]
 use std::time::Duration;
 
@@ -68,10 +69,9 @@ fn channel_name_is_stable_and_per_folder() {
 }
 
 // The socket tests below are Unix-only: the named pipe is checked on Windows by hand.
-#[cfg(unix)]
+// The last test runs on both.
 struct Temp(PathBuf);
 
-#[cfg(unix)]
 impl Temp {
     fn new(name: &str) -> Temp {
         let dir = std::env::temp_dir().join(format!("slam-inst-{name}-{}", std::process::id()));
@@ -81,7 +81,6 @@ impl Temp {
     }
 }
 
-#[cfg(unix)]
 impl Drop for Temp {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
@@ -155,4 +154,42 @@ fn the_socket_is_private() {
     let socket = dir.0.join(format!("{}.sock", channel_name(&data)));
     let mode = std::fs::metadata(socket).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn a_launch_that_hands_its_files_over_leaves_the_logs_alone() {
+    let dir = Temp::new("handoff-log");
+    let data = dir.0.join("data");
+    let logs = dir.0.join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    std::fs::write(logs.join("slam.log"), "the running game").unwrap();
+    let open_log = || crate::logging::rotate(&logs, 5).unwrap();
+    let (tx, _rx) = channel();
+    let listener = Listener::start_in(&dir.0, &data, tx, || {}).expect("listener starts");
+    let file = vec![dir.0.join("skin.osk")];
+    // Files opened one after another, as Explorer starts a process for each.
+    for _ in 0..6 {
+        assert_eq!(
+            forward_or_open_log(&dir.0, Some(&data), &file, open_log),
+            None
+        );
+    }
+    let left: Vec<_> = std::fs::read_dir(&logs)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["slam.log"]);
+    assert_eq!(
+        std::fs::read_to_string(logs.join("slam.log")).unwrap(),
+        "the running game"
+    );
+    // With no game to take them, this launch is the game and opens its log.
+    drop(listener);
+    assert_eq!(
+        forward_or_open_log(&dir.0, Some(&data), &file, open_log),
+        Some(())
+    );
+    assert!(logs.join("slam.1.log").exists());
+    // Without files there is nothing to hand over.
+    assert_eq!(forward_or_open_log(&dir.0, Some(&data), &[], || 7), Some(7));
 }

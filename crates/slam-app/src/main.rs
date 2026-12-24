@@ -118,17 +118,15 @@ fn run_game(args: Vec<String>) -> ExitCode {
     // Before the log and everything else is opened in the data folder.
     slam_app::data_move::finish();
     let dirs = Dirs::detect();
-    let log = logging::init_with_file(dirs.as_ref().map(logging::log_dir).as_deref());
-    logging::install_panic_hook();
-    logging::log_start(&args);
-    let parsed = match shell::parse_args(args) {
+    let parsed = match shell::parse_args(args.clone()) {
         Ok(parsed) => parsed,
         Err(e) => {
             eprintln!("{e}\n{}", shell::USAGE);
             return ExitCode::FAILURE;
         }
     };
-    // A second launch with files hands them to the running game and leaves (ADR-0204).
+    // A second launch with files hands them to the running game and leaves (ADR-0204);
+    // the log opens only when this process is the game.
     #[cfg(windows)]
     if !parsed.open.is_empty() {
         // Explorer gave this process the right to take the foreground; passing it on lets
@@ -140,16 +138,21 @@ fn run_game(args: Vec<String>) -> ExitCode {
             )
         };
     }
-    if !parsed.open.is_empty()
-        && let Some(dirs) = dirs.as_ref()
-        && slam_app::instance::try_forward(&dirs.data, &parsed.open)
-    {
+    let Some(log) = slam_app::instance::forward_or_open_log(
+        &slam_app::instance::runtime_dir(),
+        dirs.as_ref().map(|dirs| dirs.data.as_path()),
+        &parsed.open,
+        || logging::init_with_file(dirs.as_ref().map(logging::log_dir).as_deref()),
+    ) else {
+        logging::init_console();
         tracing::info!(
             "instance: handed {} file(s) to the running game",
             parsed.open.len()
         );
         return ExitCode::SUCCESS;
-    }
+    };
+    logging::install_panic_hook();
+    logging::log_start(&args);
     let ended = std::panic::catch_unwind(move || {
         logging::debug_panic();
         shell::run(shell::load_settings(parsed.songs), parsed.open)
