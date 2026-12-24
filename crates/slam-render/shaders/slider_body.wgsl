@@ -5,7 +5,7 @@
 // texture is replaced by texels in the uniform block, sampled the same way: linear
 // between texel centres, clamped at the ends.
 
-// Mirrors `BodyUniforms` in src/slider.rs; shared with slider_prepass.wgsl.
+// Mirrors `BodyUniforms` in src/slider.rs; shared with slider_prepass.wgsl and slider_clear.wgsl.
 struct Body {
     projection: mat4x4<f32>,
     path: vec4<f32>,

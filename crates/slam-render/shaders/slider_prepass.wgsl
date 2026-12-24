@@ -4,13 +4,13 @@
 // segment is clipped here to the snaking range, then its quad is grown by the
 // radius around the clipped segment.
 
-// Mirrors `BodyUniforms` in src/slider.rs; shared with slider_body.wgsl.
+// Mirrors `BodyUniforms` in src/slider.rs; shared with slider_body.wgsl and slider_clear.wgsl.
 struct Body {
     // Maps path coordinates (osu! pixels) to clip space (y up, z in [0, 1]).
     projection: mat4x4<f32>,
-    // x: path radius; y, z: snaking range of path length; w: unused.
+    // x: path radius; y, z: snaking range of path length; w: the clear's margin.
     path: vec4<f32>,
-    // Read by slider_body.wgsl.
+    // Read by slider_body.wgsl and slider_clear.wgsl.
     bounds: vec4<f32>,
     tint: vec4<f32>,
     gradient: vec4<f32>,
