@@ -90,6 +90,16 @@ fn page(step: usize) -> Page {
             note: "They change the rules".into(),
             key: Some(("F1".into(), "press".into(), false)),
         }],
+        5 => vec![Block::Swatches(
+            (0..13)
+                .map(|i| Swatch {
+                    id: 40 + i,
+                    name: "A scheme".into(),
+                    colours: [slam_render::Color::WHITE; 4],
+                    selected: i == 0,
+                })
+                .collect(),
+        )],
         _ => vec![Block::Features(
             [
                 Scene::Pins,
@@ -112,7 +122,7 @@ fn page(step: usize) -> Page {
     };
     Page {
         step,
-        steps: ["One", "Two", "Three", "Four", "Five"].map(String::from),
+        steps: ["One", "Two", "Three", "Four", "Five", "Six"].map(String::from),
         subtitle: "Quick setup".into(),
         again: "Open again: the settings".into(),
         title: "A title".into(),
@@ -321,4 +331,16 @@ fn closed_it_takes_nothing() {
     assert_eq!(welcome.release(at), None);
     assert!(welcome.shows(SECOND, &theme), "it goes");
     assert!(!welcome.shows(2 * SECOND, &theme));
+}
+
+#[test]
+fn every_colour_scheme_can_be_pressed_and_its_name_fits() {
+    let (mut welcome, content) = opened(5);
+    for i in 0..13 {
+        let event = click(&mut welcome, Hit::Control(40 + i));
+        assert_eq!(event, Some(WelcomeEvent::Control(40 + i)));
+    }
+    let first = content.place_of(Hit::Control(40)).unwrap();
+    let eighth = content.place_of(Hit::Control(47)).unwrap();
+    assert!(first[0] == eighth[0] && first[1] < eighth[1], "in rows");
 }

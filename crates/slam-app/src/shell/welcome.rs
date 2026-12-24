@@ -429,6 +429,20 @@ impl ShellState {
                 self.welcome.dirty = true;
                 MenuSound::Click
             }
+            pages::STANDARD | pages::PERFORMANCE => {
+                self.edit_from_welcome(true, |settings, _| {
+                    pages::set_performance(settings, id == pages::PERFORMANCE);
+                });
+                MenuSound::ClickSoft
+            }
+            _ if pages::scheme_of(id).is_some() => {
+                self.edit_from_welcome(true, |settings, _| {
+                    if let Some(scheme) = pages::scheme_of(id) {
+                        settings.general.colour_scheme = scheme;
+                    }
+                });
+                MenuSound::ClickSoft
+            }
             _ => {
                 let Some(row) = pages::toggle_row(id) else {
                     return;
@@ -448,6 +462,17 @@ impl ShellState {
     }
 
     fn slide_welcome(&mut self, id: Id, to: f32, done: bool) {
+        if let Some(row) = pages::rate_row(id) {
+            let last = pages::RATES.len() - 1;
+            let hz = pages::RATES[(to * last as f32).round() as usize];
+            if hz != pages::rate_of(row, self.live_settings()) {
+                self.ui_sounds.push_at(MenuSound::SliderStep, to);
+            }
+            self.edit_from_welcome(done, |settings, rows| {
+                rows.apply(settings, row as usize, RowValue::Slider(hz));
+            });
+            return;
+        }
         let Some(row) = pages::slider_row(id) else {
             return;
         };

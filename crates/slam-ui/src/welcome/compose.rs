@@ -4,11 +4,12 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
+use slam_render::Color;
 use slam_text::{FontRegistry, Icon, NORMAL_WIDTH};
 
 use super::{
     Badge, Block, Choice, Fact, Feature, Hit, Id, MAX_BLOCKS, MAX_CONTROLS, Mark, Page, STEPS,
-    Setting, Value,
+    Setting, Swatch, Value,
 };
 use crate::menu::Rect;
 use crate::menu::view::{Face, Line, Typesetter};
@@ -67,6 +68,12 @@ pub(super) enum Piece {
         rect: Rect,
         radius: f32,
         control: usize,
+    },
+    /// A plate in a colour that is not the theme's.
+    Paint {
+        rect: Rect,
+        radius: f32,
+        colour: Color,
     },
     /// The dot of a choice.
     Radio {
@@ -172,6 +179,9 @@ impl std::fmt::Debug for WelcomeContent {
 const CAPS: u16 = 700;
 /// The steps a text is made smaller by to fit.
 const FIT_STEPS: [f32; 4] = [1.0, 0.92, 0.85, 0.78];
+
+/// The colour schemes in a row.
+const SWATCHES: usize = 7;
 
 /// How far a slider's track takes the pointer above and below, in the mockup's pixels.
 const TRACK_REACH: f32 = 14.0;
@@ -295,6 +305,11 @@ fn texts_of(block: &Block) -> u64 {
     match block {
         Block::Caption(text, _) => text.hash(&mut h),
         Block::Choices(items) => choices(items, &mut h),
+        Block::Swatches(items) => {
+            for item in items {
+                item.name.hash(&mut h);
+            }
+        }
         Block::Settings(cards) => {
             for (caption, settings) in cards {
                 caption.hash(&mut h);
@@ -669,6 +684,7 @@ impl Pen {
                 }
                 height + 24.0
             }
+            Block::Swatches(items) => self.swatches(items, [x, y], room),
             Block::Settings(cards) => {
                 let gap = 14.0;
                 let count = cards.len().max(1) as f32;
@@ -749,6 +765,49 @@ impl Pen {
             }
             Block::Features(items, chosen) => self.features(items, *chosen, [x, y], room, bottom),
         }
+    }
+
+    /// The schemes, [`SWATCHES`] in a row; returns the height they take with their gap.
+    fn swatches(&mut self, items: &[Swatch], [x, y]: [f32; 2], room: f32) -> f32 {
+        let gap = 10.0;
+        let (width, height) = (
+            (room - gap * (SWATCHES as f32 - 1.0)) / SWATCHES as f32,
+            70.0,
+        );
+        let strong = self.strong;
+        for (i, item) in items.iter().enumerate() {
+            let left = x + (i % SWATCHES) as f32 * (width + gap);
+            let top = y + (i / SWATCHES) as f32 * (height + gap);
+            let area = [left, top, width, height];
+            self.plate(area, 10.0, Ink::Bg(1), Some(Hit::Control(item.id)));
+            let [back, colours @ ..] = item.colours;
+            let paint = |pen: &mut Pen, area: [f32; 4], radius: f32, colour| {
+                let rect = pen.rect(area);
+                let radius = radius * pen.unit;
+                pen.put(Piece::Paint {
+                    rect,
+                    radius,
+                    colour,
+                });
+            };
+            paint(self, [left + 8.0, top + 8.0, width - 16.0, 30.0], 7.0, back);
+            for (j, colour) in colours.into_iter().enumerate() {
+                let centre = left + width / 2.0 + (j as f32 - 1.0) * 24.0;
+                paint(self, [centre - 8.0, top + 15.0, 16.0, 16.0], 8.0, colour);
+            }
+            let control = self.control(f32::from(u8::from(item.selected)));
+            let rect = self.rect(area);
+            self.put(Piece::Chosen {
+                rect,
+                radius: 10.0 * self.unit,
+                control,
+            });
+            let ink = if item.selected { Ink::Text } else { Ink::Dim };
+            let at = [left + width / 2.0, top + 53.0];
+            self.label(&item.name, (13.0, strong), at, Align::Middle, ink);
+        }
+        let rows = items.len().div_ceil(SWATCHES) as f32;
+        rows * (height + gap) - gap + 24.0
     }
 
     fn caption(&mut self, text: &str, [x, centre]: [f32; 2]) -> f32 {

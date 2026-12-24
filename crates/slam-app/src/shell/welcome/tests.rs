@@ -227,7 +227,7 @@ fn a_hit_key_is_exchanged_and_a_hotkeys_refused() {
 
 #[test]
 fn the_guides_key_is_tried_without_doing_its_work() {
-    let mut s = at_step(3);
+    let mut s = at_step(pages::GUIDE_STEP);
     click(&mut s, 1100, Hit::Tab(1));
     run(&mut s, 1200, &[]);
     click(&mut s, 1300, Hit::Dot(2));
@@ -316,4 +316,42 @@ fn the_same_skin_coming_over_keeps_its_profile() {
     s.welcome_event(WelcomeEvent::Next, 1100 * MS);
     assert_eq!(s.welcome.imported, Some(Source::Stable));
     assert_eq!(s.settings.skin.profile.as_deref(), Some("mine"));
+}
+
+#[test]
+fn the_performance_mode_turns_the_motion_off_and_the_standard_one_back_on() {
+    let mut s = at_step(3);
+    s.settings.gameplay.dim = 0.31;
+    let before = s.settings.clone();
+    click(&mut s, 1100, Hit::Control(pages::PERFORMANCE));
+    let general = &s.settings.general;
+    assert_eq!(general.animations, slam_ui::theme::Animations::Off);
+    assert!(!general.effects && !general.blur && !general.shadows && !general.parallax_enabled);
+    assert!(!s.settings.gameplay.hud_animations);
+    run(&mut s, 1200, &[]);
+    click(&mut s, 1300, Hit::Control(pages::STANDARD));
+    assert_eq!(s.settings, before, "nothing else is touched");
+}
+
+#[test]
+fn a_colour_scheme_is_in_force_at_once() {
+    let mut s = at_step(3);
+    let all = slam_ui::theme::ColourScheme::ALL;
+    for (i, scheme) in all.into_iter().enumerate() {
+        s.press_welcome(pages::SCHEME + i as Id);
+        assert_eq!(s.settings.general.colour_scheme, scheme);
+    }
+}
+
+#[test]
+fn the_frame_limits_go_by_their_stops_to_no_limit() {
+    use crate::settings::DrawRate;
+    let mut s = at_step(3);
+    s.slide_welcome(14, 0.0, true);
+    assert_eq!(s.settings.frame.draw, DrawRate::Hz(60.0));
+    s.slide_welcome(14, 4.0 / 11.0, true);
+    assert_eq!(s.settings.frame.draw, DrawRate::Hz(240.0));
+    s.slide_welcome(15, 1.0, true);
+    assert_eq!(s.settings.frame.menu_draw, DrawRate::Unlimited);
+    assert_eq!(s.settings.frame.draw, DrawRate::Hz(240.0));
 }

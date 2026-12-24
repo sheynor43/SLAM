@@ -3,18 +3,19 @@
 use slam_osu::replay::Actions;
 use slam_text::Icon;
 use slam_ui::i18n::{BUILTIN_LANGUAGES, FluentArgs, Localizer};
+use slam_ui::theme::{Animations, ColourScheme};
 use slam_ui::welcome::{
-    Badge, Block, Choice, Fact, Feature, Id, Mark, Page, STEPS, Scene, Setting, Value,
+    Badge, Block, Choice, Fact, Feature, Id, Mark, Page, STEPS, Scene, Setting, Swatch, Value,
 };
 
 use super::super::keybinds;
 use super::super::rows::Row;
 use super::super::*;
 use crate::settings::import::{Import, Item, Source};
-use crate::settings::{Combo, KeySlot, Settings};
+use crate::settings::{Combo, DrawRate, KeySlot, Settings};
 
 pub(super) const IMPORT_STEP: usize = 1;
-pub(super) const GUIDE_STEP: usize = 3;
+pub(super) const GUIDE_STEP: usize = 4;
 
 pub(super) const FOLDER: Id = 1;
 pub(super) const STABLE: Id = 2;
@@ -30,6 +31,12 @@ const HITSOUNDS: Id = 13;
 const MOUSE: Id = 20;
 const HINTS: Id = 21;
 const PRACTICE: Id = 22;
+const DRAW: Id = 14;
+const MENU_DRAW: Id = 15;
+pub(super) const STANDARD: Id = 31;
+pub(super) const PERFORMANCE: Id = 32;
+/// The first colour scheme; the others follow it.
+pub(super) const SCHEME: Id = 40;
 /// Of what cannot be chosen.
 const SOON: Id = 30;
 /// The first language; the others follow it, up to the last id.
@@ -68,6 +75,89 @@ pub(super) fn key_slot(id: Id) -> Option<KeySlot> {
         RIGHT_KEY => Some(KeySlot::Play(Actions::RIGHT, 0)),
         _ => None,
     }
+}
+
+pub(super) fn scheme_of(id: Id) -> Option<ColourScheme> {
+    let index = usize::from(id.checked_sub(SCHEME)?);
+    ColourScheme::ALL.get(index).copied()
+}
+
+/// The frame rates of the window's sliders, evenly apart; 0 is without a limit. The
+/// settings take any other.
+pub(super) const RATES: [f64; 12] = [
+    60.0, 120.0, 144.0, 165.0, 240.0, 360.0, 480.0, 1000.0, 2000.0, 4000.0, 8000.0, 0.0,
+];
+
+pub(super) fn rate_row(id: Id) -> Option<Row> {
+    match id {
+        DRAW => Some(Row::DrawHz),
+        MENU_DRAW => Some(Row::MenuDrawHz),
+        _ => None,
+    }
+}
+
+pub(super) fn rate_of(row: Row, settings: &Settings) -> f64 {
+    let rate = match row {
+        Row::DrawHz => settings.frame.draw,
+        _ => settings.frame.menu_draw,
+    };
+    match rate {
+        DrawRate::Unlimited => 0.0,
+        DrawRate::Hz(hz) => hz,
+    }
+}
+
+/// Where `hz` is among [`RATES`], 0 to 1; one between two of them is between their places.
+fn rate_place(hz: f64) -> f32 {
+    let last = RATES.len() - 1;
+    if hz <= 0.0 {
+        return 1.0;
+    }
+    let limits = &RATES[..last];
+    let above = limits.partition_point(|rate| *rate < hz);
+    let at = match above {
+        0 => 0.0,
+        n if n == limits.len() => (n - 1) as f64,
+        n => (n - 1) as f64 + (hz - limits[n - 1]) / (limits[n] - limits[n - 1]),
+    };
+    (at / last as f64) as f32
+}
+
+/// The settings the performance mode turns off, and the standard one puts to their defaults:
+/// what the interface moves, blurs and lets glow, and the HUD's counting. The skin, the
+/// judgements and the frame limits are not its business.
+pub(super) fn set_performance(settings: &mut Settings, on: bool) {
+    let usual = Settings::default();
+    let general = &mut settings.general;
+    general.animations = if on {
+        Animations::Off
+    } else {
+        usual.general.animations
+    };
+    for (setting, usual) in [
+        (&mut general.effects, usual.general.effects),
+        (
+            &mut general.parallax_enabled,
+            usual.general.parallax_enabled,
+        ),
+        (&mut general.blur, usual.general.blur),
+        (&mut general.shadows, usual.general.shadows),
+        (&mut general.cursor_trail, usual.general.cursor_trail),
+        (&mut general.cursor_ripple, usual.general.cursor_ripple),
+        (
+            &mut settings.gameplay.hud_animations,
+            usual.gameplay.hud_animations,
+        ),
+    ] {
+        *setting = !on && usual;
+    }
+}
+
+/// Whether `settings` are as [`set_performance`] leaves them.
+fn performs(settings: &Settings, on: bool) -> bool {
+    let mut set = settings.clone();
+    set_performance(&mut set, on);
+    set == *settings
 }
 
 /// A key the guide names.
@@ -196,11 +286,12 @@ impl ShellState {
     pub(super) fn welcome_page(&self, localizer: &Localizer) -> Page {
         let words = Words(localizer);
         let step = self.welcome.step;
-        const NAMES: [&str; STEPS] = ["language", "import", "own", "guide", "features"];
+        const NAMES: [&str; STEPS] = ["language", "import", "own", "look", "guide", "features"];
         let blocks = match step {
             0 => self.language_blocks(&words),
             IMPORT_STEP => self.import_blocks(&words),
             2 => self.own_blocks(&words, localizer),
+            3 => self.look_blocks(&words),
             GUIDE_STEP => self.guide_blocks(&words, localizer),
             _ => vec![Block::Features(
                 FEATURES
@@ -522,6 +613,57 @@ impl ShellState {
                 Badge::Quiet(words.of("welcome-soon")),
             ),
             Block::Choices(vec![judging("lazer", true), judging("stable", false)]),
+        ]
+    }
+
+    fn look_blocks(&self, words: &Words) -> Vec<Block> {
+        let settings = self.live_settings();
+        let schemes = ColourScheme::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(i, scheme)| Swatch {
+                id: SCHEME + i as Id,
+                name: words.of(scheme.label_key()),
+                colours: scheme.swatch(),
+                selected: scheme == settings.general.colour_scheme,
+            })
+            .collect();
+        let mode = |id, name: &str, icon| Choice {
+            id,
+            mark: Mark::Icon(icon),
+            title: words.of(&format!("welcome-mode-{name}")),
+            note: words.of(&format!("welcome-mode-{name}-note")),
+            badge: Badge::None,
+            selected: performs(settings, id == PERFORMANCE),
+            enabled: true,
+        };
+        let rate = |id: Id, name: &str| {
+            let hz = rate_row(id).map_or(0.0, |row| rate_of(row, settings));
+            let text = if hz <= 0.0 {
+                words.of("settings-rate-infinity")
+            } else {
+                format!("{hz:.0}")
+            };
+            Setting {
+                id,
+                label: words.of(&format!("welcome-rate-{name}")),
+                note: String::new(),
+                value: Value::Slider(rate_place(hz), text),
+            }
+        };
+        vec![
+            Block::Caption(words.of("welcome-scheme"), Badge::None),
+            Block::Swatches(schemes),
+            Block::Caption(words.of("welcome-mode"), Badge::None),
+            Block::Choices(vec![
+                mode(STANDARD, "standard", Icon::Mods),
+                mode(PERFORMANCE, "performance", Icon::Power),
+            ]),
+            Block::Caption(words.of("welcome-rate"), Badge::None),
+            Block::Settings(vec![
+                (String::new(), vec![rate(DRAW, "play")]),
+                (String::new(), vec![rate(MENU_DRAW, "menu")]),
+            ]),
         ]
     }
 

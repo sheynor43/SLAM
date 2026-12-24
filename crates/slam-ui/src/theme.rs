@@ -87,6 +87,13 @@ impl ColourScheme {
         }
     }
 
+    /// What a swatch of the scheme shows: a background step, the main colour, its light shade
+    /// and the controls' accent.
+    pub fn swatch(self) -> [Color; 4] {
+        let p = self.palette();
+        [p.bg[1], p.primary, p.primary_light, p.control_accent]
+    }
+
     /// The scheme's colour tokens (ADR-0210): the background steps, the main colour and its
     /// light shade, the controls' accent and the highlight.
     fn palette(self) -> Palette {

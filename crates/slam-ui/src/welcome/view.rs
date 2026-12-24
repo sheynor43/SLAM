@@ -298,6 +298,11 @@ impl Pens<'_> {
                     self.outline(&rect, radius, 2.0 * unit, faded(ink(Ink::Primary), on));
                 }
             }
+            Piece::Paint {
+                rect,
+                radius,
+                colour,
+            } => self.plate(&moved(rect, shift), radius, faded(colour, alpha)),
             Piece::Radio { rect, control } => {
                 let on = self.control(content, control, live);
                 let rect = moved(rect, shift);

@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use slam_render::Color;
 use slam_text::Icon;
 
 use crate::anim::{Towards, ease_in_out_cubic, ease_out_cubic, progress};
@@ -21,7 +22,7 @@ pub use scenes::Scene;
 pub use view::{MAX_WELCOME_GLYPHS, MAX_WELCOME_SHAPES, WelcomeView};
 
 /// The steps of the window.
-pub const STEPS: usize = 5;
+pub const STEPS: usize = 6;
 /// The controls whose motion a page has.
 pub const MAX_CONTROLS: usize = 48;
 /// The blocks a page comes in by.
@@ -81,6 +82,16 @@ pub struct Setting {
     pub value: Value,
 }
 
+/// A colour scheme to choose, shown in its own colours: the background, then three of its
+/// others.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Swatch {
+    pub id: Id,
+    pub name: String,
+    pub colours: [Color; 4],
+    pub selected: bool,
+}
+
 /// A line of what the import changes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Fact {
@@ -106,6 +117,8 @@ pub enum Block {
     Caption(String, Badge),
     /// Choices side by side.
     Choices(Vec<Choice>),
+    /// Colour schemes, in rows.
+    Swatches(Vec<Swatch>),
     /// Cards of settings side by side, each with its caption (empty: none).
     Settings(Vec<(String, Vec<Setting>)>),
     /// A place with a button: the icon, the texts, the badge, the button.
