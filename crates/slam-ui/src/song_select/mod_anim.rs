@@ -8,7 +8,7 @@ use super::mod_select::{
     Flow, MAX_COLUMN_MODS, MAX_COLUMNS, MAX_PRESETS, ModEffect, ModHover, ModSelectSnapshot,
     TileFlags,
 };
-use crate::anim::{Towards, ease_in_out_cubic, progress};
+use crate::anim::{Towards, approach, ease_in_out_cubic, progress};
 use crate::theme::{Animations, Theme};
 
 /// The panel's buttons with a hover and a press: the search box, "deselect all", "random
@@ -39,15 +39,6 @@ fn button_of(hover: ModHover) -> Option<Button> {
         ModHover::Random => Some(Button::Random),
         ModHover::SavePreset => Some(Button::Save),
         _ => None,
-    }
-}
-
-/// Moves `value` towards `target` by `step` at most.
-fn approach(value: f32, target: f32, step: f32) -> f32 {
-    if value < target {
-        (value + step).min(target)
-    } else {
-        (value - step).max(target)
     }
 }
 

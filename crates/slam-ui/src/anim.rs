@@ -88,6 +88,15 @@ fn elastic(t: f64, part: f64) -> f64 {
     2f64.powf(-10.0 * t) * ((part * t - CONST2) * CONST).sin() + 1.0 - offset * t
 }
 
+/// Moves `value` towards `target` by `step` at most.
+pub fn approach(value: f32, target: f32, step: f32) -> f32 {
+    if value < target {
+        (value + step).min(target)
+    } else {
+        (value - step).max(target)
+    }
+}
+
 /// Linear progress of an animation that started at `start_ns` and lasts `duration_ns`, at
 /// `now_ns`: 0 before the start, 1 from its end on. A zero duration is already done.
 pub fn progress(start_ns: u64, now_ns: u64, duration_ns: u64) -> f32 {

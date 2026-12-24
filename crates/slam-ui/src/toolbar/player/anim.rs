@@ -2,6 +2,7 @@
 //! once per drawn frame. Pure and allocation-free; the draw side reads the levels.
 
 use super::button::COUNT;
+pub(super) use crate::anim::ease_in_out_cubic as ease_in_out;
 use crate::theme::{Animations, Theme};
 
 /// What the levels head for.
@@ -74,11 +75,6 @@ pub(super) fn approach(level: f32, target: f32, dt_ns: u64, ms: f32) -> f32 {
     } else {
         (level - step).max(target)
     }
-}
-
-/// Cubic ease-in-out for movement and size, with a gentle start and stop.
-pub(super) fn ease_in_out(t: f32) -> f32 {
-    crate::anim::ease_in_out_cubic(t)
 }
 
 /// Theme durations are already scaled by animation speed. Reduced keeps short fades.
