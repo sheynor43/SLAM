@@ -260,6 +260,11 @@ mod tests {
                     "settings-feedback-home-subtitle",
                     slam_text::Icon::Branch,
                 ),
+                (
+                    "settings-feedback-support-button",
+                    "settings-feedback-support-subtitle",
+                    slam_text::Icon::Heart,
+                ),
             ]
             .into_iter()
             .enumerate()

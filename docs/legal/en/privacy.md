@@ -1,6 +1,6 @@
 # Privacy policy
 
-Version 1, 24 December 2026.
+Version 1, 25 December 2026.
 
 ## In short
 
@@ -23,9 +23,10 @@ Nobody gets the logs unless you send them yourself. Deleting SLAM's folder delet
 
 - **Updates.** SLAM asks GitHub whether there is a new version and downloads it from there. As with any web page, GitHub sees your IP address. It can be turned off: Settings → General → Updates.
 - **Discord.** If Discord runs on the same computer, SLAM tells it what you are doing: the beatmap, the mods, the tries and the time. Discord shows it in your profile. It can be turned off in the settings, under “Integration”.
-- **Links.** The site, GitHub and the report form open in your browser, and only when you click them. The report form is filled with your version, system, graphics card and sound; you see it all before you send it.
+- **Links.** The site, GitHub, the report form and the donation page open in your browser, and only when you click them. The report form is filled with your version, system, graphics card and sound; you see it all before you send it.
+- **Donations.** You pay on the page of the DonatePay service, not in the game. SLAM passes nothing there and does not learn whether you supported the project. The author sees the name, the sum and the message you give on that page.
 
-GitHub and Discord handle what they receive by their own privacy policies.
+GitHub, Discord and DonatePay handle what they receive by their own privacy policies.
 
 ## What SLAM reads
 

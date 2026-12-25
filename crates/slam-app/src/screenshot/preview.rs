@@ -124,7 +124,11 @@ enum MenuPreview {
     Idle,
     Open,
     Pressed,
-    HeldExit { elapsed_ms: u64 },
+    HeldExit {
+        elapsed_ms: u64,
+    },
+    /// The logo alone, the pointer on the tile of links turned to its last one.
+    LastLink,
 }
 
 /// What one preview shows.
@@ -344,6 +348,13 @@ const SCENES: &[(&str, Scene)] = &[
         Scene::Menu {
             style: MenuStyle::Slam,
             state: MenuPreview::Open,
+        },
+    ),
+    (
+        "menu-support",
+        Scene::Menu {
+            style: MenuStyle::Slam,
+            state: MenuPreview::LastLink,
         },
     ),
     (
@@ -832,7 +843,7 @@ impl State {
         let (context, room, centred) = match scene {
             Scene::Menu { style, state } => {
                 let context = match state {
-                    MenuPreview::Idle => HintContext::MenuClosed {
+                    MenuPreview::Idle | MenuPreview::LastLink => HintContext::MenuClosed {
                         hold: style == MenuStyle::Slam,
                     },
                     MenuPreview::Open | MenuPreview::Pressed => HintContext::MenuOpen,
@@ -1854,7 +1865,7 @@ fn sample_menu(
     let spectrum: [f32; slam_audio::SPECTRUM_BINS] =
         std::array::from_fn(|i| 0.45 / (1.0 + i as f32 / 8.0));
     const MS: u64 = 1_000_000;
-    let open = !matches!(state, MenuPreview::Idle);
+    let open = !matches!(state, MenuPreview::Idle | MenuPreview::LastLink);
     if open {
         menu.input(MenuInput::Up, &layout, 0);
         menu.input(MenuInput::Down, &layout, 0);
@@ -1872,6 +1883,11 @@ fn sample_menu(
         } else if matches!(state, MenuPreview::Pressed) && ms == 1890 {
             let [x, y] = menu.snapshot(&layout, ms * MS).buttons[0].rect.centre();
             menu.input(MenuInput::PointerPress { x, y }, &layout, ms * MS);
+        } else if matches!(state, MenuPreview::LastLink) && ms == 1000 {
+            let [x, y] = layout.links.centre();
+            menu.input(MenuInput::PointerMove { x, y }, &layout, ms * MS);
+            // Back from the first: the last.
+            menu.input(MenuInput::Wheel { notches: -1.0 }, &layout, ms * MS);
         } else if open && ms == 1500 {
             let snapshot = menu.snapshot(&layout, ms * MS);
             let [x, y] = snapshot.buttons[0].rect.centre();

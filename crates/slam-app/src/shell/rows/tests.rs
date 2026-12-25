@@ -1506,6 +1506,7 @@ fn the_feedback_rows_are_buttons_in_the_last_section() {
             "Suggest a feature",
             crate::feedback::Kind::Feature,
         ),
+        (Row::Support, "Support SLAM", crate::feedback::Kind::Support),
     ] {
         assert_eq!(row.section(), SECTIONS - 1);
         assert_eq!(choice_kind(rows.specs(&s)[index(row)].kind), RowKind::Tile);
@@ -1516,6 +1517,11 @@ fn the_feedback_rows_are_buttons_in_the_last_section() {
         assert_eq!(row.feedback(), Some(kind));
     }
     assert_eq!(Row::SongsFolder.feedback(), None);
+    // The way to support the project is the very last of the screen.
+    let last = Row::ALL
+        .into_iter()
+        .rfind(|row| row.section() == SECTIONS - 1);
+    assert_eq!(last, Some(Row::Support));
 }
 
 #[test]

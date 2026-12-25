@@ -1,6 +1,6 @@
 # User agreement
 
-Version 1, 24 December 2026.
+Version 1, 25 December 2026.
 
 ## What this is
 
@@ -28,6 +28,12 @@ Who breaks the rules may lose access to these places, but not the right to use t
 SLAM comes without beatmaps. The beatmaps, skins and music you add belong to their authors, and you answer for having the right to use them.
 
 What you make in SLAM, such as replays, skin profiles and HUD layouts, is yours.
+
+## Donations
+
+SLAM is free of charge. If you wish, you can support its author with a donation by the link in the game. It is up to you.
+
+A donation is not a purchase and not a collection for charity. It unlocks nothing in the game, gives no advantage and does not oblige the authors to do anything. The money is taken by the DonatePay service on its own terms; ask there about a payment.
 
 ## No warranty
 
