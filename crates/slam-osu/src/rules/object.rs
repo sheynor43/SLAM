@@ -44,6 +44,8 @@ pub(super) struct ObjectState {
     pub(super) end_time: f64,
     /// Lifetime start: the start time minus the preempt.
     pub(super) lifetime_start: f64,
+    /// The earliest lifetime start of this object and every later one.
+    pub(super) gate: f64,
     /// Stacked position: where the object is drawn.
     pub(super) position: Vec2,
     pub(super) scale: f32,

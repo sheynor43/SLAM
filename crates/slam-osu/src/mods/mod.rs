@@ -408,6 +408,9 @@ pub enum Mod {
         /// `repulsion_strength`: how strong the push is.
         repulsion_strength: f32,
     },
+    /// `FR`: every object of a combo appears with its first, approach circles at the usual
+    /// speed.
+    FreezeFrame,
     /// `SI`: circles spin in and sliders grow in, without approach circles.
     SpinIn,
     /// `GR`: objects grow to their size over the preempt, without approach circles.
@@ -501,6 +504,7 @@ impl Mod {
             "RP" => Mod::Repel {
                 repulsion_strength: fun::PULL_STRENGTH.0,
             },
+            "FR" => Mod::FreezeFrame,
             "SI" => Mod::SpinIn,
             "GR" => Mod::Grow {
                 start_scale: fun::GROW_SCALE.0,
@@ -876,12 +880,21 @@ impl Mod {
             // `IRequiresApproachCircles` (Traceable) and `IHidesApproachCircles` (Hidden).
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModHidden.cs, OsuModApproachDifferent.cs (IncompatibleMods)
             // `IRequiresApproachCircles` is Traceable and Approach Different.
-            Hidden { .. } => matches!(other, Traceable | ApproachDifferent(_) | SpinIn),
+            Hidden { .. } => {
+                matches!(
+                    other,
+                    Traceable | ApproachDifferent(_) | SpinIn | FreezeFrame
+                )
+            }
             // Both also list Freeze Frame, which has no variant yet.
             // `IHidesApproachCircles` is Hidden, Spin In, Grow and Deflate.
-            ApproachDifferent(_) => {
-                matches!(other, Hidden { .. } | SpinIn | Grow { .. } | Deflate { .. })
-            }
+            ApproachDifferent(_) => matches!(
+                other,
+                Hidden { .. } | SpinIn | Grow { .. } | Deflate { .. } | FreezeFrame
+            ),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFreezeFrame.cs (IncompatibleMods)
+            // It also lists Depth, which has no variant yet.
+            FreezeFrame => matches!(other, ApproachDifferent(_) | Transform | Hidden { .. }),
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpinIn.cs, OsuModObjectScaleTween.cs (IncompatibleMods)
             // Both also list Depth, which has no variant yet.
             SpinIn => matches!(
@@ -897,9 +910,12 @@ impl Mod {
                 Hidden { .. } | TargetPractice(_) | SpinIn | Grow { .. } | Deflate { .. }
             ),
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTransform.cs, OsuModWiggle.cs (IncompatibleMods)
-            // Both also list Depth, Transform Freeze Frame too, which have no variant yet.
+            // Both also list Depth, which has no variant yet.
             // Wiggle lists `OsuModAutoplay`, which Cinema is not.
-            Transform => matches!(other, Wiggle { .. } | Magnetised { .. } | Repel { .. }),
+            Transform => matches!(
+                other,
+                Wiggle { .. } | Magnetised { .. } | Repel { .. } | FreezeFrame
+            ),
             Wiggle { .. } => matches!(
                 other,
                 Autoplay | Transform | Magnetised { .. } | Repel { .. }
@@ -1041,6 +1057,7 @@ impl GameplayMod for Mod {
             Mod::Wiggle { .. } => "WG",
             Mod::Magnetised { .. } => "MG",
             Mod::Repel { .. } => "RP",
+            Mod::FreezeFrame => "FR",
             Mod::SpinIn => "SI",
             Mod::Grow { .. } => "GR",
             Mod::Deflate { .. } => "DF",
@@ -1131,6 +1148,9 @@ impl GameplayMod for Mod {
         }
         if let Mod::TargetPractice(practice) = self {
             practice.apply(beatmap);
+        }
+        if let Mod::FreezeFrame = self {
+            fun::freeze_frame(beatmap);
         }
         if let Mod::Hidden { .. } = self {
             for object in &mut beatmap.hit_objects {
@@ -1635,7 +1655,7 @@ impl ModSet {
                 hidden_v2(*only_fade_approach_circles, true) * other
             };
             type Combination = (fn(&Mod) -> bool, fn(&Mod) -> bool);
-            let combinations: [Combination; 6] = [
+            let combinations: [Combination; 7] = [
                 (hidden, |m| matches!(m, Mod::Blinds)),
                 (hidden, |m| matches!(m, Mod::Wiggle { .. })),
                 (hidden, |m| matches!(m, Mod::Grow { .. })),
@@ -1644,6 +1664,10 @@ impl ModSet {
                 (
                     |m| matches!(m, Mod::Traceable),
                     |m| matches!(m, Mod::Blinds),
+                ),
+                (
+                    |m| matches!(m, Mod::Flashlight(_)),
+                    |m| matches!(m, Mod::FreezeFrame),
                 ),
             ];
             for (n, (first, second)) in combinations.into_iter().enumerate() {
@@ -1660,6 +1684,11 @@ impl ModSet {
                 taken |= 1 << a | 1 << b;
                 result *= match n {
                     0 | 5 => BLINDS_V2,
+                    // `1 + (flashlightMultiplier(flashlight) - 1) / 2`.
+                    6 => match &self.mods[a] {
+                        Mod::Flashlight(f) => 1.0 + (f.multiplier_v2() - 1.0) / 2.0,
+                        _ => 1.0,
+                    },
                     _ => with_timing(&self.mods[a], &self.mods[b]),
                 };
             }

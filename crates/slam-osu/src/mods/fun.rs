@@ -2,6 +2,9 @@
 
 use slam_formats::osr::SettingValue;
 
+use crate::beatmap::Beatmap;
+use crate::objects::{NestedKind, OsuHitObjectKind};
+
 use super::setting::{
     set_bindable_double_by, set_bindable_float, set_bindable_float_step, set_bindable_int, to_enum,
     to_f64, to_i32,
@@ -284,4 +287,42 @@ pub(super) fn pull_strength_changed(strength: f32) -> bool {
         f64::from(PULL_STRENGTH.0),
         f64::from(0.05f32),
     )
+}
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFreezeFrame.cs (ApplyToBeatmap, applyFadeInAdjustment)
+/// Freeze Frame: every object but a spinner appears when the last new combo before it did,
+/// its preempt longer by the time since that combo's start (0 before the first new combo).
+/// So do a slider's head, tail and first three repeats, by their own start times; ticks are
+/// left, as lazer leaves them for the snaking.
+pub(super) fn freeze_frame(beatmap: &mut Beatmap) {
+    let mut last_new_combo_time = 0.0;
+    for object in &mut beatmap.hit_objects {
+        if object.new_combo {
+            last_new_combo_time = object.start_time;
+        }
+        let start_time = object.start_time;
+        match &mut object.kind {
+            OsuHitObjectKind::Spinner(_) => {}
+            OsuHitObjectKind::Circle => {
+                object.defaults.time_preempt += start_time - last_new_combo_time;
+            }
+            OsuHitObjectKind::Slider(slider) => {
+                object.defaults.time_preempt += start_time - last_new_combo_time;
+                let mut repeats = 0;
+                for nested in &mut slider.nested {
+                    match nested.kind {
+                        NestedKind::Tick { .. } => continue,
+                        NestedKind::Repeat { .. } => {
+                            if repeats > 2 {
+                                continue;
+                            }
+                            repeats += 1;
+                        }
+                        NestedKind::Head | NestedKind::Tail { .. } => {}
+                    }
+                    nested.defaults.time_preempt += nested.start_time - last_new_combo_time;
+                }
+            }
+        }
+    }
 }

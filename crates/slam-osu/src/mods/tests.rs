@@ -1273,7 +1273,9 @@ fn grow_deflate_and_spin_in() {
     let m = Mod::from_acronym;
     assert_eq!(
         second_page_mods_for(ModType::Fun),
-        ["TR", "WG", "SI", "GR", "DF", "AD", "NS", "MG", "RP", "SY"]
+        [
+            "TR", "WG", "SI", "GR", "DF", "AD", "NS", "MG", "RP", "FR", "SY"
+        ]
     );
     // They hide the approach circles that Traceable and Approach Different need.
     for a in ["SI", "GR", "DF"] {
@@ -1379,7 +1381,9 @@ fn magnetised_and_repel() {
     let m = Mod::from_acronym;
     assert_eq!(
         second_page_mods_for(ModType::Fun),
-        ["TR", "WG", "SI", "GR", "DF", "AD", "NS", "MG", "RP", "SY"]
+        [
+            "TR", "WG", "SI", "GR", "DF", "AD", "NS", "MG", "RP", "FR", "SY"
+        ]
     );
     assert!(m("MG").conflicts_with(&m("RP")));
     for a in ["MG", "RP"] {
@@ -1425,4 +1429,27 @@ fn magnetised_and_repel() {
         hd_rp.score_multiplier(&v2),
         multiplier::hidden_v2(false, true)
     );
+}
+
+#[test]
+fn freeze_frame() {
+    let m = Mod::from_acronym;
+    for b in ["AD", "TR", "HD"] {
+        assert!(
+            m("FR").conflicts_with(&m(b)) && m(b).conflicts_with(&m("FR")),
+            "{b}"
+        );
+    }
+    assert!(!m("FR").conflicts_with(&m("GR")));
+    let base = difficulty();
+    let v2 = MultiplierContext {
+        version: MultiplierVersion::V2,
+        difficulty_without_mods: &base,
+    };
+    assert_eq!(m("FR").score_multiplier(&v2), 1.0);
+    // Flashlight with Freeze Frame: half of Flashlight's bonus.
+    let fl = m("FL");
+    let fl_fr = ModSet::new(vec![m("FR"), fl.clone()]).unwrap();
+    let expected = 1.0 + (fl.score_multiplier(&v2) - 1.0) / 2.0;
+    assert!((fl_fr.score_multiplier(&v2) - expected).abs() < 1e-12);
 }

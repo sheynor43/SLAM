@@ -276,3 +276,43 @@ fn repel_pushes_circles_away_from_the_cursor() {
     assert_eq!(run(&ModSet::default()), Some(true));
     assert_eq!(run(&rp), Some(false));
 }
+
+#[test]
+fn freeze_frame_brings_a_combo_in_at_once_and_spinners_keep_their_preempt() {
+    // A combo of two circles, a spinner without a new combo, then a circle, which a spinner
+    // always starts a new combo for.
+    let text = "osu file format v14\n\n[Difficulty]\nCircleSize:5\nOverallDifficulty:0\n\
+                ApproachRate:9\n\n[TimingPoints]\n0,500,4,2,0,100,1,0\n\n[HitObjects]\n\
+                100,100,1000,5,0\n200,100,1500,1,0\n256,192,2000,8,0,2500\n300,300,3000,1,0\n";
+    let file = decode_str(text).unwrap().beatmap;
+    let mut fr = vec![Mod::from_acronym("FR")];
+    let map = Beatmap::from_file_with_mods(file, &mut fr).unwrap();
+    let preempts: Vec<f64> = map
+        .hit_objects
+        .iter()
+        .map(|o| o.defaults.time_preempt)
+        .collect();
+    // AR 9: 600 ms, plus the time since the combo's start for all but the spinner.
+    assert_eq!(preempts, [600.0, 1100.0, 600.0, 600.0]);
+    // Every circle is hit on time, the one after the spinner too.
+    let mut frames = vec![frame(0.0, 256.0, -500.0, NONE); 2];
+    for (time, x, y) in [
+        (1000.0, 100.0, 100.0),
+        (1500.0, 200.0, 100.0),
+        (3000.0, 300.0, 300.0),
+    ] {
+        frames.push(frame(time, x, y, LEFT));
+        frames.push(frame(time + 1.0, x, y, NONE));
+    }
+    let mods = ModSet::new(fr).unwrap();
+    let mut sim = Simulator::new(&map, ReplayInput::new(frames), OsuRules::new(&map, &mods));
+    sim.run();
+    let hits: Vec<(u32, bool)> = sim
+        .log()
+        .events()
+        .iter()
+        .filter(|j| j.object.nested.is_none() && j.object.index != 2)
+        .map(|j| (j.object.index, j.result.is_hit()))
+        .collect();
+    assert_eq!(hits, [(0, true), (1, true), (3, true)]);
+}

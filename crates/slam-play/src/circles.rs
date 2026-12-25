@@ -154,6 +154,9 @@ pub struct CircleMods {
     pub motion: Option<slam_osu::object_motion::ObjectMotion>,
     /// Magnetised or Repel: the cursor pulls the drawables about, where the rules say.
     pub pull: bool,
+    /// Freeze Frame: approach circles start larger, to close in at the usual speed over the
+    /// longer preempt.
+    pub freeze_frame: bool,
 }
 
 impl CircleMods {
@@ -189,6 +192,18 @@ impl CircleMods {
                 .filter(|t| *t != slam_osu::object_tween::ObjectTween::TargetPractice),
             motion: slam_osu::object_motion::ObjectMotion::for_mods(mods),
             pull: slam_osu::object_pull::ObjectPull::for_mods(mods).is_some(),
+            freeze_frame: mods.mods().iter().any(|m| matches!(m, Mod::FreezeFrame)),
+        }
+    }
+
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFreezeFrame.cs (ApplyToDrawableHitObject)
+    /// The approach circle's starting scale for a circle with `time_preempt`: 4, or under
+    /// Freeze Frame 4 times its preempt over the beatmap's own.
+    pub(crate) fn approach_start(&self, time_preempt: f64, original_preempt: f64) -> f32 {
+        if self.freeze_frame {
+            4.0 * (time_preempt / original_preempt) as f32
+        } else {
+            4.0
         }
     }
 
@@ -265,6 +280,8 @@ pub struct CircleVisual {
     /// mods whose first adjustable object is any object, spinners included: Target Practice,
     /// Grow, Deflate and Spin In (`ModWithVisibilityAdjustment.IsFirstAdjustableObject`).
     pub first_object: bool,
+    /// The approach circle's scale at the start of the preempt: 4, more under Freeze Frame.
+    pub approach_start: f32,
     /// When Target Practice's grey starts to lift: a beat and its fade before the start.
     pub undim_time: f64,
 }
@@ -328,6 +345,8 @@ impl CircleVisuals {
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTraceable.cs (IsFirstAdjustableObject)
         let first = beatmap.hit_objects.iter().position(|o| !o.is_spinner());
         let increase_first = mods.adjusts_visibility() && settings.increase_first_object_visibility;
+        let original_preempt =
+            slam_osu::objects::ObjectDefaults::new(&beatmap.difficulty).time_preempt;
         let beatmap_colours =
             beatmap_skin.filter(|s| settings.beatmap_colours && !s.ini().combo_colours.is_empty());
         let circles = beatmap
@@ -349,6 +368,7 @@ impl CircleVisuals {
                     number: u32::try_from(o.combo.index_in_current_combo + 1).unwrap_or(0),
                     increased_visibility: increase_first && first == Some(i),
                     first_object: settings.increase_first_object_visibility && i == 0,
+                    approach_start: mods.approach_start(o.defaults.time_preempt, original_preempt),
                     // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyNormalVisibilityState)
                     undim_time: o.start_time
                         - beatmap
@@ -570,7 +590,7 @@ pub fn circle_pose(
         number_alpha: number_alpha.value(1.0, time),
         number_scale: number_scale.value(1.0, time),
         approach_alpha: approach_alpha.value(0.0, time),
-        approach_scale: approach_scale.value(4.0, time),
+        approach_scale: approach_scale.value(circle.approach_start, time),
         kiai_flash: 0.0,
         object_scale: object_scale.value(1.0, time),
         object_tint: object_tint.value(1.0, time),
@@ -1001,6 +1021,7 @@ mod tests {
             number: 1,
             increased_visibility: false,
             first_object: false,
+            approach_start: 4.0,
             undim_time: f64::NEG_INFINITY,
         }
     }
@@ -1017,6 +1038,7 @@ mod tests {
                 tween: None,
                 motion: None,
                 pull: false,
+                freeze_frame: false,
             },
             ok_window: OK,
             meh_window: MEH,
@@ -1156,6 +1178,7 @@ mod tests {
         let first = CircleVisual {
             increased_visibility: true,
             first_object: true,
+            approach_start: 4.0,
             ..circle(fade_in)
         };
         let s = style(Some(false), false);
@@ -1214,6 +1237,7 @@ mod tests {
                 tween: None,
                 motion: None,
                 pull: false,
+                freeze_frame: false,
             }
         );
     }
@@ -1265,6 +1289,7 @@ mod tests {
         let first = CircleVisual {
             increased_visibility: true,
             first_object: true,
+            approach_start: 4.0,
             ..circle(400.0)
         };
         let p = circle_pose(&first, None, APPEAR + 400.0, &traceable_style());
@@ -1402,6 +1427,7 @@ mod tests {
         let first = CircleVisual {
             increased_visibility: true,
             first_object: true,
+            approach_start: 4.0,
             ..c
         };
         let pose = circle_pose(&first, None, appear + 100.0, &style);

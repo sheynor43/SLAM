@@ -480,6 +480,7 @@ impl OsuRules {
                         .object_pull
                         .filter(|_| matches!(kind, Kind::Circle | Kind::Slider(_)))
                         .map(|_| o.stacked_position()),
+                    gate: 0.0,
                     pull_bounds: match (options.object_pull, kind) {
                         (Some(ObjectPull::Repel { .. }), Kind::Slider(_)) => {
                             Some(crate::generation::movement_bounds(o))
@@ -489,14 +490,16 @@ impl OsuRules {
                 }
             })
             .collect();
-        // Every object has the same preempt, so lifetimes start in start time order, which
-        // `live_range` relies on. Mods that change the preempt per object (Freeze Frame) are not
-        // supported.
-        debug_assert!(
-            objects
-                .windows(2)
-                .all(|w| w[0].lifetime_start <= w[1].lifetime_start)
-        );
+        // Lifetimes start in start time order when every object has the same preempt. Freeze
+        // Frame gives each object its own, and a spinner keeps the usual one: each object's
+        // gate is the earliest lifetime start from it on, so that `live_range` reaches every
+        // object alive.
+        let mut objects = objects;
+        let mut gate = f64::INFINITY;
+        for o in objects.iter_mut().rev() {
+            gate = gate.min(o.lifetime_start);
+            o.gate = gate;
+        }
         OsuRules {
             remaining: objects.len(),
             objects,
@@ -803,13 +806,13 @@ impl OsuRules {
         }
     }
 
-    /// The live objects that may be alive at `time`, in start time order: lifetimes start in
-    /// start time order, since every object has the same preempt.
+    /// The live objects that may be alive at `time`, in start time order: up to the last whose
+    /// lifetime has started.
     fn live_range(&self, time: f64) -> std::ops::Range<usize> {
         let end = self.head
             + self.objects[self.head..]
                 .iter()
-                .take_while(|o| o.lifetime_start <= time)
+                .take_while(|o| o.gate <= time)
                 .count();
         self.head..end
     }

@@ -493,3 +493,26 @@ fn grow_spares_the_first_object_even_a_spinner_hidden_the_first_circle() {
     assert!(first.increased_visibility && !first.first_object);
     assert!(!visuals.get(2).unwrap().first_object);
 }
+
+#[test]
+fn freeze_frame_approach_circles_start_larger_by_the_longer_preempt() {
+    use slam_osu::GameplayMod;
+    let osu = "osu file format v14\n\n[Difficulty]\nApproachRate:9\n\n[TimingPoints]\n\
+               0,500,4,2,0,100,1,0\n\n[HitObjects]\n100,100,1000,5,0\n200,200,1300,1,0\n";
+    let mut map = Beatmap::decode(osu.as_bytes()).unwrap();
+    let mut fr = Mod::from_acronym("FR");
+    fr.apply_to_beatmap(&mut map);
+    let default_dir = TempDir::new("default", None);
+    let chain = SkinChain::new(None, Skin::load(&default_dir.0).unwrap());
+    let mods = ModSet::new(vec![fr]).unwrap();
+    let visuals = CircleVisuals::new(
+        &map,
+        CircleMods::new(&mods),
+        CircleSettings::default(),
+        None,
+        &chain,
+    );
+    assert_eq!(visuals.get(0).unwrap().approach_start, 4.0);
+    // 900 ms of preempt where AR 9 gives 600: it closes in at the same speed.
+    assert_eq!(visuals.get(1).unwrap().approach_start, 4.0 * 1.5);
+}

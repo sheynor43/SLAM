@@ -267,6 +267,8 @@ impl SliderVisuals {
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModWithVisibilityAdjustment.cs (ApplyToDrawableHitObject, isObjectEqualToOrNestedIn)
         let first = beatmap.hit_objects.iter().position(|o| !o.is_spinner());
         let increase_first = mods.adjusts_visibility() && settings.increase_first_object_visibility;
+        let original_preempt =
+            slam_osu::objects::ObjectDefaults::new(&beatmap.difficulty).time_preempt;
         let beatmap_colours =
             beatmap_skin.filter(|s| settings.beatmap_colours && !s.ini().combo_colours.is_empty());
         let mut gradients: Vec<SliderGradient> = Vec::new();
@@ -351,6 +353,8 @@ impl SliderVisuals {
                         number: u32::try_from(o.combo.index_in_current_combo + 1).unwrap_or(0),
                         increased_visibility,
                         first_object: settings.increase_first_object_visibility && i == 0,
+                        approach_start: mods
+                            .approach_start(head.defaults.time_preempt, original_preempt),
                         // Target Practice has no sliders.
                         undim_time: f64::NEG_INFINITY,
                     },
