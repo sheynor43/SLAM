@@ -89,6 +89,15 @@ fn the_flashlight_grows_in_breaks_and_shrinks_after_the_fade() {
         is_break_time: true,
         ..frame(0.0)
     };
+    // It grows from its size at no combo.
+    light.update(
+        &layout,
+        &CoverFrame {
+            time: -1000.0,
+            ..in_break
+        },
+    );
+    assert_eq!(light.size(), 125.0);
     light.update(&layout, &in_break);
     assert_eq!(light.size(), 312.5);
     light.update(&layout, &frame(100.0));
@@ -96,6 +105,23 @@ fn the_flashlight_grows_in_breaks_and_shrinks_after_the_fade() {
     light.update(&layout, &frame(100.0 + BREAK_FADE_DURATION - 1.0));
     assert_eq!(light.size(), 312.5);
     light.update(&layout, &frame(100.0 + BREAK_FADE_DURATION + 10.0));
+    assert!(light.size() < 312.5);
+    // A combo change in the fade sizes it by the combo at once.
+    let mut light = Flashlight::new(FlashlightSettings::default());
+    light.update(
+        &layout,
+        &CoverFrame {
+            time: -1000.0,
+            ..in_break
+        },
+    );
+    light.update(&layout, &in_break);
+    light.update(&layout, &frame(100.0));
+    let combo = CoverFrame {
+        combo: 1,
+        ..frame(110.0)
+    };
+    light.update(&layout, &combo);
     assert!(light.size() < 312.5);
 }
 

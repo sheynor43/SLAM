@@ -151,6 +151,8 @@ pub struct Flashlight {
     /// When the last break ended (`is_break_time` turned false).
     break_left: Option<f64>,
     was_break: bool,
+    /// The combo at the last frame.
+    combo: u32,
     restarts: u32,
 }
 
@@ -165,6 +167,7 @@ impl Flashlight {
             time: None,
             break_left: None,
             was_break: false,
+            combo: 0,
             restarts: 0,
         }
     }
@@ -229,20 +232,23 @@ impl Flashlight {
         if self.was_break && !frame.is_break_time {
             self.break_left = Some(frame.time);
         }
+        // A change of combo after the break sizes the light at once, by the combo.
+        if frame.combo != self.combo {
+            self.break_left = None;
+        }
+        self.combo = frame.combo;
         self.was_break = frame.is_break_time;
         let in_break = frame.is_break_time
             || self
                 .break_left
                 .is_some_and(|left| frame.time < left + BREAK_FADE_DURATION);
+        // The light starts at its size at no combo and, like lazer's, moves to its first
+        // size from there: before the first object that is the break's size. Each new size
+        // is a linear transform, as long as the size changes by.
         let target = self.target_size(frame.combo, in_break);
-        if self.time.is_none() {
-            self.size = target;
-        } else {
-            // A linear transform to each new size, as long as the size changes by.
-            let step = (elapsed * SCALE_SPEED * f64::from(FLASHLIGHT_SIZE)) as f32;
-            let delta = target - self.size;
-            self.size += delta.clamp(-step, step);
-        }
+        let step = (elapsed * SCALE_SPEED * f64::from(FLASHLIGHT_SIZE)) as f32;
+        let delta = target - self.size;
+        self.size += delta.clamp(-step, step);
         self.dim = if frame.slider_held { SLIDER_DIM } else { 0.0 };
         self.time = Some(frame.time);
     }

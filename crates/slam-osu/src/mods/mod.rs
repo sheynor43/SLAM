@@ -88,6 +88,10 @@ pub trait GameplayMod {
     /// The mod's acronym, e.g. `DT`.
     fn acronym(&self) -> &str;
 
+    /// Changes the converted objects before the difficulty mods and the defaults
+    /// (lazer's `IApplicableAfterBeatmapConversion`).
+    fn apply_after_conversion(&self, _objects: &mut [OsuHitObject]) {}
+
     /// Changes the difficulty settings before the objects get their defaults
     /// (lazer's `IApplicableToDifficulty`).
     fn apply_to_difficulty(&self, _difficulty: &mut Difficulty) {}
@@ -742,6 +746,19 @@ impl GameplayMod for Mod {
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModHardRock.cs (ApplyToDifficulty)
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModHardRock.cs (ApplyToDifficulty)
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModStrictTracking.cs (ApplyToBeatmap, StrictTrackingSlider)
+    fn apply_after_conversion(&self, objects: &mut [OsuHitObject]) {
+        if let Mod::StrictTracking = self {
+            // Lazer swaps each slider for a copy that does not copy `GenerateTicks`, so the
+            // copies make ticks even where the beat length turned them off.
+            for object in objects {
+                if let OsuHitObjectKind::Slider(slider) = &mut object.kind {
+                    slider.generate_ticks = true;
+                }
+            }
+        }
+    }
+
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModEasy.cs (ApplyToDifficulty)
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModEasy.cs (ApplyToDifficulty)
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModDifficultyAdjust.cs (ApplySettings)

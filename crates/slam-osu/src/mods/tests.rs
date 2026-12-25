@@ -899,3 +899,23 @@ fn flashlight_silvers_the_rank_and_accuracy_challenge_restarts() {
     assert!(ac.restart_on_fail());
     assert_eq!(ModSet::from_legacy(legacy::FLASHLIGHT).mods(), &[fl]);
 }
+
+#[test]
+fn strict_tracking_sliders_make_ticks_where_the_beat_length_turned_them_off() {
+    // An inherited point with a NaN beat length turns the ticks off (`GenerateTicks`).
+    let text = "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,2,0,100,1,0\n0,NaN,4,2,0,100,0,0\n\n[HitObjects]\n0,192,1000,2,0,L|400:192,1,400\n";
+    let ticks = |mods: &mut [Mod]| {
+        let file = slam_formats::osu::decode_str(text).unwrap().beatmap;
+        let map = Beatmap::from_file_with_mods(file, mods).unwrap();
+        let OsuHitObjectKind::Slider(slider) = &map.hit_objects[0].kind else {
+            panic!("a slider");
+        };
+        slider
+            .nested
+            .iter()
+            .filter(|n| matches!(n.kind, crate::objects::NestedKind::Tick { .. }))
+            .count()
+    };
+    assert_eq!(ticks(&mut []), 0);
+    assert!(ticks(&mut [Mod::StrictTracking]) > 0);
+}
