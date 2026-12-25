@@ -87,8 +87,8 @@ pub(super) const MOD_HOTKEY_ROWS: [&[u16]; 3] = [
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Overlays/Mods/Input/ClassicModHotkeyHandler.cs (mod_type_lookup)
 /// Stable's mod keys (ADR-0155): Q W E, A S D F G, Z V; a key of two mods steps between
-/// them. Mods SLAM lacks (Flashlight, Blinds, Cinema) are left out.
-pub(super) const CLASSIC_MOD_HOTKEYS: [(u16, &[&str]); 9] = [
+/// them. Mods SLAM lacks (Cinema) are left out.
+pub(super) const CLASSIC_MOD_HOTKEYS: [(u16, &[&str]); 10] = [
     (20, &["EZ"]),
     (26, &["NF"]),
     (8, &["HT", "DC"]),
@@ -96,6 +96,7 @@ pub(super) const CLASSIC_MOD_HOTKEYS: [(u16, &[&str]); 9] = [
     (22, &["SD", "PF"]),
     (7, &["DT", "NC"]),
     (9, &["HD", "TC"]),
+    (10, &["FL", "BL"]),
     (29, &["RX"]),
     (25, &["AT"]),
 ];
@@ -228,8 +229,8 @@ impl ShellState {
     /// Stable's mod key `scancode` as the tile it toggles (ADR-0155): the key's only mod;
     /// of two, the one after the selected one (Shift: before), none past either end, which
     /// toggles the selected one off. The panel drops the other of the two, as they exclude
-    /// each other. Only the first three columns have keys, as in lazer. Does not allocate.
-    fn classic_mod_hotkey(&self, scancode: u16) -> Option<SongSelectInput> {
+    /// each other. The first three columns have keys, as in lazer, and the second page's increase (ADR-0300). Does not allocate.
+    pub(super) fn classic_mod_hotkey(&self, scancode: u16) -> Option<SongSelectInput> {
         let (_, acronyms) = CLASSIC_MOD_HOTKEYS
             .iter()
             .find(|(code, _)| *code == scancode)?;
@@ -237,8 +238,13 @@ impl ShellState {
         // The key's mods in the panel, in column order, at most two.
         let mut matching = [(0, 0, false); 2];
         let mut count = 0;
-        let hotkey_columns = slam_ui::song_select::mod_select::HOTKEY_COLUMNS;
-        for (column, mods) in columns.iter().enumerate().take(hotkey_columns) {
+        // The first page's first columns, and the second page's difficulty increase
+        // (Flashlight and Blinds, ADR-0300).
+        for (column, mods) in columns
+            .iter()
+            .enumerate()
+            .filter(|&(c, _)| slam_ui::song_select::mod_select::has_hotkey_column(c))
+        {
             for (index, acronym) in mods.iter().enumerate() {
                 if count < matching.len() && acronyms.contains(acronym) {
                     let active = self.selected_mods.get(acronym).is_some();

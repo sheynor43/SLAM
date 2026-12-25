@@ -144,7 +144,7 @@ impl ShellState {
         let mut mod_kinds = [u8::MAX; CARD_MODS];
         for (kind, acronym) in mod_kinds.iter_mut().zip(mods.iter()) {
             if let Some(column) = columns.iter().position(|c| c.contains(&acronym)) {
-                *kind = column as u8;
+                *kind = slam_ui::song_select::mod_select::column_kind(column) as u8;
             }
         }
         let map = self.file(set, difficulty).cloned();

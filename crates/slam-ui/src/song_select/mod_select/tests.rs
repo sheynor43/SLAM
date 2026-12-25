@@ -8,6 +8,11 @@ const COLUMNS: ModColumns = [
     &["AT", "RX"],
     &["DA", "CL"],
     &[],
+    &[],
+    &[],
+    &[],
+    &[],
+    &[],
 ];
 
 fn layout_at(width: f32, height: f32) -> ModSelectLayout {
@@ -102,7 +107,7 @@ fn a_window_too_narrow_for_the_panel_draws_it_smaller() {
     let theme = |ui_scale: f32| Theme::new(Default::default(), ui_scale);
     let at = |width: f32, ui_scale: f32| {
         let mut layout = ModSelectLayout::new(width, 1080.0, &theme(ui_scale));
-        layout.place([4, 7, 3, 3, 0]);
+        layout.place([4, 7, 3, 3, 0, 0, 0, 0, 0, 0]);
         layout
     };
     // Wide enough at 0.8: as large as the menu scale has it.
@@ -255,7 +260,7 @@ fn flags_are_set_by_the_application() {
     panel.set_active(1, 3, true);
     panel.set_active(1, 40, true);
     assert!(panel.is_active(1, 3));
-    assert_eq!(panel.active_flags(), [0, 1 << 3, 0, 0, 0]);
+    assert_eq!(panel.active_flags(), [0, 1 << 3, 0, 0, 0, 0, 0, 0, 0, 0]);
     panel.set_active(1, 3, false);
     assert!(!panel.is_active(1, 3));
 }
@@ -1008,7 +1013,7 @@ fn a_large_menu_scale_leaves_the_mods_names_whole() {
     let at = |ui_scale: f32| {
         let theme = Theme::new(Default::default(), ui_scale);
         let mut layout = ModSelectLayout::new(1920.0, 1080.0, &theme);
-        layout.place([4, 7, 3, 3, 0]);
+        layout.place([4, 7, 3, 3, 0, 0, 0, 0, 0, 0]);
         layout
     };
     let usual = at(0.8);

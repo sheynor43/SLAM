@@ -19,9 +19,10 @@ pub(super) enum Button {
     Deselect,
     Random,
     Save,
+    Page,
 }
 
-const BUTTONS: usize = 4;
+const BUTTONS: usize = 5;
 
 fn button_slot(button: Button) -> usize {
     match button {
@@ -29,6 +30,7 @@ fn button_slot(button: Button) -> usize {
         Button::Deselect => 1,
         Button::Random => 2,
         Button::Save => 3,
+        Button::Page => 4,
     }
 }
 
@@ -38,6 +40,7 @@ fn button_of(hover: ModHover) -> Option<Button> {
         ModHover::Deselect => Some(Button::Deselect),
         ModHover::Random => Some(Button::Random),
         ModHover::SavePreset => Some(Button::Save),
+        ModHover::Page => Some(Button::Page),
         _ => None,
     }
 }
@@ -268,6 +271,8 @@ pub(super) struct Accordion {
     closing_height: Towards,
     closing_fade: Towards,
     scroll: [Towards; MAX_COLUMNS + 1],
+    /// The pages scrolling to the page shown (ADR-0300).
+    page: Towards,
     since_ns: u64,
     started: bool,
 }
@@ -324,6 +329,16 @@ impl Accordion {
         }
         let moving = !fresh && now_ns.saturating_sub(self.since_ns) < move_ns && self.since_ns > 0;
         let mut out = *flow;
+        let page_ns = match theme.animations {
+            Animations::Full => Theme::ns(theme.mod_page_ms),
+            Animations::Reduced | Animations::Off => 1,
+        };
+        if fresh {
+            self.page = Towards::rest(flow.page, now_ns);
+        } else {
+            self.page.aim(flow.page, now_ns, page_ns, ease);
+        }
+        out.page = self.page.at(now_ns, page_ns, ease);
         for (i, scroll) in self.scroll.iter_mut().enumerate() {
             let to = flow.scroll[i];
             if moving {
@@ -557,7 +572,18 @@ mod tests {
     const MS: u64 = 1_000_000;
 
     fn open() -> ModSelectSnapshot {
-        let mut panel = ModSelect::new([&["EZ", "NF"], &["HR"], &[], &[], &[]]);
+        let mut panel = ModSelect::new([
+            &["EZ", "NF"],
+            &["HR"],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+        ]);
         panel.open();
         panel.snapshot()
     }

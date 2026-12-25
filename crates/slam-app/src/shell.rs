@@ -24,7 +24,7 @@ use slam_input::{
 };
 use slam_osu::mods::{
     APPROACH_RATE_STEP, Mod, ModSet, ModType, SPEED_STEP, SliderBounds, SpeedHotkeys,
-    change_approach_rate, mods_for,
+    change_approach_rate, mods_for, second_page_mods_for,
 };
 use slam_osu::statistics::{adjusted_display_difficulty, round_bpm};
 use slam_osu::{Difficulty, RulesProfile};

@@ -34,6 +34,8 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-name-mr",
     "song-select-mods-name-sd",
     "song-select-mods-name-pf",
+    "song-select-mods-name-fl",
+    "song-select-mods-name-ac",
     "song-select-mods-setting-retries",
     "song-select-mods-setting-speed-decrease",
     "song-select-mods-setting-speed-increase",
@@ -52,9 +54,16 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-setting-reflection",
     "song-select-mods-setting-fail-on-slider-tail",
     "song-select-mods-setting-restart",
+    "song-select-mods-setting-follow-delay",
+    "song-select-mods-setting-size-multiplier",
+    "song-select-mods-setting-combo-based-size",
+    "song-select-mods-setting-minimum-accuracy",
+    "song-select-mods-setting-accuracy-judge-mode",
     "song-select-mods-mirror-horizontal",
     "song-select-mods-mirror-vertical",
     "song-select-mods-mirror-both",
+    "song-select-mods-accuracy-maximum",
+    "song-select-mods-accuracy-standard",
 ];
 
 /// The key of a mod's name.
@@ -71,6 +80,8 @@ fn name_key(acronym: &str) -> Option<&'static str> {
         "MR" => "song-select-mods-name-mr",
         "SD" => "song-select-mods-name-sd",
         "PF" => "song-select-mods-name-pf",
+        "FL" => "song-select-mods-name-fl",
+        "AC" => "song-select-mods-name-ac",
         _ => return None,
     })
 }
@@ -96,6 +107,11 @@ fn label_key(acronym: &str, key: &str) -> Option<&'static str> {
         (_, "reflection") => "song-select-mods-setting-reflection",
         (_, "fail_on_slider_tail") => "song-select-mods-setting-fail-on-slider-tail",
         (_, "restart") => "song-select-mods-setting-restart",
+        (_, "follow_delay") => "song-select-mods-setting-follow-delay",
+        (_, "size_multiplier") => "song-select-mods-setting-size-multiplier",
+        (_, "combo_based_size") => "song-select-mods-setting-combo-based-size",
+        (_, "minimum_accuracy") => "song-select-mods-setting-minimum-accuracy",
+        (_, "accuracy_judge_mode") => "song-select-mods-setting-accuracy-judge-mode",
         _ => return None,
     })
 }
@@ -107,6 +123,12 @@ fn choice_keys(key: &str) -> [&'static str; MAX_CHOICES] {
             "song-select-mods-mirror-horizontal",
             "song-select-mods-mirror-vertical",
             "song-select-mods-mirror-both",
+        ],
+        // By raw value: maximum achievable is 0.
+        "accuracy_judge_mode" => [
+            "song-select-mods-accuracy-maximum",
+            "song-select-mods-accuracy-standard",
+            "",
         ],
         _ => [""; MAX_CHOICES],
     }

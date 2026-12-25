@@ -14,7 +14,7 @@ pub enum RulesProfile {
     /// osu!lazer's rules (the default); Classic is offered.
     #[default]
     Lazer,
-    /// osu!stable's rules; Classic is not offered.
+    /// osu!stable's rules; Classic, Strict Tracking and Accuracy Challenge are not offered.
     Stable,
 }
 
@@ -36,10 +36,13 @@ impl RulesProfile {
     }
 
     /// Whether the mod with `acronym` (any letter case) can be selected in this profile.
+    /// Stable's rules have no use for the mods that change lazer's judgement: Classic, and
+    /// Strict Tracking and Accuracy Challenge (ADR-0300).
     pub fn offers_mod(self, acronym: &str) -> bool {
+        const LAZER_ONLY: [&str; 3] = ["CL", "ST", "AC"];
         match self {
             RulesProfile::Lazer => true,
-            RulesProfile::Stable => !acronym.eq_ignore_ascii_case("CL"),
+            RulesProfile::Stable => !LAZER_ONLY.iter().any(|a| a.eq_ignore_ascii_case(acronym)),
         }
     }
 
@@ -82,7 +85,7 @@ mod tests {
     }
 
     #[test]
-    fn stable_drops_classic_only() {
+    fn stable_drops_classic_and_lazer_judgement_mods() {
         let mods = set(&["HD", "CL", "DT"]);
         assert_eq!(
             acronyms(&RulesProfile::Stable.offered_mods(&mods)),
@@ -93,6 +96,9 @@ mod tests {
             ["HD", "CL", "DT"]
         );
         assert!(!RulesProfile::Stable.offers_mod("cl"));
+        assert!(!RulesProfile::Stable.offers_mod("ST"));
+        assert!(!RulesProfile::Stable.offers_mod("ac"));
         assert!(RulesProfile::Stable.offers_mod("HR"));
+        assert!(RulesProfile::Stable.offers_mod("FL"));
     }
 }

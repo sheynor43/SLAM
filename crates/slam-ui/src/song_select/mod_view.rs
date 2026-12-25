@@ -17,9 +17,10 @@ use super::mod_anim::{Accordion, Button, CHIP_COUNT, ChipShapes, EffectRoll, Mod
 use slam_text::FontRegistry;
 
 use super::mod_select::{
-    Flow, HOTKEY_COLUMNS, MAX_COLUMN_MODS, MAX_COLUMNS, MAX_PRESETS, MAX_SETTING_ROWS, ModEffect,
+    COLUMN_KINDS, Flow, MAX_COLUMN_MODS, MAX_COLUMNS, MAX_PRESETS, MAX_SETTING_ROWS, ModEffect,
     ModHover, ModSelectLayout, ModSelectSnapshot, PRESETS_COLUMN, PresetEntry, SEARCH_ICON,
-    SettingRowKind, TileBlockers, TileFlags, TileMeasure, TileMultipliers, push_multiplier,
+    SettingRowKind, TileBlockers, TileFlags, TileMeasure, TileMultipliers, column_kind,
+    has_hotkey_column, page_of, push_multiplier,
 };
 use super::{ModColumns, SearchQuery};
 use crate::anim::{Towards, ease_in_out_cubic};
@@ -178,7 +179,8 @@ pub(super) struct ModPanelView {
     lift: Towards,
     lifted: Option<f32>,
     tip: Tip,
-    column_titles: [Line; MAX_COLUMNS],
+    /// By [`column_kind`].
+    column_titles: [Line; COLUMN_KINDS],
     presets_title: Line,
     acronyms: Vec<Vec<Line>>,
     names: Vec<Vec<Line>>,
@@ -451,7 +453,7 @@ impl ModPanelView {
         }
         let tip_room = (m.tip_width - 2.0 * m.tip_pad) * layout.scale;
         for (column, (names, descs)) in self.names.iter_mut().zip(&mut self.descs).enumerate() {
-            let hotkey = theme.hotkey_hints && column < HOTKEY_COLUMNS;
+            let hotkey = theme.hotkey_hints && has_hotkey_column(column);
             for (name, desc) in names.iter_mut().zip(descs.iter_mut()) {
                 // A long name wraps to a second line within the tile.
                 ts.lay_out_ellipsis(name, faces.name, layout.name_width(column, hotkey), 2);
@@ -657,7 +659,7 @@ impl ModPanelView {
                     }
                     let room = (layout.mock.tip_width - 2.0 * layout.mock.tip_pad) * layout.scale;
                     ts.lay_out_ellipsis(line, faces.reason, room, 4);
-                    let hotkey = theme.hotkey_hints && column < HOTKEY_COLUMNS;
+                    let hotkey = theme.hotkey_hints && has_hotkey_column(column);
                     let block = &mut self.blocks[column][index];
                     block.text.clear();
                     let mods = line.text.strip_prefix(self.labels.incompatible.as_str());
@@ -855,14 +857,24 @@ impl ModPanelView {
         // first block of a column one step after the column on its left.
         let mut slot = 0;
         self.draw_presets(p, snapshot, presets, layout, theme, slot, dim);
+        // The pages (ADR-0300): only the shown one's columns, but both while they move, cut
+        // to the band the columns show in.
+        let page = layout.page();
+        let window = layout.page_window();
         for column in 0..MAX_COLUMNS {
-            if !layout.has_visible(column, &snapshot.flow) {
+            let away = (page_of(column) as f32 - page).abs();
+            if away >= 1.0 || !layout.has_visible(column, &snapshot.flow) {
                 continue;
             }
+            // The blocks of the page shown rise in; the other page's take the same steps.
             slot += 1;
+            let from = (p.mark)();
             self.draw_column(
                 p, snapshot, layout, theme, column, slot, dim, dimmer, now_ns,
             );
+            if away > 0.0 {
+                (p.clip)(from, window.y, window.y + window.height);
+            }
         }
         p.layer.set(1.0);
         // The effect chips are the title's row: they come with it, not on their own.
@@ -1614,10 +1626,11 @@ impl ModPanelView {
         let flow = &snapshot.flow;
         let dy = 0.0;
         let down = |r: Rect| Rect { y: r.y + dy, ..r };
-        let tint = theme.mod_column_tints[column % theme.mod_column_tints.len()];
+        let kind = column_kind(column);
+        let tint = theme.mod_column_tints[kind];
         let plate = down(layout.column_rect(column, flow));
         let plate_from = (p.mark)();
-        self.draw_plate(p, &plate, tint, &self.column_titles[column], theme, layout);
+        self.draw_plate(p, &plate, tint, &self.column_titles[kind], theme, layout);
         self.rise_in(p, plate_from, slot, theme, s);
         let mut block = slot;
         let clip = down(layout.column_clip(column));
@@ -2012,6 +2025,31 @@ impl ModPanelView {
             }
             press(p, from, &area, feel.scale());
         }
+        // The arrow to the other page (ADR-0300): down on the first, up on the second.
+        let area = layout.page_button;
+        if area.width > 0.0 {
+            let feel = self.anim.button(Button::Page);
+            let from = (p.mark)();
+            (p.rect)(
+                &area,
+                mix(theme.bg[3], theme.bg[2], feel.hover),
+                Look::Radius(m.tile_radius - 2.0),
+            );
+            let side = area.height * 0.5;
+            let icon = Rect {
+                x: area.x + (area.width - side) / 2.0,
+                y: area.y + (area.height - side) / 2.0,
+                width: side,
+                height: side,
+            };
+            let up = layout.page() >= 0.5;
+            (p.icon)(
+                &icon,
+                theme.text,
+                if up { Icon::ChevronUp } else { Icon::Chevron },
+            );
+            press(p, from, &area, feel.scale());
+        }
         if !theme.hotkey_hints {
             return;
         }
@@ -2344,7 +2382,18 @@ mod tests {
     fn a_tooltip_waits_for_the_pointer_to_rest_and_moves_on_without_waiting() {
         const MS: u64 = 1_000_000;
         let theme = Theme::default();
-        let mut panel = ModSelect::new([&["EZ", "NF"], &["HR"], &[], &[], &[]]);
+        let mut panel = ModSelect::new([
+            &["EZ", "NF"],
+            &["HR"],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+            &[],
+        ]);
         panel.open();
         let mut snapshot = panel.snapshot();
         let mut tip = Tip::default();

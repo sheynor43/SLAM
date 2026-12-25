@@ -25,13 +25,44 @@ pub use settings::{
     MAX_SETTING_ROWS, SettingRow, SettingRowKind, SettingValue, settings_height,
 };
 
-/// Columns of mods, lazer's: difficulty reduction, difficulty increase, automation,
-/// conversion, fun (ADR-0152). A column without mods is not shown.
-pub const MAX_COLUMNS: usize = 5;
+/// Columns of mods on a page, lazer's types: difficulty reduction, difficulty increase,
+/// automation, conversion, fun (ADR-0152); the second page has system in place of difficulty
+/// reduction, after fun (ADR-0300). A column without mods is not shown.
+pub const PAGE_COLUMNS: usize = 5;
+/// Pages of columns: the mods SLAM had first, and the rest of lazer's below (ADR-0300).
+pub const PAGES: usize = 2;
+/// Columns of mods of both pages: the first page's, then the second's.
+pub const MAX_COLUMNS: usize = PAGE_COLUMNS * PAGES;
+/// Kinds of columns, by their title and tint: lazer's six mod types.
+pub const COLUMN_KINDS: usize = 6;
+
+/// The page of `column`.
+pub const fn page_of(column: usize) -> usize {
+    column / PAGE_COLUMNS
+}
+
+/// The kind of `column` (ADR-0300), the index of its title and tint: 0 difficulty
+/// reduction, 1 difficulty increase, 2 automation, 3 conversion, 4 fun, 5 system.
+pub const fn column_kind(column: usize) -> usize {
+    const KINDS: [usize; MAX_COLUMNS] = [0, 1, 2, 3, 4, 1, 2, 3, 4, 5];
+    if column < MAX_COLUMNS {
+        KINDS[column]
+    } else {
+        0
+    }
+}
 /// Most tiles of a column; the flags of a column are a `u16`.
 pub const MAX_COLUMN_MODS: usize = 16;
-/// The first columns have keyboard hotkeys, as in lazer; conversion and fun do not.
+/// The first columns of the first page have keyboard hotkeys, as in lazer; conversion, fun
+/// and the second page do not.
 pub const HOTKEY_COLUMNS: usize = 3;
+
+/// Whether a tile of `column` may have a hotkey: the first page's first columns, and the
+/// second page's difficulty increase, where stable's keys find Flashlight and Blinds
+/// (ADR-0300).
+pub const fn has_hotkey_column(column: usize) -> bool {
+    column < HOTKEY_COLUMNS || column == PAGE_COLUMNS
+}
 /// Most presets the presets column holds (ADR-0242).
 pub const MAX_PRESETS: usize = 12;
 /// The index of the presets column among the scrolled columns (after the mod columns).
@@ -136,6 +167,8 @@ pub struct Flow {
     /// The form that keeps the current mods as a preset is open in place of the "save"
     /// row.
     pub save_form: bool,
+    /// The page the columns show (ADR-0300): 0 or 1, in between while the drawn flow moves.
+    pub page: f32,
 }
 
 impl Default for Flow {
@@ -149,6 +182,7 @@ impl Default for Flow {
             presets: 0,
             preset_skins: 0,
             save_form: false,
+            page: 0.0,
         }
     }
 }
@@ -361,6 +395,8 @@ pub enum ModHover {
     Search,
     Deselect,
     Random,
+    /// The arrow to the other page (ADR-0300).
+    Page,
     /// The parts of the open save form.
     SaveName,
     SaveKeep,
@@ -512,6 +548,42 @@ impl ModSelect {
 
     pub fn open(&mut self) {
         self.open = true;
+    }
+
+    /// The page the columns show (ADR-0300).
+    pub fn page(&self) -> usize {
+        self.flow.page as usize
+    }
+
+    /// Whether the second page has mods (its arrow shows).
+    pub fn has_second_page(&self) -> bool {
+        self.columns[PAGE_COLUMNS..].iter().any(|c| !c.is_empty())
+    }
+
+    /// Shows `page` (ADR-0300): settings hanging under a tile of the other page close, and
+    /// the pointer's hover over its tiles goes. The second page shows only with mods on it.
+    pub fn show_page(&mut self, page: usize) {
+        let page = if page > 0 && self.has_second_page() {
+            1
+        } else {
+            0
+        };
+        if page == self.page() {
+            return;
+        }
+        self.flow.page = page as f32;
+        if self
+            .customise
+            .open_tile()
+            .is_some_and(|(c, _)| page_of(c) != page)
+        {
+            self.collapse_customisation();
+        }
+        if let ModHover::Tile(c, _) | ModHover::Gear(c, _) = self.hover
+            && page_of(c) != page
+        {
+            self.hover = ModHover::None;
+        }
     }
 
     /// Closes the panel: the settings close, the search clears.
@@ -1021,6 +1093,21 @@ impl ModSelect {
             self.flow.visible[column] = visible;
         }
         self.flow.scroll = [0.0; MAX_COLUMNS + 1];
+        // The search finds mods on both pages: with nothing on the page shown and something
+        // on the other, the other shows (ADR-0300).
+        if !query.is_empty() {
+            let found = |page: usize| {
+                self.flow.visible[page * PAGE_COLUMNS..(page + 1) * PAGE_COLUMNS]
+                    .iter()
+                    .zip(&self.columns[page * PAGE_COLUMNS..])
+                    .any(|(&visible, mods)| visible & ((1u32 << mods.len()) - 1) as u16 != 0)
+            };
+            let here = self.page();
+            let other = 1 - here.min(1);
+            if !found(here) && found(other) {
+                self.show_page(other);
+            }
+        }
         // Settings under a tile the search hides close.
         if let Some((c, i)) = self.customise.open_tile()
             && self.flow.visible[c] >> i & 1 == 0
@@ -1046,6 +1133,9 @@ impl ModSelect {
         }
         if layout.random.contains(x, y) {
             return ModHover::Random;
+        }
+        if layout.page_button.width > 0.0 && layout.page_button.contains(x, y) {
+            return ModHover::Page;
         }
         if let Some(form) = layout.save_form(&self.flow)
             && form.form.contains(x, y)
@@ -1305,7 +1395,15 @@ impl ModSelect {
                 None
             }
             I::DeselectMods => Some(ModSelectAction::DeselectAll),
-            I::ModHotkey { column, index } => (column < HOTKEY_COLUMNS
+            I::PageDown => {
+                self.show_page(1);
+                None
+            }
+            I::PageUp => {
+                self.show_page(0);
+                None
+            }
+            I::ModHotkey { column, index } => (has_hotkey_column(column)
                 && index < self.columns[column].len()
                 && self.flow.visible[column] >> index & 1 != 0)
                 .then_some(ModSelectAction::Toggle { column, index }),
@@ -1405,6 +1503,10 @@ impl ModSelect {
                     ModHover::SaveName => None,
                     ModHover::Deselect => Some(ModSelectAction::DeselectAll),
                     ModHover::Random => Some(ModSelectAction::RandomMods),
+                    ModHover::Page => {
+                        self.show_page(1 - self.page().min(1));
+                        None
+                    }
                     ModHover::Search | ModHover::None => None,
                 }
             }
@@ -1460,5 +1562,7 @@ fn contains_ignore_case(text: &str, needle: &str) -> bool {
     })
 }
 
+#[cfg(test)]
+mod page_tests;
 #[cfg(test)]
 mod tests;

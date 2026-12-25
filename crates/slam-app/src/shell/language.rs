@@ -216,6 +216,7 @@ pub fn song_select_labels(localizer: &Localizer, settings: &Settings) -> SongSel
             text("song-select-mods-automation"),
             text("song-select-mods-conversion"),
             text("song-select-mods-fun"),
+            text("song-select-mods-system"),
         ],
         details: detail_labels(localizer),
         mod_texts: mod_columns(settings.gameplay.rules).map(|column| {

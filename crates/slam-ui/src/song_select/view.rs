@@ -120,7 +120,8 @@ pub struct SongSelectLabels {
     /// The texts of the settings panel by Fluent key: section headers (mod names), setting
     /// labels and the names of choice values. A key a row uses and this lacks draws nothing.
     pub setting_texts: Vec<(&'static str, String)>,
-    pub mod_column_titles: [String; MAX_COLUMNS],
+    /// By [`super::mod_select::column_kind`].
+    pub mod_column_titles: [String; super::mod_select::COLUMN_KINDS],
     /// Each tile's texts, by column, in the order of `mod_columns` (ADR-0152); a tile
     /// without them shows its acronym only.
     pub mod_texts: [Vec<super::ModTexts>; MAX_COLUMNS],

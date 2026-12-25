@@ -10,7 +10,7 @@ use crate::song_select::{MAX_SCORE_MODS, ScoreMods};
 use crate::theme::Theme;
 
 /// The columns of the mod select, by their place in [`Theme::mod_column_tints`]: reduction,
-/// increase, automation, conversion. Any other mod is of the last, fun.
+/// increase, automation, conversion. Any other mod is of fun, but the system mods.
 const COLUMNS: [&[&str]; 4] = [
     &["EZ", "NF", "HT", "DC"],
     &[
@@ -20,8 +20,14 @@ const COLUMNS: [&[&str]; 4] = [
     &["TP", "DA", "CL", "RD", "MR", "AL", "SG"],
 ];
 
+/// The system mods: the last tint, after fun (ADR-0300).
+const SYSTEM: [&str; 2] = ["TD", "SV2"];
+
 /// The column of `acronym`.
 pub fn column_of(acronym: &str) -> usize {
+    if SYSTEM.contains(&acronym) {
+        return COLUMNS.len() + 1;
+    }
     COLUMNS
         .iter()
         .position(|column| column.contains(&acronym))

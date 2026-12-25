@@ -1906,7 +1906,7 @@ pub struct Theme {
     /// Colours of the mod select's columns, as lazer colours mod types (ADR-0136, ADR-0152):
     /// difficulty reduction, difficulty increase, automation, conversion, fun. An active
     /// mod's tile washes and is outlined in its column's colour.
-    pub mod_column_tints: [Color; 5],
+    pub mod_column_tints: [Color; crate::song_select::mod_select::COLUMN_KINDS],
     /// How strong a difficulty row's glow in its star colour is, as a part of the accent
     /// glow's alpha (ADR-0131).
     pub difficulty_glow_scale: f32,
@@ -2115,6 +2115,8 @@ pub struct Theme {
     pub mod_effect_ms: f32,
     pub mod_effect_pulse_ms: f32,
     pub mod_settings_ms: f32,
+    /// The mod panel's columns scrolling to the other page (ADR-0300).
+    pub mod_page_ms: f32,
     /// How far below its place a block of the mod panel starts its rise, reference units.
     pub mod_wave_rise: f32,
     /// The notices (the toast and the notification centre): the detail and the faint inks,
@@ -2809,6 +2811,8 @@ impl Theme {
                 Color::rgb(0.40, 0.80, 1.0),
                 Color::rgb(0.55, 0.40, 1.0),
                 Color::rgb(1.0, 0.40, 0.67),
+                // System: lazer's grey.
+                Color::rgb(0.55, 0.55, 0.55),
             ],
             difficulty_glow_scale: 1.0,
             star_pill_pad: 7.0,
@@ -2949,6 +2953,7 @@ impl Theme {
             mod_effect_ms: 420.0,
             mod_effect_pulse_ms: 420.0,
             mod_settings_ms: 240.0,
+            mod_page_ms: 420.0,
             mod_wave_rise: 40.0,
         }
     }
@@ -3134,6 +3139,7 @@ impl Theme {
             mod_effect_ms,
             mod_effect_pulse_ms,
             mod_settings_ms,
+            mod_page_ms,
         );
         if mode != Animations::Full {
             t.type_slide = 0.0;

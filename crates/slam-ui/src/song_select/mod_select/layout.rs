@@ -21,11 +21,14 @@ pub struct ModSelectLayout {
     /// The bottom row's buttons and the key hints at its right.
     pub deselect: Rect,
     pub random: Rect,
+    /// The arrow to the other page (ADR-0300), right of "random mods"; zero-wide while the
+    /// second page has no mods.
+    pub page_button: Rect,
     pub hint: Rect,
     /// The presets column's plate, header to the bottom of the room the columns have.
     pub presets: Rect,
     /// The mod columns' left edges, widths and tiles side by side, which show; and the
-    /// width of a column of one tile.
+    /// width of a column of one tile on the first page.
     column_x: [f32; MAX_COLUMNS],
     widths: [f32; MAX_COLUMNS],
     cells: [usize; MAX_COLUMNS],
@@ -35,6 +38,9 @@ pub struct ModSelectLayout {
     /// Top of the columns and the lowest their plates reach.
     columns_top: f32,
     columns_bottom: f32,
+    /// Which page the columns show, 0 to 1 in between (ADR-0300): [`ModSelectLayout::arranged`]
+    /// takes it from the flow.
+    page: f32,
     width: f32,
     margin: f32,
     pub measure: TileMeasure,
@@ -86,6 +92,11 @@ impl ModSelectLayout {
                 height: bar_height,
                 ..Rect::default()
             },
+            page_button: Rect {
+                y: bar_y,
+                height: bar_height,
+                ..Rect::default()
+            },
             hint: Rect {
                 x: margin,
                 y: bar_y,
@@ -103,6 +114,7 @@ impl ModSelectLayout {
             // The columns stop above the bottom row, as far from it as the row from the
             // window's edge.
             columns_bottom: (bar_y - m.bottom * scale).max(columns_top),
+            page: 0.0,
             width,
             margin,
             measure: TileMeasure::default(),
@@ -136,17 +148,58 @@ impl ModSelectLayout {
         self.align();
     }
 
-    /// Shows the columns with tiles (`counts` per column) right of the presets, the group
-    /// centred. A column of many mods is two tiles wide while the window has the room for
-    /// it (a little narrower than at its widest at least); else every column is one tile
-    /// wide and as wide as the window lets it. Does not allocate.
+    /// Shows the columns with tiles (`counts` per column) right of the presets, each page's
+    /// group centred in the room the widest page takes (ADR-0300), so that the presets stand
+    /// still between the pages. A column of many mods is two tiles wide while the window has
+    /// the room for it (a little narrower than at its widest at least); else every column of
+    /// the page is one tile wide and as wide as the window lets it. Does not allocate.
     pub fn place(&mut self, counts: [usize; MAX_COLUMNS]) {
         let s = self.scale;
         let m = self.mock;
         self.counts = counts.map(|c| c.min(MAX_COLUMN_MODS));
-        let shown = counts.iter().filter(|&&n| n > 0).count();
         let gap = m.column_gap * s;
         let preset_width = m.preset_width * s;
+        let mut totals = [0.0_f32; PAGES];
+        for (page, total) in totals.iter_mut().enumerate() {
+            *total = self.place_page(page, preset_width, gap);
+        }
+        let widest = totals.iter().copied().fold(0.0_f32, f32::max);
+        let total = preset_width + widest;
+        let left = ((self.width - total) / 2.0).max(self.margin.min(self.width - total));
+        self.presets = Rect {
+            x: left,
+            y: self.columns_top,
+            width: preset_width,
+            height: self.columns_bottom - self.columns_top,
+        };
+        for (page, total) in totals.iter().enumerate() {
+            let mut x = left + preset_width + gap + (widest - total) / 2.0;
+            for column in page * PAGE_COLUMNS..(page + 1) * PAGE_COLUMNS {
+                if !self.shown[column] {
+                    self.column_x[column] = 0.0;
+                    continue;
+                }
+                self.column_x[column] = x;
+                x += self.widths[column] + gap;
+            }
+        }
+        // The arrow is as tall as the row and square.
+        self.page_button.width = if counts[PAGE_COLUMNS..].iter().any(|&n| n > 0) {
+            self.page_button.height
+        } else {
+            0.0
+        };
+        self.align();
+    }
+
+    /// Sizes the columns of `page`: which show, their tiles side by side and their widths.
+    /// Returns how wide the page's columns are with a gap after each.
+    fn place_page(&mut self, page: usize, preset_width: f32, gap: f32) -> f32 {
+        let s = self.scale;
+        let m = self.mock;
+        let columns = page * PAGE_COLUMNS..(page + 1) * PAGE_COLUMNS;
+        let counts = &self.counts[columns.clone()];
+        let shown = counts.iter().filter(|&&n| n > 0).count();
         let room = (self.width - 2.0 * self.margin - preset_width - gap * shown as f32).max(0.0);
         let wide = |count: usize| count > ModMock::WIDE_ABOVE;
         let wanted: f32 = counts
@@ -156,44 +209,31 @@ impl ModSelectLayout {
             .sum();
         let squeeze = if wanted > 0.0 { room / wanted } else { 1.0 };
         let two = squeeze >= WIDE_LEAST;
-        self.column_width = if two {
+        let column_width = if two {
             m.column_max * s * squeeze.min(1.0)
         } else if shown == 0 {
             m.column_max * s
         } else {
             (room / shown as f32).min(m.column_max * s)
         };
-        for (column, &count) in counts.iter().enumerate() {
+        if page == 0 {
+            self.column_width = column_width;
+        }
+        let mut total = 0.0;
+        for column in columns {
+            let count = self.counts[column];
             self.shown[column] = count > 0;
             self.cells[column] = if two && wide(count) { 2 } else { 1 };
             self.widths[column] = if self.cells[column] == 2 {
                 m.column_wide * s * squeeze.min(1.0)
             } else {
-                self.column_width
+                column_width
             };
-        }
-        let total = preset_width
-            + (0..MAX_COLUMNS)
-                .filter(|&c| self.shown[c])
-                .map(|c| self.widths[c] + gap)
-                .sum::<f32>();
-        let left = ((self.width - total) / 2.0).max(self.margin.min(self.width - total));
-        self.presets = Rect {
-            x: left,
-            y: self.columns_top,
-            width: preset_width,
-            height: self.columns_bottom - self.columns_top,
-        };
-        let mut x = left + preset_width + gap;
-        for column in 0..MAX_COLUMNS {
-            if !self.shown[column] {
-                self.column_x[column] = 0.0;
-                continue;
+            if self.shown[column] {
+                total += self.widths[column] + gap;
             }
-            self.column_x[column] = x;
-            x += self.widths[column] + gap;
         }
-        self.align();
+        total
     }
 
     /// Puts the title row and the bottom row over and under the columns' edges.
@@ -222,6 +262,7 @@ impl ModSelectLayout {
         };
         self.deselect.x = left;
         self.random.x = left + self.deselect.width + m.bar_gap * s;
+        self.page_button.x = self.random.x + self.random.width + m.bar_gap * s;
         self.hint.x = left;
         self.hint.width = (right - left).max(0.0);
     }
@@ -267,7 +308,36 @@ impl ModSelectLayout {
 
     /// The layout as `flow` has it: what hit testing and drawing place things by.
     pub fn arranged(&self, flow: &Flow) -> ModSelectLayout {
-        self.lifted(self.lift(flow))
+        ModSelectLayout {
+            page: flow.page.clamp(0.0, (PAGES - 1) as f32),
+            ..self.lifted(self.lift(flow))
+        }
+    }
+
+    /// Which page the columns show, 0 to 1 in between.
+    pub fn page(&self) -> f32 {
+        self.page
+    }
+
+    /// The band the columns show in (ADR-0300): from the columns' top to their bottom. A
+    /// column of the other page, or both while the pages move, is cut to it.
+    pub fn page_window(&self) -> Rect {
+        Rect {
+            x: 0.0,
+            y: self.columns_top,
+            width: self.width,
+            height: self.columns_bottom - self.columns_top,
+        }
+    }
+
+    /// How far below its place on the first page a column of `column`'s page stands, as the
+    /// pages are scrolled: a page lies a whole window and a column gap below the one before.
+    fn page_offset(&self, column: usize) -> f32 {
+        if column >= MAX_COLUMNS {
+            return 0.0;
+        }
+        let step = self.columns_bottom - self.columns_top + self.px(self.mock.column_gap);
+        (page_of(column) as f32 - self.page) * step
     }
 
     /// How many tiles stand side by side in `column`.
@@ -296,7 +366,7 @@ impl ModSelectLayout {
         }
         Rect {
             x: self.column_x[column.min(MAX_COLUMNS - 1)],
-            y: self.columns_top,
+            y: self.columns_top + self.page_offset(column),
             width: self.widths[column.min(MAX_COLUMNS - 1)],
             height: self.columns_bottom - self.columns_top,
         }
@@ -324,12 +394,16 @@ impl ModSelectLayout {
         }
     }
 
+    /// Cut to the page window too, as the pages move.
     pub fn column_clip(&self, column: usize) -> Rect {
         let room = self.column_room(column);
-        let top = self.px(self.mock.column_header);
+        let header = self.px(self.mock.column_header);
+        let window = self.page_window();
+        let top = (room.y + header).max(window.y);
+        let bottom = (room.y + room.height).min(window.y + window.height);
         Rect {
-            y: room.y + top,
-            height: (room.height - top).max(0.0),
+            y: top,
+            height: (bottom - top).max(0.0),
             ..room
         }
     }
@@ -648,10 +722,14 @@ impl ModSelectLayout {
         }
     }
 
-    /// The column under the point (the presets as [`PRESETS_COLUMN`]).
+    /// The column under the point (the presets as [`PRESETS_COLUMN`]); a mod column only
+    /// where it shows in the page window.
     pub fn column_at(&self, x: f32, y: f32, flow: &Flow) -> Option<usize> {
         if self.column_rect(PRESETS_COLUMN, flow).contains(x, y) {
             return Some(PRESETS_COLUMN);
+        }
+        if !self.page_window().contains(x, y) {
+            return None;
         }
         (0..MAX_COLUMNS)
             .find(|&c| self.has_visible(c, flow) && self.column_rect(c, flow).contains(x, y))
