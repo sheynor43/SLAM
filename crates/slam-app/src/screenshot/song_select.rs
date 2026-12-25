@@ -81,6 +81,8 @@ enum Panel {
     Save,
     /// Open, with a preset's right-click menu.
     Menu,
+    /// Open on the second page (ADR-0300), with Flashlight and Hidden on.
+    SecondPage,
 }
 
 /// What the filter row shows.
@@ -127,7 +129,7 @@ const fn entering(name: &'static str, ms: f32) -> Variant {
     )
 }
 
-const VARIANTS: [Variant; 32] = [
+const VARIANTS: [Variant; 34] = [
     // Next to `docs/design/mockups/songselect.png` pixel for pixel.
     Variant {
         name: "mockup-scale",
@@ -349,6 +351,19 @@ const VARIANTS: [Variant; 32] = [
         name: "mods-panel-menu",
         language: "ru",
         panel: Panel::Menu,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "mods-panel-page2",
+        hints: true,
+        panel: Panel::SecondPage,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "mods-panel-page2-ru",
+        hints: true,
+        language: "ru",
+        panel: Panel::SecondPage,
         ..staged("", Stage::Rest)
     },
     Variant {
@@ -803,10 +818,10 @@ fn open_mod_panel(
             .map(|column| column.iter().map(|texts| texts.name.clone()).collect())
             .collect(),
     );
-    let on: &[&str] = if panel == Panel::Settings {
-        &["HD", "DT"]
-    } else {
-        &["HD", "HR"]
+    let on: &[&str] = match panel {
+        Panel::Settings => &["HD", "DT"],
+        Panel::SecondPage => &["HD", "FL"],
+        _ => &["HD", "HR"],
     };
     let selected = ModSet::new(on.iter().map(|a| slam_osu::Mod::from_acronym(a)).collect())
         .expect("the shot's mods go together");
@@ -869,6 +884,9 @@ fn open_mod_panel(
         Panel::Search => {
             screen.input(SongSelectInput::Find, &layout);
             screen.type_text("time", &layout);
+        }
+        Panel::SecondPage => {
+            screen.input(SongSelectInput::PageDown, &layout);
         }
         Panel::Save => {
             let flow = *screen.mods().flow();

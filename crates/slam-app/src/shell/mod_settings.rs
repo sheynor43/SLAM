@@ -66,6 +66,13 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-accuracy-standard",
 ];
 
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (MinimumAccuracySlider)
+/// Whether the setting `key` shows as a percentage, as lazer's `SettingsPercentageSlider`:
+/// Accuracy Challenge's minimum accuracy.
+pub(super) fn is_percent(key: &str) -> bool {
+    key == "minimum_accuracy"
+}
+
 /// The key of a mod's name.
 fn name_key(acronym: &str) -> Option<&'static str> {
     Some(match acronym {
@@ -214,7 +221,11 @@ impl SettingRows {
                 let Some(kind) = row_kind(m, info.key, info.kind, state, bounds, file) else {
                     continue;
                 };
-                let suffix = if info.key == "speed_change" { "x" } else { "" };
+                let suffix = match info.key {
+                    "speed_change" => "x",
+                    key if is_percent(key) => "%",
+                    _ => "",
+                };
                 let target = Target {
                     acronym,
                     key: info.key,
@@ -272,11 +283,17 @@ fn row_kind(
             // An unset value shows the beatmap's, within the bounds and to the precision.
             let scale = 10f64.powi(decimals as i32);
             let beatmap_value = from_beatmap.map(|v| (v.clamp(low, high) * scale).round() / scale);
+            // A percentage shows a hundred times its value, two places fewer.
+            let (times, decimals) = if is_percent(key) {
+                (100.0, decimals.saturating_sub(2))
+            } else {
+                (1.0, decimals)
+            };
             SettingRowKind::Number {
-                value: value.or(beatmap_value).unwrap_or(low),
-                min: low,
-                max: high,
-                step: kind.step()?,
+                value: value.or(beatmap_value).unwrap_or(low) * times,
+                min: low * times,
+                max: high * times,
+                step: kind.step()? * times,
                 decimals: decimals as u8,
                 unset: value.is_none(),
             }

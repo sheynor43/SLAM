@@ -770,7 +770,7 @@ impl ModPanelView {
         }
         let dy = self.lift.at(now_ns, ns, ease_in_out_cubic);
         self.lifted = snapshot.open.then_some(dy);
-        let layout = layout.lifted(dy);
+        let layout = layout.lifted(dy).with_page(drawn.flow.page);
         self.tip.update(now_ns, &drawn, theme);
         self.draw_at(p, &drawn, presets, &layout, theme, back, now_ns);
     }
@@ -914,7 +914,9 @@ impl ModPanelView {
         };
         let m = &theme.mod_mock;
         let s = layout.scale;
-        let layout = layout.lifted(self.lifted.unwrap_or(0.0));
+        let layout = layout
+            .lifted(self.lifted.unwrap_or(0.0))
+            .with_page(snapshot.flow.page);
         let Some(tile) = layout.tile_rect(column, index, &snapshot.flow) else {
             return;
         };

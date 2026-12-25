@@ -4669,3 +4669,55 @@ fn the_last_play_fills_the_snapshot_until_it_is_gone() {
     fixture.host.keep_last_play(1_000, &mut slot);
     assert_ne!(slot.state, PlayState::Exited);
 }
+
+#[test]
+fn flashlight_and_accuracy_challenge_settings_show_as_lazer_shows_them() {
+    use slam_ui::song_select::SettingRowKind;
+    let mods = ModSet::new(vec![Mod::from_acronym("FL"), Mod::from_acronym("AC")]).unwrap();
+    let mut rows = super::mod_settings::SettingRows::default();
+    rows.build(&mods, None, &slam_osu::mods::SliderBounds::default(), None);
+    let row = |label: &str| {
+        *rows
+            .rows()
+            .iter()
+            .find(|r| r.label == label)
+            .unwrap_or_else(|| panic!("no row {label}"))
+    };
+    // The follow delay steps by its precision, 120 ms.
+    let delay = row("song-select-mods-setting-follow-delay");
+    assert_eq!(
+        delay.kind,
+        SettingRowKind::Number {
+            value: 120.0,
+            min: 120.0,
+            max: 1200.0,
+            step: 120.0,
+            decimals: 0,
+            unset: false,
+        }
+    );
+    // The minimum accuracy is a percentage, as lazer's slider shows it.
+    let accuracy = row("song-select-mods-setting-minimum-accuracy");
+    assert_eq!(accuracy.suffix, "%");
+    let SettingRowKind::Number {
+        value,
+        min,
+        max,
+        decimals,
+        ..
+    } = accuracy.kind
+    else {
+        panic!("a number");
+    };
+    assert!((value - 90.0).abs() < 1e-9 && (min - 60.0).abs() < 1e-9);
+    assert!((max - 99.9).abs() < 1e-9);
+    assert_eq!(decimals, 1);
+    assert!(matches!(
+        row("song-select-mods-setting-accuracy-judge-mode").kind,
+        SettingRowKind::Choice {
+            index: Some(0),
+            count: 2,
+            ..
+        }
+    ));
+}

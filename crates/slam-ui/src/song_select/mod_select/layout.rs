@@ -148,9 +148,9 @@ impl ModSelectLayout {
         self.align();
     }
 
-    /// Shows the columns with tiles (`counts` per column) right of the presets, each page's
-    /// group centred in the room the widest page takes (ADR-0300), so that the presets stand
-    /// still between the pages. A column of many mods is two tiles wide while the window has
+    /// Shows the columns with tiles (`counts` per column) right of the presets, each page from
+    /// the same left edge, the whole centred by the widest page (ADR-0300), so that the
+    /// presets stand still between the pages. A column of many mods is two tiles wide while the window has
     /// the room for it (a little narrower than at its widest at least); else every column of
     /// the page is one tile wide and as wide as the window lets it. Does not allocate.
     pub fn place(&mut self, counts: [usize; MAX_COLUMNS]) {
@@ -172,8 +172,10 @@ impl ModSelectLayout {
             width: preset_width,
             height: self.columns_bottom - self.columns_top,
         };
-        for (page, total) in totals.iter().enumerate() {
-            let mut x = left + preset_width + gap + (widest - total) / 2.0;
+        // Each page starts right of the presets, so that the second reads as more of the
+        // same columns, not a group of its own.
+        for page in 0..PAGES {
+            let mut x = left + preset_width + gap;
             for column in page * PAGE_COLUMNS..(page + 1) * PAGE_COLUMNS {
                 if !self.shown[column] {
                     self.column_x[column] = 0.0;
@@ -308,15 +310,21 @@ impl ModSelectLayout {
 
     /// The layout as `flow` has it: what hit testing and drawing place things by.
     pub fn arranged(&self, flow: &Flow) -> ModSelectLayout {
-        ModSelectLayout {
-            page: flow.page.clamp(0.0, (PAGES - 1) as f32),
-            ..self.lifted(self.lift(flow))
-        }
+        self.lifted(self.lift(flow)).with_page(flow.page)
     }
 
     /// Which page the columns show, 0 to 1 in between.
     pub fn page(&self) -> f32 {
         self.page
+    }
+
+    /// The layout with the columns scrolled to `page` (0 to 1): the drawn flow's, while the
+    /// pages move.
+    pub fn with_page(&self, page: f32) -> ModSelectLayout {
+        ModSelectLayout {
+            page: page.clamp(0.0, (PAGES - 1) as f32),
+            ..*self
+        }
     }
 
     /// The band the columns show in (ADR-0300): from the columns' top to their bottom. A

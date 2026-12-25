@@ -256,6 +256,13 @@ impl ShellState {
         let Some(target) = self.setting_rows.target(row) else {
             return;
         };
+        // A percentage comes back a hundred times its value.
+        let value = value.map(|v| match v {
+            SettingValue::Number(n) if mod_settings::is_percent(target.key) => {
+                SettingValue::Number(n / 100.0)
+            }
+            v => v,
+        });
         let state = value.map_or_else(|| target.kind.default_state(), mod_settings::state_of);
         self.selected_mods.set_setting_state(
             target.acronym,
