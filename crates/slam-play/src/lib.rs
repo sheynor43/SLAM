@@ -33,6 +33,7 @@ pub mod legacy_text;
 pub mod menu_overlay;
 pub mod metronome;
 pub mod metronome_view;
+pub mod mod_cover;
 pub mod offset;
 pub mod particles;
 pub mod pause_loop;

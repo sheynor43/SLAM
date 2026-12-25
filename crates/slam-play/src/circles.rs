@@ -342,6 +342,7 @@ pub(crate) enum Easing {
     InSine,
     OutSine,
     InOutSine,
+    OutBounce,
 }
 
 impl Easing {
@@ -375,6 +376,20 @@ impl Easing {
             Easing::InSine => 1.0 - (t * std::f64::consts::PI * 0.5).cos(),
             Easing::OutSine => (t * std::f64::consts::PI * 0.5).sin(),
             Easing::InOutSine => 0.5 - 0.5 * (std::f64::consts::PI * t).cos(),
+            Easing::OutBounce => {
+                if t < 1.0 / 2.75 {
+                    7.5625 * t * t
+                } else if t < 2.0 / 2.75 {
+                    let t = t - 1.5 / 2.75;
+                    7.5625 * t * t + 0.75
+                } else if t < 2.5 / 2.75 {
+                    let t = t - 2.25 / 2.75;
+                    7.5625 * t * t + 0.9375
+                } else {
+                    let t = t - 2.625 / 2.75;
+                    7.5625 * t * t + 0.984375
+                }
+            }
         }
     }
 }

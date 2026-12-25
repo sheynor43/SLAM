@@ -1031,6 +1031,7 @@ fn view(map: &Beatmap) -> PlayView {
         smoke: slam_play::smoke::SmokeView::new(),
         ripples: false,
         particles: slam_play::particles::CursorParticles::default(),
+        cover: slam_play::mod_cover::ModCover::None,
     }
 }
 

@@ -18,6 +18,8 @@ pub struct PlayView {
     pub ripples: bool,
     /// The `star2` particles of legacy skins.
     pub particles: crate::particles::CursorParticles,
+    /// Flashlight's or Blinds' cover over the objects (ADR-0300).
+    pub cover: crate::mod_cover::ModCover,
 }
 
 impl PlayView {
@@ -149,6 +151,24 @@ impl PlayView {
                 &textures.circles,
                 fail,
             );
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs (ApplyToDrawableRuleset)
+            // The mods' overlays are over the objects, under the combo bursts and the HUD.
+            if let Some(white) = textures.white {
+                let frame = crate::mod_cover::CoverFrame {
+                    time,
+                    cursor: snapshot.cursor,
+                    combo: snapshot.hud.combo,
+                    is_break_time: snapshot.is_break_time,
+                    health: snapshot.health,
+                    slider_held: self.slider_held(snapshot, time),
+                    restarts: snapshot.restarts,
+                };
+                let textures = crate::mod_cover::CoverTextures {
+                    white,
+                    mask: textures.flashlight,
+                };
+                self.cover.push(batch, layout, &frame, textures);
+            }
             snapshot.combo_bursts.push(
                 batch,
                 [width, height],
@@ -157,6 +177,23 @@ impl PlayView {
                 textures.cursor.star,
             );
         }
+    }
+
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs (OnSliderUpdate)
+    /// Whether a slider of `snapshot` is held past its start at game `time`: Flashlight dims
+    /// then.
+    fn slider_held(&self, snapshot: &PlaySnapshot, time: f64) -> bool {
+        if !matches!(self.cover, crate::mod_cover::ModCover::Flashlight(_)) {
+            return false;
+        }
+        snapshot.sliders.as_slice().iter().any(|live| {
+            live.tracking
+                && self
+                    .sliders
+                    .visuals
+                    .get(live.index)
+                    .is_some_and(|slider| time >= slider.timing.start_time)
+        })
     }
 
     /// Writes the cursor of `snapshot` drawn at engine time `now_ns` and its trail; call

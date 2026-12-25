@@ -349,7 +349,7 @@ pub enum Mod {
     Autopilot,
     /// `FL`: only the area around the cursor is visible.
     Flashlight(FlashlightSettings),
-    /// `BL`: blinds close in from the sides as the health drops.
+    /// `BL`: blinds close in from the sides as the health rises and open in breaks.
     Blinds,
     /// `ST`: once a slider is started, losing it misses its tail.
     StrictTracking,

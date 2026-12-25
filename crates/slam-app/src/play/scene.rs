@@ -838,6 +838,7 @@ pub fn prepare_with_huds(
         smoke: slam_play::smoke::SmokeView::new(),
         ripples: settings.cursor_ripple,
         particles: slam_play::particles::CursorParticles::default(),
+        cover: slam_play::mod_cover::ModCover::new(beatmap, mods),
     };
 
     let (mut requests, uploads): (TextureRequests, TextureUploads) =
@@ -917,7 +918,8 @@ pub fn prepare_with_huds(
         batch: SpriteBatch::with_capacity(
             MAX_SPRITES
                 + slam_play::smoke::MAX_SMOKE_POINTS
-                + slam_play::combo_burst::MAX_BURST_SPRITES,
+                + slam_play::combo_burst::MAX_BURST_SPRITES
+                + slam_play::mod_cover::MAX_COVER_SPRITES,
         ),
         bodies: SliderBodies::new(),
         meshes: SliderVisuals::meshes(beatmap),
