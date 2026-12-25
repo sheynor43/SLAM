@@ -22,6 +22,8 @@ pub struct PlayView {
     pub cover: crate::mod_cover::ModCover,
     /// No Scope's fading of the cursor and the smoke (ADR-0300).
     pub no_scope: Option<crate::no_scope::NoScope>,
+    /// Bubbles' size and life, with the mod (ADR-0300).
+    pub bubbles: Option<crate::bubbles::BubbleLooks>,
 }
 
 impl PlayView {
@@ -61,6 +63,32 @@ impl PlayView {
         if let Some(pose) = self.resume.cursor().slam_pose() {
             draw(shapes, pose);
         }
+    }
+
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToDrawableRuleset)
+    /// Writes the bubbles of `snapshot` drawn at engine time `now_ns`, over the playfield.
+    /// Allocation-free once `shapes` has room for
+    /// [`MAX_BUBBLE_SHAPES`](crate::bubbles::MAX_BUBBLE_SHAPES).
+    pub fn push_bubbles(
+        &self,
+        shapes: &mut slam_render::shape::ShapeBatch,
+        layout: &PlayfieldLayout,
+        snapshot: &PlaySnapshot,
+        now_ns: u64,
+        textures: &FrameTextures,
+    ) {
+        let (Some(looks), Some(white)) = (&self.bubbles, textures.white) else {
+            return;
+        };
+        crate::bubbles::push_bubbles(
+            shapes,
+            layout,
+            &snapshot.bubbles,
+            looks,
+            snapshot.time_at(now_ns),
+            |object| self.judgements.colour(object),
+            white,
+        );
     }
 
     /// Writes the ripples of `snapshot` drawn at engine time `now_ns` as lazer's default

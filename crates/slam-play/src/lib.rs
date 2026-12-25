@@ -6,6 +6,7 @@ pub use attempt_trace::{MAX_MISSES, TimedHit};
 pub mod auto;
 pub mod background;
 pub mod break_countdown;
+pub mod bubbles;
 pub mod circles;
 pub mod colour_hit_error;
 pub mod combo_burst;

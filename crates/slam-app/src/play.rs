@@ -246,11 +246,12 @@ pub(crate) fn parse_mods(value: &str) -> Result<ModSet, String> {
             | Mod::Grow { .. }
             | Mod::Deflate { .. }
             | Mod::BarrelRoll { .. }
-            | Mod::Muted(_) => mods.push(m),
+            | Mod::Muted(_)
+            | Mod::Bubbles => mods.push(m),
             _ => {
                 return Err(format!(
                     "--mods: {acronym} is not supported \
-                     (NF, EZ, HT, DC, HR, SD, PF, DT, NC, HD, FL, BL, ST, AC, DA, CL, MR, TP, RD, AL, SG, SO, CN, AD, NS, SY, TR, WG, MG, RP, FR, SI, GR, DF, BR, MU are)"
+                     (NF, EZ, HT, DC, HR, SD, PF, DT, NC, HD, FL, BL, ST, AC, DA, CL, MR, TP, RD, AL, SG, SO, CN, AD, NS, SY, TR, WG, MG, RP, FR, SI, GR, DF, BR, MU, BU are)"
                 ));
             }
         }

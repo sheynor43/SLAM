@@ -1274,7 +1274,7 @@ fn grow_deflate_and_spin_in() {
     assert_eq!(
         second_page_mods_for(ModType::Fun),
         [
-            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "MU", "NS", "MG", "RP", "FR", "SY"
+            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "MU", "NS", "MG", "RP", "FR", "BU", "SY"
         ]
     );
     // They hide the approach circles that Traceable and Approach Different need.
@@ -1382,7 +1382,7 @@ fn magnetised_and_repel() {
     assert_eq!(
         second_page_mods_for(ModType::Fun),
         [
-            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "MU", "NS", "MG", "RP", "FR", "SY"
+            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "MU", "NS", "MG", "RP", "FR", "BU", "SY"
         ]
     );
     assert!(m("MG").conflicts_with(&m("RP")));
@@ -1488,4 +1488,22 @@ fn barrel_roll() {
     // Half a turn a minute: a quarter turn at 30 s, clockwise unless counterclockwise.
     assert_eq!(super::barrel_roll_rotation(0.5, 0, 30_000.0), 90.0);
     assert_eq!(super::barrel_roll_rotation(0.5, 1, 30_000.0), -90.0);
+}
+
+#[test]
+fn bubbles() {
+    let m = Mod::from_acronym;
+    for b in ["BR", "MG", "RP"] {
+        assert!(
+            m("BU").conflicts_with(&m(b)) && m(b).conflicts_with(&m("BU")),
+            "{b}"
+        );
+    }
+    assert!(m("BU").settings().is_empty());
+    let base = difficulty();
+    let v2 = MultiplierContext {
+        version: MultiplierVersion::V2,
+        difficulty_without_mods: &base,
+    };
+    assert_eq!(m("BU").score_multiplier(&v2), 1.0);
 }

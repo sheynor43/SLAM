@@ -276,6 +276,9 @@ pub struct PlaySession {
     kiai: KiaiObjects,
     smoke: SmokeTracker,
     ripples: RippleRing,
+    /// Bubbles' bubbles, and where judgements leave them (ADR-0300).
+    bubbles: Box<crate::bubbles::BubbleRing>,
+    bubble_source: Option<Box<crate::bubbles::BubbleSource>>,
     log: JudgementLog,
     /// Which judgements show popups.
     popup_targets: PopupTargets,
@@ -541,6 +544,8 @@ impl PlaySession {
             kiai: KiaiObjects::new(beatmap),
             smoke: SmokeTracker::default(),
             ripples: RippleRing::default(),
+            bubbles: Box::default(),
+            bubble_source: bubble_source(beatmap, mods),
             log,
             popup_targets: PopupTargets::new(beatmap, mods),
             popups: JudgementRing::default(),
@@ -1221,8 +1226,11 @@ impl PlaySession {
             }
             None => self.sounds.update(step.time, &self.log, &self.rules, sink),
         }
+        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToDrawableRuleset)
+        // Bubbles hides the judgements (`DisplayJudgements`).
+        let shows_popups = self.bubble_source.is_none();
         for judgement in self.log.events_since(self.popups_seen) {
-            if let Some(mut shown) = self.popup_targets.shown(judgement) {
+            if let Some(mut shown) = self.popup_targets.shown(judgement).filter(|_| shows_popups) {
                 // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableOsuJudgement.cs (Apply)
                 // The popup takes where the judged drawable stands, which a mod's motion moves.
                 let index = judgement.object.index;
@@ -1253,6 +1261,13 @@ impl PlaySession {
                 self.health.apply(judgement, &mut self.mods);
             }
             let old_combo = self.score.statistics().combo;
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToDrawableHitObject)
+            // The drawable's result comes to Bubbles before the score processor.
+            if let Some(source) = &self.bubble_source
+                && let Some(bubble) = source.bubble(judgement, old_combo, &self.rules)
+            {
+                self.bubbles.push(bubble);
+            }
             self.score.apply(judgement, failed_before);
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (ApplyToScoreProcessor)
             // Accuracy Challenge watches the score processor's accuracy.
@@ -1484,6 +1499,7 @@ impl PlaySession {
         self.expand.reset();
         self.smoke.restart();
         self.ripples.restart();
+        self.bubbles.restart();
         self.health_graph.restart();
         self.health = self.initial.health.clone();
         self.score = self.initial.score.clone();
@@ -1679,6 +1695,7 @@ impl PlaySession {
         snapshot.judgements.clone_from(&self.popups);
         snapshot.smoke.clone_from(self.smoke.events());
         snapshot.ripples.clone_from(&self.ripples);
+        snapshot.bubbles.clone_from(&self.bubbles);
         snapshot.combo_bursts = self.sounds.combo_bursts();
         snapshot.hit_errors.clone_from(&self.hit_errors);
         snapshot.aim_errors.clone_from(&self.aim_errors);
@@ -1718,6 +1735,15 @@ impl PlaySession {
             .as_ref()
             .filter(|m| m.settings().enable_metronome && !target)
     }
+}
+
+/// Where Bubbles' judgements leave bubbles, with the mod; off the hot path.
+fn bubble_source(beatmap: &Beatmap, mods: &ModSet) -> Option<Box<crate::bubbles::BubbleSource>> {
+    mods.mods()
+        .iter()
+        .any(|m| matches!(m, slam_osu::Mod::Bubbles))
+        .then(|| crate::bubbles::BubbleSource::new(beatmap).map(Box::new))
+        .flatten()
 }
 
 /// How far Muted's track volume moves before the track is sent it again: about 64 commands

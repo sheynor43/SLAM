@@ -1038,6 +1038,7 @@ fn view(map: &Beatmap) -> PlayView {
         particles: slam_play::particles::CursorParticles::default(),
         cover: slam_play::mod_cover::ModCover::None,
         no_scope: None,
+        bubbles: None,
     }
 }
 

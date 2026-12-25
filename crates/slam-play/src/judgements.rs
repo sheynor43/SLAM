@@ -587,6 +587,14 @@ pub struct JudgementView {
 }
 
 impl JudgementView {
+    /// The combo colour of object `index` (white past the last), as the popups light it.
+    pub fn colour(&self, index: u32) -> Color {
+        self.colours
+            .get(index as usize)
+            .copied()
+            .unwrap_or(Color::WHITE)
+    }
+
     /// The popups of `beatmap` (with its mods applied), lit in the objects' combo colours from
     /// `beatmap_skin` and `skins`, as [`crate::circles`] colours circles. `hit_lighting` is
     /// lazer's `HitLighting` setting.

@@ -379,6 +379,8 @@ pub enum Mod {
     TargetPractice(TargetPracticeSettings),
     /// `MU`: the music fades as the combo builds, with a metronome in its place.
     Muted(MutedSettings),
+    /// `BU`: judgements leave bubbles that swell with the combo; the judgements are hidden.
+    Bubbles,
     /// `RD`: the objects move to random positions, keeping their spacing.
     Random(RandomSettings),
     /// `AL`: the buttons must be pressed in turn.
@@ -501,6 +503,7 @@ impl Mod {
             "AC" => Mod::AccuracyChallenge(AccuracyChallengeSettings::default()),
             "TP" => Mod::TargetPractice(TargetPracticeSettings::default()),
             "MU" => Mod::Muted(MutedSettings::default()),
+            "BU" => Mod::Bubbles,
             "RD" => Mod::Random(RandomSettings::default()),
             "AL" => Mod::Alternate,
             "SG" => Mod::SingleTap,
@@ -961,16 +964,31 @@ impl Mod {
                 Autoplay | Transform | Magnetised { .. } | Repel { .. }
             ),
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs, OsuModRepel.cs (IncompatibleMods)
-            // Both list `ModAutoplay`, Cinema among them, and Bubbles and Depth, which have no
-            // variant yet.
+            // Both list `ModAutoplay`, Cinema among them, and Depth, which has no variant yet.
             Magnetised { .. } => matches!(
                 other,
-                Autopilot | Wiggle { .. } | Transform | Autoplay | Cinema | Relax | Repel { .. }
+                Autopilot
+                    | Wiggle { .. }
+                    | Transform
+                    | Autoplay
+                    | Cinema
+                    | Relax
+                    | Repel { .. }
+                    | Bubbles
             ),
             Repel { .. } => matches!(
                 other,
-                Autopilot | Wiggle { .. } | Transform | Autoplay | Cinema | Magnetised { .. }
+                Autopilot
+                    | Wiggle { .. }
+                    | Transform
+                    | Autoplay
+                    | Cinema
+                    | Magnetised { .. }
+                    | Bubbles
             ),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs, OsuModBarrelRoll.cs (IncompatibleMods)
+            Bubbles => matches!(other, BarrelRoll { .. } | Magnetised { .. } | Repel { .. }),
+            BarrelRoll { .. } => matches!(other, Bubbles),
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, OsuModAutopilot.cs (IncompatibleMods)
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, InputBlockingMod.cs, OsuModAlternate.cs, OsuModSingleTap.cs (IncompatibleMods)
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpunOut.cs (IncompatibleMods)
@@ -1043,14 +1061,8 @@ impl Mod {
             StrictTracking => matches!(other, Classic(_) | TargetPractice(_)),
             Classic(_) => matches!(other, StrictTracking),
             // No Scope lists Bloom, which has no variant yet; Synesthesia lists nothing.
-            // Barrel Roll lists Bubbles, which has no variant yet.
             // Muted lists nothing.
-            NoScope { .. }
-            | Synesthesia
-            | BarrelRoll { .. }
-            | Muted(_)
-            | ScoreV2
-            | Other { .. } => false,
+            NoScope { .. } | Synesthesia | Muted(_) | ScoreV2 | Other { .. } => false,
         }
     }
 }
@@ -1092,6 +1104,7 @@ impl GameplayMod for Mod {
             Mod::AccuracyChallenge(_) => "AC",
             Mod::TargetPractice(_) => "TP",
             Mod::Muted(_) => "MU",
+            Mod::Bubbles => "BU",
             Mod::Random(_) => "RD",
             Mod::Alternate => "AL",
             Mod::SingleTap => "SG",

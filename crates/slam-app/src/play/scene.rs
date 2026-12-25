@@ -847,6 +847,12 @@ pub fn prepare_with_huds(
         particles: slam_play::particles::CursorParticles::default(),
         cover: slam_play::mod_cover::ModCover::new(beatmap, mods),
         no_scope: slam_play::no_scope::NoScope::new(beatmap, mods),
+        bubbles: mods
+            .mods()
+            .iter()
+            .any(|m| matches!(m, slam_osu::Mod::Bubbles))
+            .then(|| slam_play::bubbles::BubbleSource::new(beatmap).map(|s| s.looks))
+            .flatten(),
     };
 
     let (mut requests, uploads): (TextureRequests, TextureUploads) =
@@ -949,6 +955,8 @@ pub fn prepare_with_huds(
         ),
         hud_shapes: ShapeBatch::with_capacity(slam_play::skip::MAX_SKIP_SHAPES + 1),
         cover_shapes: ShapeBatch::with_capacity(1),
+        bubble_shapes: ShapeBatch::with_capacity(slam_play::bubbles::MAX_BUBBLE_SHAPES),
+        bubbles_at: 0,
         cursor_style: settings.cursor_style,
         cursor_theme: Theme::new(settings.cursor_scheme, 1.0),
         menu,
@@ -1210,6 +1218,10 @@ pub struct PlayScene {
     /// The restart's black (ADR-0164): over the HUD's text, under the cursor, outside the
     /// fail layer.
     cover_shapes: ShapeBatch,
+    /// Bubbles' bubbles, over the playfield and under the HUD (ADR-0300).
+    bubble_shapes: ShapeBatch,
+    /// Where in `batch` the playfield ends and the bubbles go.
+    bubbles_at: u32,
     cursor_style: CursorStyle,
     cursor_theme: Theme,
     /// The pause and fail menus, on top of everything (ADR-0052).
@@ -1598,6 +1610,7 @@ impl PlayScene {
         self.cursor_shapes.clear();
         self.hud_shapes.clear();
         self.cover_shapes.clear();
+        self.bubble_shapes.clear();
         self.menu_shapes.clear();
         self.menu_text.clear();
         let background = slam_play::background::shown_region(
@@ -1648,6 +1661,8 @@ impl PlayScene {
                 now_ns,
                 textures,
             );
+            self.view
+                .push_bubbles(&mut self.bubble_shapes, &layout, snapshot, now_ns, textures);
             // The countdown, warning arrows and section pass or fail (ADR-0140), under the
             // HUD.
             slam_play::service::ServiceView::new(width, height).push(
@@ -1657,6 +1672,7 @@ impl PlayScene {
                 &textures.service,
             );
         }
+        self.bubbles_at = self.batch.len() as u32;
         let hud_first = self.batch.len();
         // Lazer's player keeps the skip overlay outside the HUD that Cinema hides.
         self.hud.set_skip_only(cinema);
@@ -1769,6 +1785,7 @@ impl PlayScene {
             self.batch.transform_from(layer_first, &layer, layer_tint);
             self.text.transform_from(0, &layer, layer_tint);
             self.hud_shapes.transform_from(0, &layer, layer_tint);
+            self.bubble_shapes.transform_from(0, &layer, layer_tint);
             self.cursor.transform_from(0, &layer, layer_tint);
             self.cursor_shapes.transform_from(0, &layer, layer_tint);
         }
@@ -1970,11 +1987,20 @@ impl PlayScene {
                     device.begin_pass(target, None);
                 }
             }
-            if let Ok(stats) =
-                r.renderer
-                    .draw_range(device, &uploaded, &self.batch, from..u32::MAX, texture)
-            {
-                self.stats.sprites += stats;
+            // The playfield, the bubbles over it, then the HUD.
+            let bubbles_at = self.bubbles_at.max(from);
+            for range in [from..bubbles_at, bubbles_at..u32::MAX] {
+                if range.start == bubbles_at && !self.bubble_shapes.is_empty() {
+                    let _ =
+                        r.shape_renderer
+                            .draw(device, &self.bubble_shapes, &projection, texture);
+                }
+                if let Ok(stats) =
+                    r.renderer
+                        .draw_range(device, &uploaded, &self.batch, range, texture)
+                {
+                    self.stats.sprites += stats;
+                }
             }
         }
         if !self.hud_shapes.is_empty() {

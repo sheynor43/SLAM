@@ -177,6 +177,8 @@ pub struct PlaySnapshot {
     pub smoke: SmokeEvents,
     /// The presses that leave ripples (ADR-0159).
     pub ripples: RippleRing,
+    /// Bubbles' bubbles (ADR-0300), boxed: the snapshot is copied about on the stack.
+    pub bubbles: Box<crate::bubbles::BubbleRing>,
     /// Recent combo milestones and their attempt-wide sequence (ADR-0251).
     pub combo_bursts: ComboBursts,
     /// The judgements that show popups (ADR-0043).
@@ -260,6 +262,7 @@ impl Default for PlaySnapshot {
             cursor_expand: ExpandTimes::default(),
             smoke: SmokeEvents::default(),
             ripples: RippleRing::default(),
+            bubbles: Box::default(),
             combo_bursts: ComboBursts::default(),
             judgements: JudgementRing::default(),
             hit_errors: HitErrorRing::default(),
@@ -387,6 +390,7 @@ impl PlaySession {
         snapshot.judgements.clone_from(&self.popups);
         snapshot.smoke.clone_from(self.smoke.events());
         snapshot.ripples.clone_from(&self.ripples);
+        snapshot.bubbles.clone_from(&self.bubbles);
         snapshot.combo_bursts = self.sounds.combo_bursts();
         snapshot.hit_errors.clone_from(&self.hit_errors);
         snapshot.aim_errors.clone_from(&self.aim_errors);
