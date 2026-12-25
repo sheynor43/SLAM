@@ -234,14 +234,16 @@ impl ShellState {
         {
             sounds.push(MenuSound::Hover);
         }
-        // The numbers count up while the ring fills, then the letter drops in (ADR-0248).
+        // The numbers count up while the ring fills, then the letter falls: its sound is the
+        // blow's (ADR-0248, ADR-0297).
         if let Some(at) = now.entrance {
             let ms = |ms: f32| (f64::from(ms) * 1e6) as u64;
             let from = ms(self.theme.results_fill_delay_ms);
             let filled = from + ms(self.theme.results_fill_ms);
+            let blow = filled + ms(self.theme.results_rank_ms);
             if (from..filled).contains(&at) {
                 sounds.push(MenuSound::Tally);
-            } else if at >= filled && old.entrance.is_some_and(|old| old < filled) {
+            } else if at >= blow && old.entrance.is_some_and(|old| old < blow) {
                 sounds.push(MenuSound::Rank);
             }
         }

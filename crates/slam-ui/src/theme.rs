@@ -1522,10 +1522,10 @@ pub struct Theme {
     /// `results_fill_delay_ms`.
     pub results_fill_delay_ms: f32,
     pub results_fill_ms: f32,
-    /// The rank letter drops into the ring over `results_rank_ms`, with a flash over
-    /// `results_flash_ms`.
+    /// The rank letter waits and falls into the ring over `results_rank_ms`, and what the
+    /// blow sets going comes to rest over `results_landing_ms` (ADR-0297).
     pub results_rank_ms: f32,
-    pub results_flash_ms: f32,
+    pub results_landing_ms: f32,
     /// The miss browser opens and closes (ADR-0248).
     pub results_window_ms: f32,
     /// The play's details fade in when they arrive after the screen (ADR-0249).
@@ -2566,8 +2566,8 @@ impl Theme {
             results_card_stagger_ms: 60.0,
             results_fill_delay_ms: 440.0,
             results_fill_ms: 900.0,
-            results_rank_ms: 220.0,
-            results_flash_ms: 320.0,
+            results_rank_ms: 330.0,
+            results_landing_ms: crate::results::rank_drop::LANDING_MS,
             results_window_ms: 220.0,
             results_detail_ms: 320.0,
             widget_height: 40.0,
@@ -3066,7 +3066,7 @@ impl Theme {
             results_fill_delay_ms,
             results_fill_ms,
             results_rank_ms,
-            results_flash_ms,
+            results_landing_ms,
             results_window_ms,
             results_detail_ms,
             loader_fade_ms,

@@ -61,7 +61,7 @@ const HELP_AT: (f32, f32) = (243.0, 326.0);
 /// Whether the frame `name` is asked for: `SLAM_SHOTS` holds comma-separated prefixes of the
 /// names, all frames without it. The states are walked through in full either way; only the
 /// drawing, which is nearly all of the time, is left out.
-fn wanted(name: &str) -> bool {
+pub(super) fn wanted(name: &str) -> bool {
     static ONLY: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     ONLY.get_or_init(|| std::env::var("SLAM_SHOTS").ok().filter(|v| !v.is_empty()))
         .as_ref()

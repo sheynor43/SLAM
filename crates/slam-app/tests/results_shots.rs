@@ -15,7 +15,9 @@ fn results_frames() {
     for (width, height) in [(1920, 1080), (1280, 720)] {
         let frames =
             render_results((width, height), false).unwrap_or_else(|e| panic!("results: {e}"));
-        assert_eq!(frames.len(), 9);
+        // `SLAM_SHOTS=rank,misses` draws only the frames whose names start so.
+        let some = std::env::var("SLAM_SHOTS").is_ok_and(|v| !v.is_empty());
+        assert!(some || frames.len() == 15);
         for (name, frame) in &frames {
             frame
                 .write_png(&out.join(format!("{name}-{width}x{height}.png")))

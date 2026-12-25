@@ -13,6 +13,7 @@ use slam_render::Color;
 
 use super::Rank;
 use super::misses::MissEntry;
+use super::rank_drop::RankDrop;
 use crate::anim::{ease_out_cubic, progress};
 use crate::choreography::spring;
 use crate::menu::Rect;
@@ -308,10 +309,8 @@ pub struct Entrance {
     pub cards: [f32; Card::COUNT],
     /// The ring's fill and the numbers' count.
     pub fill: f32,
-    /// The rank letter's drop.
-    pub rank: f32,
-    /// The flash as the letter lands, 1 at its brightest.
-    pub flash: f32,
+    /// The rank letter's fall and its landing (ADR-0297).
+    pub rank: RankDrop,
 }
 
 impl Entrance {
@@ -319,16 +318,19 @@ impl Entrance {
     pub const DONE: Entrance = Entrance {
         cards: [1.0; Card::COUNT],
         fill: 1.0,
-        rank: 1.0,
-        flash: 0.0,
+        rank: RankDrop::DONE,
     };
 
     /// The entrance `now_ns`, the screen having come in at `since_ns`. `skipped` (any
     /// press) puts everything in place; `viewed` (a saved score opened from the list) puts
     /// the rank, the ring and the numbers in place and leaves the cards their rise.
     pub fn at(since_ns: u64, now_ns: u64, skipped: bool, viewed: bool, theme: &Theme) -> Entrance {
+        let done = Entrance {
+            rank: RankDrop::DONE.spinning(now_ns),
+            ..Entrance::DONE
+        };
         if skipped {
-            return Entrance::DONE;
+            return done;
         }
         let ns = |ms: f32| Theme::ns(ms);
         let after = |delay: f32| since_ns.saturating_add(ns(delay));
@@ -344,36 +346,36 @@ impl Entrance {
                 ns(theme.results_card_ms * pace),
             );
         }
+        if viewed {
+            return Entrance { cards, ..done };
+        }
         let fill = progress(
             after(theme.results_fill_delay_ms),
             now_ns,
             ns(theme.results_fill_ms),
         );
-        let landed = theme.results_fill_delay_ms + theme.results_fill_ms;
-        let rank = progress(after(landed), now_ns, ns(theme.results_rank_ms));
-        let flash_t = progress(
-            after(landed + theme.results_rank_ms * 0.7),
+        let filled = theme.results_fill_delay_ms + theme.results_fill_ms;
+        let fall = progress(after(filled), now_ns, ns(theme.results_rank_ms));
+        let landing = progress(
+            after(filled + theme.results_rank_ms),
             now_ns,
-            ns(theme.results_flash_ms),
+            ns(theme.results_landing_ms),
         );
-        let flash = if flash_t <= 0.0 { 0.0 } else { 1.0 - flash_t };
-        if viewed {
-            return Entrance {
-                cards,
-                ..Entrance::DONE
-            };
-        }
         Entrance {
             cards,
             fill: ease_out_cubic(fill),
-            rank,
-            flash,
+            rank: RankDrop {
+                fall,
+                after: landing,
+                ..RankDrop::DONE
+            }
+            .spinning(now_ns),
         }
     }
 
     /// Whether everything is in place.
     pub fn done(&self) -> bool {
-        self.fill >= 1.0 && self.rank >= 1.0 && self.cards.iter().all(|c| *c >= 1.0)
+        self.fill >= 1.0 && self.rank.after >= 1.0 && self.cards.iter().all(|c| *c >= 1.0)
     }
 
     /// How far below its place a card is, of its height, and its opacity.
