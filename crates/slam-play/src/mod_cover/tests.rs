@@ -21,6 +21,7 @@ fn frame(time: f64) -> CoverFrame {
         health: 1.0,
         slider_held: false,
         restarts: 0,
+        playfield_scale: 1.0,
     }
 }
 

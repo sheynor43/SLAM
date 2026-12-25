@@ -6,8 +6,8 @@ use crate::beatmap::Beatmap;
 use crate::objects::{NestedKind, OsuHitObjectKind};
 
 use super::setting::{
-    set_bindable_double, set_bindable_double_by, set_bindable_float, set_bindable_float_step, set_bindable_int, to_enum,
-    to_f64, to_i32,
+    set_bindable_double, set_bindable_double_by, set_bindable_float, set_bindable_float_step,
+    set_bindable_int, to_enum, to_f64, to_i32,
 };
 
 fn store<T>(slot: &mut T, new: Option<T>) -> bool {
@@ -341,9 +341,8 @@ pub(super) const ROTATION_DIRECTION_NAMES: [(&str, i32); 2] =
 pub(super) fn set_roll_speed(slot: &mut f64, value: &SettingValue) -> bool {
     store(
         slot,
-        to_f64(value).and_then(|v| {
-            set_bindable_double(v, ROLL_SPEED.1, ROLL_SPEED.2, ROLL_SPEED_DECIMALS)
-        }),
+        to_f64(value)
+            .and_then(|v| set_bindable_double(v, ROLL_SPEED.1, ROLL_SPEED.2, ROLL_SPEED_DECIMALS)),
     )
 }
 
@@ -362,4 +361,12 @@ pub(super) fn roll_speed_changed(spin_speed: f64) -> bool {
 pub fn barrel_roll_rotation(spin_speed: f64, direction: i32, time: f64) -> f32 {
     let sign = if direction == 1 { -1.0 } else { 1.0 };
     sign * 360.0 * (time / 60000.0 * spin_speed) as f32
+}
+
+/// The sine and cosine of Barrel Roll's turn of `degrees`, correctly rounded
+/// (ADR-0031): input reaches the turned
+/// playfield through them, so they are the same on every platform.
+pub fn barrel_roll_sin_cos(degrees: f32) -> (f32, f32) {
+    let radians = degrees.to_radians();
+    (crate::math::sinf(radians), crate::math::cosf(radians))
 }

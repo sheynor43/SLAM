@@ -73,6 +73,8 @@ pub struct CoverFrame {
     pub slider_held: bool,
     /// Counts restarts: a new attempt starts the covers over.
     pub restarts: u32,
+    /// The scale the playfield is drawn at: Barrel Roll's, or 1.
+    pub playfield_scale: f32,
 }
 
 /// The textures the covers draw with.
@@ -144,6 +146,8 @@ pub struct Flashlight {
     cursor: [f32; 2],
     /// The light's radius, in osu!pixels.
     size: f32,
+    /// The scale the playfield is drawn at, which the light's tracker is inside.
+    playfield_scale: f32,
     /// The dim over the light.
     dim: f32,
     /// The time of the last frame.
@@ -163,6 +167,7 @@ impl Flashlight {
             position: None,
             cursor: [0.0; 2],
             size: settings.size_multiplier * FLASHLIGHT_SIZE,
+            playfield_scale: 1.0,
             dim: 0.0,
             time: None,
             break_left: None,
@@ -229,6 +234,7 @@ impl Flashlight {
             Some(_) => {}
         }
         self.cursor = cursor;
+        self.playfield_scale = frame.playfield_scale;
         if self.was_break && !frame.is_break_time {
             self.break_left = Some(frame.time);
         }
@@ -263,7 +269,10 @@ impl Flashlight {
         };
         // The mask's fade ends a texel inside its edge.
         let half = MASK_SIDE as f32 / 2.0;
-        let reach = self.size * layout.scale() * SMOOTHNESS * half / (half - 1.0);
+        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs (FlashlightDrawNode.ApplyState)
+        // The size is in the playfield's space: Barrel Roll's scale shrinks it.
+        let size = self.size * layout.scale() * self.playfield_scale;
+        let reach = size * SMOOTHNESS * half / (half - 1.0);
         let (left, top) = (centre[0] - reach, centre[1] - reach);
         let (right, bottom) = (centre[0] + reach, centre[1] + reach);
         match textures.mask {

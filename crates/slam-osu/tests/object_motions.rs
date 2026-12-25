@@ -316,3 +316,55 @@ fn freeze_frame_brings_a_combo_in_at_once_and_spinners_keep_their_preempt() {
         .collect();
     assert_eq!(hits, [(0, true), (1, true), (3, true)]);
 }
+
+#[test]
+fn freeze_frame_lengthens_a_slider_head_tail_and_first_three_repeats_but_not_ticks() {
+    // A circle starts the combo at 1000 ms; a 100 osu!pixel slider at 1500 ms runs six spans
+    // with a tick in each.
+    let text = "osu file format v14\n\n[Difficulty]\nCircleSize:5\nOverallDifficulty:0\n\
+                ApproachRate:9\nSliderTickRate:2\n\n[TimingPoints]\n0,500,4,2,0,100,1,0\n\n\
+                [HitObjects]\n100,100,1000,5,0\n200,200,1500,2,0,L|300:200,6,100\n";
+    let read = |fr: bool| {
+        let file = decode_str(text).unwrap().beatmap;
+        let mut mods = if fr {
+            vec![Mod::from_acronym("FR")]
+        } else {
+            vec![]
+        };
+        let map = Beatmap::from_file_with_mods(file, &mut mods).unwrap();
+        let slider = map.hit_objects[1].clone();
+        let slam_osu::objects::OsuHitObjectKind::Slider(s) = &slider.kind else {
+            panic!("not a slider");
+        };
+        let nested: Vec<_> = s
+            .nested
+            .iter()
+            .map(|n| (n.kind, n.start_time, n.defaults.time_preempt))
+            .collect();
+        (slider.defaults.time_preempt, nested)
+    };
+    let (plain, plain_nested) = read(false);
+    let (frozen, frozen_nested) = read(true);
+    assert_eq!(frozen - plain, 500.0);
+    let mut repeats = 0;
+    let mut ticks = 0;
+    for ((kind, start, before), (_, _, after)) in plain_nested.iter().zip(&frozen_nested) {
+        let lengthened = match kind {
+            slam_osu::objects::NestedKind::Tick { .. } => {
+                ticks += 1;
+                false
+            }
+            slam_osu::objects::NestedKind::Repeat { .. } => {
+                repeats += 1;
+                repeats <= 3
+            }
+            _ => true,
+        };
+        let expected = if lengthened { start - 1000.0 } else { 0.0 };
+        assert!(
+            (after - before - expected).abs() < 1e-9,
+            "{kind:?} at {start}"
+        );
+    }
+    assert_eq!((repeats, ticks), (5, 6));
+}

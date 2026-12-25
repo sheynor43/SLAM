@@ -215,9 +215,14 @@ impl PlayView {
                     )),
                     None => snapshot.cursor,
                 };
+                let playfield_scale = match self.circles.style.mods.roll(time) {
+                    Some(_) => crate::fun_looks::BARREL_ROLL_SCALE,
+                    None => 1.0,
+                };
                 let frame = crate::mod_cover::CoverFrame {
                     time,
                     cursor,
+                    playfield_scale,
                     combo: snapshot.hud.combo,
                     is_break_time: snapshot.is_break_time,
                     health: snapshot.health,
@@ -281,11 +286,7 @@ impl PlayView {
         if let Some(ns) = &mut self.no_scope {
             ns.follow_restarts(snapshot.restarts);
         }
-        let roll = self
-            .circles
-            .style
-            .mods
-            .roll(snapshot.time_at(now_ns));
+        let roll = self.circles.style.mods.roll(snapshot.time_at(now_ns));
         // Under Barrel Roll the pointer is on the turned playfield.
         let pointer = match roll {
             Some(degrees) => pointer.map(|p| crate::fun_looks::roll_back(layout, degrees, p)),

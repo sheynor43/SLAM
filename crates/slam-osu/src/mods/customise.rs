@@ -359,7 +359,12 @@ const fn pull(key: &'static str) -> [SettingInfo; 1] {
 const BARREL_ROLL: [SettingInfo; 2] = [
     info(
         "spin_speed",
-        number(ROLL_SPEED.0, ROLL_SPEED.1, ROLL_SPEED.2, ROLL_SPEED_DECIMALS),
+        number(
+            ROLL_SPEED.0,
+            ROLL_SPEED.1,
+            ROLL_SPEED.2,
+            ROLL_SPEED_DECIMALS,
+        ),
     ),
     info(
         "direction",

@@ -126,7 +126,7 @@ pub(crate) fn turn_about(centre: Vec2, degrees: f32) -> Affine {
 /// Where Barrel Roll draws `window`, a window position of the unturned playfield.
 pub fn roll_forward(layout: &PlayfieldLayout, degrees: f32, window: Vec2) -> Vec2 {
     let pivot = roll_pivot(layout);
-    let (sin, cos) = degrees.to_radians().sin_cos();
+    let (sin, cos) = slam_osu::mods::barrel_roll_sin_cos(degrees);
     let (x, y) = (
         (window.x - pivot.x) * BARREL_ROLL_SCALE,
         (window.y - pivot.y) * BARREL_ROLL_SCALE,
@@ -138,7 +138,7 @@ pub fn roll_forward(layout: &PlayfieldLayout, degrees: f32, window: Vec2) -> Vec
 /// inverse of [`roll_forward`], how input reaches the turned playfield.
 pub fn roll_back(layout: &PlayfieldLayout, degrees: f32, window: Vec2) -> Vec2 {
     let pivot = roll_pivot(layout);
-    let (sin, cos) = degrees.to_radians().sin_cos();
+    let (sin, cos) = slam_osu::mods::barrel_roll_sin_cos(degrees);
     let (x, y) = (window.x - pivot.x, window.y - pivot.y);
     Vec2::new(
         pivot.x + (x * cos + y * sin) / BARREL_ROLL_SCALE,
