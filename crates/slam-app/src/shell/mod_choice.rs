@@ -32,6 +32,11 @@ pub(super) const CONVERSION_WITHOUT_CLASSIC: &[&str] = &["DA", "MR"];
 /// `second_page_mods_for(ModType::DifficultyIncrease)`; a test checks that.
 pub(super) const STABLE_SECOND_INCREASE: &[&str] = &["FL", "BL"];
 
+/// The second page's automation in the stable profile: Cinema, without Spun Out, whose
+/// stable spinners are not modelled. Must stay in step with
+/// `second_page_mods_for(ModType::Automation)`; a test checks that.
+pub(super) const STABLE_SECOND_AUTOMATION: &[&str] = &["CN"];
+
 /// The columns of the mod select panel: lazer's mod types, with the mods SLAM has and the
 /// profile offers, on two pages (ADR-0300): the first page's reduction, increase,
 /// automation, conversion and fun, then the second page's increase, automation,
@@ -53,11 +58,10 @@ pub fn mod_columns(profile: RulesProfile) -> ModColumns {
         } else {
             STABLE_SECOND_INCREASE
         },
-        // The stable profile keeps to the mods that leave lazer's judgement alone.
         if lazer {
             second_page_mods_for(ModType::Automation)
         } else {
-            &[]
+            STABLE_SECOND_AUTOMATION
         },
         // Alternate and Single Tap only block presses: the stable profile has them too.
         second_page_mods_for(ModType::Conversion),

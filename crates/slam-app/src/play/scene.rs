@@ -891,7 +891,7 @@ pub fn prepare_with_huds(
             mods: hud_mods(&loaded.mods),
             player: crate::replays::PLAYER_NAME.to_owned(),
             scores: board_scores(settings, &loaded.beatmap_hash),
-            watched: loaded.mods.get("AT").is_some(),
+            watched: loaded.mods.is_autoplay(),
         },
         key_overlay: settings.key_overlay,
         interface_scale: settings.game_scale,
@@ -902,6 +902,7 @@ pub fn prepare_with_huds(
     let (hud, skip_element) = maker.view(&settings.hud_layout, labels);
     // The layout decides how much text the HUD draws.
     let text_room = MAX_GLYPH_SPRITES.max(hud.max_glyphs());
+    let cinema = loaded.mods.is_cinema();
     let scene = PlayScene {
         requests,
         uploads,
@@ -911,10 +912,13 @@ pub fn prepare_with_huds(
         hud,
         background,
         default_background,
+        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModCinema.cs (ApplyToPlayer)
+        // Cinema ignores the player's dim.
         background_view: BackgroundView::new(BackgroundSettings {
-            dim_level: settings.dim,
+            dim_level: if cinema { 0.0 } else { settings.dim },
             ..BackgroundSettings::default()
         }),
+        cinema,
         batch: SpriteBatch::with_capacity(
             MAX_SPRITES
                 + slam_play::smoke::MAX_SMOKE_POINTS
@@ -1173,6 +1177,9 @@ pub struct PlayScene {
     /// SLAM's own background, drawn when the beatmap's is missing or failed (ADR-0076).
     default_background: Option<TextureHandle>,
     background_view: BackgroundView,
+    /// Cinema: only the background, the skip button and the menus are drawn (lazer hides the
+    /// playfield, the HUD and the break overlay).
+    cinema: bool,
     /// The background, the playfield and the HUD's shapes.
     batch: SpriteBatch,
     /// Slider bodies between the sprites of `batch`.
@@ -1611,7 +1618,8 @@ impl PlayScene {
                 self.batch.push(&black);
             }
         }
-        if let Some(white) = textures.white {
+        let cinema = self.cinema;
+        if let Some(white) = textures.white.filter(|_| !cinema) {
             push_border(
                 &mut self.batch,
                 white,
@@ -1620,30 +1628,37 @@ impl PlayScene {
                 self.object_radius,
             );
         }
-        self.view.push(
-            &mut self.batch,
-            &mut self.bodies,
-            &layout,
-            snapshot,
-            now_ns,
-            textures,
-        );
-        // The countdown, warning arrows and section pass or fail (ADR-0140), under the HUD.
-        slam_play::service::ServiceView::new(width, height).push(
-            &mut self.batch,
-            &snapshot.service,
-            time,
-            &textures.service,
-        );
+        if cinema {
+            self.bodies.clear();
+        } else {
+            self.view.push(
+                &mut self.batch,
+                &mut self.bodies,
+                &layout,
+                snapshot,
+                now_ns,
+                textures,
+            );
+            // The countdown, warning arrows and section pass or fail (ADR-0140), under the
+            // HUD.
+            slam_play::service::ServiceView::new(width, height).push(
+                &mut self.batch,
+                &snapshot.service,
+                time,
+                &textures.service,
+            );
+        }
         let hud_first = self.batch.len();
-        self.hud.push_shapes(
-            &mut self.batch,
-            snapshot,
-            now_ns,
-            textures.white,
-            textures.meter.as_ref(),
-            &textures.hud,
-        );
+        if !cinema {
+            self.hud.push_shapes(
+                &mut self.batch,
+                snapshot,
+                now_ns,
+                textures.white,
+                textures.meter.as_ref(),
+                &textures.hud,
+            );
+        }
         self.hud
             .push_skip_shapes(&mut self.hud_shapes, snapshot, textures.white);
         let (risen, hud) = self.reveal;
@@ -1696,20 +1711,24 @@ impl PlayScene {
                 self.cover_shapes.push_shape(&black(cover));
             }
         }
-        self.hud.push_text(
-            &mut self.text,
-            snapshot,
-            now_ns,
-            &mut self.glyphs,
-            &textures.hud,
-        );
+        if !cinema {
+            self.hud.push_text(
+                &mut self.text,
+                snapshot,
+                now_ns,
+                &mut self.glyphs,
+                &textures.hud,
+            );
+        }
         if hud < 1.0 {
             self.text
                 .transform_from(0, &Affine::IDENTITY, [1.0, 1.0, 1.0, hud]);
         }
         // The OS cursor stays with `system`: nothing of the cursor is drawn but the resume
-        // overlay's target, which the player must click.
-        if self.cursor_style == CursorStyle::System {
+        // overlay's target, which the player must click. Cinema draws no cursor.
+        if cinema {
+            // Lazer hides the cursor with the playfield.
+        } else if self.cursor_style == CursorStyle::System {
             self.view
                 .push_resume(&mut self.cursor, &layout, snapshot, now_ns, textures);
         } else {
@@ -1758,7 +1777,7 @@ impl PlayScene {
         };
         self.break_countdown
             .update(width, height, &snapshot.service, time, stats);
-        if let Some(white) = textures.white {
+        if let Some(white) = textures.white.filter(|_| !cinema) {
             self.break_countdown.push_shapes(
                 &mut self.menu_shapes,
                 &snapshot.service,
@@ -1768,14 +1787,16 @@ impl PlayScene {
                 snapshot.menu.full_motion,
             );
         }
-        self.break_countdown.push_text(
-            &mut self.menu_text,
-            &snapshot.service,
-            time,
-            &mut self.glyphs,
-            snapshot.menu.scheme,
-            snapshot.menu.full_motion,
-        );
+        if !cinema {
+            self.break_countdown.push_text(
+                &mut self.menu_text,
+                &snapshot.service,
+                time,
+                &mut self.glyphs,
+                snapshot.menu.scheme,
+                snapshot.menu.full_motion,
+            );
+        }
         // Under the pause menu the countdown is gone: its texts would lie over the buttons.
         let paused = snapshot.menu.alpha.value_at(now_ns).clamp(0.0, 1.0);
         if paused > 0.0 {

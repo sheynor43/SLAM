@@ -2532,6 +2532,12 @@ fn the_stable_panel_has_no_classic_and_the_lazer_panel_is_unchanged() {
         .filter(|a| RulesProfile::Stable.offers_mod(a))
         .collect();
     assert_eq!(stable[5], offered);
+    let offered: Vec<_> = second_page_mods_for(ModType::Automation)
+        .iter()
+        .copied()
+        .filter(|a| RulesProfile::Stable.offers_mod(a))
+        .collect();
+    assert_eq!(stable[6], offered);
     for (column, acronyms) in stable.iter().enumerate() {
         for acronym in acronyms.iter() {
             assert!(
@@ -2546,7 +2552,7 @@ fn the_stable_panel_has_no_classic_and_the_lazer_panel_is_unchanged() {
 fn the_second_page_has_the_new_mods_and_stable_keys_reach_them() {
     let columns = mod_columns(RulesProfile::Lazer);
     assert_eq!(columns[5], ["FL", "BL", "ST", "AC"]);
-    assert_eq!(columns[6], ["SO"]);
+    assert_eq!(columns[6], ["CN", "SO"]);
     assert_eq!(columns[7], ["TP", "RD", "AL", "SG"]);
     // The stable profile shows only the mods it offers.
     let stable = mod_columns(RulesProfile::Stable);

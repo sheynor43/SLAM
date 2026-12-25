@@ -1139,7 +1139,6 @@ fn spun_out_is_an_automation_mod_for_the_player() {
     let m = Mod::from_acronym;
     assert_eq!(m("SO"), Mod::SpunOut);
     assert_eq!(m("SO").mod_type(), ModType::Automation);
-    assert_eq!(second_page_mods_for(ModType::Automation), ["SO"]);
     for other in ["AT", "AP", "TP"] {
         assert!(m("SO").conflicts_with(&m(other)), "{other}");
         assert!(m(other).conflicts_with(&m("SO")), "{other}");
@@ -1158,4 +1157,25 @@ fn spun_out_is_an_automation_mod_for_the_player() {
     };
     assert_eq!(multiplier(MultiplierVersion::V1), 0.9);
     assert_eq!(multiplier(MultiplierVersion::V2), 0.95);
+}
+
+#[test]
+fn cinema_is_an_autoplay_that_cannot_fail() {
+    let m = Mod::from_acronym;
+    assert_eq!(m("CN"), Mod::Cinema);
+    assert_eq!(m("CN").mod_type(), ModType::Automation);
+    assert_eq!(second_page_mods_for(ModType::Automation), ["CN", "SO"]);
+    for other in ["AT", "RX", "NF", "SD", "PF", "AC", "AP", "SO", "AL", "SG"] {
+        assert!(m("CN").conflicts_with(&m(other)), "{other}");
+        assert!(m(other).conflicts_with(&m("CN")), "{other}");
+    }
+    for other in ["HD", "DT", "FL", "TP", "EZ"] {
+        assert!(!m("CN").conflicts_with(&m(other)), "{other}");
+    }
+    let mut set = ModSet::new(vec![m("DT"), m("CN")]).unwrap();
+    assert!(set.is_autoplay() && set.is_cinema() && set.has_automation());
+    assert!(!set.perform_fail(&mut 0.0));
+    assert_eq!(ModSet::from_legacy(set.to_legacy()).mods(), set.mods());
+    let autoplay = ModSet::new(vec![m("AT")]).unwrap();
+    assert!(autoplay.is_autoplay() && !autoplay.is_cinema());
 }

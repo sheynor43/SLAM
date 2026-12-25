@@ -351,6 +351,8 @@ pub enum Mod {
     },
     /// `AT`: the game plays the beatmap, from frames of [`crate::auto`] (ADR-0153).
     Autoplay,
+    /// `CN`: Autoplay with the playfield and the HUD hidden, over the undimmed background.
+    Cinema,
     /// `RX`: the game presses the buttons (ADR-0153).
     Relax,
     /// `AP`: the game moves the cursor (ADR-0153).
@@ -425,6 +427,7 @@ impl Mod {
             },
             "PF" => Mod::Perfect { restart: true },
             "AT" => Mod::Autoplay,
+            "CN" => Mod::Cinema,
             "RX" => Mod::Relax,
             "AP" => Mod::Autopilot,
             "FL" => Mod::Flashlight(FlashlightSettings::default()),
@@ -700,13 +703,21 @@ impl Mod {
         };
         match self {
             // `ModFailCondition`, Accuracy Challenge among them.
+            // Cinema lists `ModNoFail` and `ModFailCondition`.
             NoFail => matches!(
                 other,
-                SuddenDeath { .. } | Perfect { .. } | AccuracyChallenge(_)
+                SuddenDeath { .. } | Perfect { .. } | AccuracyChallenge(_) | Cinema
             ),
-            SuddenDeath { .. } => matches!(other, NoFail | Perfect { .. } | TargetPractice(_)),
-            Perfect { .. } => matches!(other, NoFail | SuddenDeath { .. } | AccuracyChallenge(_)),
-            AccuracyChallenge(_) => matches!(other, NoFail | Easy { .. } | Perfect { .. }),
+            SuddenDeath { .. } => {
+                matches!(other, NoFail | Perfect { .. } | TargetPractice(_) | Cinema)
+            }
+            Perfect { .. } => matches!(
+                other,
+                NoFail | SuddenDeath { .. } | AccuracyChallenge(_) | Cinema
+            ),
+            AccuracyChallenge(_) => {
+                matches!(other, NoFail | Easy { .. } | Perfect { .. } | Cinema)
+            }
             Easy { .. } => matches!(other, HardRock | DifficultyAdjust(_) | AccuracyChallenge(_)),
             HardRock => matches!(other, Easy { .. } | DifficultyAdjust(_) | Mirror { .. }),
             DifficultyAdjust(_) => matches!(other, Easy { .. } | HardRock | TargetPractice(_)),
@@ -717,8 +728,26 @@ impl Mod {
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, OsuModAutopilot.cs (IncompatibleMods)
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, InputBlockingMod.cs, OsuModAlternate.cs, OsuModSingleTap.cs (IncompatibleMods)
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpunOut.cs (IncompatibleMods)
-            Autoplay => matches!(other, Relax | Autopilot | Alternate | SingleTap | SpunOut),
-            Relax => matches!(other, Autoplay | Autopilot | Alternate | SingleTap),
+            Autoplay => matches!(
+                other,
+                Relax | Autopilot | Alternate | SingleTap | SpunOut | Cinema
+            ),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModCinema.cs, osu.Game.Rulesets.Osu/Mods/OsuModCinema.cs (IncompatibleMods)
+            // Cinema is an Autoplay: what lists `ModAutoplay` excludes it too.
+            Cinema => matches!(
+                other,
+                Autoplay
+                    | Relax
+                    | NoFail
+                    | SuddenDeath { .. }
+                    | Perfect { .. }
+                    | AccuracyChallenge(_)
+                    | Autopilot
+                    | SpunOut
+                    | Alternate
+                    | SingleTap
+            ),
+            Relax => matches!(other, Autoplay | Cinema | Autopilot | Alternate | SingleTap),
             Random(_) => matches!(other, TargetPractice(_)),
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (IncompatibleMods)
             // `IRequiresApproachCircles` is Traceable; Depth has no variant yet.
@@ -731,10 +760,10 @@ impl Mod {
                     | DifficultyAdjust(_)
                     | SpunOut
             ),
-            SpunOut => matches!(other, Autoplay | Autopilot | TargetPractice(_)),
-            Alternate => matches!(other, Autoplay | Relax | SingleTap),
-            SingleTap => matches!(other, Autoplay | Relax | Alternate),
-            Autopilot => matches!(other, Autoplay | Relax | SpunOut),
+            SpunOut => matches!(other, Autoplay | Cinema | Autopilot | TargetPractice(_)),
+            Alternate => matches!(other, Autoplay | Cinema | Relax | SingleTap),
+            SingleTap => matches!(other, Autoplay | Cinema | Relax | Alternate),
+            Autopilot => matches!(other, Autoplay | Cinema | Relax | SpunOut),
             // `ModRateAdjust` lists itself.
             HalfTime(_) | Daycore { .. } | DoubleTime(_) | Nightcore { .. } => rate_adjust(other),
             Flashlight(_) => matches!(other, Blinds),
@@ -774,6 +803,7 @@ impl GameplayMod for Mod {
             Mod::SuddenDeath { .. } => "SD",
             Mod::Perfect { .. } => "PF",
             Mod::Autoplay => "AT",
+            Mod::Cinema => "CN",
             Mod::Relax => "RX",
             Mod::Autopilot => "AP",
             Mod::Flashlight(_) => "FL",
@@ -914,7 +944,8 @@ impl GameplayMod for Mod {
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModEasyWithExtraLives.cs (PerformFail)
     fn perform_fail(&mut self, health: &mut f64) -> bool {
         match self {
-            Mod::NoFail => false,
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModCinema.cs (PerformFail)
+            Mod::NoFail | Mod::Cinema => false,
             Mod::Easy {
                 retries,
                 lives_used,
@@ -1235,13 +1266,26 @@ impl ModSet {
         self.mods.iter().all(Mod::is_supported)
     }
 
-    /// Whether the set has an automation mod (Autoplay, Relax, Autopilot): the game makes
-    /// part of the input, so a recorded replay cannot be judged from its frames alone
+    /// Whether the set has an automation mod (Autoplay, Cinema, Relax, Autopilot): the game
+    /// makes part of the input, so a recorded replay cannot be judged from its frames alone
     /// (ADR-0153).
     pub fn has_automation(&self) -> bool {
         self.mods
             .iter()
-            .any(|m| matches!(m, Mod::Autoplay | Mod::Relax | Mod::Autopilot))
+            .any(|m| matches!(m, Mod::Autoplay | Mod::Cinema | Mod::Relax | Mod::Autopilot))
+    }
+
+    /// Whether the game plays the whole beatmap by itself: Autoplay, or Cinema, which is
+    /// Autoplay with the playfield hidden.
+    pub fn is_autoplay(&self) -> bool {
+        self.mods
+            .iter()
+            .any(|m| matches!(m, Mod::Autoplay | Mod::Cinema))
+    }
+
+    /// Whether the set has Cinema: the playfield and the HUD are hidden.
+    pub fn is_cinema(&self) -> bool {
+        self.mods.iter().any(|m| matches!(m, Mod::Cinema))
     }
 
     /// The lazer `APIMod`s of the set.

@@ -53,7 +53,7 @@ impl AutoInput {
     /// The input of `mods`' automation mod on `beatmap` (with `mods` applied), if they have
     /// one. Allocates the frames.
     pub fn for_play(beatmap: &Beatmap, mods: &ModSet) -> Option<AutoInput> {
-        let mode = if mods.get("AT").is_some() {
+        let mode = if mods.is_autoplay() {
             AutoMode::Autoplay
         } else if mods.get("AP").is_some() {
             AutoMode::Autopilot

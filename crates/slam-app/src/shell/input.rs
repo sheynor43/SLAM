@@ -87,7 +87,7 @@ pub(super) const MOD_HOTKEY_ROWS: [&[u16]; 3] = [
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Overlays/Mods/Input/ClassicModHotkeyHandler.cs (mod_type_lookup)
 /// Stable's mod keys (ADR-0155): Q W E, A S D F G, Z V; a key of two mods steps between
-/// them. Mods SLAM lacks (Cinema) are left out.
+/// them.
 pub(super) const CLASSIC_MOD_HOTKEYS: [(u16, &[&str]); 10] = [
     (20, &["EZ"]),
     (26, &["NF"]),
@@ -98,7 +98,7 @@ pub(super) const CLASSIC_MOD_HOTKEYS: [(u16, &[&str]); 10] = [
     (9, &["HD", "TC"]),
     (10, &["FL", "BL"]),
     (29, &["RX"]),
-    (25, &["AT"]),
+    (25, &["AT", "CN"]),
 ];
 
 pub(super) fn mod_hotkey(scancode: u16) -> Option<SongSelectInput> {

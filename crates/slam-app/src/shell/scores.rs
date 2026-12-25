@@ -157,7 +157,7 @@ impl ShellState {
             .iter()
             .find(|(of, _)| *of == id)
             .map(|(_, path)| path.clone());
-        let autoplay = mods.iter().any(|m| m == "AT");
+        let autoplay = mods.iter().any(|m| m == "AT" || m == "CN");
         match map.filter(|_| replay.is_some() || autoplay) {
             Some(map) => {
                 self.preview_next += 1;

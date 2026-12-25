@@ -41,7 +41,7 @@ pub fn second_page_mods_for(ty: ModType) -> &'static [&'static str] {
     match ty {
         ModType::DifficultyIncrease => &["FL", "BL", "ST", "AC"],
         ModType::Conversion => &["TP", "RD", "AL", "SG"],
-        ModType::Automation => &["SO"],
+        ModType::Automation => &["CN", "SO"],
         ModType::DifficultyReduction | ModType::Fun | ModType::System => &[],
     }
 }
@@ -71,7 +71,7 @@ impl Mod {
             | Random(_)
             | Alternate
             | SingleTap => ModType::Conversion,
-            Autoplay | Relax | Autopilot | SpunOut => ModType::Automation,
+            Autoplay | Cinema | Relax | Autopilot | SpunOut => ModType::Automation,
             Other { acronym, .. } => other_mod_type(acronym),
         }
     }
