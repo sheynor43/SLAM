@@ -252,6 +252,10 @@ pub struct CircleVisual {
     /// Whether Hidden or Traceable spares this circle as the first object (increased
     /// visibility).
     pub increased_visibility: bool,
+    /// Whether this is the beatmap's first object, spared with increased visibility by the
+    /// mods whose first adjustable object is any object, spinners included: Target Practice,
+    /// Grow, Deflate and Spin In (`ModWithVisibilityAdjustment.IsFirstAdjustableObject`).
+    pub first_object: bool,
     /// When Target Practice's grey starts to lift: a beat and its fade before the start.
     pub undim_time: f64,
 }
@@ -335,6 +339,7 @@ impl CircleVisuals {
                     ),
                     number: u32::try_from(o.combo.index_in_current_combo + 1).unwrap_or(0),
                     increased_visibility: increase_first && first == Some(i),
+                    first_object: settings.increase_first_object_visibility && i == 0,
                     // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyNormalVisibilityState)
                     undim_time: o.start_time
                         - beatmap
@@ -511,7 +516,7 @@ pub fn circle_pose(
     // Custom state: Target Practice grows the circle from half its size over the preempt,
     // greys it until its undim and hides the approach circle; the first object is spared.
     // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyNormalVisibilityState)
-    if style.mods.target_practice && !circle.increased_visibility {
+    if style.mods.target_practice && !circle.first_object {
         object_scale.add(appear, 0.0, 0.5, Easing::None);
         object_scale.add(appear, preempt, 1.0, Easing::None);
         object_tint.add(appear, 0.0, TARGET_PRACTICE_GREY, Easing::None);
@@ -537,7 +542,7 @@ pub fn circle_pose(
     // preempt; the first object is spared. Their scale and spin are on the whole drawable.
     // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModObjectScaleTween.cs (applyCustomState)
     // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpinIn.cs (applyZoomState)
-    if style.mods.tween.is_some() && !circle.increased_visibility {
+    if style.mods.tween.is_some() && !circle.first_object {
         approach_alpha.fade_out(appear, 0.0);
     }
 
@@ -986,6 +991,7 @@ mod tests {
             colour: Color::WHITE,
             number: 1,
             increased_visibility: false,
+            first_object: false,
             undim_time: f64::NEG_INFINITY,
         }
     }
@@ -1139,6 +1145,7 @@ mod tests {
         let fade_in = PREEMPT * 0.4;
         let first = CircleVisual {
             increased_visibility: true,
+            first_object: true,
             ..circle(fade_in)
         };
         let s = style(Some(false), false);
@@ -1246,6 +1253,7 @@ mod tests {
     fn traceable_spares_the_first_object() {
         let first = CircleVisual {
             increased_visibility: true,
+            first_object: true,
             ..circle(400.0)
         };
         let p = circle_pose(&first, None, APPEAR + 400.0, &traceable_style());
@@ -1382,6 +1390,7 @@ mod tests {
         // The first object keeps its look and its approach circle.
         let first = CircleVisual {
             increased_visibility: true,
+            first_object: true,
             ..c
         };
         let pose = circle_pose(&first, None, appear + 100.0, &style);

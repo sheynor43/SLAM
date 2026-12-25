@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use slam_osu::replay::{InputFrame, ReplayInput, Simulator};
 use slam_osu::rules::{CircleJudgement, LiveCircle, OsuRules};
-use slam_osu::{Beatmap, ModSet, Vec2};
+use slam_osu::{Beatmap, Mod, ModSet, Vec2};
 use slam_play::circles::{
     CircleMods, CircleSettings, CircleSkinConfig, CircleStyle, CircleTextures, CircleVisuals,
     HitCircles, LiveCircles, SkinSprite,
@@ -468,4 +468,27 @@ fn kiai_beats_flash_the_circle_texture_additively_above_the_number() {
     batch.clear();
     circles(&plain, true).push(&mut batch, &layout, &live, 1000.0, &textures());
     assert_eq!(additive(&batch), 0);
+}
+
+#[test]
+fn grow_spares_the_first_object_even_a_spinner_hidden_the_first_circle() {
+    // A spinner first, then two circles: Hidden spares the first circle, Grow, Deflate,
+    // Spin In and Target Practice the first object, here the spinner, so no circle.
+    let osu = "osu file format v14\n\n[Difficulty]\nApproachRate:9\n\n[TimingPoints]\n\
+               0,500,4,2,0,100,1,0\n\n[HitObjects]\n256,192,500,12,0,900\n\
+               100,100,1000,1,0\n200,200,1500,1,0\n";
+    let map = Beatmap::decode(osu.as_bytes()).unwrap();
+    let default_dir = TempDir::new("default", None);
+    let chain = SkinChain::new(None, Skin::load(&default_dir.0).unwrap());
+    let mods = ModSet::new(vec![Mod::from_acronym("HD"), Mod::from_acronym("GR")]).unwrap();
+    let visuals = CircleVisuals::new(
+        &map,
+        CircleMods::new(&mods),
+        CircleSettings::default(),
+        None,
+        &chain,
+    );
+    let first = visuals.get(1).unwrap();
+    assert!(first.increased_visibility && !first.first_object);
+    assert!(!visuals.get(2).unwrap().first_object);
 }

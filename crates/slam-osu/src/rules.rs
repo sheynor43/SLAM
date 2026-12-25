@@ -968,6 +968,21 @@ impl OsuRules {
         self.transform_theta += transform_turn(o.timing.time_fade_in);
     }
 
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTransform.cs (applyTransform)
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Objects/Drawables/DrawableHitObject.cs (Apply, onApplyCustomUpdateState)
+    /// `ticks` judgements of spinner `i`'s ticks. Transform skips the nested drawables of
+    /// sliders only: a spinner tick's state update turns its angle too, once through the
+    /// tick's own handler and once more as its spinner passes the update on. The turns when
+    /// tick drawables are applied are not reproduced: they depend on the state of lazer's
+    /// drawable pool (ADR-0300).
+    fn turn_for_spinner_ticks(&mut self, i: usize, ticks: usize) {
+        let turn = transform_turn(self.objects[i].timing.time_fade_in);
+        for _ in 0..ticks {
+            self.transform_theta += turn;
+            self.transform_theta += turn;
+        }
+    }
+
     /// Applies the state of the drawables that came alive by `time`, in start time order, as
     /// the playfield's lifetime manager does before it updates its children.
     fn apply_alive(&mut self, time: f64) {
@@ -1321,9 +1336,14 @@ impl OsuRules {
                 }
                 Kind::Slider(s) => self.update_slider(i, s, time, held, log),
                 Kind::Spinner(s) => {
-                    if let Some(result) =
-                        self.spinners[s].update(i, time, elapsed, held, frame, log)
-                    {
+                    let logged = log.events().len();
+                    let result = self.spinners[s].update(i, time, elapsed, held, frame, log);
+                    let ticks = log.events()[logged..]
+                        .iter()
+                        .filter(|j| j.object.nested.is_some())
+                        .count();
+                    self.turn_for_spinner_ticks(i, ticks);
+                    if let Some(result) = result {
                         self.mark_judged(i, time, spinner::JUDGED_LIFETIME);
                         self.record(i, time, result, HitResult::Great, log);
                     }

@@ -329,7 +329,7 @@ fn tween_map(
     time: f64,
     layout: &PlayfieldLayout,
 ) -> Option<Affine> {
-    let tween = style.mods.tween.filter(|_| !circle.increased_visibility)?;
+    let tween = style.mods.tween.filter(|_| !circle.first_object)?;
     let transform = tween.transform(target, appear(circle), circle.time_preempt, time);
     if transform == DrawableTransform::IDENTITY {
         return None;

@@ -5,7 +5,7 @@
 //! popups and evaluates their transforms at the frame's game time.
 
 use slam_osu::judgement::{HitResult, Judgement, ObjectRef};
-use slam_osu::objects::OsuHitObjectKind;
+use slam_osu::objects::{NestedKind, OsuHitObjectKind};
 use slam_osu::rules::RulesOptions;
 use slam_osu::{Beatmap, ModSet, Vec2};
 
@@ -78,6 +78,11 @@ pub struct PopupTargets {
     objects: Vec<Target>,
     /// Popup positions of slider parts, by object then nested index.
     nested: Vec<Vec2>,
+    /// The start time and preempt of the slider parts that Wiggle jumps on their own (heads
+    /// and ticks), by the same index; `None` for the others.
+    nested_timing: Vec<Option<(f64, f64)>>,
+    /// Transform or Wiggle.
+    motion: Option<slam_osu::object_motion::ObjectMotion>,
 }
 
 impl PopupTargets {
@@ -88,6 +93,7 @@ impl PopupTargets {
     pub fn new(beatmap: &Beatmap, mods: &ModSet) -> Self {
         let classic = RulesOptions::for_mods(mods).classic_slider_behaviour;
         let mut nested = Vec::new();
+        let mut nested_timing = Vec::new();
         let objects = beatmap
             .hit_objects
             .iter()
@@ -98,6 +104,12 @@ impl PopupTargets {
                     OsuHitObjectKind::Circle => (o.stacked_position(), true, false),
                     OsuHitObjectKind::Slider(slider) => {
                         nested.extend(slider.nested.iter().map(|n| n.stacked_position()));
+                        nested_timing.extend(slider.nested.iter().map(|n| match n.kind {
+                            NestedKind::Head | NestedKind::Tick { .. } => {
+                                Some((n.start_time, n.defaults.time_preempt))
+                            }
+                            _ => None,
+                        }));
                         // The tail sits where the last span ends (`DrawableSliderTail.OnApply`),
                         // the slider's end position.
                         let tail = o.stacked_end_position();
@@ -115,7 +127,12 @@ impl PopupTargets {
                 }
             })
             .collect();
-        PopupTargets { objects, nested }
+        PopupTargets {
+            objects,
+            nested,
+            nested_timing,
+            motion: slam_osu::object_motion::ObjectMotion::for_mods(mods),
+        }
     }
 
     /// The popup of `judgement`, if it shows one.
@@ -128,7 +145,15 @@ impl PopupTargets {
         let position = match judgement.object.nested {
             None if target.display => target.position,
             Some(n) if target.display_nested && n < target.nested.1 => {
-                self.nested[(target.nested.0 + n) as usize]
+                let k = (target.nested.0 + n) as usize;
+                // A head or tick shows where Wiggle has jumped it inside its slider; the
+                // slider's own motion is the caller's.
+                match (self.motion, self.nested_timing[k]) {
+                    (Some(m), Some((start, preempt))) if m.moves_nested() => {
+                        self.nested[k] + m.nested_offset(start, preempt, judgement.time)
+                    }
+                    _ => self.nested[k],
+                }
             }
             _ => return None,
         };

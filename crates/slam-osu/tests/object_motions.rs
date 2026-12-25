@@ -159,3 +159,65 @@ fn wiggle_moves_a_slider_head_twice_inside_its_slider() {
     assert!(hits(&map, &wg, &taps)[0]);
     assert!(!hits(&map, &ModSet::default(), &taps)[0]);
 }
+
+#[test]
+fn transform_turns_with_every_spinner_tick() {
+    // A spinner from 1000 to 2000 ms, then a circle at 5000 ms on (300, 300).
+    let text = "osu file format v14\n\n[Difficulty]\nCircleSize:5\nOverallDifficulty:0\n\
+                ApproachRate:0\n\n[TimingPoints]\n0,500,4,2,0,100,1,0\n\n[HitObjects]\n\
+                256,192,1000,12,0,2000\n300,300,5000,1,0\n";
+    let map = Beatmap::from_file(decode_str(text).unwrap().beatmap).unwrap();
+    let tr = mods(&["TR"]);
+    let b = Vec2::new(300.0, 300.0);
+    let circle_at =
+        |theta: f32, time: f64| ObjectMotion::Transform.position(&timing(5000.0), theta, b, time);
+    let play = |press: Vec2| {
+        let mut frames = vec![frame(0.0, 256.0, -500.0, NONE); 2];
+        // An eighth of a turn every 50 ms around the spinner's centre, held.
+        const D: f32 = std::f32::consts::FRAC_1_SQRT_2;
+        const EIGHTHS: [(f32, f32); 8] = [
+            (1.0, 0.0),
+            (D, D),
+            (0.0, 1.0),
+            (-D, D),
+            (-1.0, 0.0),
+            (-D, -D),
+            (0.0, -1.0),
+            (D, -D),
+        ];
+        for (k, time) in (1000..=2000).step_by(50).enumerate() {
+            let (x, y) = EIGHTHS[k % 8];
+            frames.push(frame(
+                f64::from(time),
+                256.0 + 60.0 * x,
+                192.0 + 60.0 * y,
+                LEFT,
+            ));
+        }
+        frames.push(frame(2010.0, 256.0, 192.0, NONE));
+        frames.push(frame(4850.0, press.x, press.y, LEFT));
+        frames.push(frame(4851.0, press.x, press.y, NONE));
+        let mut sim = Simulator::new(&map, ReplayInput::new(frames), OsuRules::new(&map, &tr));
+        sim.run();
+        let events = sim.log().events();
+        let ticks = events.iter().filter(|j| j.object.nested.is_some()).count();
+        let circle = events
+            .iter()
+            .find(|j| j.object.index == 1)
+            .map(|j| j.result.is_hit());
+        (ticks, circle)
+    };
+    let (ticks, _) = play(Vec2::ZERO);
+    assert!(ticks > 0);
+    // The spinner came alive, each tick turned the angle twice, the spinner was judged; the
+    // circle then takes the angle as it comes alive.
+    let mut theta = 0.4f32;
+    for _ in 0..2 * ticks {
+        theta += 0.4;
+    }
+    theta += 0.4;
+    let (turned, short) = (circle_at(theta, 4849.0), circle_at(0.8, 4849.0));
+    let press = turned + unit(turned - short) * 31.0;
+    assert!((press - short).length() > RADIUS + 1.0, "{ticks} ticks");
+    assert_eq!(play(press), (ticks, Some(true)));
+}

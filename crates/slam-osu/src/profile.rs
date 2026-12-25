@@ -37,10 +37,11 @@ impl RulesProfile {
 
     /// Whether the mod with `acronym` (any letter case) can be selected in this profile.
     /// Stable's rules have no use for the mods that change lazer's judgement: Classic, and
-    /// Strict Tracking and Accuracy Challenge; Spun Out's stable spinners are not modelled
-    /// (ADR-0300).
+    /// Strict Tracking and Accuracy Challenge; Spun Out's stable spinners are not modelled,
+    /// and stable's sliders and spinners do not follow the drawables that Transform and
+    /// Wiggle move (ADR-0300).
     pub fn offers_mod(self, acronym: &str) -> bool {
-        const LAZER_ONLY: [&str; 4] = ["CL", "ST", "AC", "SO"];
+        const LAZER_ONLY: [&str; 6] = ["CL", "ST", "AC", "SO", "TR", "WG"];
         match self {
             RulesProfile::Lazer => true,
             RulesProfile::Stable => !LAZER_ONLY.iter().any(|a| a.eq_ignore_ascii_case(acronym)),

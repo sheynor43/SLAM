@@ -68,15 +68,62 @@ pub(crate) fn in_out_sine(t: f64) -> f64 {
 }
 
 // Ported from osu-framework 2026.921.1: osu.Framework/Utils/Interpolation.cs (ValueAt)
-/// `from` to `to` over `duration` from `start`, eased, interpolated in `double`.
-fn tween(time: f64, from: f32, to: f32, start: f64, duration: f64, easing: fn(f64) -> f64) -> f32 {
-    let progress = if duration <= 0.0 {
-        1.0
-    } else {
-        ((time - start) / duration).clamp(0.0, 1.0)
-    };
+// Ported from osu-framework 2026.921.1: osu.Framework/Graphics/Transforms/TransformCustom.cs (valueAt)
+/// A component of a `Vector2` (`ScaleTo`) from `from` to `to` over `duration` from `start`,
+/// eased: the framework interpolates a `Vector2` in `float`, from `float` times.
+fn tween_float(
+    time: f64,
+    from: f32,
+    to: f32,
+    start: f64,
+    duration: f64,
+    easing: fn(f64) -> f64,
+) -> f32 {
+    if time < start {
+        return from;
+    }
+    if time >= start + duration {
+        return to;
+    }
+    let current = (time - start) as f32;
+    let duration = duration as f32;
+    if duration == 0.0 || current == 0.0 {
+        return from;
+    }
+    let t = easing(f64::from(current / duration)) as f32;
+    from + t * (to - from)
+}
+
+// Ported from osu-framework 2026.921.1: osu.Framework/Utils/Interpolation.cs (ValueAt)
+// Ported from osu-framework 2026.921.1: osu.Framework/Graphics/Transforms/TransformCustom.cs (valueAt)
+/// A `float` property (`RotateTo`) from `from` to `to`: the framework interpolates it in
+/// `double` and narrows the result.
+fn tween_double(
+    time: f64,
+    from: f32,
+    to: f32,
+    start: f64,
+    duration: f64,
+    easing: fn(f64) -> f64,
+) -> f32 {
+    if time < start {
+        return from;
+    }
+    if time >= start + duration {
+        return to;
+    }
+    if from == to {
+        return from;
+    }
+    let current = time - start;
+    if current == 0.0 {
+        return from;
+    }
+    if duration == 0.0 {
+        return to;
+    }
     let from = f64::from(from);
-    (from + (f64::from(to) - from) * easing(progress)) as f32
+    (from + easing(current / duration) * (f64::from(to) - from)) as f32
 }
 
 impl ObjectTween {
@@ -113,20 +160,20 @@ impl ObjectTween {
         };
         match (*self, target) {
             (ObjectTween::TargetPractice, Circle) => {
-                uniform(tween(time, 0.5, 1.0, appear, preempt, |t| t))
+                uniform(tween_float(time, 0.5, 1.0, appear, preempt, |t| t))
             }
             (ObjectTween::ScaleFrom(start), Circle | Slider) => {
-                uniform(tween(time, start, 1.0, appear, preempt, out_sine))
+                uniform(tween_float(time, start, 1.0, appear, preempt, out_sine))
             }
             (ObjectTween::SpinIn, Circle | SliderHead) => DrawableTransform {
                 scale: [
-                    tween(time, 2.0, 1.0, appear, preempt, in_out_sine),
-                    tween(time, 0.0, 1.0, appear, preempt, in_out_sine),
+                    tween_float(time, 2.0, 1.0, appear, preempt, in_out_sine),
+                    tween_float(time, 0.0, 1.0, appear, preempt, in_out_sine),
                 ],
-                rotation: tween(time, 360.0, 0.0, appear, preempt, in_out_sine),
+                rotation: tween_double(time, 360.0, 0.0, appear, preempt, in_out_sine),
             },
             (ObjectTween::SpinIn, Slider) => {
-                uniform(tween(time, 0.0, 1.0, appear, preempt, in_out_sine))
+                uniform(tween_float(time, 0.0, 1.0, appear, preempt, in_out_sine))
             }
             _ => DrawableTransform::IDENTITY,
         }

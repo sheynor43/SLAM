@@ -349,6 +349,7 @@ impl SliderVisuals {
                         colour,
                         number: u32::try_from(o.combo.index_in_current_combo + 1).unwrap_or(0),
                         increased_visibility,
+                        first_object: settings.increase_first_object_visibility && i == 0,
                         // Target Practice has no sliders.
                         undim_time: f64::NEG_INFINITY,
                     },
