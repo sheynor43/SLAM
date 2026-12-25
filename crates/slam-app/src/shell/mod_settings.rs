@@ -36,6 +36,7 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-name-pf",
     "song-select-mods-name-fl",
     "song-select-mods-name-ac",
+    "song-select-mods-name-rd",
     "song-select-mods-setting-retries",
     "song-select-mods-setting-speed-decrease",
     "song-select-mods-setting-speed-increase",
@@ -59,6 +60,7 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-setting-combo-based-size",
     "song-select-mods-setting-minimum-accuracy",
     "song-select-mods-setting-accuracy-judge-mode",
+    "song-select-mods-setting-angle-sharpness",
     "song-select-mods-mirror-horizontal",
     "song-select-mods-mirror-vertical",
     "song-select-mods-mirror-both",
@@ -89,6 +91,7 @@ fn name_key(acronym: &str) -> Option<&'static str> {
         "PF" => "song-select-mods-name-pf",
         "FL" => "song-select-mods-name-fl",
         "AC" => "song-select-mods-name-ac",
+        "RD" => "song-select-mods-name-rd",
         _ => return None,
     })
 }
@@ -119,6 +122,7 @@ fn label_key(acronym: &str, key: &str) -> Option<&'static str> {
         (_, "combo_based_size") => "song-select-mods-setting-combo-based-size",
         (_, "minimum_accuracy") => "song-select-mods-setting-minimum-accuracy",
         (_, "accuracy_judge_mode") => "song-select-mods-setting-accuracy-judge-mode",
+        (_, "angle_sharpness") => "song-select-mods-setting-angle-sharpness",
         _ => return None,
     })
 }

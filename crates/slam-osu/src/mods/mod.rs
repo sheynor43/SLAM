@@ -13,6 +13,7 @@ mod customise;
 mod hotkeys;
 mod increase;
 mod multiplier;
+mod random;
 mod select;
 mod setting;
 
@@ -30,6 +31,7 @@ pub use customise::{DifficultyAttribute, SettingInfo, SettingKind, SettingState,
 pub use hotkeys::{APPROACH_RATE_STEP, SPEED_STEP, SpeedHotkeys, change_approach_rate};
 pub use increase::{AccuracyChallengeSettings, AccuracyMode, FLASHLIGHT_SIZE, FlashlightSettings};
 pub use multiplier::{MultiplierVersion, TOTAL_SCORE_VERSION_MULTIPLIER_REBALANCE};
+pub use random::RandomSettings;
 pub use select::{ModType, mods_for, second_page_mods_for};
 
 /// Lazer's `LegacyScoreEncoder.FIRST_LAZER_VERSION`: replays of older versions come from
@@ -359,6 +361,8 @@ pub enum Mod {
     StrictTracking,
     /// `AC`: the play fails when its accuracy drops too low.
     AccuracyChallenge(AccuracyChallengeSettings),
+    /// `RD`: the objects move to random positions, keeping their spacing.
+    Random(RandomSettings),
     /// `AL`: the buttons must be pressed in turn.
     Alternate,
     /// `SG`: only one button may be pressed.
@@ -421,6 +425,7 @@ impl Mod {
             "BL" => Mod::Blinds,
             "ST" => Mod::StrictTracking,
             "AC" => Mod::AccuracyChallenge(AccuracyChallengeSettings::default()),
+            "RD" => Mod::Random(RandomSettings::default()),
             "AL" => Mod::Alternate,
             "SG" => Mod::SingleTap,
             _ => Mod::Other {
@@ -545,6 +550,7 @@ impl Mod {
                 "fail_on_slider_tail",
             ) => store(fail_on_slider_tail, bindable_bool()),
             (Mod::Flashlight(f), key) => f.set(key, value),
+            (Mod::Random(r), key) => r.set(key, value),
             (Mod::AccuracyChallenge(a), key) => a.set(key, value),
             _ => false,
         }
@@ -633,6 +639,7 @@ impl Mod {
             }
             Mod::Perfect { restart: false } => push("restart", SettingValue::Bool(false)),
             Mod::Flashlight(f) => f.push_settings(&mut push),
+            Mod::Random(r) => r.push_settings(&mut push),
             Mod::AccuracyChallenge(a) => a.push_settings(&mut push),
             Mod::Other { settings, .. } => out.clone_from(settings),
             _ => {}
@@ -701,6 +708,8 @@ impl Mod {
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, InputBlockingMod.cs, OsuModAlternate.cs, OsuModSingleTap.cs (IncompatibleMods)
             Autoplay => matches!(other, Relax | Autopilot | Alternate | SingleTap),
             Relax => matches!(other, Autoplay | Autopilot | Alternate | SingleTap),
+            // Random lists Target Practice, which has no variant yet.
+            Random(_) => false,
             Alternate => matches!(other, Autoplay | Relax | SingleTap),
             SingleTap => matches!(other, Autoplay | Relax | Alternate),
             Autopilot => matches!(other, Autoplay | Relax),
@@ -749,6 +758,7 @@ impl GameplayMod for Mod {
             Mod::Blinds => "BL",
             Mod::StrictTracking => "ST",
             Mod::AccuracyChallenge(_) => "AC",
+            Mod::Random(_) => "RD",
             Mod::Alternate => "AL",
             Mod::SingleTap => "SG",
             Mod::Other { acronym, .. } => acronym,
@@ -830,6 +840,9 @@ impl GameplayMod for Mod {
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModHidden.cs (ApplyToBeatmap)
     fn apply_to_beatmap(&mut self, beatmap: &mut Beatmap) {
+        if let Mod::Random(random) = self {
+            random.apply(beatmap);
+        }
         if let Mod::Hidden { .. } = self {
             for object in &mut beatmap.hit_objects {
                 // Sliders keep their default fade-in to match stable; their nested objects do not.
@@ -980,6 +993,7 @@ impl GameplayMod for Mod {
                     }
                 }
                 Mod::Relax | Mod::Autopilot => 0.1,
+                Mod::Random(_) => 0.7,
                 _ => 1.0,
             },
         }

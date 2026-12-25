@@ -460,7 +460,7 @@ impl Slider {
     /// Changes every control point and re-evaluates the path with the same expected distance.
     /// Velocity, tick distance and nested objects stay; call
     /// [`update_nested_positions`](Self::update_nested_positions) afterwards.
-    fn modify_path(&mut self, modify: impl Fn(Vec2) -> Vec2) {
+    pub(crate) fn modify_path(&mut self, modify: impl Fn(Vec2) -> Vec2) {
         let control_points = self
             .path
             .control_points()
@@ -476,7 +476,7 @@ impl Slider {
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Objects/Slider.cs (updateNestedPositions)
     /// Moves the nested objects to the slider at `position` along the current path, as lazer
     /// does whenever the position or the path of a slider changes.
-    fn update_nested_positions(&mut self, position: Vec2) {
+    pub(crate) fn update_nested_positions(&mut self, position: Vec2) {
         let end_position = position + self.curve_position_at(1.0);
         for n in &mut self.nested {
             n.position = match n.kind {

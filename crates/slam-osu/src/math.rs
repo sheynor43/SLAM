@@ -1,6 +1,6 @@
 //! Transcendental functions that gameplay results depend on (ADR-0031).
 //!
-//! Every `sin`, `cos`, `atan2`, `acos` and `pow` of the rules goes through this module. The
+//! Every `sin`, `cos`, `atan2`, `acos`, `exp`, `log` and `pow` of the rules goes through this module. The
 //! platform libm behind `f64::sin` and friends differs between systems in the last bits, so the
 //! results here are correctly rounded instead (`pxfm`): unique, the same on every platform and
 //! CPU, and what each platform's libm (which lazer calls through .NET's `Math`) returns for
@@ -43,6 +43,16 @@ pub(crate) fn cosf(x: f32) -> f32 {
 /// .NET's `Math.Acos(double)`, correctly rounded.
 pub(crate) fn acos(x: f64) -> f64 {
     pxfm::f_acos(x)
+}
+
+/// .NET's `Math.Exp(double)`, correctly rounded.
+pub(crate) fn exp(x: f64) -> f64 {
+    pxfm::f_exp(x)
+}
+
+/// .NET's `Math.Log(double)`, correctly rounded.
+pub(crate) fn ln(x: f64) -> f64 {
+    pxfm::f_log(x)
 }
 
 /// .NET's `MathF.Atan2(float, float)`, correctly rounded.

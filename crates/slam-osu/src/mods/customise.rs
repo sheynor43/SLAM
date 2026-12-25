@@ -8,6 +8,7 @@ use super::increase::{
     ACCURACY_DECIMALS, ACCURACY_MODE_NAMES, AccuracyMode, FOLLOW_DELAY, MINIMUM_ACCURACY,
     SIZE_DECIMALS, SIZE_MULTIPLIER,
 };
+use super::random::{ANGLE_SHARPNESS, ANGLE_SHARPNESS_DECIMALS};
 use super::setting::{DifficultyRange, set_bindable_double, set_bindable_int};
 use super::{
     DA_AR_RANGE, DA_RANGE, EASY_RETRIES, GameplayMod, MIRROR_TYPE_NAMES, MirrorType, Mod, ModSet,
@@ -255,6 +256,17 @@ const FLASHLIGHT: [SettingInfo; 3] = [
     ),
     toggle("combo_based_size", true),
 ];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRandom.cs
+// The seed is lazer's number box; the panel has no box yet, so only a score block sets it.
+const RANDOM: [SettingInfo; 1] = [info(
+    "angle_sharpness",
+    number(
+        ANGLE_SHARPNESS.0 as f64,
+        ANGLE_SHARPNESS.1 as f64,
+        ANGLE_SHARPNESS.2 as f64,
+        ANGLE_SHARPNESS_DECIMALS,
+    ),
+)];
 // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs
 // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFailCondition.cs
 const ACCURACY_CHALLENGE: [SettingInfo; 3] = [
@@ -338,6 +350,7 @@ impl Mod {
             Mod::SuddenDeath { .. } => &SUDDEN_DEATH,
             Mod::Perfect { .. } => &PERFECT,
             Mod::Flashlight(_) => &FLASHLIGHT,
+            Mod::Random(_) => &RANDOM,
             Mod::AccuracyChallenge(_) => &ACCURACY_CHALLENGE,
             _ => &[],
         }
@@ -400,6 +413,9 @@ impl Mod {
                 Number(Some(super::float_setting(f.size_multiplier)))
             }
             (Mod::Flashlight(f), "combo_based_size") => Toggle(f.combo_based_size),
+            (Mod::Random(r), "angle_sharpness") => {
+                Number(Some(super::float_setting(r.angle_sharpness)))
+            }
             (Mod::AccuracyChallenge(a), "minimum_accuracy") => Number(Some(a.minimum_accuracy)),
             (Mod::AccuracyChallenge(a), "accuracy_judge_mode") => {
                 Choice(match a.accuracy_judge_mode {

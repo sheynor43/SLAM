@@ -936,10 +936,99 @@ fn alternate_and_single_tap_exclude_each_other_and_the_automation() {
     assert!(!m("AL").conflicts_with(&m("AP")));
     assert_eq!(m("AL").mod_type(), ModType::Conversion);
     assert_eq!(m("SG").mod_type(), ModType::Conversion);
-    assert_eq!(second_page_mods_for(ModType::Conversion), ["AL", "SG"]);
+    assert_eq!(
+        second_page_mods_for(ModType::Conversion),
+        ["RD", "AL", "SG"]
+    );
     let set = ModSet::new(vec![m("AL"), m("HD")]).unwrap();
     assert_eq!(
         crate::rules::RulesOptions::for_mods(&set).input_block,
         Some(crate::rules::BlockKind::Alternate)
     );
+}
+
+/// Lazer's `TestSceneOsuModRandom` jump beatmap: circles alternating between the origin and
+/// `spacing` to the right, eight a spacing, 300 ms apart on a 600 ms beat.
+fn random_jumps() -> slam_formats::osu::Beatmap {
+    let mut text = String::from(
+        "osu file format v14\n\n[General]\nStackLeniency:0\n\n[Difficulty]\nApproachRate:8.5\n\n\
+         [TimingPoints]\n0,600,4,2,0,100,1,0\n\n[HitObjects]\n",
+    );
+    let mut count = 0;
+    for spacing in [100, 200, 300, 400] {
+        for i in 0..8 {
+            let x = if count % 2 == 0 { 0 } else { spacing };
+            let kind = if i == 0 { 5 } else { 1 };
+            text.push_str(&format!("{x},0,{},{kind},0\n", 300 * count));
+            count += 1;
+        }
+    }
+    slam_formats::osu::decode_str(&text).unwrap().beatmap
+}
+
+#[test]
+fn random_moves_objects_by_its_seed_and_keeps_them_inside() {
+    let positions = |seed: Option<i32>, sharpness: f32| {
+        let mut random = Mod::Random(RandomSettings {
+            seed,
+            angle_sharpness: sharpness,
+        });
+        let map = Beatmap::from_file_with_mods(random_jumps(), std::slice::from_mut(&mut random))
+            .unwrap();
+        let Mod::Random(settings) = random else {
+            unreachable!()
+        };
+        let positions: Vec<_> = map.hit_objects.iter().map(|o| o.position).collect();
+        (positions, settings.seed)
+    };
+    let (first, seed) = positions(Some(1234), 7.0);
+    assert_eq!(seed, Some(1234));
+    assert_eq!(positions(Some(1234), 7.0).0, first);
+    assert_ne!(positions(Some(4321), 7.0).0, first);
+    assert_ne!(positions(Some(1234), 1.0).0, first);
+    let plain = Beatmap::from_file(random_jumps()).unwrap();
+    assert_ne!(
+        first,
+        plain
+            .hit_objects
+            .iter()
+            .map(|o| o.position)
+            .collect::<Vec<_>>()
+    );
+    let radius = plain.hit_objects[0].defaults.radius() as f32;
+    for p in &first {
+        assert!(p.x >= radius && p.x <= 512.0 - radius, "{p:?}");
+        assert!(p.y >= radius && p.y <= 384.0 - radius, "{p:?}");
+    }
+    // A play without a seed picks one and keeps it.
+    let (_, picked) = positions(None, 7.0);
+    let picked = picked.expect("a seed");
+    assert!(picked >= 0);
+    assert_eq!(
+        positions(Some(picked), 7.0).0,
+        positions(Some(picked), 7.0).0
+    );
+}
+
+#[test]
+fn random_settings_round_trip_through_the_api() {
+    let mut m = Mod::from_acronym("RD");
+    assert!(m.uses_default_configuration());
+    assert!(m.set_setting("seed", &SettingValue::Int(99)));
+    assert!(m.set_setting("angle_sharpness", &SettingValue::Float(3.04)));
+    assert_eq!(
+        m.settings(),
+        [
+            ("angle_sharpness".to_owned(), SettingValue::Float(3.0)),
+            ("seed".to_owned(), SettingValue::Int(99)),
+        ]
+    );
+    assert!(m.set_setting("seed", &SettingValue::Null));
+    assert!(m.set_setting("angle_sharpness", &SettingValue::Float(20.0)));
+    let Mod::Random(settings) = m else {
+        unreachable!()
+    };
+    assert_eq!(settings.seed, None);
+    assert_eq!(settings.angle_sharpness, 10.0);
+    assert_eq!(Mod::from_acronym("RD").mod_type(), ModType::Conversion);
 }

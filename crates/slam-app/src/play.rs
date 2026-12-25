@@ -228,12 +228,13 @@ pub(crate) fn parse_mods(value: &str) -> Result<ModSet, String> {
             | Mod::Blinds
             | Mod::StrictTracking
             | Mod::AccuracyChallenge(_)
+            | Mod::Random(_)
             | Mod::Alternate
             | Mod::SingleTap => mods.push(m),
             _ => {
                 return Err(format!(
                     "--mods: {acronym} is not supported \
-                     (NF, EZ, HT, DC, HR, SD, PF, DT, NC, HD, FL, BL, ST, AC, DA, CL, MR, AL, SG are)"
+                     (NF, EZ, HT, DC, HR, SD, PF, DT, NC, HD, FL, BL, ST, AC, DA, CL, MR, RD, AL, SG are)"
                 ));
             }
         }
