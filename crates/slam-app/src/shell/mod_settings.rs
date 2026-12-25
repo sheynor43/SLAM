@@ -39,6 +39,7 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-name-ad",
     "song-select-mods-name-ns",
     "song-select-mods-name-br",
+    "song-select-mods-name-mu",
     "song-select-mods-name-wg",
     "song-select-mods-name-mg",
     "song-select-mods-name-rp",
@@ -85,6 +86,10 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-setting-direction",
     "song-select-mods-rotation-clockwise",
     "song-select-mods-rotation-counterclockwise",
+    "song-select-mods-setting-inverse-muting",
+    "song-select-mods-setting-enable-metronome",
+    "song-select-mods-setting-mute-combo-count",
+    "song-select-mods-setting-affects-hit-sounds",
     "song-select-mods-approach-linear",
     "song-select-mods-approach-gravity",
     "song-select-mods-approach-in-out-1",
@@ -130,6 +135,7 @@ fn name_key(acronym: &str) -> Option<&'static str> {
         "GR" => "song-select-mods-name-gr",
         "DF" => "song-select-mods-name-df",
         "BR" => "song-select-mods-name-br",
+        "MU" => "song-select-mods-name-mu",
         _ => return None,
     })
 }
@@ -171,6 +177,10 @@ fn label_key(acronym: &str, key: &str) -> Option<&'static str> {
         (_, "repulsion_strength") => "song-select-mods-setting-repulsion-strength",
         (_, "spin_speed") => "song-select-mods-setting-roll-speed",
         (_, "direction") => "song-select-mods-setting-direction",
+        (_, "inverse_muting") => "song-select-mods-setting-inverse-muting",
+        (_, "enable_metronome") => "song-select-mods-setting-enable-metronome",
+        (_, "mute_combo_count") => "song-select-mods-setting-mute-combo-count",
+        (_, "affects_hit_sounds") => "song-select-mods-setting-affects-hit-sounds",
         _ => return None,
     })
 }

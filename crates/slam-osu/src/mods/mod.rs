@@ -14,6 +14,7 @@ mod fun;
 mod hotkeys;
 mod increase;
 mod multiplier;
+mod muted;
 mod random;
 mod select;
 mod set;
@@ -37,6 +38,7 @@ pub use fun::{
 pub use hotkeys::{APPROACH_RATE_STEP, SPEED_STEP, SpeedHotkeys, change_approach_rate};
 pub use increase::{AccuracyChallengeSettings, AccuracyMode, FLASHLIGHT_SIZE, FlashlightSettings};
 pub use multiplier::{MultiplierVersion, TOTAL_SCORE_VERSION_MULTIPLIER_REBALANCE};
+pub use muted::{MUTED_START_VOLUME, MUTED_VOLUME_DURATION, MutedSettings};
 pub use random::RandomSettings;
 pub use select::{ModType, mods_for, second_page_mods_for};
 pub use set::ModSet;
@@ -375,6 +377,8 @@ pub enum Mod {
     AccuracyChallenge(AccuracyChallengeSettings),
     /// `TP`: the beatmap becomes circles on its beats, placed at random.
     TargetPractice(TargetPracticeSettings),
+    /// `MU`: the music fades as the combo builds, with a metronome in its place.
+    Muted(MutedSettings),
     /// `RD`: the objects move to random positions, keeping their spacing.
     Random(RandomSettings),
     /// `AL`: the buttons must be pressed in turn.
@@ -496,6 +500,7 @@ impl Mod {
             "ST" => Mod::StrictTracking,
             "AC" => Mod::AccuracyChallenge(AccuracyChallengeSettings::default()),
             "TP" => Mod::TargetPractice(TargetPracticeSettings::default()),
+            "MU" => Mod::Muted(MutedSettings::default()),
             "RD" => Mod::Random(RandomSettings::default()),
             "AL" => Mod::Alternate,
             "SG" => Mod::SingleTap,
@@ -653,6 +658,7 @@ impl Mod {
             (Mod::Flashlight(f), key) => f.set(key, value),
             (Mod::Random(r), key) => r.set(key, value),
             (Mod::TargetPractice(t), key) => t.set(key, value),
+            (Mod::Muted(m), key) => m.set(key, value),
             (Mod::AccuracyChallenge(a), key) => a.set(key, value),
             (Mod::ApproachDifferent(a), key) => a.set(key, value),
             (Mod::NoScope { hidden_combo_count }, "hidden_combo_count") => {
@@ -778,6 +784,7 @@ impl Mod {
             Mod::Flashlight(f) => f.push_settings(&mut push),
             Mod::Random(r) => r.push_settings(&mut push),
             Mod::TargetPractice(t) => t.push_settings(&mut push),
+            Mod::Muted(m) => m.push_settings(&mut push),
             Mod::AccuracyChallenge(a) => a.push_settings(&mut push),
             Mod::ApproachDifferent(a) => a.push_settings(&mut push),
             Mod::NoScope { hidden_combo_count }
@@ -1037,7 +1044,13 @@ impl Mod {
             Classic(_) => matches!(other, StrictTracking),
             // No Scope lists Bloom, which has no variant yet; Synesthesia lists nothing.
             // Barrel Roll lists Bubbles, which has no variant yet.
-            NoScope { .. } | Synesthesia | BarrelRoll { .. } | ScoreV2 | Other { .. } => false,
+            // Muted lists nothing.
+            NoScope { .. }
+            | Synesthesia
+            | BarrelRoll { .. }
+            | Muted(_)
+            | ScoreV2
+            | Other { .. } => false,
         }
     }
 }
@@ -1078,6 +1091,7 @@ impl GameplayMod for Mod {
             Mod::StrictTracking => "ST",
             Mod::AccuracyChallenge(_) => "AC",
             Mod::TargetPractice(_) => "TP",
+            Mod::Muted(_) => "MU",
             Mod::Random(_) => "RD",
             Mod::Alternate => "AL",
             Mod::SingleTap => "SG",

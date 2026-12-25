@@ -1274,7 +1274,7 @@ fn grow_deflate_and_spin_in() {
     assert_eq!(
         second_page_mods_for(ModType::Fun),
         [
-            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "NS", "MG", "RP", "FR", "SY"
+            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "MU", "NS", "MG", "RP", "FR", "SY"
         ]
     );
     // They hide the approach circles that Traceable and Approach Different need.
@@ -1382,7 +1382,7 @@ fn magnetised_and_repel() {
     assert_eq!(
         second_page_mods_for(ModType::Fun),
         [
-            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "NS", "MG", "RP", "FR", "SY"
+            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "MU", "NS", "MG", "RP", "FR", "SY"
         ]
     );
     assert!(m("MG").conflicts_with(&m("RP")));

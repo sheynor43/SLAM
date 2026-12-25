@@ -344,6 +344,10 @@ pub struct PlaySession {
     /// first tick: the previous play may have left it failing).
     track_effects: TrackEffects,
     applied_effects: Option<TrackEffects>,
+    /// Muted's audio, if it plays (ADR-0300).
+    muted: Option<crate::muted::MutedAudio>,
+    /// Muted's track volume the track has.
+    applied_muted_gain: f32,
     /// The rate mods' speed (ADR-0055): the clock's rate, the track's tempo and its
     /// frequency, set once the clock takes commands.
     speed: Speed,
@@ -577,6 +581,8 @@ impl PlaySession {
             clock_errors: 0,
             track_effects: TrackEffects::Neutral,
             applied_effects: None,
+            muted: muted_audio(mods, start_time),
+            applied_muted_gain: 1.0,
             speed,
             speed_set: false,
             fail: None,
@@ -716,7 +722,7 @@ impl PlaySession {
                     Ok(()) => self.started = true,
                     Err(_) => self.clock_errors += 1,
                 }
-                self.sync_track(track);
+                self.sync_track(track, self.start_time);
                 return self.waiting(events, sink, snapshot);
             }
             None => return self.waiting(events, sink, snapshot),
@@ -1002,7 +1008,7 @@ impl PlaySession {
         if self.sync_clock(now_ns, track).is_err() {
             self.clock_errors += 1;
         }
-        self.sync_track(track);
+        self.sync_track(track, current);
 
         snapshot.state = match self.phase {
             Phase::Playing => PlayState::Playing,
@@ -1202,7 +1208,19 @@ impl PlaySession {
         }
         // Lazer's spinners count their rate after their children, in the playfield's update.
         self.spm.update(&self.rules, step.time);
-        self.sounds.update(step.time, &self.log, &self.rules, sink);
+        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModMuted.cs (ApplyToDrawableRuleset)
+        // Muted turns the ruleset's samples down with the track.
+        match &self.muted {
+            Some(muted) => {
+                let mut quiet = crate::muted::GainSink {
+                    sink: &mut *sink,
+                    gain: muted.hit_sound_gain(step.time),
+                };
+                self.sounds
+                    .update(step.time, &self.log, &self.rules, &mut quiet);
+            }
+            None => self.sounds.update(step.time, &self.log, &self.rules, sink),
+        }
         for judgement in self.log.events_since(self.popups_seen) {
             if let Some(mut shown) = self.popup_targets.shown(judgement) {
                 // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableOsuJudgement.cs (Apply)
@@ -1251,6 +1269,9 @@ impl PlaySession {
             let new_combo = self.score.statistics().combo;
             self.sounds
                 .combo_changed(old_combo, new_combo, step.time, sink);
+            if let Some(muted) = &mut self.muted {
+                muted.follow_combo(new_combo, step.time);
+            }
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Scoring/ScoreProcessor.cs (ApplyResultInternal)
             // Judgements after the fail make no hit events.
             if !failed_before {
@@ -1477,6 +1498,7 @@ impl PlaySession {
         self.sounds.stop_pause_loop(sink);
         self.sounds.stop_fail(sink);
         self.track_effects = TrackEffects::Neutral;
+        self.muted = muted_audio(&self.initial.mods, self.start_time);
         self.fail = None;
         self.recorder.clear();
         self.attempt_trace.clear();
@@ -1556,13 +1578,34 @@ impl PlaySession {
 
     /// Gives the track the effects wanted, if it does not have them; a full queue retries on
     /// the next tick.
-    fn sync_track(&mut self, track: &mut impl TrackControl) {
-        if self.applied_effects == Some(self.track_effects) {
+    /// Muted's volume at game `time` multiplies the effects' (lazer's volume adjustments
+    /// aggregate); it is sent again once it has moved by [`MUTED_GAIN_STEP`].
+    fn sync_track(&mut self, track: &mut impl TrackControl, time: f64) {
+        let gain = self.muted.as_ref().map_or(1.0, |m| m.track_gain(time));
+        let mut adjustments = self.track_effects.adjustments(self.speed.frequency);
+        let mut volume = 1.0;
+        for adjustment in &mut adjustments {
+            if let TrackAdjustment::Volume(v) = adjustment {
+                *v *= gain;
+                volume = *v;
+            }
+        }
+        if self.applied_effects != Some(self.track_effects) {
+            match track.adjust(&adjustments) {
+                Ok(()) => {
+                    self.applied_effects = Some(self.track_effects);
+                    self.applied_muted_gain = gain;
+                }
+                Err(_) => self.clock_errors += 1,
+            }
             return;
         }
-        match track.adjust(&self.track_effects.adjustments(self.speed.frequency)) {
-            Ok(()) => self.applied_effects = Some(self.track_effects),
-            Err(_) => self.clock_errors += 1,
+        let moved = (gain - self.applied_muted_gain).abs();
+        let settled = gain != self.applied_muted_gain && (gain == 0.0 || gain == 1.0);
+        if (moved >= MUTED_GAIN_STEP || settled)
+            && track.adjust(&[TrackAdjustment::Volume(volume)]).is_ok()
+        {
+            self.applied_muted_gain = gain;
         }
     }
 
@@ -1659,6 +1702,39 @@ pub(crate) fn hovers(target: Vec2, at: Vec2) -> bool {
         && at.x < left + RESUME_CURSOR_SIZE
         && top <= at.y
         && at.y < top + RESUME_CURSOR_SIZE
+}
+
+impl PlaySession {
+    /// Muted's audio when its metronome beat is the play's only one (Target Practice's, at
+    /// its own volume, takes the beat otherwise).
+    fn muted_metronome(&self) -> Option<&crate::muted::MutedAudio> {
+        let target = self
+            .initial
+            .mods
+            .mods()
+            .iter()
+            .any(|m| matches!(m, slam_osu::Mod::TargetPractice(t) if t.metronome));
+        self.muted
+            .as_ref()
+            .filter(|m| m.settings().enable_metronome && !target)
+    }
+}
+
+/// How far Muted's track volume moves before the track is sent it again: about 64 commands
+/// over a whole fade.
+const MUTED_GAIN_STEP: f32 = 1.0 / 64.0;
+
+/// Muted's audio for `mods`, its volumes moving from the play's `start_time` (the score
+/// processor's first combo, when it loads).
+fn muted_audio(mods: &ModSet, start_time: f64) -> Option<crate::muted::MutedAudio> {
+    mods.mods().iter().find_map(|m| match m {
+        slam_osu::Mod::Muted(settings) => {
+            let mut muted = crate::muted::MutedAudio::new(*settings);
+            muted.follow_combo(0, start_time);
+            Some(muted)
+        }
+        _ => None,
+    })
 }
 
 /// Moves the track's fade to `volume` over `duration_ns` (ADR-0160). Returns whether the

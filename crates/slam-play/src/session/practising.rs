@@ -188,7 +188,19 @@ impl PlaySession {
         // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/MetronomeBeat.cs (OnNewBeat)
         // Target Practice's beat, from a bar before the first object; the practice has its own.
         let practising = self.practising();
+        // Muted turns its beat up as the music fades. With Target Practice's on too, lazer
+        // plays both; here one beat plays, at Target Practice's volume.
+        let muted_gain = self
+            .muted_metronome()
+            .map(|m| m.metronome_gain(time.unwrap_or(self.start_time)));
         if let Some((beat, first)) = &mut self.target_beat {
+            if let Some(gain) = muted_gain {
+                beat.set_config(MetronomeConfig {
+                    on: true,
+                    volume: MetronomeConfig::default().volume * gain,
+                    ..MetronomeConfig::default()
+                });
+            }
             let point = active_point(&self.timing, time.unwrap_or(*first))
                 .or(self.timing.first())
                 .copied()
@@ -234,10 +246,13 @@ impl PlaySession {
 /// the first of a bar, with SLAM's own click in place of lazer's `catch-banana` sample. Off the
 /// hot path: allocates the first time.
 pub(super) fn target_beat(beatmap: &Beatmap, mods: &ModSet) -> Option<(Metronome, f64)> {
-    let on = mods
-        .mods()
-        .iter()
-        .any(|m| matches!(m, slam_osu::Mod::TargetPractice(t) if t.metronome));
+    let on = mods.mods().iter().any(|m| match m {
+        slam_osu::Mod::TargetPractice(t) => t.metronome,
+        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModMuted.cs (ApplyToDrawableRuleset)
+        // Muted's beat is the same `MetronomeBeat`, its volume Muted's own.
+        slam_osu::Mod::Muted(m) => m.enable_metronome,
+        _ => false,
+    });
     let first = beatmap.hit_objects.first()?.start_time;
     on.then(|| {
         let mut beat = Metronome::new();

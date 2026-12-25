@@ -35,6 +35,7 @@ pub mod menu_overlay;
 pub mod metronome;
 pub mod metronome_view;
 pub mod mod_cover;
+mod muted;
 pub mod no_scope;
 pub mod offset;
 pub mod particles;

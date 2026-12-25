@@ -374,6 +374,14 @@ const BARREL_ROLL: [SettingInfo; 2] = [
         },
     ),
 ];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModMuted.cs
+/// The combo count's minimum is 1 under inverted muting; setting it clamps.
+const MUTED: [SettingInfo; 4] = [
+    toggle("inverse_muting", false),
+    toggle("enable_metronome", true),
+    info("mute_combo_count", number(100.0, 0.0, 500.0, 0)),
+    toggle("affects_hit_sounds", true),
+];
 // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs
 const MAGNETISED: [SettingInfo; 1] = pull("attraction_strength");
 // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRepel.cs
@@ -469,6 +477,7 @@ impl Mod {
             Mod::Wiggle { .. } => &WIGGLE,
             Mod::Magnetised { .. } => &MAGNETISED,
             Mod::BarrelRoll { .. } => &BARREL_ROLL,
+            Mod::Muted(_) => &MUTED,
             Mod::Repel { .. } => &REPEL,
             Mod::Grow { .. } => &GROW,
             Mod::Deflate { .. } => &DEFLATE,
@@ -555,6 +564,10 @@ impl Mod {
             }
             (Mod::Wiggle { strength }, "strength") => Number(Some(*strength)),
             (Mod::BarrelRoll { spin_speed, .. }, "spin_speed") => Number(Some(*spin_speed)),
+            (Mod::Muted(m), "inverse_muting") => Toggle(m.inverse_muting),
+            (Mod::Muted(m), "enable_metronome") => Toggle(m.enable_metronome),
+            (Mod::Muted(m), "mute_combo_count") => Number(Some(f64::from(m.mute_combo_count))),
+            (Mod::Muted(m), "affects_hit_sounds") => Toggle(m.affects_hit_sounds),
             (Mod::BarrelRoll { direction, .. }, "direction") => {
                 Choice(usize::try_from(*direction).ok().filter(|d| *d < 2))
             }
