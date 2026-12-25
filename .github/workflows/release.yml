@@ -134,6 +134,9 @@ jobs:
     env:
       # The C runtime inside slam.exe: no VC++ Redistributable to install (ADR-0293).
       RUSTFLAGS: -D warnings -C target-feature=+crt-static
+      # SDL is built by CMake, which asks for the DLL runtime whatever Rust links: cl adds
+      # this after its own options, and the last one wins.
+      _CL_: /MT
     steps:
       - uses: actions/checkout@v7
       - name: Install toolchain
