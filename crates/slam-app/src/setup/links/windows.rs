@@ -140,9 +140,15 @@ fn remove_shortcut(at: &Path, exe: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether two paths name the same file, whatever their case.
+/// Whether two paths name the same file, whatever their case and with short names or long
+/// ones: the shell writes a shortcut's target with the long.
 fn same_file(a: &Path, b: &Path) -> bool {
-    a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
+    let same = |a: &Path, b: &Path| a.as_os_str().eq_ignore_ascii_case(b.as_os_str());
+    same(a, b)
+        || match (crate::setup::files::real(a), crate::setup::files::real(b)) {
+            (Some(a), Some(b)) => same(&a, &b),
+            _ => false,
+        }
 }
 
 /// Makes the shortcuts to `exe` as `links` says, and takes away the ones it does not want.

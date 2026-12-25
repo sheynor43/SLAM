@@ -149,8 +149,9 @@ pub fn check(folder: &Path, needed: u64) -> Result<u64, Refusal> {
     Ok(free)
 }
 
-/// `path` without links on the way, as far as it is there.
-fn real(path: &Path) -> Option<PathBuf> {
+/// `path` without links on the way, as far as it is there; on Windows with its long names
+/// (`RUNNER~1` is `runneradmin`).
+pub(crate) fn real(path: &Path) -> Option<PathBuf> {
     let near = nearest(path)?;
     let rest = path.strip_prefix(near).ok()?;
     Some(near.canonicalize().ok()?.join(rest))

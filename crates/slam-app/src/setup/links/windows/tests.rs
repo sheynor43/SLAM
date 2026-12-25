@@ -140,3 +140,22 @@ fn the_entry_follows_the_running_version_of_its_own_copy() {
     refresh_entry(&s.places, &folder, "0.2.0").unwrap();
     assert_eq!(read_entry(&s.places).unwrap().1, "0.2.0");
 }
+
+#[test]
+fn a_file_is_the_same_by_its_short_name() {
+    use ::windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+    let s = Sandbox::new("short");
+    let exe = s.game("a folder of a long name").join(crate::setup::EXE);
+    let long = wide(exe.as_os_str());
+    let mut short = [0u16; 1024];
+    // SAFETY: a NUL-terminated path and a buffer of the length given.
+    let len = unsafe { GetShortPathNameW(long.as_ptr(), short.as_mut_ptr(), 1024) } as usize;
+    // A disk may keep no short names: then the two are one, which is as good.
+    assert!(len > 0 && len < short.len());
+    let short = PathBuf::from(String::from_utf16_lossy(&short[..len]));
+    assert!(same_file(&short, &exe), "{}", short.display());
+    assert!(!same_file(
+        &short,
+        &s.game("another").join(crate::setup::EXE)
+    ));
+}

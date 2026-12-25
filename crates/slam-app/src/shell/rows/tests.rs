@@ -621,7 +621,9 @@ fn the_renderer_row_shows_on_windows_only() {
 #[test]
 fn picking_a_renderer_updates_the_settings_and_labels_the_options() {
     let (rows, mut s) = rows();
-    assert_eq!(dropdown(&opened(&rows, &s), Row::Renderer), (2, 0));
+    // Direct3D 11 to begin with on Windows (ADR-0294).
+    let first = usize::from(cfg!(windows));
+    assert_eq!(dropdown(&opened(&rows, &s), Row::Renderer), (2, first));
     for (i, renderer) in RendererChoice::ALL.iter().enumerate() {
         rows.apply(&mut s, index(Row::Renderer), RowValue::Choice(i));
         assert_eq!(s.window.renderer, *renderer);
