@@ -37,11 +37,8 @@ impl PlayView {
         tint: [f32; 4],
     ) {
         let Some(white) = white else { return };
-        let first = shapes.len();
-        for pose in [self.cursor.slam_pose(), self.resume.cursor().slam_pose()]
-            .into_iter()
-            .flatten()
-        {
+        let draw = |shapes: &mut slam_render::shape::ShapeBatch,
+                    pose: crate::cursor::CursorPose| {
             slam_ui::cursor::push_gameplay_cursor(
                 shapes,
                 theme,
@@ -50,9 +47,17 @@ impl PlayView {
                 theme.cursor_gameplay_size * pose.scale,
                 pose.expand,
             );
+        };
+        // Lazer flashes the gameplay cursor only, not the resume overlay's.
+        if let Some(pose) = self.cursor.slam_pose() {
+            let first = shapes.len();
+            draw(shapes, pose);
+            if tint != [1.0; 4] {
+                shapes.transform_from(first, &slam_render::sprite::Affine::IDENTITY, tint);
+            }
         }
-        if tint != [1.0; 4] {
-            shapes.transform_from(first, &slam_render::sprite::Affine::IDENTITY, tint);
+        if let Some(pose) = self.resume.cursor().slam_pose() {
+            draw(shapes, pose);
         }
     }
 

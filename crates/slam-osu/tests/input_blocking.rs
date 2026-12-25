@@ -131,3 +131,62 @@ fn a_break_starts_the_buttons_over() {
         );
     }
 }
+
+#[test]
+fn single_tap_takes_another_button_after_a_break() {
+    let map = circles(
+        &[(500.0, 100, 100), (2500.0, 500, 100), (3000.0, 500, 100)],
+        &[(500, 2000)],
+    );
+    let mut frames = tap(450.0, 100.0, 100.0, LEFT).to_vec();
+    frames.extend(tap(2450.0, 500.0, 100.0, RIGHT));
+    frames.extend(tap(2950.0, 500.0, 100.0, LEFT));
+    assert_eq!(hits(&map, "SG", &frames), [true, true, false]);
+}
+
+/// Circles at OD 0 (a 199.5 ms meh window) and AR 0 (a 1800 ms preempt), CS 5 (a 32
+/// osu!pixel hit radius).
+fn wide_circles(objects: &[(f64, i32, i32)]) -> Beatmap {
+    let mut text = String::from(
+        "osu file format v14\n\n[Difficulty]\nCircleSize:5\nOverallDifficulty:0\nApproachRate:0\n\n\
+         [TimingPoints]\n0,500,4,2,0,100,1,0\n\n[HitObjects]\n",
+    );
+    for (time, x, y) in objects {
+        text.push_str(&format!("{x},{y},{time},1,0\n"));
+    }
+    Beatmap::from_file(decode_str(&text).unwrap().beatmap).unwrap()
+}
+
+#[test]
+fn target_practice_circles_take_presses_only_as_far_as_they_have_grown() {
+    use slam_osu::rules::RulesOptions;
+    let map = wide_circles(&[(1000.0, 100, 100), (3000.0, 300, 300)]);
+    let play = |target_practice: bool, offset: f32| {
+        let options = RulesOptions {
+            target_practice,
+            ..RulesOptions::for_mods(&ModSet::default())
+        };
+        let mut all = vec![frame(0.0, 256.0, -500.0, NONE); 2];
+        // 150 ms early, when a growing circle is at 0.5 + 0.5 × 1650 / 1800 of its size.
+        all.extend(tap(850.0, 100.0 + offset, 100.0, LEFT));
+        all.extend(tap(2850.0, 300.0 + offset, 300.0, LEFT));
+        let mut sim = Simulator::new(
+            &map,
+            ReplayInput::new(all),
+            OsuRules::with_options(&map, options),
+        );
+        sim.run();
+        let mut judged: Vec<(u32, bool)> = sim
+            .log()
+            .events()
+            .iter()
+            .map(|j| (j.object.index, j.result.is_hit()))
+            .collect();
+        judged.sort_by_key(|j| j.0);
+        judged.into_iter().map(|j| j.1).collect::<Vec<_>>()
+    };
+    assert_eq!(play(false, 31.0), [true, true]);
+    // The first object keeps its full size; the second has grown to 30.7 osu!pixels.
+    assert_eq!(play(true, 31.0), [true, false]);
+    assert_eq!(play(true, 30.0), [true, true]);
+}

@@ -147,6 +147,9 @@ pub struct RulesOptions {
     pub strict_tracking: bool,
     /// Alternate or Single Tap: which presses of the buttons reach the objects.
     pub input_block: Option<BlockKind>,
+    /// Target Practice: circles grow from half their size over the preempt, and so does
+    /// the area that takes their presses.
+    pub target_practice: bool,
 }
 
 impl RulesOptions {
@@ -165,6 +168,10 @@ impl RulesOptions {
                 Mod::SingleTap => Some(BlockKind::SingleTap),
                 _ => None,
             }),
+            target_practice: mods
+                .mods()
+                .iter()
+                .any(|m| matches!(m, Mod::TargetPractice(_))),
         }
     }
 
@@ -197,6 +204,7 @@ impl RulesOptions {
             rate: 1.0,
             strict_tracking: false,
             input_block: None,
+            target_practice: false,
         }
     }
 
@@ -278,9 +286,26 @@ struct ObjectState {
     lifetime_end: f64,
     /// The press nearest to the centre while the circle or slider head could be hit.
     closest_press: Option<Vec2>,
+    /// Target Practice grows this circle, and its hit area with it, over the preempt.
+    grows: bool,
 }
 
 impl ObjectState {
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyNormalVisibilityState)
+    /// The scale of the area that takes presses, as the drawable stood after the update to
+    /// `time`: lazer tests presses against the hit receptor's quad from the last frame's
+    /// transforms. Target Practice's `ScaleTo(0.5)` then `ScaleTo(1, preempt)` from the start
+    /// of the preempt.
+    fn hit_scale(&self, time: f64) -> f32 {
+        if !self.grows {
+            return self.scale;
+        }
+        let preempt = self.start_time - self.lifetime_start;
+        let progress = ((time - self.lifetime_start) / preempt).clamp(0.0, 1.0);
+        let grow = (0.5 + progress * (1.0 - 0.5)) as f32;
+        self.scale * grow
+    }
+
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableHitCircle.cs (HitReceptor.OnPressed, ClosestPressPosition)
     fn take_press(&mut self, press: Vec2) {
         let distance = |p: Vec2| {
@@ -498,6 +523,11 @@ impl OsuRules {
                     result: None,
                     lifetime_end: o.end_time() + miss_window,
                     closest_press: None,
+                    // Lazer spares the first object when `IncreaseFirstObjectVisibility` is
+                    // on, its default, which SLAM keeps.
+                    grows: options.target_practice
+                        && kind == Kind::Circle
+                        && !std::ptr::eq(o, &beatmap.hit_objects[0]),
                 }
             })
             .collect();
@@ -579,7 +609,7 @@ impl OsuRules {
         let mut wants = RelaxWants::default();
         let alive_time = self.time;
         let hittable_under = |i: usize, o: &ObjectState| {
-            hit_area_contains(o.position, o.scale, position)
+            hit_area_contains(o.position, o.hit_scale(alive_time), position)
                 && self.hit_windows.can_be_hit(self.time_offset(i, time))
         };
         for i in self.live_range(alive_time) {
@@ -860,7 +890,7 @@ impl OsuRules {
                 self.objects[i].take_press(event.position);
             }
             let o = &self.objects[i];
-            if !hit_area_contains(o.position, o.scale, event.position) {
+            if !hit_area_contains(o.position, o.hit_scale(alive_time), event.position) {
                 continue;
             }
             match o.kind {
@@ -1135,7 +1165,7 @@ impl OsuRules {
                 self.objects[i].take_press(event.position);
             }
             let o = &self.objects[i];
-            let under = hit_area_contains(o.position, o.scale, event.position);
+            let under = hit_area_contains(o.position, o.hit_scale(alive_time), event.position);
             match self.objects[i].kind {
                 Kind::Circle if under => {
                     if blocked {
