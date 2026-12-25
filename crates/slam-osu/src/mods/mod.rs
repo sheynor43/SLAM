@@ -375,6 +375,10 @@ pub enum Mod {
     SingleTap,
     /// `SO`: spinners turn by themselves.
     SpunOut,
+    /// `TD`: the play was made on a touchscreen; only the rating changes.
+    TouchDevice,
+    /// `SV2`: a stable score set with stable's ScoreV2 scoring, which is not modelled.
+    ScoreV2,
     /// Any other acronym: kept with its raw settings, has no effect. A set with such a mod
     /// is not [`supported`](ModSet::is_supported).
     Other {
@@ -439,6 +443,8 @@ impl Mod {
             "AL" => Mod::Alternate,
             "SG" => Mod::SingleTap,
             "SO" => Mod::SpunOut,
+            "TD" => Mod::TouchDevice,
+            "SV2" => Mod::ScoreV2,
             _ => Mod::Other {
                 acronym: acronym.to_owned(),
                 settings: Vec::new(),
@@ -676,7 +682,8 @@ impl Mod {
 
     /// Whether SLAM implements this mod.
     pub fn is_supported(&self) -> bool {
-        !matches!(self, Mod::Other { .. })
+        // Stable's ScoreV2 scores and judges differently, which SLAM does not model.
+        !matches!(self, Mod::Other { .. } | Mod::ScoreV2)
     }
 
     /// Whether this mod and `other` cannot be selected together: the same mod, or one lists
@@ -730,8 +737,11 @@ impl Mod {
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpunOut.cs (IncompatibleMods)
             Autoplay => matches!(
                 other,
-                Relax | Autopilot | Alternate | SingleTap | SpunOut | Cinema
+                Relax | Autopilot | Alternate | SingleTap | SpunOut | Cinema | TouchDevice
             ),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTouchDevice.cs, osu.Game.Rulesets.Osu/Mods/OsuModTouchDevice.cs (IncompatibleMods)
+            // `ICreateReplayData` is Autoplay and Cinema; Bloom has no variant yet.
+            TouchDevice => matches!(other, Autoplay | Cinema | Autopilot),
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModCinema.cs, osu.Game.Rulesets.Osu/Mods/OsuModCinema.cs (IncompatibleMods)
             // Cinema is an Autoplay: what lists `ModAutoplay` excludes it too.
             Cinema => matches!(
@@ -746,6 +756,7 @@ impl Mod {
                     | SpunOut
                     | Alternate
                     | SingleTap
+                    | TouchDevice
             ),
             Relax => matches!(other, Autoplay | Cinema | Autopilot | Alternate | SingleTap),
             Random(_) => matches!(other, TargetPractice(_)),
@@ -763,14 +774,14 @@ impl Mod {
             SpunOut => matches!(other, Autoplay | Cinema | Autopilot | TargetPractice(_)),
             Alternate => matches!(other, Autoplay | Cinema | Relax | SingleTap),
             SingleTap => matches!(other, Autoplay | Cinema | Relax | Alternate),
-            Autopilot => matches!(other, Autoplay | Cinema | Relax | SpunOut),
+            Autopilot => matches!(other, Autoplay | Cinema | Relax | SpunOut | TouchDevice),
             // `ModRateAdjust` lists itself.
             HalfTime(_) | Daycore { .. } | DoubleTime(_) | Nightcore { .. } => rate_adjust(other),
             Flashlight(_) => matches!(other, Blinds),
             Blinds => matches!(other, Flashlight(_)),
             StrictTracking => matches!(other, Classic(_) | TargetPractice(_)),
             Classic(_) => matches!(other, StrictTracking),
-            Other { .. } => false,
+            ScoreV2 | Other { .. } => false,
         }
     }
 }
@@ -815,6 +826,8 @@ impl GameplayMod for Mod {
             Mod::Alternate => "AL",
             Mod::SingleTap => "SG",
             Mod::SpunOut => "SO",
+            Mod::TouchDevice => "TD",
+            Mod::ScoreV2 => "SV2",
             Mod::Other { acronym, .. } => acronym,
         }
     }

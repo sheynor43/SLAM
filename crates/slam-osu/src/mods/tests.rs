@@ -1191,3 +1191,26 @@ fn spun_out_is_lazer_only_and_cinema_is_in_both_profiles() {
     assert!(RulesOptions::for_profile(RulesProfile::Lazer, &set).spun_out);
     assert!(!RulesOptions::for_profile(RulesProfile::Stable, &set).spun_out);
 }
+
+#[test]
+fn system_mods_are_known_but_not_offered() {
+    let m = Mod::from_acronym;
+    assert_eq!(m("TD"), Mod::TouchDevice);
+    assert_eq!(m("SV2"), Mod::ScoreV2);
+    for acronym in ["TD", "SV2"] {
+        assert_eq!(m(acronym).mod_type(), ModType::System);
+    }
+    assert!(second_page_mods_for(ModType::System).is_empty());
+    for other in ["AT", "CN", "AP"] {
+        assert!(m("TD").conflicts_with(&m(other)), "{other}");
+        assert!(m(other).conflicts_with(&m("TD")), "{other}");
+    }
+    assert!(!m("TD").conflicts_with(&m("RX")));
+    let td = ModSet::from_legacy(legacy::TOUCH_DEVICE);
+    assert_eq!(td.mods(), [Mod::TouchDevice]);
+    assert!(td.is_supported());
+    assert_eq!(td.to_legacy(), legacy::TOUCH_DEVICE);
+    let sv2 = ModSet::from_legacy(legacy::SCORE_V2);
+    assert_eq!(sv2.mods(), [Mod::ScoreV2]);
+    assert!(!sv2.is_supported());
+}
