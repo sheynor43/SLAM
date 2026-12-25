@@ -1974,6 +1974,30 @@ fn no_fail_plays_to_the_end() {
     assert_eq!(d.snapshot.health, 0.0);
 }
 
+#[test]
+fn accuracy_challenge_fails_when_the_accuracy_drops() {
+    use slam_osu::mods::{AccuracyChallengeSettings, AccuracyMode, Mod};
+    let map = beatmap();
+    let challenge = |mode| {
+        mods(vec![Mod::AccuracyChallenge(AccuracyChallengeSettings {
+            accuracy_judge_mode: mode,
+            ..AccuracyChallengeSettings::default()
+        })])
+    };
+    // The accuracy so far is 0 after the first miss.
+    let mut d = Driver::new(&map, challenge(AccuracyMode::Standard));
+    d.run_until(10_000, |s| s.state == PlayState::Failing);
+    assert_eq!(d.session.counted_judgements(), 1);
+    assert!(d.snapshot.health > 0.0);
+    // The default watches the best accuracy still possible: on this short map one miss
+    // already takes it below 90 %.
+    let mut d = Driver::new(&map, challenge(AccuracyMode::MaximumAchievable));
+    d.run_until(10_000, |s| s.state == PlayState::Failing);
+    assert_eq!(d.session.counted_judgements(), 1);
+    assert!(d.session.score().maximum_accuracy() < 0.9);
+    assert!(d.snapshot.health > 0.0);
+}
+
 // ---- Passing and the results ----
 
 /// A play with No Fail ticked until it passed: every object missed.

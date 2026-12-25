@@ -4,6 +4,10 @@
 
 use slam_formats::osr::SettingValue;
 
+use super::increase::{
+    ACCURACY_DECIMALS, ACCURACY_MODE_NAMES, AccuracyMode, FOLLOW_DELAY, MINIMUM_ACCURACY,
+    SIZE_DECIMALS, SIZE_MULTIPLIER,
+};
 use super::setting::{DifficultyRange, set_bindable_double, set_bindable_int};
 use super::{
     DA_AR_RANGE, DA_RANGE, EASY_RETRIES, GameplayMod, MIRROR_TYPE_NAMES, MirrorType, Mod, ModSet,
@@ -14,7 +18,7 @@ use super::{
 pub(super) const DA_DECIMALS: u32 = 1;
 
 /// The step of a number by its decimal places.
-const STEPS: [f64; 3] = [1.0, 0.1, 0.01];
+const STEPS: [f64; 4] = [1.0, 0.1, 0.01, 0.001];
 
 /// The beatmap attribute an unset Difficulty Adjust setting stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,8 +48,11 @@ pub enum SettingKind {
         extended_min: Option<f64>,
         /// See `extended_min`.
         extended_max: Option<f64>,
-        /// `Precision` as decimal places.
+        /// `Precision` as decimal places: the places a value shows.
         decimals: u32,
+        /// `Precision` as a step, where it is not `10^-decimals` (Flashlight's follow delay,
+        /// 120); `None` otherwise.
+        step: Option<f64>,
         /// What an unset value shows: the beatmap's attribute.
         beatmap: Option<DifficultyAttribute>,
     },
@@ -91,6 +98,21 @@ const fn number(default: f64, min: f64, max: f64, decimals: u32) -> SettingKind 
         extended_min: None,
         extended_max: None,
         decimals,
+        step: None,
+        beatmap: None,
+    }
+}
+
+/// A number whose precision is the whole `step`.
+const fn number_step(default: f64, min: f64, max: f64, step: f64) -> SettingKind {
+    SettingKind::Number {
+        default: Some(default),
+        min,
+        max,
+        extended_min: None,
+        extended_max: None,
+        decimals: 0,
+        step: Some(step),
         beatmap: None,
     }
 }
@@ -109,6 +131,7 @@ const fn difficulty(range: DifficultyRange, beatmap: DifficultyAttribute) -> Set
             None => None,
         },
         decimals: DA_DECIMALS,
+        step: None,
         beatmap: Some(beatmap),
     }
 }
@@ -207,6 +230,52 @@ const SUDDEN_DEATH: [SettingInfo; 2] = [
 ];
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModPerfect.cs
 const PERFECT: [SettingInfo; 1] = [toggle("restart", true)];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs
+/// The osu! class declares all three: the follow delay first, then the overridden size
+/// settings.
+const FLASHLIGHT: [SettingInfo; 3] = [
+    info(
+        "follow_delay",
+        number_step(
+            FOLLOW_DELAY.0,
+            FOLLOW_DELAY.1,
+            FOLLOW_DELAY.2,
+            FOLLOW_DELAY.0,
+        ),
+    ),
+    info(
+        "size_multiplier",
+        number(
+            SIZE_MULTIPLIER.0 as f64,
+            SIZE_MULTIPLIER.1 as f64,
+            SIZE_MULTIPLIER.2 as f64,
+            SIZE_DECIMALS,
+        ),
+    ),
+    toggle("combo_based_size", true),
+];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFailCondition.cs
+const ACCURACY_CHALLENGE: [SettingInfo; 3] = [
+    info(
+        "minimum_accuracy",
+        number(
+            MINIMUM_ACCURACY.0,
+            MINIMUM_ACCURACY.1,
+            MINIMUM_ACCURACY.2,
+            ACCURACY_DECIMALS,
+        ),
+    ),
+    info(
+        "accuracy_judge_mode",
+        SettingKind::Choice {
+            count: ACCURACY_MODE_NAMES.len(),
+            default: 0,
+        },
+    ),
+    toggle("restart", false),
+];
 
 impl SettingKind {
     /// The bounds of a number: the normal ones, or the extended ones with `extended` on
@@ -232,7 +301,12 @@ impl SettingKind {
     /// The step of one press: the precision of a number, nothing for the other kinds.
     pub fn step(&self) -> Option<f64> {
         match *self {
-            SettingKind::Number { decimals, .. } => STEPS.get(decimals as usize).copied(),
+            SettingKind::Number {
+                decimals,
+                step: None,
+                ..
+            } => STEPS.get(decimals as usize).copied(),
+            SettingKind::Number { step, .. } => step,
             _ => None,
         }
     }
@@ -263,6 +337,8 @@ impl Mod {
             Mod::Mirror { .. } => &MIRROR,
             Mod::SuddenDeath { .. } => &SUDDEN_DEATH,
             Mod::Perfect { .. } => &PERFECT,
+            Mod::Flashlight(_) => &FLASHLIGHT,
+            Mod::AccuracyChallenge(_) => &ACCURACY_CHALLENGE,
             _ => &[],
         }
     }
@@ -319,6 +395,19 @@ impl Mod {
                 },
                 "fail_on_slider_tail",
             ) => Toggle(*fail_on_slider_tail),
+            (Mod::Flashlight(f), "follow_delay") => Number(Some(f.follow_delay)),
+            (Mod::Flashlight(f), "size_multiplier") => {
+                Number(Some(super::float_setting(f.size_multiplier)))
+            }
+            (Mod::Flashlight(f), "combo_based_size") => Toggle(f.combo_based_size),
+            (Mod::AccuracyChallenge(a), "minimum_accuracy") => Number(Some(a.minimum_accuracy)),
+            (Mod::AccuracyChallenge(a), "accuracy_judge_mode") => {
+                Choice(match a.accuracy_judge_mode {
+                    AccuracyMode::Undefined(_) => None,
+                    m => Some(m.raw() as usize),
+                })
+            }
+            (Mod::AccuracyChallenge(a), "restart") => Toggle(a.restart),
             _ => return None,
         })
     }
@@ -346,6 +435,10 @@ impl Mod {
                 return false;
             }
             (SettingKind::Number { .. }, SettingState::Number(None)) => SettingValue::Null,
+            (SettingKind::Number { step: Some(_), .. }, SettingState::Number(Some(v))) => {
+                // `set_setting` clamps and rounds to the step.
+                SettingValue::Float(crate::dotnet::clamp(v, low, high))
+            }
             (SettingKind::Number { decimals: 0, .. }, SettingState::Number(Some(v))) => {
                 // `int.CreateTruncating` saturates; NaN gives 0.
                 let v = if v.is_nan() { 0 } else { v.trunc() as i32 };

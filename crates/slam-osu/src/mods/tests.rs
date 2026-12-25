@@ -609,6 +609,11 @@ fn incompatible_mods_are_rejected_like_lazer() {
         ("NC", "DC"),
         ("DT", "DC"),
         ("HT", "NC"),
+        ("FL", "BL"),
+        ("ST", "CL"),
+        ("AC", "NF"),
+        ("AC", "EZ"),
+        ("AC", "PF"),
     ];
     for (a, b) in pairs {
         assert!(!compatible(&format!("{a} {b}")), "{a} {b}");
@@ -646,6 +651,10 @@ fn compatible_sets_pass() {
         "DA HD",
         "MR EZ",
         "XX HR EZ2",
+        "FL HD HR DT",
+        "BL HD",
+        "ST HR",
+        "AC SD HD",
     ] {
         assert!(compatible(acronyms), "{acronyms}");
     }
@@ -680,8 +689,11 @@ fn every_column_mod_is_supported_and_of_its_column_type() {
         ModType::DifficultyReduction,
         ModType::DifficultyIncrease,
         ModType::Conversion,
+        ModType::Automation,
+        ModType::Fun,
+        ModType::System,
     ] {
-        for acronym in mods_for(ty) {
+        for acronym in mods_for(ty).iter().chain(second_page_mods_for(ty)) {
             let m = Mod::from_acronym(acronym);
             assert!(m.is_supported(), "{acronym}");
             assert_eq!(m.mod_type(), ty, "{acronym}");
@@ -788,9 +800,9 @@ fn an_empty_selection_deselects_everything() {
 
 #[test]
 fn a_mod_slam_does_not_implement_takes_part_in_the_selection() {
-    let mut mods = selected(&["FL"]);
-    mods.apply_selection(&[Mod::from_acronym("FL"), Mod::from_acronym("HD")]);
-    assert_eq!(acronyms(&mods), ["FL", "HD"]);
+    let mut mods = selected(&["WG"]);
+    mods.apply_selection(&[Mod::from_acronym("WG"), Mod::from_acronym("HD")]);
+    assert_eq!(acronyms(&mods), ["WG", "HD"]);
 }
 
 #[test]
@@ -851,4 +863,39 @@ fn automation_mods_are_built_in_and_exclude_each_other() {
     // Stable's bits come back as the mods.
     let set = ModSet::from_legacy(legacy::RELAX | legacy::AUTOPILOT);
     assert!(set.get("RX").is_some() && set.get("AP").is_some());
+}
+
+#[test]
+fn blinds_combines_with_hidden_or_traceable_in_v2() {
+    let difficulty = difficulty();
+    let v2 = MultiplierContext {
+        version: MultiplierVersion::V2,
+        difficulty_without_mods: &difficulty,
+    };
+    let v1 = MultiplierContext {
+        version: MultiplierVersion::V1,
+        ..v2
+    };
+    assert_eq!(set("BL").score_multiplier(&v2), 1.24);
+    assert_eq!(set("HD BL").score_multiplier(&v2), 1.24);
+    assert_eq!(set("BL HR TC").score_multiplier(&v2), 1.24 * 1.09);
+    assert_eq!(set("HD BL").score_multiplier(&v1), 1.06 * 1.12);
+    assert_eq!(set("FL").score_multiplier(&v1), 1.12);
+    assert_eq!(set("FL").score_multiplier(&v2), 1.2);
+    assert_eq!(set("ST AC").score_multiplier(&v2), 1.0);
+    let mut fl = Mod::from_acronym("FL");
+    assert!(fl.set_setting("follow_delay", &SettingValue::Int(240)));
+    assert_eq!(fl.score_multiplier(&v1), 1.0);
+}
+
+#[test]
+fn flashlight_silvers_the_rank_and_accuracy_challenge_restarts() {
+    let fl = Mod::from_acronym("FL");
+    assert_eq!(fl.adjust_rank(ScoreRank::X, 1.0), ScoreRank::XH);
+    assert_eq!(fl.adjust_rank(ScoreRank::A, 0.9), ScoreRank::A);
+    let mut ac = Mod::from_acronym("AC");
+    assert!(!ac.restart_on_fail());
+    assert!(ac.set_setting("restart", &SettingValue::Bool(true)));
+    assert!(ac.restart_on_fail());
+    assert_eq!(ModSet::from_legacy(legacy::FLASHLIGHT).mods(), &[fl]);
 }

@@ -11,6 +11,7 @@
 
 mod customise;
 mod hotkeys;
+mod increase;
 mod multiplier;
 mod select;
 mod setting;
@@ -27,8 +28,9 @@ use setting::DifficultyRange;
 
 pub use customise::{DifficultyAttribute, SettingInfo, SettingKind, SettingState, SliderBounds};
 pub use hotkeys::{APPROACH_RATE_STEP, SPEED_STEP, SpeedHotkeys, change_approach_rate};
+pub use increase::{AccuracyChallengeSettings, AccuracyMode, FLASHLIGHT_SIZE, FlashlightSettings};
 pub use multiplier::{MultiplierVersion, TOTAL_SCORE_VERSION_MULTIPLIER_REBALANCE};
-pub use select::{ModType, mods_for};
+pub use select::{ModType, mods_for, second_page_mods_for};
 
 /// Lazer's `LegacyScoreEncoder.FIRST_LAZER_VERSION`: replays of older versions come from
 /// stable and are played with Classic.
@@ -345,6 +347,14 @@ pub enum Mod {
     Relax,
     /// `AP`: the game moves the cursor (ADR-0153).
     Autopilot,
+    /// `FL`: only the area around the cursor is visible.
+    Flashlight(FlashlightSettings),
+    /// `BL`: blinds close in from the sides as the health drops.
+    Blinds,
+    /// `ST`: once a slider is started, losing it misses its tail.
+    StrictTracking,
+    /// `AC`: the play fails when its accuracy drops too low.
+    AccuracyChallenge(AccuracyChallengeSettings),
     /// Any other acronym: kept with its raw settings, has no effect. A set with such a mod
     /// is not [`supported`](ModSet::is_supported).
     Other {
@@ -399,6 +409,10 @@ impl Mod {
             "AT" => Mod::Autoplay,
             "RX" => Mod::Relax,
             "AP" => Mod::Autopilot,
+            "FL" => Mod::Flashlight(FlashlightSettings::default()),
+            "BL" => Mod::Blinds,
+            "ST" => Mod::StrictTracking,
+            "AC" => Mod::AccuracyChallenge(AccuracyChallengeSettings::default()),
             _ => Mod::Other {
                 acronym: acronym.to_owned(),
                 settings: Vec::new(),
@@ -520,6 +534,8 @@ impl Mod {
                 },
                 "fail_on_slider_tail",
             ) => store(fail_on_slider_tail, bindable_bool()),
+            (Mod::Flashlight(f), key) => f.set(key, value),
+            (Mod::AccuracyChallenge(a), key) => a.set(key, value),
             _ => false,
         }
     }
@@ -606,6 +622,8 @@ impl Mod {
                 }
             }
             Mod::Perfect { restart: false } => push("restart", SettingValue::Bool(false)),
+            Mod::Flashlight(f) => f.push_settings(&mut push),
+            Mod::AccuracyChallenge(a) => a.push_settings(&mut push),
             Mod::Other { settings, .. } => out.clone_from(settings),
             _ => {}
         }
@@ -640,9 +658,11 @@ impl Mod {
     }
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/*.cs, osu.Game/Rulesets/Mods/*.cs (IncompatibleMods)
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs, OsuModBlinds.cs, OsuModStrictTracking.cs, OsuModClassic.cs (IncompatibleMods)
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs, ModPerfect.cs, ModEasyWithExtraLives.cs, ModNoFail.cs (IncompatibleMods)
     /// Whether `other` is of a type in this mod's `IncompatibleMods`. Types lazer lists that
-    /// have no variant here (Cinema, Target Practice, Accuracy Challenge, Depth, ...) are left
-    /// out; [`Mod::Other`] lists nothing and is listed by nothing.
+    /// have no variant here (Cinema, Target Practice, Bloom, Depth, ...) are left out;
+    /// [`Mod::Other`] lists nothing and is listed by nothing.
     fn lists_incompatible(&self, other: &Mod) -> bool {
         use Mod::*;
         let rate_adjust = |m: &Mod| {
@@ -652,11 +672,15 @@ impl Mod {
             )
         };
         match self {
-            // `ModFailCondition`.
-            NoFail => matches!(other, SuddenDeath { .. } | Perfect { .. }),
+            // `ModFailCondition`, Accuracy Challenge among them.
+            NoFail => matches!(
+                other,
+                SuddenDeath { .. } | Perfect { .. } | AccuracyChallenge(_)
+            ),
             SuddenDeath { .. } => matches!(other, NoFail | Perfect { .. }),
-            Perfect { .. } => matches!(other, NoFail | SuddenDeath { .. }),
-            Easy { .. } => matches!(other, HardRock | DifficultyAdjust(_)),
+            Perfect { .. } => matches!(other, NoFail | SuddenDeath { .. } | AccuracyChallenge(_)),
+            AccuracyChallenge(_) => matches!(other, NoFail | Easy { .. } | Perfect { .. }),
+            Easy { .. } => matches!(other, HardRock | DifficultyAdjust(_) | AccuracyChallenge(_)),
             HardRock => matches!(other, Easy { .. } | DifficultyAdjust(_) | Mirror { .. }),
             DifficultyAdjust(_) => matches!(other, Easy { .. } | HardRock),
             Mirror { .. } => matches!(other, HardRock),
@@ -669,14 +693,18 @@ impl Mod {
             Autopilot => matches!(other, Autoplay | Relax),
             // `ModRateAdjust` lists itself.
             HalfTime(_) | Daycore { .. } | DoubleTime(_) | Nightcore { .. } => rate_adjust(other),
-            Classic(_) | Other { .. } => false,
+            Flashlight(_) => matches!(other, Blinds),
+            Blinds => matches!(other, Flashlight(_)),
+            StrictTracking => matches!(other, Classic(_)),
+            Classic(_) => matches!(other, StrictTracking),
+            Other { .. } => false,
         }
     }
 }
 
 /// A `float` setting as the `double` that Newtonsoft's text of it (the shortest round-trip
 /// form) reads back as, so a written block shows `8.3`, not `8.300000190734863`.
-fn float_setting(v: f32) -> f64 {
+pub(super) fn float_setting(v: f32) -> f64 {
     if v.is_finite() {
         v.to_string().parse().unwrap_or(f64::from(v))
     } else {
@@ -704,6 +732,10 @@ impl GameplayMod for Mod {
             Mod::Autoplay => "AT",
             Mod::Relax => "RX",
             Mod::Autopilot => "AP",
+            Mod::Flashlight(_) => "FL",
+            Mod::Blinds => "BL",
+            Mod::StrictTracking => "ST",
+            Mod::AccuracyChallenge(_) => "AC",
             Mod::Other { acronym, .. } => acronym,
         }
     }
@@ -857,15 +889,17 @@ impl GameplayMod for Mod {
     fn restart_on_fail(&self) -> bool {
         match *self {
             Mod::SuddenDeath { restart, .. } | Mod::Perfect { restart } => restart,
+            Mod::AccuracyChallenge(a) => a.restart,
             _ => false,
         }
     }
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModHidden.cs (AdjustRank)
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs (AdjustRank)
     fn adjust_rank(&self, rank: ScoreRank, _accuracy: f64) -> ScoreRank {
         match (self, rank) {
-            (Mod::Hidden { .. }, ScoreRank::X) => ScoreRank::XH,
-            (Mod::Hidden { .. }, ScoreRank::S) => ScoreRank::SH,
+            (Mod::Hidden { .. } | Mod::Flashlight(_), ScoreRank::X) => ScoreRank::XH,
+            (Mod::Hidden { .. } | Mod::Flashlight(_), ScoreRank::S) => ScoreRank::SH,
             _ => rank,
         }
     }
@@ -887,6 +921,8 @@ impl GameplayMod for Mod {
                 Mod::Classic(_) => 0.96,
                 Mod::DifficultyAdjust(_) => 0.5,
                 Mod::Relax | Mod::Autopilot => 0.1,
+                Mod::Flashlight(_) if self.uses_default_configuration() => 1.12,
+                Mod::Blinds => 1.12,
                 _ => 1.0,
             },
             MultiplierVersion::V2 => match self {
@@ -898,11 +934,13 @@ impl GameplayMod for Mod {
                 Mod::HardRock => 1.09,
                 Mod::DoubleTime(RateAdjust { speed_change, .. })
                 | Mod::Nightcore { speed_change } => double_time_v2(*speed_change),
-                // No supported mod forms a combination with Hidden.
+                // The combinations with Hidden or Traceable are in `ModSet::score_multiplier`.
                 Mod::Hidden {
                     only_fade_approach_circles,
                 } => hidden_v2(*only_fade_approach_circles, false),
                 Mod::Traceable => 1.02,
+                Mod::Flashlight(f) => f.multiplier_v2(),
+                Mod::Blinds => BLINDS_V2,
                 Mod::DifficultyAdjust(d) => {
                     difficulty_adjust_v2(d, context.difficulty_without_mods)
                 }
@@ -919,6 +957,10 @@ impl GameplayMod for Mod {
         }
     }
 }
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs
+/// `blinds_multiplier` of the V2 table: Blinds alone and with Hidden or Traceable.
+const BLINDS_V2: f64 = 1.24;
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Beatmaps/Legacy/LegacyMods.cs
 /// Bits of stable's mods bitmask that lazer converts for osu!standard.
@@ -1188,20 +1230,47 @@ impl ModSet {
             .any(|m| m.fail_condition(judgement, target))
     }
 
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (ApplyToScoreProcessor)
+    /// Whether a mod fails the play at the score processor's accuracy and maximum accuracy
+    /// (Accuracy Challenge); check after each judgement the score processor applies.
+    pub fn fails_on_accuracy(&self, accuracy: f64, maximum_accuracy: f64) -> bool {
+        self.mods.iter().any(|m| match m {
+            Mod::AccuracyChallenge(a) => a.fails(accuracy, maximum_accuracy),
+            _ => false,
+        })
+    }
+
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/Player.cs (PerformFail)
     /// Whether a failed play restarts the beatmap: any mod asks for it.
     pub fn restart_on_fail(&self) -> bool {
         self.mods.iter().any(GameplayMod::restart_on_fail)
     }
 
-    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Scoring/ScoreMultiplierCalculator.cs (CalculateFor)
-    /// The score multiplier of the set: the mods' multipliers multiplied in mod order.
-    /// Lazer's combination multipliers (Hidden with Blinds, Wiggle, ...) involve only mods SLAM
-    /// does not implement. Those count as 1, so the result is lazer's only for a
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Scoring/ScoreMultiplierCalculator.cs (CalculateFor)
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs
+    /// The score multiplier of the set. The V2 table first takes its combinations in its own
+    /// order (Hidden or Traceable with Blinds count 1.24 together); the remaining mods then
+    /// multiply their own multipliers. Combinations with mods SLAM does not implement
+    /// (Wiggle, Freeze Frame, ...) are left out, so the result is lazer's only for a
     /// [`supported`](Self::is_supported) set.
     pub fn score_multiplier(&self, context: &MultiplierContext<'_>) -> f64 {
+        let position = |f: fn(&Mod) -> bool| self.mods.iter().position(f);
         let mut result = 1.0;
-        for m in &self.mods {
+        // Hidden and Traceable are incompatible, so at most one combination applies.
+        let combined = match context.version {
+            MultiplierVersion::V2 => position(|m| matches!(m, Mod::Blinds)).zip(
+                position(|m| matches!(m, Mod::Hidden { .. }))
+                    .or_else(|| position(|m| matches!(m, Mod::Traceable))),
+            ),
+            MultiplierVersion::V1 => None,
+        };
+        if combined.is_some() {
+            result *= BLINDS_V2;
+        }
+        for (i, m) in self.mods.iter().enumerate() {
+            if combined.is_some_and(|(a, b)| i == a || i == b) {
+                continue;
+            }
             result *= m.score_multiplier(context);
         }
         result

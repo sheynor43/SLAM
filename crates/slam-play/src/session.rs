@@ -1229,6 +1229,16 @@ impl PlaySession {
             }
             let old_combo = self.score.statistics().combo;
             self.score.apply(judgement, failed_before);
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (ApplyToScoreProcessor)
+            // Accuracy Challenge watches the score processor's accuracy.
+            if !practising
+                && !self.health.has_failed()
+                && self
+                    .mods
+                    .fails_on_accuracy(self.score.accuracy(), self.score.maximum_accuracy())
+            {
+                self.health.fail_from_mod(&mut self.mods);
+            }
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/Player.cs (createGameplayComponents)
             // `ComboEffects` follows the score processor's combo, at the gameplay clock's time.
             let new_combo = self.score.statistics().combo;

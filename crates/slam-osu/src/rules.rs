@@ -139,6 +139,9 @@ pub struct RulesOptions {
     /// The gameplay rate (lazer's `GetTrueGameplayRate`, see [`ModSet::true_gameplay_rate`]):
     /// spinner rotation is scaled by it.
     pub rate: f64,
+    /// Strict Tracking: a slider that loses tracking after its start misses its tail, and a
+    /// missed tail breaks the combo (a large tick miss).
+    pub strict_tracking: bool,
 }
 
 impl RulesOptions {
@@ -151,6 +154,7 @@ impl RulesOptions {
             classic_slider_behaviour: classic.is_some_and(|c| c.no_slider_head_accuracy),
             block_input_under_slider_heads: classic.is_some_and(|c| c.classic_note_lock),
             rate: mods.true_gameplay_rate(),
+            strict_tracking: mods.mods().iter().any(|m| matches!(m, Mod::StrictTracking)),
         }
     }
 
@@ -166,6 +170,9 @@ impl RulesOptions {
                 policy: HitPolicy::Stable,
                 // Stable's note lock blocks objects under a slider by itself.
                 block_input_under_slider_heads: false,
+                // Stable's sliders have no lazer tail to miss (the mod panel offers Strict
+                // Tracking in the lazer profile only).
+                strict_tracking: false,
                 ..options
             },
         }
@@ -178,6 +185,7 @@ impl RulesOptions {
             classic_slider_behaviour: false,
             block_input_under_slider_heads: false,
             rate: 1.0,
+            strict_tracking: false,
         }
     }
 
@@ -444,6 +452,7 @@ impl OsuRules {
                             s,
                             options.classic_slider_behaviour,
                             options.policy == HitPolicy::Stable,
+                            options.strict_tracking,
                         ));
                         Kind::Slider(sliders.len() - 1)
                     }
@@ -1309,10 +1318,13 @@ impl OsuRules {
         log: &mut JudgementLog,
     ) {
         // Stable sliders keep the drawable's view of tracking too, for the follow circle.
-        self.sliders[s].begin_update(time, false);
+        let lost_tracking = self.sliders[s].begin_update(time, false);
         if self.sliders[s].is_stable() {
             self.update_stable_slider(i, s, time, held, log);
             return;
+        }
+        if lost_tracking {
+            self.sliders[s].strict_tracking_lost(i, time, log);
         }
         self.sliders[s].update_nested(i, time, held, false, log);
 
