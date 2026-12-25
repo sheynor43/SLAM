@@ -61,11 +61,12 @@
 ## Features
 
 - **Low latency**: separate input, update, draw and audio threads; frame limiter and 1000 Hz+ updates.
-- **Two rule profiles**: lazer judgement now, stable rules in progress.
-- **Your stuff as is**: stable `Songs`, `.osz`/`.olz`, stable and lazer skins, `.osr` replays.
-- **Interface after lazer and stable**: beating logo menu in either style, curved song list, mod select with presets, colour schemes incl. SLAM.
+- **Two rule profiles**: lazer's by default, stable's as an experiment.
+- **Your stuff as is**: stable `Songs`, `.osz`/`.olz`, stable and lazer skins; plays are saved as `.osr` replays.
+- **SLAM's own interface**: screens that flow into each other, 13 colour schemes, mod presets, a player with playlists, sounds you can change.
 - **Your own look**: skin builder, HUD layouts with an editor, a default skin of SLAM's own.
 - **Practice**: loops, speed, metronome.
+- **Detailed results**: timing, health, performance and every miss with a preview.
 - **OpenTabletDriver settings** right in the game; Linux and Windows.
 
 > SLAM is an independent project and is not affiliated with ppy Pty Ltd. "osu!" is a trademark of ppy.
@@ -75,13 +76,25 @@
 Builds are published under [Releases](https://github.com/sheynor43/SLAM/releases) as pre-releases. This is an early alpha: a lot is missing and crashes are possible. Fixes for common problems are in the release notes.
 
 **System requirements**
-- Windows 10+ x64 or Linux x64 (X11 or Wayland, glibc as new as Ubuntu 24.04 or newer).
+- Windows 10+ x64 or Linux x64 (X11 or Wayland, glibc 2.35 or newer, as in Ubuntu 22.04).
 - A graphics card with Direct3D 11 on Windows, with OpenGL 3.3 on Linux. On Windows, OpenGL can be chosen in the settings instead; SLAM also switches to it when Direct3D 11 fails to start.
 - Linux: PipeWire for sound (without it SLAM starts silent); xdg-desktop-portal or zenity for the folder picker.
 
-**Running**
-- Windows: extract `SLAM-…-windows-x64.zip` anywhere and run `slam.exe`.
-- Linux: `chmod +x SLAM-…-x86_64.AppImage`, then run the file.
+**Installing**
+- Windows: download `SLAM-Setup.exe` from [Releases](https://github.com/sheynor43/SLAM/releases) and run it. No administrator rights are needed.
+- Linux: this downloads the installer and opens it:
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/sheynor43/SLAM/main/packaging/linux/install.sh | sh
+  ```
+
+The same installer updates, moves and removes the game. SLAM also updates itself.
+
+**Without installing**
+- Windows: extract `SLAM-windows-x64.zip` anywhere and run `slam.exe`.
+- Linux: `chmod +x SLAM-x86_64.AppImage`, then run the file.
+
+**First start**
+- A welcome window helps with the language, the look, the keys and the beatmap folder.
 - If your beatmap folder was not found automatically, choose it in the settings: osu!stable's `Songs` or any folder with extracted `.osz` files.
 
 **Where the settings live**
