@@ -149,7 +149,7 @@ fn defaults_round_trip() {
     let path = dir.join("slam.toml");
     file::save(&path, &Settings::default()).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.starts_with("version = 2"), "{text}");
+    assert!(text.starts_with("version = 3"), "{text}");
     let loaded = file::load(&path);
     assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
     assert_eq!(loaded.settings, Settings::default());
@@ -1161,7 +1161,31 @@ fn window_defaults_are_lazer_first_start() {
     assert_eq!(window.windowed_position, [0.5, 0.5]);
     assert!(window.minimise_on_focus_loss);
     assert_eq!(window.video_driver, VideoDriver::Auto);
-    assert_eq!(window.renderer, RendererChoice::OpenGl);
+    let renderer = if cfg!(windows) {
+        RendererChoice::D3d11
+    } else {
+        RendererChoice::OpenGl
+    };
+    assert_eq!(window.renderer, renderer);
+}
+
+#[test]
+fn a_saved_opengl_gives_way_to_the_new_default_once() {
+    let table = |text: &str| text.parse::<toml::Table>().unwrap();
+    let mut old = table("[window]\nrenderer = \"opengl\"\ndisplay = 1\n");
+    file::forget_opengl(&mut old);
+    assert_eq!(old, table("[window]\ndisplay = 1\n"));
+    let chosen = table("[window]\nrenderer = \"d3d11\"\n");
+    let mut kept = chosen.clone();
+    file::forget_opengl(&mut kept);
+    assert_eq!(kept, chosen);
+    // Before version 3 on Windows only; what is chosen after that stays everywhere.
+    let load = |version: u32| {
+        let text = format!("version = {version}\n[window]\nrenderer = \"opengl\"\n");
+        file::from_toml_str(&text).settings.window.renderer
+    };
+    assert_eq!(load(2), RendererChoice::default());
+    assert_eq!(load(3), RendererChoice::OpenGl);
 }
 
 #[test]
@@ -1192,21 +1216,23 @@ fn video_driver_is_read_and_an_invalid_one_falls_back_to_auto() {
 }
 
 #[test]
-fn renderer_is_read_and_an_invalid_one_falls_back_to_opengl() {
+fn renderer_is_read_and_an_invalid_one_falls_back_to_the_default() {
     for (name, renderer) in [
         ("opengl", RendererChoice::OpenGl),
         ("d3d11", RendererChoice::D3d11),
     ] {
-        let loaded = file::from_toml_str(&format!("[window]\nrenderer = \"{name}\"\n"));
+        let loaded =
+            file::from_toml_str(&format!("version = 3\n[window]\nrenderer = \"{name}\"\n"));
         assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
         assert_eq!(loaded.settings.window.renderer, renderer);
         let text = file::to_toml_string(&loaded.settings).unwrap();
         assert!(text.contains(&format!("renderer = \"{name}\"")), "{text}");
     }
     for name in ["vulkan", "auto"] {
-        let loaded = file::from_toml_str(&format!("[window]\nrenderer = \"{name}\"\n"));
+        let loaded =
+            file::from_toml_str(&format!("version = 3\n[window]\nrenderer = \"{name}\"\n"));
         assert_eq!(loaded.status, LoadStatus::Recovered);
-        assert_eq!(loaded.settings.window.renderer, RendererChoice::OpenGl);
+        assert_eq!(loaded.settings.window.renderer, RendererChoice::default());
         assert!(
             loaded
                 .warnings
@@ -1219,9 +1245,8 @@ fn renderer_is_read_and_an_invalid_one_falls_back_to_opengl() {
 #[test]
 fn the_renderer_choice_maps_to_a_backend() {
     use crate::backend::Renderer;
-    assert_eq!(RendererChoice::OpenGl.to_backend(), Renderer::Auto);
-    assert_eq!(RendererChoice::D3d11.to_backend(), Renderer::PreferD3d11);
-    assert_eq!(RendererChoice::default(), RendererChoice::OpenGl);
+    assert_eq!(RendererChoice::OpenGl.to_backend(), Renderer::PreferOpenGl);
+    assert_eq!(RendererChoice::D3d11.to_backend(), Renderer::Auto);
 }
 
 #[test]
@@ -1243,7 +1268,7 @@ fn window_section_is_read_and_written() {
             windowed_position: [0.3, -0.5],
             minimise_on_focus_loss: false,
             video_driver: VideoDriver::Auto,
-            renderer: RendererChoice::OpenGl,
+            renderer: RendererChoice::default(),
         }
     );
     let text = file::to_toml_string(&loaded.settings).unwrap();

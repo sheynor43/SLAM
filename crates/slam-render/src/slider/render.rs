@@ -2,9 +2,9 @@
 //! the two passes of ADR-0041.
 
 use crate::hal::{
-    Blend, BufferDesc, BufferKind, BufferUpdate, DescError, Device, DeviceError, DrawError, Extent,
-    IndexFormat, PipelineDesc, RenderTargetDesc, TextureFormat, VertexAttribute, VertexFormat,
-    VertexLayout,
+    Blend, BufferDesc, BufferKind, BufferUpdate, Color, DescError, Device, DeviceError, DrawError,
+    Extent, IndexFormat, PipelineDesc, RenderTargetDesc, TextureFormat, VertexAttribute,
+    VertexFormat, VertexLayout,
 };
 use crate::shaders;
 use crate::sprite::{MAX_QUADS_PER_DRAW, Projection, quad_indices};
@@ -74,8 +74,9 @@ pub enum SliderError {
 pub struct SliderRenderer<D: Device> {
     prepass: D::Pipeline,
     composite: D::Pipeline,
-    /// Zeroes the prepass target over one body's rectangle.
-    clear: D::Pipeline,
+    /// Zeroes the prepass target over one body's rectangle; `None` where the whole target
+    /// is cleared instead ([`Device::WHOLE_CLEAR_IS_CHEAP`]).
+    clear: Option<D::Pipeline>,
     indices: D::Buffer,
     quad: D::Buffer,
     uniforms: Vec<D::Buffer>,
@@ -96,10 +97,25 @@ impl<D: Device> SliderRenderer<D> {
     /// show dozens at once, so size it for the most a map can show (a uniform buffer
     /// of 640 bytes each, two per draw).
     pub fn new(device: &mut D, per_frame: usize) -> Result<Self, DeviceError> {
+        Self::with_clear(device, per_frame, !D::WHOLE_CLEAR_IS_CHEAP)
+    }
+
+    /// [`SliderRenderer::new`], clearing each body's own rectangle or the whole target.
+    pub(super) fn with_clear(
+        device: &mut D,
+        per_frame: usize,
+        own_rectangle: bool,
+    ) -> Result<Self, DeviceError> {
         let per_frame = per_frame.max(1);
-        let mut pipelines = Vec::with_capacity(2);
+        let mut pipelines = Vec::with_capacity(3);
         let mut buffers = Vec::with_capacity(2 + per_frame * 2);
-        if let Err(e) = Self::create(device, per_frame * 2, &mut pipelines, &mut buffers) {
+        if let Err(e) = Self::create(
+            device,
+            per_frame * 2,
+            own_rectangle,
+            &mut pipelines,
+            &mut buffers,
+        ) {
             pipelines
                 .into_iter()
                 .for_each(|p| device.destroy_pipeline(p));
@@ -107,11 +123,10 @@ impl<D: Device> SliderRenderer<D> {
             return Err(e);
         }
         let mut pipelines = pipelines.into_iter();
-        let (Some(prepass), Some(composite), Some(clear)) =
-            (pipelines.next(), pipelines.next(), pipelines.next())
-        else {
-            unreachable!("the three pipelines were created")
+        let (Some(prepass), Some(composite)) = (pipelines.next(), pipelines.next()) else {
+            unreachable!("both pipelines were created first")
         };
+        let clear = pipelines.next();
         let mut buffers = buffers.into_iter();
         let (Some(indices), Some(quad)) = (buffers.next(), buffers.next()) else {
             unreachable!("index and quad buffers were created first")
@@ -141,6 +156,7 @@ impl<D: Device> SliderRenderer<D> {
     fn create(
         device: &mut D,
         ring: usize,
+        own_rectangle: bool,
         pipelines: &mut Vec<D::Pipeline>,
         buffers: &mut Vec<D::Buffer>,
     ) -> Result<(), DeviceError> {
@@ -154,11 +170,13 @@ impl<D: Device> SliderRenderer<D> {
             layout: CORNER_LAYOUT,
             blend: Blend::Alpha,
         })?);
-        pipelines.push(device.create_pipeline(&PipelineDesc {
-            shader: &shaders::SLIDER_CLEAR,
-            layout: CORNER_LAYOUT,
-            blend: Blend::Replace,
-        })?);
+        if own_rectangle {
+            pipelines.push(device.create_pipeline(&PipelineDesc {
+                shader: &shaders::SLIDER_CLEAR,
+                layout: CORNER_LAYOUT,
+                blend: Blend::Replace,
+            })?);
+        }
         let indices = quad_indices(MAX_QUADS_PER_DRAW);
         buffers.push(device.create_buffer(
             &BufferDesc {
@@ -294,14 +312,18 @@ impl<D: Device> SliderRenderer<D> {
         s.texels = body.gradient.texels;
         device.replace_buffer(uniforms, s.bytes())?;
 
-        // Only the body's rectangle is cleared: the composite reads no other pixel, and a
-        // whole-target clear for every body cost about 5 % of the frame rate on Windows.
-        device.begin_pass(Some(target), None);
+        // The composite reads no pixel but the body's rectangle: where a whole-target clear
+        // for every body costs (about 5 % of the frame rate on Direct3D 11), only that is
+        // cleared.
+        let whole = self.clear.is_none().then_some(Color::TRANSPARENT);
+        device.begin_pass(Some(target), whole);
         device.set_index_buffer(&self.indices, IndexFormat::U16)?;
-        device.set_pipeline(&self.clear);
-        device.set_uniform_buffer(0, uniforms)?;
-        device.set_vertex_buffer(&self.quad, 0)?;
-        device.draw_indexed(0..6)?;
+        if let Some(clear) = &self.clear {
+            device.set_pipeline(clear);
+            device.set_uniform_buffer(0, uniforms)?;
+            device.set_vertex_buffer(&self.quad, 0)?;
+            device.draw_indexed(0..6)?;
+        }
         device.set_pipeline(&self.prepass);
         device.set_uniform_buffer(0, uniforms)?;
         let stride = size_of::<SliderVertex>() as u64;
@@ -335,7 +357,9 @@ impl<D: Device> SliderRenderer<D> {
     pub fn destroy(self, device: &mut D) {
         device.destroy_pipeline(self.prepass);
         device.destroy_pipeline(self.composite);
-        device.destroy_pipeline(self.clear);
+        if let Some(clear) = self.clear {
+            device.destroy_pipeline(clear);
+        }
         device.destroy_buffer(self.indices);
         device.destroy_buffer(self.quad);
         self.uniforms

@@ -20,14 +20,14 @@
 - Results opened from a local score have no hit error lines or health graph.
 - Hot-reloading skins, skin profiles, `.osk` import and choosing HUD layouts in the settings are not done yet.
 - Spinners, scoring and health follow lazer's rules, not stable's.
-- The new interface has not been checked on Direct3D 11 yet; if something looks wrong, try OpenGL.
+- On Windows the game now runs on Direct3D 11, whatever renderer was saved before. If something looks wrong, choose OpenGL in the settings.
 
 ### Download
 - **Windows 10+ x64:** `SLAM-…-windows-x64.zip`
 - **Linux x64:** `SLAM-…-x86_64.AppImage`
 
 ### Requirements
-- A graphics card with OpenGL 3.3 (on Windows, Direct3D 11 also works).
+- A graphics card with Direct3D 11 (Windows) or OpenGL 3.3 (Linux).
 - Linux: X11 or Wayland, PipeWire for sound, glibc as new as Ubuntu 24.04 or newer. For the folder picker: xdg-desktop-portal or zenity.
 
 ### Running
@@ -80,14 +80,14 @@ The quickest way is **Settings → Feedback**: it opens a form with the version 
 - У результатов, открытых из локального рекорда, нет строк ошибки попаданий и графика здоровья.
 - Горячей перезагрузки скинов, профилей скина, импорта `.osk` и выбора раскладки HUD в настройках пока нет.
 - Спиннеры, очки и здоровье работают по правилам лазера, а не stable.
-- Новый интерфейс ещё не проверен на Direct3D 11; если что-то выглядит не так, попробуйте OpenGL.
+- На Windows игра теперь работает на Direct3D 11, какой бы рендер ни был сохранён раньше. Если что-то выглядит не так, выберите в настройках OpenGL.
 
 ### Скачать
 - **Windows 10+ x64:** `SLAM-…-windows-x64.zip`
 - **Linux x64:** `SLAM-…-x86_64.AppImage`
 
 ### Требования
-- Видеокарта с OpenGL 3.3 (на Windows подойдёт и Direct3D 11).
+- Видеокарта с Direct3D 11 (Windows) или OpenGL 3.3 (Linux).
 - Linux: X11 или Wayland, PipeWire для звука, glibc не старше Ubuntu 24.04. Для выбора папки — xdg-desktop-portal или zenity.
 
 ### Запуск

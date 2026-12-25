@@ -970,6 +970,8 @@ impl<S: D3d11Surface> crate::hal::Device for D3d11Device<S> {
     type Pipeline = D3d11Pipeline;
     type RenderTarget = D3d11RenderTarget;
 
+    const WHOLE_CLEAR_IS_CHEAP: bool = false;
+
     fn limits(&self) -> Limits {
         self.limits
     }

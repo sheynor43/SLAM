@@ -20,6 +20,10 @@ pub struct Fake {
     pub fail_after: Option<u32>,
     /// Texture writes left before one fails; `None` never fails.
     pub fail_writes_after: Option<u32>,
+    /// Passes into a render target, and how many of them cleared all of it. Counted, not
+    /// logged: a frame must not allocate.
+    pub target_passes: u32,
+    pub whole_clears: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,7 +211,11 @@ impl Device for Fake {
         Extent::new(100, 100)
     }
 
-    fn begin_pass(&mut self, _: Option<&u32>, _: Option<Color>) -> Extent {
+    fn begin_pass(&mut self, target: Option<&u32>, clear: Option<Color>) -> Extent {
+        if target.is_some() {
+            self.target_passes += 1;
+            self.whole_clears += u32::from(clear == Some(Color::TRANSPARENT));
+        }
         Extent::new(100, 100)
     }
 

@@ -76,7 +76,7 @@ Builds are published under [Releases](https://github.com/sheynor43/SLAM/releases
 
 **System requirements**
 - Windows 10+ x64 or Linux x64 (X11 or Wayland, glibc as new as Ubuntu 24.04 or newer).
-- A graphics card with OpenGL 3.3. On Windows, Direct3D 11 can be chosen in the settings instead; SLAM also switches to it when OpenGL fails to start.
+- A graphics card with Direct3D 11 on Windows, with OpenGL 3.3 on Linux. On Windows, OpenGL can be chosen in the settings instead; SLAM also switches to it when Direct3D 11 fails to start.
 - Linux: PipeWire for sound (without it SLAM starts silent); xdg-desktop-portal or zenity for the folder picker.
 
 **Running**

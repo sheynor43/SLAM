@@ -1087,7 +1087,7 @@ impl Default for Window {
             windowed_position: DEFAULT_POSITION,
             minimise_on_focus_loss: true,
             video_driver: VideoDriver::Auto,
-            renderer: RendererChoice::OpenGl,
+            renderer: RendererChoice::default(),
         }
     }
 }
@@ -1117,12 +1117,23 @@ pub fn parse_size(text: &str) -> Option<[u16; 2]> {
     Some([w.parse().ok()?, h.parse().ok()?])
 }
 
-/// The renderer the settings offer (ADR-0104); there is no "auto", it would be OpenGL.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// The renderer the settings offer (ADR-0104); there is no "auto", it would be one of the
+/// two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RendererChoice {
-    #[default]
     OpenGl,
     D3d11,
+}
+
+/// Direct3D 11 on Windows (ADR-0294), OpenGL elsewhere.
+impl Default for RendererChoice {
+    fn default() -> RendererChoice {
+        if cfg!(windows) {
+            RendererChoice::D3d11
+        } else {
+            RendererChoice::OpenGl
+        }
+    }
 }
 
 impl RendererChoice {
@@ -1145,8 +1156,8 @@ impl RendererChoice {
     /// (ADR-0104, ADR-0105).
     pub fn to_backend(self) -> Renderer {
         match self {
-            RendererChoice::OpenGl => Renderer::Auto,
-            RendererChoice::D3d11 => Renderer::PreferD3d11,
+            RendererChoice::OpenGl => Renderer::PreferOpenGl,
+            RendererChoice::D3d11 => Renderer::Auto,
         }
     }
 }

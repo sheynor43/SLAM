@@ -24,15 +24,15 @@ impl WithBackend for DeviceOnAnotherThread {
 
 #[test]
 #[ignore = "needs a display and an OpenGL 3.3 driver"]
-fn auto_opens_opengl_and_hands_its_context_off() {
+fn opengl_opens_and_hands_its_context_off() {
     let window = |kind| match kind {
         WindowKind::OpenGl => {
             InputWindow::new_opengl("SLAM backend test", 320, 240).map_err(|e| e.to_string())
         }
-        WindowKind::Native => Err("Auto must not fall back here".to_owned()),
+        WindowKind::Native => Err("OpenGL must not fall back here".to_owned()),
     };
     let name = backend::run(
-        Renderer::Auto,
+        Renderer::PreferOpenGl,
         PriorityRequest::Default,
         window,
         DeviceOnAnotherThread,

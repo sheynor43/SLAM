@@ -36,7 +36,7 @@ const RETIRED_LAYOUTS: [(&str, slam_ui::hud_layout::Builtin); 2] = [
 ];
 
 /// The schema version this build writes.
-pub const CURRENT_VERSION: i64 = 2;
+pub const CURRENT_VERSION: i64 = 3;
 
 /// How loading went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,7 +67,13 @@ pub struct Loaded {
 ///
 /// Version 2: the song select's star range runs to 10 instead of 7, so a saved upper end of 7
 /// (the old "no limit") becomes 10 (the new one).
+///
+/// Version 3: on Windows the renderer is Direct3D 11 unless the player says otherwise
+/// (ADR-0294). Until then every saved file had OpenGL, chosen or not, so it goes once.
 pub fn migrate(table: &mut Table, from_version: i64) {
+    if from_version < 3 && cfg!(windows) {
+        forget_opengl(table);
+    }
     if from_version < 2
         && let Some(Value::Table(song_select)) = table.get_mut("song_select")
         && let Some(max) = song_select.get_mut("star_max")
@@ -80,6 +86,15 @@ pub fn migrate(table: &mut Table, from_version: i64) {
         if old.is_some_and(|v| (v - OLD_STAR_MAX).abs() < 1e-6) {
             *max = Value::Float(f64::from(slam_ui::song_select::STAR_MAX));
         }
+    }
+}
+
+/// Takes a saved `renderer = "opengl"` out of `table`: the default takes its place.
+pub(super) fn forget_opengl(table: &mut Table) {
+    if let Some(Value::Table(window)) = table.get_mut("window")
+        && window.get("renderer").and_then(Value::as_str) == Some("opengl")
+    {
+        window.remove("renderer");
     }
 }
 
