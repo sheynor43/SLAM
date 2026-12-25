@@ -853,6 +853,7 @@ pub fn prepare_with_huds(
             .any(|m| matches!(m, slam_osu::Mod::Bubbles))
             .then(|| slam_play::bubbles::BubbleSource::new(beatmap).map(|s| s.looks))
             .flatten(),
+        bloom: slam_play::bloom::Bloom::new(mods),
     };
 
     let (mut requests, uploads): (TextureRequests, TextureUploads) =

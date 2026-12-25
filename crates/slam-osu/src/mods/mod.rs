@@ -381,6 +381,13 @@ pub enum Mod {
     Muted(MutedSettings),
     /// `BU`: judgements leave bubbles that swell with the combo; the judgements are hidden.
     Bubbles,
+    /// `BM`: the cursor grows with the combo.
+    Bloom {
+        /// `max_size_combo_count`: the combo at which the cursor is largest.
+        max_size_combo_count: i32,
+        /// `max_cursor_size`: how many times larger it grows.
+        max_cursor_size: f32,
+    },
     /// `DP`: circles and sliders come from far away.
     Depth {
         /// `max_depth`: how far away objects appear.
@@ -511,6 +518,10 @@ impl Mod {
             "TP" => Mod::TargetPractice(TargetPracticeSettings::default()),
             "MU" => Mod::Muted(MutedSettings::default()),
             "BU" => Mod::Bubbles,
+            "BM" => Mod::Bloom {
+                max_size_combo_count: fun::BLOOM_COMBO.0,
+                max_cursor_size: fun::BLOOM_SIZE.0,
+            },
             "DP" => Mod::Depth {
                 max_depth: fun::MAX_DEPTH.0,
                 show_approach_circles: true,
@@ -673,6 +684,19 @@ impl Mod {
             (Mod::Random(r), key) => r.set(key, value),
             (Mod::TargetPractice(t), key) => t.set(key, value),
             (Mod::Muted(m), key) => m.set(key, value),
+            (
+                Mod::Bloom {
+                    max_size_combo_count,
+                    ..
+                },
+                "max_size_combo_count",
+            ) => fun::set_bloom_combo(max_size_combo_count, value),
+            (
+                Mod::Bloom {
+                    max_cursor_size, ..
+                },
+                "max_cursor_size",
+            ) => fun::set_bloom_size(max_cursor_size, value),
             (Mod::Depth { max_depth, .. }, "max_depth") => fun::set_max_depth(max_depth, value),
             (
                 Mod::Depth {
@@ -809,6 +833,23 @@ impl Mod {
             Mod::Random(r) => r.push_settings(&mut push),
             Mod::TargetPractice(t) => t.push_settings(&mut push),
             Mod::Muted(m) => m.push_settings(&mut push),
+            Mod::Bloom {
+                max_size_combo_count,
+                max_cursor_size,
+            } => {
+                if *max_size_combo_count != fun::BLOOM_COMBO.0 {
+                    push(
+                        "max_size_combo_count",
+                        SettingValue::Int(i64::from(*max_size_combo_count)),
+                    );
+                }
+                if *max_cursor_size != fun::BLOOM_SIZE.0 {
+                    push(
+                        "max_cursor_size",
+                        SettingValue::Float(float_setting(*max_cursor_size)),
+                    );
+                }
+            }
             Mod::Depth {
                 max_depth,
                 show_approach_circles,
@@ -1112,9 +1153,11 @@ impl Mod {
             Blinds => matches!(other, Flashlight(_)),
             StrictTracking => matches!(other, Classic(_) | TargetPractice(_)),
             Classic(_) => matches!(other, StrictTracking),
-            // No Scope lists Bloom, which has no variant yet; Synesthesia lists nothing.
-            // Muted lists nothing.
-            NoScope { .. } | Synesthesia | Muted(_) | ScoreV2 | Other { .. } => false,
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs, OsuModNoScope.cs (IncompatibleMods)
+            Bloom { .. } => matches!(other, Flashlight(_) | NoScope { .. } | TouchDevice),
+            NoScope { .. } => matches!(other, Bloom { .. }),
+            // Synesthesia and Muted list nothing.
+            Synesthesia | Muted(_) | ScoreV2 | Other { .. } => false,
         }
     }
 }
@@ -1157,6 +1200,7 @@ impl GameplayMod for Mod {
             Mod::TargetPractice(_) => "TP",
             Mod::Muted(_) => "MU",
             Mod::Bubbles => "BU",
+            Mod::Bloom { .. } => "BM",
             Mod::Depth { .. } => "DP",
             Mod::Random(_) => "RD",
             Mod::Alternate => "AL",

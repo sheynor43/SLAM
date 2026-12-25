@@ -374,6 +374,27 @@ const BARREL_ROLL: [SettingInfo; 2] = [
         },
     ),
 ];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs
+const BLOOM: [SettingInfo; 2] = [
+    info(
+        "max_size_combo_count",
+        number(
+            super::fun::BLOOM_COMBO.0 as f64,
+            super::fun::BLOOM_COMBO.1 as f64,
+            super::fun::BLOOM_COMBO.2 as f64,
+            0,
+        ),
+    ),
+    info(
+        "max_cursor_size",
+        number_step(
+            super::fun::BLOOM_SIZE.0 as f64,
+            super::fun::BLOOM_SIZE.1 as f64,
+            super::fun::BLOOM_SIZE.2 as f64,
+            0.5,
+        ),
+    ),
+];
 // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs
 const DEPTH: [SettingInfo; 2] = [
     info(
@@ -492,6 +513,7 @@ impl Mod {
             Mod::BarrelRoll { .. } => &BARREL_ROLL,
             Mod::Muted(_) => &MUTED,
             Mod::Depth { .. } => &DEPTH,
+            Mod::Bloom { .. } => &BLOOM,
             Mod::Repel { .. } => &REPEL,
             Mod::Grow { .. } => &GROW,
             Mod::Deflate { .. } => &DEFLATE,
@@ -578,6 +600,19 @@ impl Mod {
             }
             (Mod::Wiggle { strength }, "strength") => Number(Some(*strength)),
             (Mod::BarrelRoll { spin_speed, .. }, "spin_speed") => Number(Some(*spin_speed)),
+            (
+                Mod::Bloom {
+                    max_size_combo_count,
+                    ..
+                },
+                "max_size_combo_count",
+            ) => Number(Some(f64::from(*max_size_combo_count))),
+            (
+                Mod::Bloom {
+                    max_cursor_size, ..
+                },
+                "max_cursor_size",
+            ) => Number(Some(super::float_setting(*max_cursor_size))),
             (Mod::Depth { max_depth, .. }, "max_depth") => {
                 Number(Some(super::float_setting(*max_depth)))
             }

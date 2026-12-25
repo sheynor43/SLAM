@@ -392,3 +392,36 @@ pub(super) fn set_max_depth(slot: &mut f32, value: &SettingValue) -> bool {
         }),
     )
 }
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs (MaxSizeComboCount, MaxCursorSize)
+/// `MaxSizeComboCount` of Bloom: default, minimum, maximum.
+pub(super) const BLOOM_COMBO: (i32, i32, i32) = (50, 5, 100);
+/// `MaxCursorSize` of Bloom: default, minimum, maximum.
+pub(super) const BLOOM_SIZE: (f32, f32, f32) = (10.0, 5.0, 15.0);
+/// Its `Precision = 0.5f`, whose 7-digit `decimal` is 5 × 10⁻¹.
+const BLOOM_SIZE_STEP: (u64, u32) = (5, 1);
+
+/// [`super::Mod::set_setting`] for Bloom's `max_cursor_size`.
+pub(super) fn set_bloom_size(slot: &mut f32, value: &SettingValue) -> bool {
+    store(
+        slot,
+        to_f64(value).and_then(|v| {
+            set_bindable_float_step(
+                v as f32,
+                BLOOM_SIZE.1,
+                BLOOM_SIZE.2,
+                BLOOM_SIZE_STEP.0,
+                BLOOM_SIZE_STEP.1,
+            )
+        }),
+    )
+}
+
+/// [`super::Mod::set_setting`] for Bloom's `max_size_combo_count`.
+pub(super) fn set_bloom_combo(slot: &mut i32, value: &SettingValue) -> bool {
+    store(
+        slot,
+        super::setting::to_i32(value)
+            .map(|v| super::setting::set_bindable_int(v, BLOOM_COMBO.1, BLOOM_COMBO.2)),
+    )
+}

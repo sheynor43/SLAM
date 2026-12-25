@@ -1039,6 +1039,7 @@ fn view(map: &Beatmap) -> PlayView {
         cover: slam_play::mod_cover::ModCover::None,
         no_scope: None,
         bubbles: None,
+        bloom: None,
     }
 }
 

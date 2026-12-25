@@ -41,6 +41,7 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-name-br",
     "song-select-mods-name-mu",
     "song-select-mods-name-dp",
+    "song-select-mods-name-bm",
     "song-select-mods-name-wg",
     "song-select-mods-name-mg",
     "song-select-mods-name-rp",
@@ -93,6 +94,8 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-setting-affects-hit-sounds",
     "song-select-mods-setting-max-depth",
     "song-select-mods-setting-show-approach-circles",
+    "song-select-mods-setting-max-size-combo-count",
+    "song-select-mods-setting-max-cursor-size",
     "song-select-mods-approach-linear",
     "song-select-mods-approach-gravity",
     "song-select-mods-approach-in-out-1",
@@ -140,6 +143,7 @@ fn name_key(acronym: &str) -> Option<&'static str> {
         "BR" => "song-select-mods-name-br",
         "MU" => "song-select-mods-name-mu",
         "DP" => "song-select-mods-name-dp",
+        "BM" => "song-select-mods-name-bm",
         _ => return None,
     })
 }
@@ -187,6 +191,8 @@ fn label_key(acronym: &str, key: &str) -> Option<&'static str> {
         (_, "affects_hit_sounds") => "song-select-mods-setting-affects-hit-sounds",
         (_, "max_depth") => "song-select-mods-setting-max-depth",
         (_, "show_approach_circles") => "song-select-mods-setting-show-approach-circles",
+        (_, "max_size_combo_count") => "song-select-mods-setting-max-size-combo-count",
+        (_, "max_cursor_size") => "song-select-mods-setting-max-cursor-size",
         _ => return None,
     })
 }

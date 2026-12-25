@@ -24,6 +24,8 @@ pub struct PlayView {
     pub no_scope: Option<crate::no_scope::NoScope>,
     /// Bubbles' size and life, with the mod (ADR-0300).
     pub bubbles: Option<crate::bubbles::BubbleLooks>,
+    /// Bloom's growing of the cursor (ADR-0300).
+    pub bloom: Option<crate::bloom::Bloom>,
 }
 
 impl PlayView {
@@ -171,6 +173,17 @@ impl PlayView {
                     snapshot.restarts,
                 )
             });
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs (Update)
+            // Bloom updates with the playfield too.
+            if let Some(bloom) = &mut self.bloom {
+                let adjust = bloom.update(
+                    time,
+                    snapshot.hud.combo,
+                    snapshot.is_break_time,
+                    snapshot.restarts,
+                );
+                self.cursor.set_mod_scale(adjust);
+            }
             // Everything from the smoke to the approach circles is in the playfield, which
             // Barrel Roll turns.
             let playfield_first = batch.len();

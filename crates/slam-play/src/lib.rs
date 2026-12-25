@@ -5,6 +5,7 @@ mod attempt_trace;
 pub use attempt_trace::{MAX_MISSES, TimedHit};
 pub mod auto;
 pub mod background;
+pub mod bloom;
 pub mod break_countdown;
 pub mod bubbles;
 pub mod circles;

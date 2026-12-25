@@ -1275,7 +1275,7 @@ fn grow_deflate_and_spin_in() {
         second_page_mods_for(ModType::Fun),
         [
             "TR", "WG", "SI", "GR", "DF", "BR", "AD", "MU", "NS", "MG", "RP", "FR", "BU", "SY",
-            "DP"
+            "DP", "BM"
         ]
     );
     // They hide the approach circles that Traceable and Approach Different need.
@@ -1384,7 +1384,7 @@ fn magnetised_and_repel() {
         second_page_mods_for(ModType::Fun),
         [
             "TR", "WG", "SI", "GR", "DF", "BR", "AD", "MU", "NS", "MG", "RP", "FR", "BU", "SY",
-            "DP"
+            "DP", "BM"
         ]
     );
     assert!(m("MG").conflicts_with(&m("RP")));
@@ -1550,4 +1550,32 @@ fn depth() {
         difficulty_without_mods: &base,
     };
     assert_eq!(m("DP").score_multiplier(&v2), 1.0);
+}
+
+#[test]
+fn bloom() {
+    let m = Mod::from_acronym;
+    for b in ["FL", "NS", "TD"] {
+        assert!(
+            m("BM").conflicts_with(&m(b)) && m(b).conflicts_with(&m("BM")),
+            "{b}"
+        );
+    }
+    let mut bm = m("BM");
+    assert!(bm.set_setting("max_size_combo_count", &SettingValue::Int(2)));
+    assert!(bm.set_setting("max_cursor_size", &SettingValue::Float(7.3)));
+    assert_eq!(
+        bm,
+        Mod::Bloom {
+            max_size_combo_count: 5,
+            max_cursor_size: 7.5
+        }
+    );
+    assert_eq!(
+        bm.settings(),
+        [
+            ("max_size_combo_count".to_owned(), SettingValue::Int(5)),
+            ("max_cursor_size".to_owned(), SettingValue::Float(7.5)),
+        ]
+    );
 }
