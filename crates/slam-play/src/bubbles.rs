@@ -13,8 +13,9 @@ use crate::circles::{to_linear, to_srgb};
 use crate::playfield::PlayfieldLayout;
 use crate::ring::EventRing;
 
-/// Bubbles alive at once: lazer pools 100, and a bubble lives a few seconds.
-pub const MAX_BUBBLES: usize = 128;
+/// Bubbles alive at once: lazer's pool of 100 grows as it needs, and a bubble lives up to
+/// about 8 s (AR 0), so the ring is larger; past it the oldest bubbles go early.
+pub const MAX_BUBBLES: usize = 256;
 /// Shapes a bubble draws: its shadow, its body and its border.
 pub const MAX_BUBBLE_SHAPES: usize = MAX_BUBBLES * 3;
 

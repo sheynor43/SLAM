@@ -723,6 +723,7 @@ impl CursorView {
             ..CursorView::default()
         };
         view.trail.set_cursor_scale(scale);
+        view.base_scale = Some(scale);
         view
     }
 

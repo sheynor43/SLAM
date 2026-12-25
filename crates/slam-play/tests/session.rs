@@ -6163,3 +6163,28 @@ fn muted_fades_the_track_and_hit_sounds_as_the_combo_builds() {
     d.run_to(1500.0);
     assert_eq!(last_volume(&d.track), Some(0.0));
 }
+
+#[test]
+fn bubbles_hide_the_popups_and_leave_a_bubble_for_each_judgement() {
+    let map = beatmap();
+    let mut d = Driver::new(
+        &map,
+        mods(vec![
+            slam_osu::mods::Mod::NoFail,
+            slam_osu::mods::Mod::Bubbles,
+        ]),
+    );
+    d.run_to(990.0);
+    let aim = d.mouse(Vec2::new(100.0, 100.0));
+    d.tick(&[aim]);
+    d.run_to(1000.0);
+    d.tap(Z);
+    d.run_to(2000.0);
+    assert_eq!(d.snapshot.judgements.written(), 0);
+    let bubbles: Vec<_> = d.snapshot.bubbles.since(0).copied().collect();
+    // The circle's hit first, where it stands; the slider's parts after it.
+    let first = bubbles.first().expect("a bubble");
+    assert_eq!((first.object, first.hit, first.max_size), (0, true, 1.25));
+    assert_eq!(first.position, Vec2::new(100.0, 100.0));
+    assert!(bubbles.len() > 1);
+}

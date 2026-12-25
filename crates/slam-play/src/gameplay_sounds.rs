@@ -241,6 +241,8 @@ struct ObjectInfo {
 struct Sliding {
     index: u32,
     voices: [VoiceId; MAX_SLIDING_SAMPLES],
+    /// The gains `voices` started with, before a mod's volume adjustment.
+    gains: [f32; MAX_SLIDING_SAMPLES],
     /// Bit `k` set: starting `voices[k]` failed; it is tried again in the next update.
     failed_starts: u8,
     balance: f32,
@@ -647,6 +649,24 @@ impl GameplaySounds {
         self.previous_time = time;
     }
 
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModMuted.cs (ApplyToDrawableRuleset)
+    /// Sets the sliding samples already playing to `adjust` times their gain: Muted's volume
+    /// adjustment reaches the ruleset's samples while they play. The spinning sample takes it
+    /// at its next fade.
+    pub fn adjust_looping(&mut self, adjust: f32, sink: &mut impl VoiceSink) {
+        for sliding in &self.sliding {
+            for (k, &voice) in sliding.voices.iter().enumerate() {
+                if voice != VoiceId::NONE
+                    && sink
+                        .set_voice_gain(voice, sliding.gains[k] * adjust, 0.0)
+                        .is_err()
+                {
+                    self.failed += 1;
+                }
+            }
+        }
+    }
+
     /// Stops every looping sample, as when gameplay pauses or ends; the next update starts
     /// the sliding samples of tracked sliders again, and the spinning samples of spinners
     /// that still play them (from silence, fading in again if spinning). Returns whether every
@@ -796,6 +816,7 @@ impl GameplaySounds {
                         self.sliding.push(Sliding {
                             index: live.index,
                             voices: [VoiceId::NONE; MAX_SLIDING_SAMPLES],
+                            gains: [1.0; MAX_SLIDING_SAMPLES],
                             failed_starts: (1 << sounds.len().min(MAX_SLIDING_SAMPLES)) - 1,
                             balance,
                             alive: true,
@@ -829,6 +850,7 @@ impl GameplaySounds {
                     match sink.play_voice(&sound.sample, params) {
                         Ok(voice) => {
                             sliding.voices[k] = voice;
+                            sliding.gains[k] = sound.gain;
                             sliding.failed_starts &= !(1 << k);
                         }
                         Err(_) => self.failed += 1,

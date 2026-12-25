@@ -56,6 +56,20 @@ pub(crate) struct MutedAudio {
     main: Volume,
     metronome: Volume,
     combo: Option<u32>,
+    /// The track volume the track was last sent, and the hit sounds' the playing loops.
+    sent_track: f32,
+    sent_loops: f32,
+}
+
+/// How far a volume moves before it is sent again: about 64 commands over a whole fade.
+const SEND_STEP: f32 = 1.0 / 64.0;
+
+/// Whether a volume of `gain`, last sent as `sent`, is to be sent now: once it has moved by
+/// [`SEND_STEP`], or to where it stops: its end, or silence or full volume, where it is
+/// clamped.
+fn to_send(gain: f32, sent: f32, moving: bool) -> bool {
+    let stopped = !moving || gain == 0.0 || gain == 1.0;
+    (gain - sent).abs() >= SEND_STEP || (gain != sent && stopped)
 }
 
 impl MutedAudio {
@@ -67,7 +81,36 @@ impl MutedAudio {
             main: Volume::new(),
             metronome: Volume::new(),
             combo: None,
+            sent_track: 1.0,
+            sent_loops: 1.0,
         }
+    }
+
+    /// Whether the volumes still move at `time`.
+    fn moving(&self, time: f64) -> bool {
+        time < self.main.start + MUTED_VOLUME_DURATION
+    }
+
+    /// The track's volume at `time` if the track is to be sent it (always when `force`).
+    pub(crate) fn track_to_send(&self, time: f64, force: bool) -> Option<f32> {
+        let gain = self.track_gain(time);
+        (force || to_send(gain, self.sent_track, self.moving(time))).then_some(gain)
+    }
+
+    /// The track took `gain`.
+    pub(crate) fn track_sent(&mut self, gain: f32) {
+        self.sent_track = gain;
+    }
+
+    /// The hit sounds' volume at `time` if the playing loops are to be sent it.
+    pub(crate) fn loops_to_send(&self, time: f64) -> Option<f32> {
+        let gain = self.hit_sound_gain(time);
+        to_send(gain, self.sent_loops, self.moving(time)).then_some(gain)
+    }
+
+    /// The playing loops took `gain`.
+    pub(crate) fn loops_sent(&mut self, gain: f32) {
+        self.sent_loops = gain;
     }
 
     /// The settings it plays with.

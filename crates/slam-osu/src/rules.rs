@@ -797,6 +797,20 @@ impl OsuRules {
         })
     }
 
+    /// Where the drawable of top-level object `index` shows `point`, a point of it at no
+    /// mod's move (a slider's tail, tick or repeat, in osu!pixels), at `time`: moved by
+    /// [`drawn_offset`](Self::drawn_offset), and under Depth scaled about the drawable too.
+    pub fn drawn_point(&self, index: u32, point: Vec2, time: f64) -> Vec2 {
+        match self
+            .objects
+            .get(index as usize)
+            .and_then(|o| Some((o, o.depth_pose(time)?)))
+        {
+            Some((o, pose)) => pose.position + (point - o.position) * pose.scale,
+            None => point + self.drawn_offset(index, time),
+        }
+    }
+
     /// Where a mod's motion (Transform, Wiggle) has moved the drawable of the top-level
     /// object with index `index` from its position at `time`, by the state it has now: what
     /// lazer's judgement popups follow. Zero without one.

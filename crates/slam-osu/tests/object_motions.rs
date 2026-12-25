@@ -382,3 +382,57 @@ fn depth_moves_and_scales_the_hit_area_with_the_drawable() {
     let drawn = Vec2::new(104.2 + 25.0, 102.5);
     assert!(hits(&map, &dp, &[(900.0, drawn)])[0]);
 }
+
+#[test]
+fn depth_scales_a_slider_follow_area_about_its_head() {
+    // A slider in the top left, 300 osu!pixels long with three repeats: late in it Depth has
+    // it at over 1.4 times its size about its head, which stands as much farther out.
+    let text = "osu file format v14\n\n[Difficulty]\nCircleSize:5\nOverallDifficulty:0\n\
+                ApproachRate:0\n\n[TimingPoints]\n0,500,4,2,0,100,1,0\n\n[HitObjects]\n\
+                10,10,1000,2,0,L|310:10,4,300\n";
+    let map = Beatmap::from_file(decode_str(text).unwrap().beatmap).unwrap();
+    let dp = mods(&["DP"]);
+    let depth = slam_osu::object_depth::ObjectDepth::for_mods(&dp).unwrap();
+    let object = &map.hit_objects[0];
+    let slam_osu::objects::OsuHitObjectKind::Slider(slider) = &object.kind else {
+        panic!("not a slider");
+    };
+    let duration = object.end_time() - object.start_time;
+    let start = object.stacked_position();
+    // Where the ball is in the slider at `time`, at no depth.
+    let ball = |time: f64| {
+        let progress = ((time - object.start_time) / duration).clamp(0.0, 1.0);
+        slider.curve_position_at(progress)
+    };
+    let play = |drawn: bool| {
+        let mut frames = vec![frame(0.0, start.x, start.y, NONE)];
+        let mut time = object.start_time;
+        while time <= object.end_time() + 20.0 {
+            let local = ball(time);
+            let p = if drawn {
+                let pose = depth.pose(
+                    start,
+                    object.start_time,
+                    object.defaults.time_preempt,
+                    Some(duration),
+                    time,
+                );
+                pose.position + local * pose.scale
+            } else {
+                start + local
+            };
+            frames.push(frame(time, p.x, p.y, LEFT));
+            time += 5.0;
+        }
+        let mut sim = Simulator::new(&map, ReplayInput::new(frames), OsuRules::new(&map, &dp));
+        sim.run();
+        sim.log()
+            .events()
+            .iter()
+            .filter(|j| j.object.nested.is_some())
+            .filter(|j| !j.result.is_hit())
+            .count()
+    };
+    assert_eq!(play(true), 0);
+    assert!(play(false) > 0);
+}
