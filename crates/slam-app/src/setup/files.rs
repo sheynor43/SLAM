@@ -42,9 +42,11 @@ impl Payload {
     pub fn of(exe: PathBuf) -> Payload {
         #[cfg(windows)]
         let extras = windows_extras(&exe);
-        let mut files = vec![(EXE.to_owned(), exe)];
-        #[cfg(windows)]
-        files.extend(extras);
+        #[cfg(not(windows))]
+        let extras = Vec::new();
+        let files = std::iter::once((EXE.to_owned(), exe))
+            .chain(extras)
+            .collect();
         Payload {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             files,

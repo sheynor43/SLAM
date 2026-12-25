@@ -209,6 +209,7 @@ pub fn temp_folder(process: u32) -> PathBuf {
 const TEMP_PREFIX: &str = "slam-setup-";
 
 /// Whether `name` is the name of an installer's temporary folder: the prefix and a number.
+#[cfg(any(windows, test))]
 fn is_temp_name(name: &str) -> bool {
     name.strip_prefix("slam-setup-")
         .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
