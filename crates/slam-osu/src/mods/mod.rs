@@ -390,6 +390,18 @@ pub enum Mod {
     },
     /// `SY`: objects take the colour of their beat division.
     Synesthesia,
+    /// `SI`: circles spin in and sliders grow in, without approach circles.
+    SpinIn,
+    /// `GR`: objects grow to their size over the preempt, without approach circles.
+    Grow {
+        /// `start_scale`: the size they start at.
+        start_scale: f32,
+    },
+    /// `DF`: objects shrink to their size over the preempt, without approach circles.
+    Deflate {
+        /// `start_scale`: the size they start at.
+        start_scale: f32,
+    },
     /// Any other acronym: kept with its raw settings, has no effect. A set with such a mod
     /// is not [`supported`](ModSet::is_supported).
     Other {
@@ -461,6 +473,13 @@ impl Mod {
                 hidden_combo_count: fun::HIDDEN_COMBO_COUNT.0,
             },
             "SY" => Mod::Synesthesia,
+            "SI" => Mod::SpinIn,
+            "GR" => Mod::Grow {
+                start_scale: fun::GROW_SCALE.0,
+            },
+            "DF" => Mod::Deflate {
+                start_scale: fun::DEFLATE_SCALE.0,
+            },
             _ => Mod::Other {
                 acronym: acronym.to_owned(),
                 settings: Vec::new(),
@@ -590,6 +609,18 @@ impl Mod {
             (Mod::NoScope { hidden_combo_count }, "hidden_combo_count") => {
                 fun::set_hidden_combo_count(hidden_combo_count, value)
             }
+            (Mod::Grow { start_scale }, "start_scale") => fun::set_start_scale(
+                start_scale,
+                value,
+                fun::GROW_SCALE,
+                fun::GROW_SCALE_DECIMALS,
+            ),
+            (Mod::Deflate { start_scale }, "start_scale") => fun::set_start_scale(
+                start_scale,
+                value,
+                fun::DEFLATE_SCALE,
+                fun::DEFLATE_SCALE_DECIMALS,
+            ),
             _ => false,
         }
     }
@@ -689,6 +720,30 @@ impl Mod {
                     SettingValue::Int(i64::from(*hidden_combo_count)),
                 );
             }
+            Mod::Grow { start_scale }
+                if fun::start_scale_changed(
+                    *start_scale,
+                    fun::GROW_SCALE,
+                    fun::GROW_SCALE_DECIMALS,
+                ) =>
+            {
+                push(
+                    "start_scale",
+                    SettingValue::Float(float_setting(*start_scale)),
+                );
+            }
+            Mod::Deflate { start_scale }
+                if fun::start_scale_changed(
+                    *start_scale,
+                    fun::DEFLATE_SCALE,
+                    fun::DEFLATE_SCALE_DECIMALS,
+                ) =>
+            {
+                push(
+                    "start_scale",
+                    SettingValue::Float(float_setting(*start_scale)),
+                );
+            }
             Mod::Other { settings, .. } => out.clone_from(settings),
             _ => {}
         }
@@ -761,10 +816,26 @@ impl Mod {
             // `IRequiresApproachCircles` (Traceable) and `IHidesApproachCircles` (Hidden).
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModHidden.cs, OsuModApproachDifferent.cs (IncompatibleMods)
             // `IRequiresApproachCircles` is Traceable and Approach Different.
-            Hidden { .. } => matches!(other, Traceable | ApproachDifferent(_)),
+            Hidden { .. } => matches!(other, Traceable | ApproachDifferent(_) | SpinIn),
             // Both also list Freeze Frame, which has no variant yet.
-            ApproachDifferent(_) => matches!(other, Hidden { .. }),
-            Traceable => matches!(other, Hidden { .. } | TargetPractice(_)),
+            // `IHidesApproachCircles` is Hidden, Spin In, Grow and Deflate.
+            ApproachDifferent(_) => {
+                matches!(other, Hidden { .. } | SpinIn | Grow { .. } | Deflate { .. })
+            }
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpinIn.cs, OsuModObjectScaleTween.cs (IncompatibleMods)
+            // Both also list Depth, which has no variant yet.
+            SpinIn => matches!(
+                other,
+                Traceable | ApproachDifferent(_) | Grow { .. } | Deflate { .. } | Hidden { .. }
+            ),
+            Grow { .. } | Deflate { .. } => matches!(
+                other,
+                Traceable | ApproachDifferent(_) | SpinIn | Grow { .. } | Deflate { .. }
+            ),
+            Traceable => matches!(
+                other,
+                Hidden { .. } | TargetPractice(_) | SpinIn | Grow { .. } | Deflate { .. }
+            ),
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, OsuModAutopilot.cs (IncompatibleMods)
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, InputBlockingMod.cs, OsuModAlternate.cs, OsuModSingleTap.cs (IncompatibleMods)
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpunOut.cs (IncompatibleMods)
@@ -866,6 +937,9 @@ impl GameplayMod for Mod {
             Mod::ApproachDifferent(_) => "AD",
             Mod::NoScope { .. } => "NS",
             Mod::Synesthesia => "SY",
+            Mod::SpinIn => "SI",
+            Mod::Grow { .. } => "GR",
+            Mod::Deflate { .. } => "DF",
             Mod::Other { acronym, .. } => acronym,
         }
     }
@@ -1115,6 +1189,7 @@ impl GameplayMod for Mod {
                 Mod::SpunOut => 0.95,
                 Mod::ApproachDifferent(_) => 0.7,
                 Mod::Synesthesia => 0.99,
+                Mod::Deflate { start_scale } => fun::deflate_multiplier(*start_scale),
                 _ => 1.0,
             },
         }
@@ -1425,29 +1500,63 @@ impl ModSet {
     // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Scoring/ScoreMultiplierCalculator.cs (CalculateFor)
     // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs
     /// The score multiplier of the set. The V2 table first takes its combinations in its own
-    /// order (Hidden or Traceable with Blinds count 1.24 together); the remaining mods then
+    /// order, each of two mods neither of which an earlier one took; the remaining mods then
     /// multiply their own multipliers. Combinations with mods SLAM does not implement
     /// (Wiggle, Freeze Frame, ...) are left out, so the result is lazer's only for a
     /// [`supported`](Self::is_supported) set.
     pub fn score_multiplier(&self, context: &MultiplierContext<'_>) -> f64 {
+        use multiplier::hidden_v2;
         let position = |f: fn(&Mod) -> bool| self.mods.iter().position(f);
+        let hidden = |m: &Mod| matches!(m, Mod::Hidden { .. });
+        let mut taken = 0u64;
         let mut result = 1.0;
-        // Hidden and Traceable are incompatible, so at most one combination applies.
-        let combined = match context.version {
-            MultiplierVersion::V2 => position(|m| matches!(m, Mod::Blinds)).zip(
-                position(|m| matches!(m, Mod::Hidden { .. }))
-                    .or_else(|| position(|m| matches!(m, Mod::Traceable))),
-            ),
-            MultiplierVersion::V1 => None,
-        };
-        if combined.is_some() {
-            result *= BLINDS_V2;
+        if context.version == MultiplierVersion::V2 {
+            // `hiddenMultiplier(hidden, otherModsProvideTimingInfo: true)` times the other's.
+            let with_timing = |h: &Mod, other: &Mod| {
+                let Mod::Hidden {
+                    only_fade_approach_circles,
+                } = h
+                else {
+                    return 1.0;
+                };
+                let other = match other {
+                    Mod::Deflate { start_scale } => fun::deflate_multiplier(*start_scale),
+                    _ => 1.0,
+                };
+                hidden_v2(*only_fade_approach_circles, true) * other
+            };
+            type Combination = (fn(&Mod) -> bool, fn(&Mod) -> bool);
+            let combinations: [Combination; 4] = [
+                (hidden, |m| matches!(m, Mod::Blinds)),
+                (hidden, |m| matches!(m, Mod::Grow { .. })),
+                (hidden, |m| matches!(m, Mod::Deflate { .. })),
+                (
+                    |m| matches!(m, Mod::Traceable),
+                    |m| matches!(m, Mod::Blinds),
+                ),
+            ];
+            for (n, (first, second)) in combinations.into_iter().enumerate() {
+                // A set longer than the mask (only a score block brings one) keeps the rest single.
+                let (Some(a), Some(b)) = (position(first), position(second)) else {
+                    continue;
+                };
+                if a >= 64 || b >= 64 {
+                    continue;
+                }
+                if taken >> a & 1 != 0 || taken >> b & 1 != 0 {
+                    continue;
+                }
+                taken |= 1 << a | 1 << b;
+                result *= match n {
+                    0 | 3 => BLINDS_V2,
+                    _ => with_timing(&self.mods[a], &self.mods[b]),
+                };
+            }
         }
         for (i, m) in self.mods.iter().enumerate() {
-            if combined.is_some_and(|(a, b)| i == a || i == b) {
-                continue;
+            if i >= 64 || taken >> i & 1 == 0 {
+                result *= m.score_multiplier(context);
             }
-            result *= m.score_multiplier(context);
         }
         result
     }

@@ -163,7 +163,8 @@ fn target_practice_circles_take_presses_only_as_far_as_they_have_grown() {
     let map = wide_circles(&[(1000.0, 100, 100), (3000.0, 300, 300)]);
     let play = |target_practice: bool, offset: f32| {
         let options = RulesOptions {
-            target_practice,
+            object_tween: target_practice
+                .then_some(slam_osu::object_tween::ObjectTween::TargetPractice),
             ..RulesOptions::for_mods(&ModSet::default())
         };
         let mut all = vec![frame(0.0, 256.0, -500.0, NONE); 2];

@@ -145,6 +145,9 @@ pub struct CircleMods {
     pub approach_different: Option<(f32, slam_osu::mods::AnimationStyle)>,
     /// Synesthesia: objects take the colour of their beat division.
     pub synesthesia: bool,
+    /// Grow, Deflate or Spin In: the drawables scale or spin over the preempt without
+    /// approach circles. Target Practice's growth is in [`CirclePose::object_scale`].
+    pub tween: Option<slam_osu::object_tween::ObjectTween>,
 }
 
 impl CircleMods {
@@ -176,6 +179,8 @@ impl CircleMods {
                 _ => None,
             }),
             synesthesia: mods.mods().iter().any(|m| matches!(m, Mod::Synesthesia)),
+            tween: slam_osu::object_tween::ObjectTween::for_mods(mods)
+                .filter(|t| *t != slam_osu::object_tween::ObjectTween::TargetPractice),
         }
     }
 
@@ -192,7 +197,7 @@ impl CircleMods {
     /// Whether a visibility mod (Hidden, Traceable or Target Practice) is on, which the first
     /// object can be spared from (`IncreaseFirstObjectVisibility`).
     pub fn adjusts_visibility(&self) -> bool {
-        self.hidden.is_some() || self.traceable || self.target_practice
+        self.hidden.is_some() || self.traceable || self.target_practice || self.tween.is_some()
     }
 }
 
@@ -512,6 +517,14 @@ pub fn circle_pose(
             1.0,
             crate::fun_looks::approach_easing(style),
         );
+    }
+
+    // Custom state: Grow, Deflate and Spin In hide the approach circle from the start of the
+    // preempt; the first object is spared. Their scale and spin are on the whole drawable.
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModObjectScaleTween.cs (applyCustomState)
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpinIn.cs (applyZoomState)
+    if style.mods.tween.is_some() && !circle.increased_visibility {
+        approach_alpha.fade_out(appear, 0.0);
     }
 
     // Custom state: Classic's early fade, into the miss.
@@ -972,6 +985,7 @@ mod tests {
                 target_practice: false,
                 approach_different: None,
                 synesthesia: false,
+                tween: None,
             },
             ok_window: OK,
             meh_window: MEH,
@@ -1165,6 +1179,7 @@ mod tests {
                 target_practice: false,
                 approach_different: None,
                 synesthesia: false,
+                tween: None,
             }
         );
     }

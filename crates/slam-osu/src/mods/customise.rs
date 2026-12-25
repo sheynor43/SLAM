@@ -5,8 +5,8 @@
 use slam_formats::osr::SettingValue;
 
 use super::fun::{
-    ANIMATION_STYLE_NAMES, APPROACH_SCALE, APPROACH_SCALE_DECIMALS, AnimationStyle,
-    HIDDEN_COMBO_COUNT,
+    ANIMATION_STYLE_NAMES, APPROACH_SCALE, APPROACH_SCALE_DECIMALS, AnimationStyle, DEFLATE_SCALE,
+    DEFLATE_SCALE_DECIMALS, GROW_SCALE, GROW_SCALE_DECIMALS, HIDDEN_COMBO_COUNT,
 };
 use super::increase::{
     ACCURACY_DECIMALS, ACCURACY_MODE_NAMES, AccuracyMode, FOLLOW_DELAY, MINIMUM_ACCURACY,
@@ -326,6 +326,27 @@ const NO_SCOPE: [SettingInfo; 1] = [info(
     ),
 )];
 
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModGrow.cs
+const GROW: [SettingInfo; 1] = [info(
+    "start_scale",
+    number(
+        GROW_SCALE.0 as f64,
+        GROW_SCALE.1 as f64,
+        GROW_SCALE.2 as f64,
+        GROW_SCALE_DECIMALS,
+    ),
+)];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDeflate.cs
+const DEFLATE: [SettingInfo; 1] = [info(
+    "start_scale",
+    number(
+        DEFLATE_SCALE.0 as f64,
+        DEFLATE_SCALE.1 as f64,
+        DEFLATE_SCALE.2 as f64,
+        DEFLATE_SCALE_DECIMALS,
+    ),
+)];
+
 impl SettingKind {
     /// The bounds of a number: the normal ones, or the extended ones with `extended` on
     /// (`DifficultyBindable.updateExtents`).
@@ -392,6 +413,8 @@ impl Mod {
             Mod::AccuracyChallenge(_) => &ACCURACY_CHALLENGE,
             Mod::ApproachDifferent(_) => &APPROACH_DIFFERENT,
             Mod::NoScope { .. } => &NO_SCOPE,
+            Mod::Grow { .. } => &GROW,
+            Mod::Deflate { .. } => &DEFLATE,
             _ => &[],
         }
     }
@@ -472,6 +495,9 @@ impl Mod {
             }),
             (Mod::NoScope { hidden_combo_count }, "hidden_combo_count") => {
                 Number(Some(f64::from(*hidden_combo_count)))
+            }
+            (Mod::Grow { start_scale } | Mod::Deflate { start_scale }, "start_scale") => {
+                Number(Some(super::float_setting(*start_scale)))
             }
             _ => return None,
         })

@@ -38,6 +38,8 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-name-tp",
     "song-select-mods-name-ad",
     "song-select-mods-name-ns",
+    "song-select-mods-name-gr",
+    "song-select-mods-name-df",
     "song-select-mods-setting-retries",
     "song-select-mods-setting-speed-decrease",
     "song-select-mods-setting-speed-increase",
@@ -71,6 +73,7 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-setting-scale",
     "song-select-mods-setting-style",
     "song-select-mods-setting-hidden-combo-count",
+    "song-select-mods-setting-start-scale",
     "song-select-mods-approach-linear",
     "song-select-mods-approach-gravity",
     "song-select-mods-approach-in-out-1",
@@ -110,6 +113,8 @@ fn name_key(acronym: &str) -> Option<&'static str> {
         "TP" => "song-select-mods-name-tp",
         "AD" => "song-select-mods-name-ad",
         "NS" => "song-select-mods-name-ns",
+        "GR" => "song-select-mods-name-gr",
+        "DF" => "song-select-mods-name-df",
         _ => return None,
     })
 }
@@ -145,6 +150,7 @@ fn label_key(acronym: &str, key: &str) -> Option<&'static str> {
         ("AD", "scale") => "song-select-mods-setting-scale",
         ("AD", "style") => "song-select-mods-setting-style",
         (_, "hidden_combo_count") => "song-select-mods-setting-hidden-combo-count",
+        (_, "start_scale") => "song-select-mods-setting-start-scale",
         _ => return None,
     })
 }

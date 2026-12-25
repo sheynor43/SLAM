@@ -3,7 +3,9 @@
 
 use slam_osu::control_points::ControlPoints;
 use slam_osu::mods::AnimationStyle;
+use slam_osu::object_tween::DrawableTransform;
 use slam_render::Color;
+use slam_render::sprite::Affine;
 
 use crate::circles::Easing;
 
@@ -65,6 +67,22 @@ pub fn synesthesia_colour(control_points: &ControlPoints, time: f64) -> Color {
     divisor_colour(control_points.closest_beat_divisor(time))
 }
 
+/// `transform`, a drawable's scale and rotation, about `pivot` in window pixels.
+pub(crate) fn tween_affine(transform: DrawableTransform, pivot: [f32; 2]) -> Affine {
+    let [sx, sy] = transform.scale;
+    let (sin, cos) = transform.rotation.to_radians().sin_cos();
+    let (a, b, c, d) = (cos * sx, sin * sx, -sin * sy, cos * sy);
+    let [px, py] = pivot;
+    Affine {
+        a,
+        b,
+        c,
+        d,
+        tx: px - (a * px + c * py),
+        ty: py - (b * px + d * py),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,6 +96,21 @@ mod tests {
         }
         // Gravity goes back first.
         assert!(approach_easing(AnimationStyle::Gravity).apply(0.2) < 0.0);
+    }
+
+    #[test]
+    fn a_tween_turns_and_stretches_about_its_pivot() {
+        let t = DrawableTransform {
+            scale: [2.0, 1.0],
+            rotation: 90.0,
+        };
+        let affine = tween_affine(t, [10.0, 10.0]);
+        let [x, y] = affine.apply([11.0, 10.0]);
+        // One pixel along x, doubled, then a quarter turn clockwise: two pixels down.
+        assert!((x - 10.0).abs() < 1e-5 && (y - 12.0).abs() < 1e-5);
+        // It undoes the drawable's `to_local`.
+        let local = t.to_local([x - 10.0, y - 10.0]).unwrap();
+        assert!((local[0] - 1.0).abs() < 1e-5 && local[1].abs() < 1e-5);
     }
 
     #[test]

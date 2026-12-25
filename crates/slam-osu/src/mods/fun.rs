@@ -178,3 +178,43 @@ pub(super) fn set_hidden_combo_count(slot: &mut i32, value: &SettingValue) -> bo
         to_i32(value).map(|v| set_bindable_int(v, HIDDEN_COMBO_COUNT.1, HIDDEN_COMBO_COUNT.2)),
     )
 }
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModGrow.cs, OsuModDeflate.cs (StartScale)
+/// `StartScale` of Grow: default, minimum, maximum.
+pub(super) const GROW_SCALE: (f32, f32, f32) = (0.5, 0.0, 0.99);
+/// `Precision = 0.01` of Grow's `StartScale`, as decimal places.
+pub(super) const GROW_SCALE_DECIMALS: u32 = 2;
+/// `StartScale` of Deflate: default, minimum, maximum.
+pub(super) const DEFLATE_SCALE: (f32, f32, f32) = (2.0, 1.0, 25.0);
+/// `Precision = 0.1` of Deflate's `StartScale`, as decimal places.
+pub(super) const DEFLATE_SCALE_DECIMALS: u32 = 1;
+
+/// [`super::Mod::set_setting`] for a `start_scale` bounded by `range` with `decimals` places.
+pub(super) fn set_start_scale(
+    slot: &mut f32,
+    value: &SettingValue,
+    range: (f32, f32, f32),
+    decimals: u32,
+) -> bool {
+    // `Convert.ChangeType` to `float` narrows the double.
+    store(
+        slot,
+        to_f64(value).and_then(|v| set_bindable_float(v as f32, range.1, range.2, decimals)),
+    )
+}
+
+/// Whether `start_scale` is off its default `range.0`, at `decimals` places of precision.
+pub(super) fn start_scale_changed(start_scale: f32, range: (f32, f32, f32), decimals: u32) -> bool {
+    let precision = [1.0f32, 0.1, 0.01][decimals as usize];
+    !is_default(
+        f64::from(start_scale),
+        f64::from(range.0),
+        f64::from(precision),
+    )
+}
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs (deflateMultiplier)
+/// Deflate's V2 multiplier: 0.02 less for each step of the start scale above its default.
+pub(super) fn deflate_multiplier(start_scale: f32) -> f64 {
+    1.0 - crate::dotnet::max(0.0, 0.02 * f64::from(start_scale - DEFLATE_SCALE.0))
+}

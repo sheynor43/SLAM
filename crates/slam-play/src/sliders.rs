@@ -17,6 +17,7 @@
 //! circle reads its scale for a tick pulse at the tick's hit state time rather than as of the
 //! previous frame. Without a legacy ball (`sliderb`) or follow circle in the skins, none is drawn.
 
+use slam_osu::object_tween::{DrawableTransform, TweenTarget};
 use slam_osu::objects::{NestedKind, OBJECT_RADIUS, OsuHitObjectKind, curve_position_at};
 use slam_osu::rules::{CircleJudgement, LiveCircle, LiveSlider, OsuRules};
 use slam_osu::{Beatmap, SliderPath, Vec2};
@@ -1326,6 +1327,10 @@ pub fn push_objects(
                 if let Some(shift) = shake_shift(shake, layout) {
                     batch.transform_from(first, &shift, [1.0; 4]);
                 }
+                // The shake is inside the drawable that a mod's tween scales and turns.
+                if let Some(map) = tween_map(style, TweenTarget::Circle, circle, time, layout) {
+                    batch.transform_from(first, &map, [1.0; 4]);
+                }
                 if let Some(fail) = fail {
                     let map = fail.drop(live.index, appear(circle), circle.position, layout);
                     batch.transform_from(first, &map, [1.0, 1.0, 1.0, fail.objects_alpha]);
@@ -1354,9 +1359,17 @@ pub fn push_objects(
                     &pose,
                     nested,
                     time,
-                    SliderShake::new(shakes, live, slider, time, layout),
+                    SliderShake::new(shakes, live, slider, time, layout).with_head_tween(
+                        tween_map(style, TweenTarget::SliderHead, &slider.head, time, layout),
+                    ),
                     textures,
                 );
+                // A mod's tween of the slider scales everything in it about its head.
+                if let Some(map) = tween_map(style, TweenTarget::Slider, &slider.head, time, layout)
+                {
+                    batch.transform_from(first, &map, [1.0; 4]);
+                    bodies.transform_from(first_body, &map, 1.0);
+                }
                 if let Some(fail) = fail {
                     // Lazer's `DrawableSlider` pivots at its head (`OriginPosition` is the
                     // path's start).
@@ -1401,7 +1414,40 @@ struct SliderShake {
     head: Option<Affine>,
 }
 
+/// The transform of a mod's tween (Grow, Deflate, Spin In) of `target`, whose circle (a
+/// slider's head) is `circle`, at game `time`, in window pixels about the circle; `None`
+/// without one or for the spared first object.
+fn tween_map(
+    style: &CircleStyle,
+    target: TweenTarget,
+    circle: &CircleVisual,
+    time: f64,
+    layout: &PlayfieldLayout,
+) -> Option<Affine> {
+    let tween = style.mods.tween.filter(|_| !circle.increased_visibility)?;
+    let transform = tween.transform(target, appear(circle), circle.time_preempt, time);
+    if transform == DrawableTransform::IDENTITY {
+        return None;
+    }
+    let pivot = layout.to_window(circle.position);
+    Some(crate::fun_looks::tween_affine(
+        transform,
+        [pivot.x, pivot.y],
+    ))
+}
+
 impl SliderShake {
+    /// The head's own tween around its shake container.
+    fn with_head_tween(mut self, tween: Option<Affine>) -> Self {
+        if let Some(tween) = tween {
+            self.head = Some(match self.head {
+                Some(shake) => tween.then_after(&shake),
+                None => tween,
+            });
+        }
+        self
+    }
+
     fn new(
         shakes: &ObjectShakes,
         live: &LiveSlider,

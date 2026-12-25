@@ -1218,7 +1218,6 @@ fn system_mods_are_known_but_not_offered() {
 #[test]
 fn approach_different_no_scope_and_synesthesia() {
     let m = Mod::from_acronym;
-    assert_eq!(second_page_mods_for(ModType::Fun), ["AD", "NS", "SY"]);
     for acronym in ["AD", "NS", "SY"] {
         assert_eq!(m(acronym).mod_type(), ModType::Fun);
         assert!(m(acronym).is_supported());
@@ -1267,4 +1266,54 @@ fn approach_different_no_scope_and_synesthesia() {
     assert_eq!(multiplier(m("SY"), MultiplierVersion::V2), 0.99);
     assert_eq!(multiplier(m("SY"), MultiplierVersion::V1), 0.8);
     assert_eq!(multiplier(m("NS"), MultiplierVersion::V2), 1.0);
+}
+
+#[test]
+fn grow_deflate_and_spin_in() {
+    let m = Mod::from_acronym;
+    assert_eq!(
+        second_page_mods_for(ModType::Fun),
+        ["SI", "GR", "DF", "AD", "NS", "SY"]
+    );
+    // They hide the approach circles that Traceable and Approach Different need.
+    for a in ["SI", "GR", "DF"] {
+        for b in ["TC", "AD"] {
+            assert!(
+                m(a).conflicts_with(&m(b)) && m(b).conflicts_with(&m(a)),
+                "{a} {b}"
+            );
+        }
+    }
+    assert!(m("GR").conflicts_with(&m("DF")) && m("SI").conflicts_with(&m("GR")));
+    assert!(m("SI").conflicts_with(&m("HD")) && m("HD").conflicts_with(&m("SI")));
+    assert!(!m("GR").conflicts_with(&m("HD")) && !m("GR").conflicts_with(&m("TP")));
+    let mut df = m("DF");
+    assert!(df.set_setting("start_scale", &SettingValue::Float(3.04)));
+    assert_eq!(df, Mod::Deflate { start_scale: 3.0 });
+    assert_eq!(
+        df.settings(),
+        [("start_scale".to_owned(), SettingValue::Float(3.0))]
+    );
+    let mut gr = m("GR");
+    assert!(gr.set_setting("start_scale", &SettingValue::Float(1.5)));
+    assert_eq!(gr, Mod::Grow { start_scale: 0.99 });
+    let base = difficulty();
+    let v2 = MultiplierContext {
+        version: MultiplierVersion::V2,
+        difficulty_without_mods: &base,
+    };
+    // 0.02 off for each step of the start scale above 2.
+    assert!((df.score_multiplier(&v2) - 0.98).abs() < 1e-9);
+    // Hidden with Deflate or Grow: Hidden's multiplier as if timing were shown otherwise.
+    let hd_df = ModSet::new(vec![m("HD"), df.clone()]).unwrap();
+    let expected = multiplier::hidden_v2(false, true) * df.score_multiplier(&v2);
+    assert!((hd_df.score_multiplier(&v2) - expected).abs() < 1e-12);
+    let hd_gr = ModSet::new(vec![m("GR"), m("HD")]).unwrap();
+    assert_eq!(
+        hd_gr.score_multiplier(&v2),
+        multiplier::hidden_v2(false, true)
+    );
+    // Blinds takes Hidden first.
+    let hd_bl_gr = ModSet::new(vec![m("HD"), m("BL"), m("GR")]).unwrap();
+    assert_eq!(hd_bl_gr.score_multiplier(&v2), BLINDS_V2);
 }
