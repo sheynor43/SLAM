@@ -208,6 +208,7 @@ pub fn push_objects(
                 let all = PieceLayers::All;
                 let circles = textures.circles;
                 hit_circles.push_piece(batch, layout, circle, &pose, 1.0, piece, circles, all);
+                turn_piece_back(batch, first, style, circle, time, layout);
                 let shake = circle_shake(shakes, live.index, circle, live.judgement, time);
                 if let Some(shift) = shake_shift(shake, layout) {
                     batch.transform_from(first, &shift, [1.0; 4]);
@@ -341,6 +342,23 @@ fn tween_map(
         transform,
         [pivot.x, pivot.y],
     ))
+}
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBarrelRoll.cs (ApplyToDrawableHitObject)
+/// Turns the circle piece of `circle` written from `first` back against Barrel Roll, so that
+/// it stands upright on the turning playfield.
+fn turn_piece_back(
+    batch: &mut SpriteBatch,
+    first: usize,
+    style: &CircleStyle,
+    circle: &CircleVisual,
+    time: f64,
+    layout: &PlayfieldLayout,
+) {
+    if let Some(degrees) = style.mods.roll(time) {
+        let centre = layout.to_window(circle.position);
+        batch.transform_from(first, &turn_about(centre, -degrees), [1.0; 4]);
+    }
 }
 
 /// Where a mod's motion has moved `circle`'s drawable at game `time`, in osu!pixels.
@@ -671,6 +689,7 @@ fn push_slider(
     }
     let head_circle = batch.len();
     head(batch, PieceLayers::Circle);
+    turn_piece_back(batch, head_circle, style, &slider.head, time, layout);
     shift(batch, head_circle, shake.head);
     let arrows = batch.len();
     if let Some(t) = &textures.sliders.arrow {
@@ -692,6 +711,7 @@ fn push_slider(
     shift(batch, arrows, shake.body);
     let head_overlay = batch.len();
     head(batch, PieceLayers::Overlay);
+    turn_piece_back(batch, head_overlay, style, &slider.head, time, layout);
     shift(batch, head_overlay, shake.head);
 
     let ball = ball_pose(

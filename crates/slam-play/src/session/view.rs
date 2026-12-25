@@ -88,6 +88,11 @@ impl PlayView {
             self.cursor.scale().scale,
             white,
         );
+        // The rings are in the turned playfield.
+        if let Some(degrees) = self.circles.style.mods.roll(snapshot.time_at(now_ns)) {
+            let roll = crate::fun_looks::roll_affine(layout, degrees);
+            shapes.transform_from(first, &roll, [1.0; 4]);
+        }
         // The rings are in the cursor's container, which No Scope fades.
         if let Some(ns) = &self.no_scope
             && ns.alpha() != 1.0
@@ -138,6 +143,9 @@ impl PlayView {
                     snapshot.restarts,
                 )
             });
+            // Everything from the smoke to the approach circles is in the playfield, which
+            // Barrel Roll turns.
+            let playfield_first = batch.len();
             if let Some(smoke) = smoke {
                 let first = batch.len();
                 self.smoke.push(batch, layout, time, smoke);
@@ -188,12 +196,28 @@ impl PlayView {
                 &textures.circles,
                 fail,
             );
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (Update)
+            if let Some(degrees) = self.circles.style.mods.roll(time) {
+                let roll = crate::fun_looks::roll_affine(layout, degrees);
+                batch.transform_from(playfield_first, &roll, [1.0; 4]);
+                bodies.transform_from(0, &roll, 1.0);
+            }
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs (ApplyToDrawableRuleset)
             // The mods' overlays are over the objects, under the combo bursts and the HUD.
             if let Some(white) = textures.white {
+                // The cover is outside the turned playfield: it follows the cursor where
+                // Barrel Roll draws it.
+                let cursor = match self.circles.style.mods.roll(time) {
+                    Some(degrees) => layout.to_playfield(crate::fun_looks::roll_forward(
+                        layout,
+                        degrees,
+                        layout.to_window(snapshot.cursor),
+                    )),
+                    None => snapshot.cursor,
+                };
                 let frame = crate::mod_cover::CoverFrame {
                     time,
-                    cursor: snapshot.cursor,
+                    cursor,
                     combo: snapshot.hud.combo,
                     is_break_time: snapshot.is_break_time,
                     health: snapshot.health,
@@ -257,6 +281,16 @@ impl PlayView {
         if let Some(ns) = &mut self.no_scope {
             ns.follow_restarts(snapshot.restarts);
         }
+        let roll = self
+            .circles
+            .style
+            .mods
+            .roll(snapshot.time_at(now_ns));
+        // Under Barrel Roll the pointer is on the turned playfield.
+        let pointer = match roll {
+            Some(degrees) => pointer.map(|p| crate::fun_looks::roll_back(layout, degrees, p)),
+            None => pointer,
+        };
         let frame = CursorFrame {
             path: &snapshot.cursor_path,
             position: cursor_position(snapshot, layout, pointer),
@@ -291,6 +325,7 @@ impl PlayView {
             .filter(|_| frame.visible)
             .map(|s| crate::particles::Star::new(s, textures.cursor.config.star_colour));
         let first = batch.len();
+        let cursor_first = std::cell::Cell::new(None);
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/UI/Cursor/OsuCursorContainer.cs (OsuCursorContainer)
         // The ripples, then the particles, are between the trail and the cursor.
         self.cursor
@@ -308,7 +343,29 @@ impl PlayView {
                 if let Some(star) = &star {
                     particles.push(batch, layout, frame.time, star);
                 }
+                cursor_first.set(Some(batch.len()));
             });
+        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBarrelRoll.cs (Update)
+        // The cursor is in the turned playfield; its own sprites turn back.
+        if let Some(degrees) = roll {
+            if let Some(from) = cursor_first.get() {
+                let centre = layout.to_window(frame.position);
+                let back = crate::fun_looks::turn_about(centre, -degrees);
+                batch.transform_from(from, &back, [1.0; 4]);
+            }
+            let turn = crate::fun_looks::roll_affine(layout, degrees);
+            batch.transform_from(first, &turn, [1.0; 4]);
+            // SLAM's own cursor is drawn apart, upright: where the playfield puts it, as large.
+            self.cursor.map_slam_pose(|pose| {
+                let at = Vec2::new(pose.at[0], pose.at[1]);
+                let at = crate::fun_looks::roll_forward(layout, degrees, at);
+                crate::cursor::CursorPose {
+                    at: [at.x, at.y],
+                    scale: pose.scale * crate::fun_looks::BARREL_ROLL_SCALE,
+                    ..pose
+                }
+            });
+        }
         let tint = self.cursor_tint(snapshot, now_ns);
         if tint != [1.0; 4] {
             batch.transform_from(first, &slam_render::sprite::Affine::IDENTITY, tint);

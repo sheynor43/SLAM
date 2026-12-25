@@ -33,7 +33,7 @@ use crate::circles::{
     tint, value_at,
 };
 use crate::fail::FailFrame;
-use crate::fun_looks::{motion_offset, nested_offset, shift_affine};
+use crate::fun_looks::{motion_offset, nested_offset, shift_affine, turn_about};
 use crate::playfield::PlayfieldLayout;
 use crate::shake::ObjectShakes;
 use crate::slider_body::{

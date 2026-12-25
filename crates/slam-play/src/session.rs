@@ -1302,6 +1302,20 @@ impl PlaySession {
             self.input.hold(events);
             return;
         }
+        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (Update)
+        // Barrel Roll turns the playfield under the cursor before the frame's input.
+        let roll = self.mods.mods().iter().find_map(|m| match m {
+            slam_osu::mods::Mod::BarrelRoll {
+                spin_speed,
+                direction,
+            } => Some(slam_osu::mods::barrel_roll_rotation(
+                *spin_speed,
+                *direction,
+                time.game_time(now_ns),
+            )),
+            _ => None,
+        });
+        self.input.set_roll(roll);
         let live = self.input.step(events, now_ns, time);
         // A copy, so that the step does not hold the live input while the session takes it.
         let mut buffer = [NO_EVENT; MAX_LIVE_STEP_EVENTS];

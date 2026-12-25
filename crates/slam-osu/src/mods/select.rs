@@ -45,7 +45,7 @@ pub fn second_page_mods_for(ty: ModType) -> &'static [&'static str] {
         // Lazer offers no system mod for selection (`ModSelectOverlay`): Touch Device is
         // applied by the touchscreen, Score V2 only marks stable scores.
         ModType::Fun => &[
-            "TR", "WG", "SI", "GR", "DF", "AD", "NS", "MG", "RP", "FR", "SY",
+            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "NS", "MG", "RP", "FR", "SY",
         ],
         ModType::DifficultyReduction | ModType::System => &[],
     }
@@ -86,6 +86,7 @@ impl Mod {
             | Magnetised { .. }
             | Repel { .. }
             | FreezeFrame
+            | BarrelRoll { .. }
             | SpinIn
             | Grow { .. }
             | Deflate { .. } => ModType::Fun,

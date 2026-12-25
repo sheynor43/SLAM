@@ -7,7 +7,8 @@ use slam_formats::osr::SettingValue;
 use super::fun::{
     ANIMATION_STYLE_NAMES, APPROACH_SCALE, APPROACH_SCALE_DECIMALS, AnimationStyle, DEFLATE_SCALE,
     DEFLATE_SCALE_DECIMALS, GROW_SCALE, GROW_SCALE_DECIMALS, HIDDEN_COMBO_COUNT, PULL_STRENGTH,
-    WIGGLE_STRENGTH, WIGGLE_STRENGTH_DECIMALS,
+    ROLL_SPEED, ROLL_SPEED_DECIMALS, ROTATION_DIRECTION_NAMES, WIGGLE_STRENGTH,
+    WIGGLE_STRENGTH_DECIMALS,
 };
 use super::increase::{
     ACCURACY_DECIMALS, ACCURACY_MODE_NAMES, AccuracyMode, FOLLOW_DELAY, MINIMUM_ACCURACY,
@@ -354,6 +355,20 @@ const fn pull(key: &'static str) -> [SettingInfo; 1] {
         },
     )]
 }
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs
+const BARREL_ROLL: [SettingInfo; 2] = [
+    info(
+        "spin_speed",
+        number(ROLL_SPEED.0, ROLL_SPEED.1, ROLL_SPEED.2, ROLL_SPEED_DECIMALS),
+    ),
+    info(
+        "direction",
+        SettingKind::Choice {
+            count: ROTATION_DIRECTION_NAMES.len(),
+            default: 0,
+        },
+    ),
+];
 // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs
 const MAGNETISED: [SettingInfo; 1] = pull("attraction_strength");
 // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRepel.cs
@@ -448,6 +463,7 @@ impl Mod {
             Mod::NoScope { .. } => &NO_SCOPE,
             Mod::Wiggle { .. } => &WIGGLE,
             Mod::Magnetised { .. } => &MAGNETISED,
+            Mod::BarrelRoll { .. } => &BARREL_ROLL,
             Mod::Repel { .. } => &REPEL,
             Mod::Grow { .. } => &GROW,
             Mod::Deflate { .. } => &DEFLATE,
@@ -533,6 +549,10 @@ impl Mod {
                 Number(Some(f64::from(*hidden_combo_count)))
             }
             (Mod::Wiggle { strength }, "strength") => Number(Some(*strength)),
+            (Mod::BarrelRoll { spin_speed, .. }, "spin_speed") => Number(Some(*spin_speed)),
+            (Mod::BarrelRoll { direction, .. }, "direction") => {
+                Choice(usize::try_from(*direction).ok().filter(|d| *d < 2))
+            }
             (
                 Mod::Magnetised {
                     attraction_strength: s,

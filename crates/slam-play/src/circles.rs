@@ -157,6 +157,9 @@ pub struct CircleMods {
     /// Freeze Frame: approach circles start larger, to close in at the usual speed over the
     /// longer preempt.
     pub freeze_frame: bool,
+    /// Barrel Roll's `spin_speed` and `direction`: the playfield turns, circle pieces and the
+    /// cursor turn back.
+    pub barrel_roll: Option<(f64, i32)>,
 }
 
 impl CircleMods {
@@ -193,6 +196,13 @@ impl CircleMods {
             motion: slam_osu::object_motion::ObjectMotion::for_mods(mods),
             pull: slam_osu::object_pull::ObjectPull::for_mods(mods).is_some(),
             freeze_frame: mods.mods().iter().any(|m| matches!(m, Mod::FreezeFrame)),
+            barrel_roll: mods.mods().iter().find_map(|m| match m {
+                Mod::BarrelRoll {
+                    spin_speed,
+                    direction,
+                } => Some((*spin_speed, *direction)),
+                _ => None,
+            }),
         }
     }
 
@@ -205,6 +215,13 @@ impl CircleMods {
         } else {
             4.0
         }
+    }
+
+    /// Barrel Roll's rotation of the playfield at game `time`, in degrees clockwise; `None`
+    /// without it.
+    pub fn roll(&self, time: f64) -> Option<f32> {
+        self.barrel_roll
+            .map(|(speed, direction)| slam_osu::mods::barrel_roll_rotation(speed, direction, time))
     }
 
     /// Whether the follow points are hidden: the objects they join move (Magnetised, Repel).
@@ -1039,6 +1056,7 @@ mod tests {
                 motion: None,
                 pull: false,
                 freeze_frame: false,
+                barrel_roll: None,
             },
             ok_window: OK,
             meh_window: MEH,
@@ -1238,6 +1256,7 @@ mod tests {
                 motion: None,
                 pull: false,
                 freeze_frame: false,
+                barrel_roll: None,
             }
         );
     }

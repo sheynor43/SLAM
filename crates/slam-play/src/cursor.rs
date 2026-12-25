@@ -739,6 +739,12 @@ impl CursorView {
         self.pose
     }
 
+    /// Changes the pose of SLAM's cursor of the last frame, if it has one: Barrel Roll moves
+    /// it with the playfield.
+    pub(crate) fn map_slam_pose(&mut self, f: impl FnOnce(CursorPose) -> CursorPose) {
+        self.pose = self.pose.map(f);
+    }
+
     /// Whether the trail is drawn.
     pub fn trail_shown(&self) -> bool {
         !self.trail_hidden

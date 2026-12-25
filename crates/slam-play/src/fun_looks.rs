@@ -87,6 +87,65 @@ pub(crate) fn tween_affine(transform: DrawableTransform, pivot: [f32; 2]) -> Aff
     }
 }
 
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (ApplyToDrawableRuleset)
+/// Barrel Roll's scale of the playfield, so that it fits as it turns: the playfield's shorter
+/// side over its longer.
+pub const BARREL_ROLL_SCALE: f32 = 384.0 / 512.0;
+
+/// The centre Barrel Roll turns the playfield about, in window units: the playfield
+/// adjustment container fills the gameplay area about its centre.
+fn roll_pivot(layout: &PlayfieldLayout) -> Vec2 {
+    let [width, height] = layout.window_size();
+    Vec2::new(width / 2.0, height / 2.0)
+}
+
+/// Barrel Roll's turn of `degrees` and scale of the playfield, in window units.
+pub(crate) fn roll_affine(layout: &PlayfieldLayout, degrees: f32) -> Affine {
+    let pivot = roll_pivot(layout);
+    tween_affine(
+        DrawableTransform {
+            scale: [BARREL_ROLL_SCALE; 2],
+            rotation: degrees,
+        },
+        [pivot.x, pivot.y],
+    )
+}
+
+/// A turn of `degrees` about `centre`, in window units: a circle piece or the cursor turning
+/// back against Barrel Roll.
+pub(crate) fn turn_about(centre: Vec2, degrees: f32) -> Affine {
+    tween_affine(
+        DrawableTransform {
+            scale: [1.0; 2],
+            rotation: degrees,
+        },
+        [centre.x, centre.y],
+    )
+}
+
+/// Where Barrel Roll draws `window`, a window position of the unturned playfield.
+pub fn roll_forward(layout: &PlayfieldLayout, degrees: f32, window: Vec2) -> Vec2 {
+    let pivot = roll_pivot(layout);
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let (x, y) = (
+        (window.x - pivot.x) * BARREL_ROLL_SCALE,
+        (window.y - pivot.y) * BARREL_ROLL_SCALE,
+    );
+    Vec2::new(pivot.x + x * cos - y * sin, pivot.y + x * sin + y * cos)
+}
+
+/// The window position of the unturned playfield that Barrel Roll draws at `window`: the
+/// inverse of [`roll_forward`], how input reaches the turned playfield.
+pub fn roll_back(layout: &PlayfieldLayout, degrees: f32, window: Vec2) -> Vec2 {
+    let pivot = roll_pivot(layout);
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let (x, y) = (window.x - pivot.x, window.y - pivot.y);
+    Vec2::new(
+        pivot.x + (x * cos + y * sin) / BARREL_ROLL_SCALE,
+        pivot.y + (-x * sin + y * cos) / BARREL_ROLL_SCALE,
+    )
+}
+
 /// Where a mod's motion (Transform, Wiggle) has moved a top-level drawable at `origin` with
 /// `timing` at game `time`, in osu!pixels. `theta` is Transform's angle at the drawable's last
 /// state update.
@@ -127,6 +186,21 @@ pub(crate) fn shift_affine(offset: Vec2, layout: &PlayfieldLayout) -> Option<Aff
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn barrel_roll_turns_and_scales_about_the_window_centre_and_back() {
+        let layout = PlayfieldLayout::new(1280.0, 720.0);
+        let p = Vec2::new(900.0, 200.0);
+        let turned = roll_forward(&layout, 90.0, p);
+        // A quarter turn clockwise, three quarters as far from the centre.
+        assert!((turned.x - (640.0 + 160.0 * 0.75)).abs() < 1e-3);
+        assert!((turned.y - (360.0 + 260.0 * 0.75)).abs() < 1e-3);
+        let back = roll_back(&layout, 90.0, turned);
+        assert!((back - p).length() < 1e-3);
+        let a = roll_affine(&layout, 90.0);
+        let mapped = Vec2::new(a.a * p.x + a.c * p.y + a.tx, a.b * p.x + a.d * p.y + a.ty);
+        assert!((mapped - turned).length() < 1e-3);
+    }
 
     #[test]
     fn easings_end_where_they_start_and_finish() {

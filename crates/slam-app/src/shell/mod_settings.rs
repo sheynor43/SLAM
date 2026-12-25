@@ -38,6 +38,7 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-name-tp",
     "song-select-mods-name-ad",
     "song-select-mods-name-ns",
+    "song-select-mods-name-br",
     "song-select-mods-name-wg",
     "song-select-mods-name-mg",
     "song-select-mods-name-rp",
@@ -80,6 +81,10 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-setting-strength",
     "song-select-mods-setting-attraction-strength",
     "song-select-mods-setting-repulsion-strength",
+    "song-select-mods-setting-roll-speed",
+    "song-select-mods-setting-direction",
+    "song-select-mods-rotation-clockwise",
+    "song-select-mods-rotation-counterclockwise",
     "song-select-mods-approach-linear",
     "song-select-mods-approach-gravity",
     "song-select-mods-approach-in-out-1",
@@ -124,6 +129,7 @@ fn name_key(acronym: &str) -> Option<&'static str> {
         "RP" => "song-select-mods-name-rp",
         "GR" => "song-select-mods-name-gr",
         "DF" => "song-select-mods-name-df",
+        "BR" => "song-select-mods-name-br",
         _ => return None,
     })
 }
@@ -163,6 +169,8 @@ fn label_key(acronym: &str, key: &str) -> Option<&'static str> {
         (_, "strength") => "song-select-mods-setting-strength",
         (_, "attraction_strength") => "song-select-mods-setting-attraction-strength",
         (_, "repulsion_strength") => "song-select-mods-setting-repulsion-strength",
+        (_, "spin_speed") => "song-select-mods-setting-roll-speed",
+        (_, "direction") => "song-select-mods-setting-direction",
         _ => return None,
     })
 }
@@ -192,6 +200,11 @@ fn choice_keys(key: &str) -> &'static [&'static str] {
             "song-select-mods-approach-decelerate-1",
             "song-select-mods-approach-decelerate-2",
             "song-select-mods-approach-decelerate-3",
+        ],
+        // Barrel Roll's directions, by raw value: clockwise is 0.
+        "direction" => &[
+            "song-select-mods-rotation-clockwise",
+            "song-select-mods-rotation-counterclockwise",
         ],
         _ => &[],
     }

@@ -6,7 +6,7 @@ use crate::beatmap::Beatmap;
 use crate::objects::{NestedKind, OsuHitObjectKind};
 
 use super::setting::{
-    set_bindable_double_by, set_bindable_float, set_bindable_float_step, set_bindable_int, to_enum,
+    set_bindable_double, set_bindable_double_by, set_bindable_float, set_bindable_float_step, set_bindable_int, to_enum,
     to_f64, to_i32,
 };
 
@@ -325,4 +325,41 @@ pub(super) fn freeze_frame(beatmap: &mut Beatmap) {
             }
         }
     }
+}
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (SpinSpeed)
+/// `SpinSpeed` of Barrel Roll, in turns a minute: default, minimum, maximum.
+pub(super) const ROLL_SPEED: (f64, f64, f64) = (0.5, 0.02, 12.0);
+/// `Precision = 0.01` of `SpinSpeed`, as decimal places.
+pub(super) const ROLL_SPEED_DECIMALS: u32 = 2;
+// Ported from osu-framework 2026.921.1: osu.Framework/Graphics/Drawable.cs (RotationDirection)
+/// The members of `RotationDirection` as `Enum.Parse` sees them.
+pub(super) const ROTATION_DIRECTION_NAMES: [(&str, i32); 2] =
+    [("Clockwise", 0), ("Counterclockwise", 1)];
+
+/// [`super::Mod::set_setting`] for Barrel Roll's `spin_speed`.
+pub(super) fn set_roll_speed(slot: &mut f64, value: &SettingValue) -> bool {
+    store(
+        slot,
+        to_f64(value).and_then(|v| {
+            set_bindable_double(v, ROLL_SPEED.1, ROLL_SPEED.2, ROLL_SPEED_DECIMALS)
+        }),
+    )
+}
+
+/// [`super::Mod::set_setting`] for Barrel Roll's `direction`.
+pub(super) fn set_roll_direction(slot: &mut i32, value: &SettingValue) -> bool {
+    store(slot, to_enum(value, &ROTATION_DIRECTION_NAMES))
+}
+
+/// Whether Barrel Roll's `spin_speed` is off its default.
+pub(super) fn roll_speed_changed(spin_speed: f64) -> bool {
+    !is_default(spin_speed, ROLL_SPEED.0, 0.01)
+}
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (Update)
+/// Barrel Roll's rotation of the playfield at gameplay `time`, in degrees clockwise.
+pub fn barrel_roll_rotation(spin_speed: f64, direction: i32, time: f64) -> f32 {
+    let sign = if direction == 1 { -1.0 } else { 1.0 };
+    sign * 360.0 * (time / 60000.0 * spin_speed) as f32
 }

@@ -1274,7 +1274,7 @@ fn grow_deflate_and_spin_in() {
     assert_eq!(
         second_page_mods_for(ModType::Fun),
         [
-            "TR", "WG", "SI", "GR", "DF", "AD", "NS", "MG", "RP", "FR", "SY"
+            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "NS", "MG", "RP", "FR", "SY"
         ]
     );
     // They hide the approach circles that Traceable and Approach Different need.
@@ -1382,7 +1382,7 @@ fn magnetised_and_repel() {
     assert_eq!(
         second_page_mods_for(ModType::Fun),
         [
-            "TR", "WG", "SI", "GR", "DF", "AD", "NS", "MG", "RP", "FR", "SY"
+            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "NS", "MG", "RP", "FR", "SY"
         ]
     );
     assert!(m("MG").conflicts_with(&m("RP")));
@@ -1452,4 +1452,40 @@ fn freeze_frame() {
     let fl_fr = ModSet::new(vec![m("FR"), fl.clone()]).unwrap();
     let expected = 1.0 + (fl.score_multiplier(&v2) - 1.0) / 2.0;
     assert!((fl_fr.score_multiplier(&v2) - expected).abs() < 1e-12);
+}
+
+#[test]
+fn barrel_roll() {
+    let m = Mod::from_acronym;
+    let mut br = m("BR");
+    assert!(br.settings().is_empty());
+    assert!(br.set_setting("spin_speed", &SettingValue::Float(3.333)));
+    assert!(br.set_setting("direction", &SettingValue::Int(1)));
+    assert_eq!(
+        br,
+        Mod::BarrelRoll {
+            spin_speed: 3.33,
+            direction: 1
+        }
+    );
+    assert_eq!(
+        br.settings(),
+        [
+            ("spin_speed".to_owned(), SettingValue::Float(3.33)),
+            ("direction".to_owned(), SettingValue::Int(1)),
+        ]
+    );
+    assert!(br.set_setting("spin_speed", &SettingValue::Float(20.0)));
+    assert!(matches!(br, Mod::BarrelRoll { spin_speed, .. } if spin_speed == 12.0));
+    let base = difficulty();
+    for version in [MultiplierVersion::V1, MultiplierVersion::V2] {
+        let ctx = MultiplierContext {
+            version,
+            difficulty_without_mods: &base,
+        };
+        assert_eq!(m("BR").score_multiplier(&ctx), 1.0);
+    }
+    // Half a turn a minute: a quarter turn at 30 s, clockwise unless counterclockwise.
+    assert_eq!(super::barrel_roll_rotation(0.5, 0, 30_000.0), 90.0);
+    assert_eq!(super::barrel_roll_rotation(0.5, 1, 30_000.0), -90.0);
 }

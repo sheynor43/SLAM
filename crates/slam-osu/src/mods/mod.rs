@@ -30,7 +30,7 @@ use crate::scoring::ScoreRank;
 use setting::DifficultyRange;
 
 pub use customise::{DifficultyAttribute, SettingInfo, SettingKind, SettingState, SliderBounds};
-pub use fun::{AnimationStyle, ApproachDifferentSettings};
+pub use fun::{AnimationStyle, ApproachDifferentSettings, barrel_roll_rotation};
 pub use hotkeys::{APPROACH_RATE_STEP, SPEED_STEP, SpeedHotkeys, change_approach_rate};
 pub use increase::{AccuracyChallengeSettings, AccuracyMode, FLASHLIGHT_SIZE, FlashlightSettings};
 pub use multiplier::{MultiplierVersion, TOTAL_SCORE_VERSION_MULTIPLIER_REBALANCE};
@@ -411,6 +411,13 @@ pub enum Mod {
     /// `FR`: every object of a combo appears with its first, approach circles at the usual
     /// speed.
     FreezeFrame,
+    /// `BR`: the playfield turns on a wheel.
+    BarrelRoll {
+        /// `spin_speed`: turns a minute.
+        spin_speed: f64,
+        /// `direction`: lazer's `RotationDirection`, 1 for counterclockwise, as read.
+        direction: i32,
+    },
     /// `SI`: circles spin in and sliders grow in, without approach circles.
     SpinIn,
     /// `GR`: objects grow to their size over the preempt, without approach circles.
@@ -505,6 +512,10 @@ impl Mod {
                 repulsion_strength: fun::PULL_STRENGTH.0,
             },
             "FR" => Mod::FreezeFrame,
+            "BR" => Mod::BarrelRoll {
+                spin_speed: fun::ROLL_SPEED.0,
+                direction: 0,
+            },
             "SI" => Mod::SpinIn,
             "GR" => Mod::Grow {
                 start_scale: fun::GROW_SCALE.0,
@@ -642,6 +653,12 @@ impl Mod {
                 fun::set_hidden_combo_count(hidden_combo_count, value)
             }
             (Mod::Wiggle { strength }, "strength") => fun::set_wiggle_strength(strength, value),
+            (Mod::BarrelRoll { spin_speed, .. }, "spin_speed") => {
+                fun::set_roll_speed(spin_speed, value)
+            }
+            (Mod::BarrelRoll { direction, .. }, "direction") => {
+                fun::set_roll_direction(direction, value)
+            }
             (
                 Mod::Magnetised {
                     attraction_strength: strength,
@@ -767,6 +784,17 @@ impl Mod {
             }
             Mod::Wiggle { strength } if fun::wiggle_strength_changed(*strength) => {
                 push("strength", SettingValue::Float(*strength));
+            }
+            Mod::BarrelRoll {
+                spin_speed,
+                direction,
+            } => {
+                if fun::roll_speed_changed(*spin_speed) {
+                    push("spin_speed", SettingValue::Float(*spin_speed));
+                }
+                if *direction != 0 {
+                    push("direction", SettingValue::Int(i64::from(*direction)));
+                }
             }
             Mod::Magnetised {
                 attraction_strength,
@@ -1003,7 +1031,8 @@ impl Mod {
             StrictTracking => matches!(other, Classic(_) | TargetPractice(_)),
             Classic(_) => matches!(other, StrictTracking),
             // No Scope lists Bloom, which has no variant yet; Synesthesia lists nothing.
-            NoScope { .. } | Synesthesia | ScoreV2 | Other { .. } => false,
+            // Barrel Roll lists Bubbles, which has no variant yet.
+            NoScope { .. } | Synesthesia | BarrelRoll { .. } | ScoreV2 | Other { .. } => false,
         }
     }
 }
@@ -1058,6 +1087,7 @@ impl GameplayMod for Mod {
             Mod::Magnetised { .. } => "MG",
             Mod::Repel { .. } => "RP",
             Mod::FreezeFrame => "FR",
+            Mod::BarrelRoll { .. } => "BR",
             Mod::SpinIn => "SI",
             Mod::Grow { .. } => "GR",
             Mod::Deflate { .. } => "DF",
