@@ -149,47 +149,48 @@ fn knocked(ring: &Ring, power: f32, drop: &RankDrop, full: bool, s: f32) -> ([f3
     )
 }
 
-/// Draws what the blow sends out over the panel, under everything else on it: the rays of
-/// the highest ranks and the waves.
-pub(super) fn push_behind(pen: &mut Pen<'_>, ring: &Ring, rank: Rank, drop: &RankDrop) {
+/// Draws the rays of the highest ranks, under everything else on the panel.
+pub(super) fn push_rays(pen: &mut Pen<'_>, ring: &Ring, rank: Rank, drop: &RankDrop) {
     let theme = *pen.theme;
-    if !theme.effects || !drop.landed() {
-        return;
-    }
-    let s = pen.s;
-    let full = theme.animations == Animations::Full;
     let power = power(rank);
-    let letter = board::rank_colour(rank, &theme);
-    let (centre, _) = knocked(ring, power, drop, full, s);
-    if power >= 1.0 {
-        rays(pen, centre, ring.radius, rank, drop, full, letter);
-    }
-    if !full {
+    if !theme.effects || !drop.landed() || power < 1.0 {
         return;
     }
-    let mut wave = |k: f32, reach: f32, width: f32, colour: Color, alpha: f32| {
+    let full = theme.animations == Animations::Full;
+    let (centre, _) = knocked(ring, power, drop, full, pen.s);
+    let letter = board::rank_colour(rank, &theme);
+    rays(pen, centre, ring.radius, rank, drop, full, letter);
+}
+
+/// The waves the blow sends out: over the panel's plates and under its texts, so thin and
+/// light enough to see both through them.
+fn waves(
+    pen: &mut Pen<'_>,
+    centre: [f32; 2],
+    radius: f32,
+    power: f32,
+    drop: &RankDrop,
+    colour: Color,
+) {
+    let s = pen.s;
+    let white = pen.theme.text;
+    for (k, reach, width, colour, alpha) in [
+        (
+            drop.part(0.0, 480.0),
+            70.0 + 60.0 * power,
+            16.0,
+            colour,
+            0.6,
+        ),
+        (drop.part(70.0, 560.0), 40.0 + 50.0 * power, 4.0, white, 0.5),
+    ] {
         if k > 0.0 && k < 1.0 {
-            let from = ring.radius * 0.7;
-            let to = ring.radius + reach * s;
-            let at = from + (to - from) * ease_out_cubic(k);
+            let from = radius * 0.7;
+            let at = from + (radius + reach * s - from) * ease_out_cubic(k);
             let width = (width * (1.0 - k) + 0.5) * s;
             pen.ring(centre, at, width, faded(colour, alpha * (1.0 - k)));
         }
-    };
-    wave(
-        drop.part(0.0, 480.0),
-        70.0 + 60.0 * power,
-        16.0,
-        letter,
-        0.9,
-    );
-    wave(
-        drop.part(70.0, 560.0),
-        40.0 + 50.0 * power,
-        4.0,
-        theme.text,
-        0.6,
-    );
+    }
 }
 
 /// Draws the ring with `line`, the rank's letter, as far as `drop` is.
@@ -245,6 +246,7 @@ pub(super) fn push(pen: &mut Pen<'_>, ring: &Ring, rank: Rank, line: &Line, drop
         );
     }
     if lively && drop.landed() {
+        waves(pen, centre, ring.radius, power, drop, letter);
         sparks(pen, centre, ring.radius, since(0.0, 620.0), power, letter);
     }
 

@@ -956,7 +956,7 @@ impl BoardView {
         // Stars, difficulty, mods; the mapper at the right.
         let row_h = 28.0 * s;
         let mid = y + row_h / 2.0;
-        // The ring under it: what its blow sends out goes behind everything here.
+        // The ring under it: its rays shine from behind everything here.
         let ring = 210.0 * s;
         let centre = [x0 + ring / 2.0, y + row_h + 18.0 * s + ring / 2.0];
         let stroke = 14.0 * s;
@@ -969,7 +969,7 @@ impl BoardView {
             fill: entrance.fill,
             colour: board::ring_colour(shown, entrance.fill, data.rank, &t),
         };
-        rank_drop::push_behind(pen, &gauge, data.rank, &entrance.rank);
+        rank_drop::push_rays(pen, &gauge, data.rank, &entrance.rank);
         let mut x = x0;
         if let Some(stars) = self.star_value {
             // The song select's pill, in the theme's reference units.
@@ -1037,8 +1037,7 @@ impl BoardView {
             pen.right(&self.mapped, x1, mid, dim);
         }
         y += row_h + 18.0 * s;
-        // The ring with the rank, the score at its right.
-        rank_drop::push(pen, &gauge, data.rank, &self.rank, &entrance.rank);
+        // The score at the ring's right.
         let sx = x0 + ring + 24.0 * s;
         let mut sy = centre[1] - 50.0 * s;
         pen.line(&self.score, [sx, sy], t.text);
@@ -1134,6 +1133,8 @@ impl BoardView {
             pen.right(&row.value, lx + half, cy, t.text);
         }
         let _ = dimmer;
+        // Over the tiles: the blow knocks the ring about and sends its waves across them.
+        rank_drop::push(pen, &gauge, data.rank, &self.rank, &entrance.rank);
     }
 
     #[allow(clippy::too_many_arguments)]
