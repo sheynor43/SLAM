@@ -944,7 +944,7 @@ mod tests {
         for value in ["", "H", "HDH", "HDé", "HD HR"] {
             assert!(bad(value).contains("two-letter"), "{value}");
         }
-        for value in ["WG", "HDTC", "XX", "RX"] {
+        for value in ["WU", "WD", "AS", "HDTC", "XX", "RX"] {
             assert!(bad(value).contains("not supported"), "{value}");
         }
         // Sets lazer does not accept.

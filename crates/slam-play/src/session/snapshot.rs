@@ -155,8 +155,9 @@ fn hits(statistics: &Statistics) -> u32 {
 }
 
 /// What the draw side needs of one update tick. Fixed size, copied into a buffer slot with
-/// `clone_from` without allocations.
-#[derive(Debug, Clone)]
+/// `clone_from` without allocations: [`Clone`] is written out so that the boxed
+/// [`bubbles`](Self::bubbles) are copied into the slot's own box instead of a new one.
+#[derive(Debug)]
 pub struct PlaySnapshot {
     pub state: PlayState,
     /// Game time of the tick, in milliseconds.
@@ -248,6 +249,107 @@ pub struct PlaySnapshot {
     pub spinners: LiveSpinners,
     /// The circles and sliders shaking after blocked presses.
     pub shakes: ObjectShakes,
+}
+
+impl Clone for PlaySnapshot {
+    fn clone(&self) -> Self {
+        Self {
+            state: self.state.clone(),
+            time: self.time.clone(),
+            clock: self.clock.clone(),
+            cursor: self.cursor.clone(),
+            cursor_live: self.cursor_live.clone(),
+            cursor_path: self.cursor_path.clone(),
+            cursor_expand: self.cursor_expand.clone(),
+            smoke: self.smoke.clone(),
+            ripples: self.ripples.clone(),
+            bubbles: self.bubbles.clone(),
+            combo_bursts: self.combo_bursts.clone(),
+            judgements: self.judgements.clone(),
+            hit_errors: self.hit_errors.clone(),
+            aim_errors: self.aim_errors.clone(),
+            judged: self.judged.clone(),
+            practice: self.practice.clone(),
+            skip_available: self.skip_available.clone(),
+            skip_dip_ns: self.skip_dip_ns.clone(),
+            skip_progress: self.skip_progress.clone(),
+            skip_hover: self.skip_hover.clone(),
+            is_break_time: self.is_break_time.clone(),
+            kiai_tracking: self.kiai_tracking.clone(),
+            blocked_press: self.blocked_press.clone(),
+            buttons: self.buttons.clone(),
+            health: self.health.clone(),
+            hud: self.hud.clone(),
+            keys: self.keys.clone(),
+            resume_target: self.resume_target.clone(),
+            resume_cursor: self.resume_cursor.clone(),
+            resume_cursor_path: self.resume_cursor_path.clone(),
+            resumes: self.resumes.clone(),
+            retry_progress: self.retry_progress.clone(),
+            restart_ns: self.restart_ns.clone(),
+            restart_animation: self.restart_animation.clone(),
+            exit_progress: self.exit_progress.clone(),
+            restarts: self.restarts.clone(),
+            service: self.service.clone(),
+            menu: self.menu.clone(),
+            menu_cues: self.menu_cues.clone(),
+            fail: self.fail.clone(),
+            offset_panel: self.offset_panel.clone(),
+            circles: self.circles.clone(),
+            sliders: self.sliders.clone(),
+            spinners: self.spinners.clone(),
+            shakes: self.shakes.clone(),
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        self.state.clone_from(&source.state);
+        self.time.clone_from(&source.time);
+        self.clock.clone_from(&source.clock);
+        self.cursor.clone_from(&source.cursor);
+        self.cursor_live.clone_from(&source.cursor_live);
+        self.cursor_path.clone_from(&source.cursor_path);
+        self.cursor_expand.clone_from(&source.cursor_expand);
+        self.smoke.clone_from(&source.smoke);
+        self.ripples.clone_from(&source.ripples);
+        self.bubbles.clone_from(&source.bubbles);
+        self.combo_bursts.clone_from(&source.combo_bursts);
+        self.judgements.clone_from(&source.judgements);
+        self.hit_errors.clone_from(&source.hit_errors);
+        self.aim_errors.clone_from(&source.aim_errors);
+        self.judged.clone_from(&source.judged);
+        self.practice.clone_from(&source.practice);
+        self.skip_available.clone_from(&source.skip_available);
+        self.skip_dip_ns.clone_from(&source.skip_dip_ns);
+        self.skip_progress.clone_from(&source.skip_progress);
+        self.skip_hover.clone_from(&source.skip_hover);
+        self.is_break_time.clone_from(&source.is_break_time);
+        self.kiai_tracking.clone_from(&source.kiai_tracking);
+        self.blocked_press.clone_from(&source.blocked_press);
+        self.buttons.clone_from(&source.buttons);
+        self.health.clone_from(&source.health);
+        self.hud.clone_from(&source.hud);
+        self.keys.clone_from(&source.keys);
+        self.resume_target.clone_from(&source.resume_target);
+        self.resume_cursor.clone_from(&source.resume_cursor);
+        self.resume_cursor_path
+            .clone_from(&source.resume_cursor_path);
+        self.resumes.clone_from(&source.resumes);
+        self.retry_progress.clone_from(&source.retry_progress);
+        self.restart_ns.clone_from(&source.restart_ns);
+        self.restart_animation.clone_from(&source.restart_animation);
+        self.exit_progress.clone_from(&source.exit_progress);
+        self.restarts.clone_from(&source.restarts);
+        self.service.clone_from(&source.service);
+        self.menu.clone_from(&source.menu);
+        self.menu_cues.clone_from(&source.menu_cues);
+        self.fail.clone_from(&source.fail);
+        self.offset_panel.clone_from(&source.offset_panel);
+        self.circles.clone_from(&source.circles);
+        self.sliders.clone_from(&source.sliders);
+        self.spinners.clone_from(&source.spinners);
+        self.shakes.clone_from(&source.shakes);
+    }
 }
 
 impl Default for PlaySnapshot {
