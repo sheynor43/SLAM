@@ -371,6 +371,8 @@ pub enum Mod {
     Alternate,
     /// `SG`: only one button may be pressed.
     SingleTap,
+    /// `SO`: spinners turn by themselves.
+    SpunOut,
     /// Any other acronym: kept with its raw settings, has no effect. A set with such a mod
     /// is not [`supported`](ModSet::is_supported).
     Other {
@@ -433,6 +435,7 @@ impl Mod {
             "RD" => Mod::Random(RandomSettings::default()),
             "AL" => Mod::Alternate,
             "SG" => Mod::SingleTap,
+            "SO" => Mod::SpunOut,
             _ => Mod::Other {
                 acronym: acronym.to_owned(),
                 settings: Vec::new(),
@@ -713,18 +716,25 @@ impl Mod {
             Traceable => matches!(other, Hidden { .. } | TargetPractice(_)),
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, OsuModAutopilot.cs (IncompatibleMods)
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, InputBlockingMod.cs, OsuModAlternate.cs, OsuModSingleTap.cs (IncompatibleMods)
-            Autoplay => matches!(other, Relax | Autopilot | Alternate | SingleTap),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpunOut.cs (IncompatibleMods)
+            Autoplay => matches!(other, Relax | Autopilot | Alternate | SingleTap | SpunOut),
             Relax => matches!(other, Autoplay | Autopilot | Alternate | SingleTap),
             Random(_) => matches!(other, TargetPractice(_)),
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (IncompatibleMods)
-            // `IRequiresApproachCircles` is Traceable; Spun Out and Depth have no variant yet.
+            // `IRequiresApproachCircles` is Traceable; Depth has no variant yet.
             TargetPractice(_) => matches!(
                 other,
-                Traceable | Random(_) | StrictTracking | SuddenDeath { .. } | DifficultyAdjust(_)
+                Traceable
+                    | Random(_)
+                    | StrictTracking
+                    | SuddenDeath { .. }
+                    | DifficultyAdjust(_)
+                    | SpunOut
             ),
+            SpunOut => matches!(other, Autoplay | Autopilot | TargetPractice(_)),
             Alternate => matches!(other, Autoplay | Relax | SingleTap),
             SingleTap => matches!(other, Autoplay | Relax | Alternate),
-            Autopilot => matches!(other, Autoplay | Relax),
+            Autopilot => matches!(other, Autoplay | Relax | SpunOut),
             // `ModRateAdjust` lists itself.
             HalfTime(_) | Daycore { .. } | DoubleTime(_) | Nightcore { .. } => rate_adjust(other),
             Flashlight(_) => matches!(other, Blinds),
@@ -774,6 +784,7 @@ impl GameplayMod for Mod {
             Mod::Random(_) => "RD",
             Mod::Alternate => "AL",
             Mod::SingleTap => "SG",
+            Mod::SpunOut => "SO",
             Mod::Other { acronym, .. } => acronym,
         }
     }
@@ -986,6 +997,7 @@ impl GameplayMod for Mod {
                 Mod::Flashlight(_) if self.uses_default_configuration() => 1.12,
                 Mod::Blinds => 1.12,
                 Mod::TargetPractice(_) => 0.1,
+                Mod::SpunOut => 0.9,
                 _ => 1.0,
             },
             MultiplierVersion::V2 => match self {
@@ -1017,6 +1029,7 @@ impl GameplayMod for Mod {
                 Mod::Relax | Mod::Autopilot => 0.1,
                 Mod::Random(_) => 0.7,
                 Mod::TargetPractice(_) => 0.01,
+                Mod::SpunOut => 0.95,
                 _ => 1.0,
             },
         }

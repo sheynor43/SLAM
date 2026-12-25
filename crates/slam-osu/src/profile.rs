@@ -39,7 +39,7 @@ impl RulesProfile {
     /// Stable's rules have no use for the mods that change lazer's judgement: Classic, and
     /// Strict Tracking and Accuracy Challenge (ADR-0300).
     pub fn offers_mod(self, acronym: &str) -> bool {
-        const LAZER_ONLY: [&str; 3] = ["CL", "ST", "AC"];
+        const LAZER_ONLY: [&str; 4] = ["CL", "ST", "AC", "SO"];
         match self {
             RulesProfile::Lazer => true,
             RulesProfile::Stable => !LAZER_ONLY.iter().any(|a| a.eq_ignore_ascii_case(acronym)),

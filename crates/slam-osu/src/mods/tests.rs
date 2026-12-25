@@ -375,8 +375,8 @@ fn set_multiplier_is_the_product_in_mod_order() {
     );
     assert_eq!(ModSet::default().score_multiplier(&v2), 1.0);
 
-    // Unsupported mods count as 1; Classic depends on its note lock in V2 only.
-    let set = ModSet::from_replay_parts(20_240_101, legacy::SPUN_OUT, None).unwrap();
+    // Score V2 counts as 1; Classic depends on its note lock in V2 only.
+    let set = ModSet::from_replay_parts(20_240_101, legacy::SCORE_V2, None).unwrap();
     assert_eq!(set.score_multiplier(&v2), 0.985);
     assert_eq!(set.score_multiplier(&v1), 0.96);
     let cl = Mod::Classic(ClassicSettings {
@@ -1132,4 +1132,30 @@ fn target_practice_fails_on_a_miss_and_excludes_its_conflicts() {
         tp.settings(),
         [("metronome".to_owned(), SettingValue::Bool(false))]
     );
+}
+
+#[test]
+fn spun_out_is_an_automation_mod_for_the_player() {
+    let m = Mod::from_acronym;
+    assert_eq!(m("SO"), Mod::SpunOut);
+    assert_eq!(m("SO").mod_type(), ModType::Automation);
+    assert_eq!(second_page_mods_for(ModType::Automation), ["SO"]);
+    for other in ["AT", "AP", "TP"] {
+        assert!(m("SO").conflicts_with(&m(other)), "{other}");
+        assert!(m(other).conflicts_with(&m("SO")), "{other}");
+    }
+    assert!(!m("SO").conflicts_with(&m("RX")));
+    let set = ModSet::new(vec![m("SO")]).unwrap();
+    assert_eq!(set.to_legacy(), 1 << 12);
+    assert_eq!(ModSet::from_legacy(1 << 12), set);
+    assert!(crate::rules::RulesOptions::for_mods(&set).spun_out);
+    let base = difficulty();
+    let multiplier = |version| {
+        m("SO").score_multiplier(&MultiplierContext {
+            version,
+            difficulty_without_mods: &base,
+        })
+    };
+    assert_eq!(multiplier(MultiplierVersion::V1), 0.9);
+    assert_eq!(multiplier(MultiplierVersion::V2), 0.95);
 }

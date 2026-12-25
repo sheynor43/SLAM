@@ -150,6 +150,8 @@ pub struct RulesOptions {
     /// Target Practice: circles grow from half their size over the preempt, and so does
     /// the area that takes their presses.
     pub target_practice: bool,
+    /// Spun Out: spinners turn by themselves and take no input.
+    pub spun_out: bool,
 }
 
 impl RulesOptions {
@@ -172,6 +174,7 @@ impl RulesOptions {
                 .mods()
                 .iter()
                 .any(|m| matches!(m, Mod::TargetPractice(_))),
+            spun_out: mods.mods().iter().any(|m| matches!(m, Mod::SpunOut)),
         }
     }
 
@@ -190,6 +193,9 @@ impl RulesOptions {
                 // Stable's sliders have no lazer tail to miss (the mod panel offers Strict
                 // Tracking in the lazer profile only).
                 strict_tracking: false,
+                // Stable turns its own spinners under Spun Out, which is not modelled (the
+                // mod panel offers it in the lazer profile only).
+                spun_out: false,
                 ..options
             },
         }
@@ -205,6 +211,7 @@ impl RulesOptions {
             strict_tracking: false,
             input_block: None,
             target_practice: false,
+            spun_out: false,
         }
     }
 
@@ -500,6 +507,7 @@ impl OsuRules {
                             s,
                             options.rate,
                             options.policy == HitPolicy::Stable,
+                            options.spun_out,
                         ));
                         Kind::Spinner(spinners.len() - 1)
                     }

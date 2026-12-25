@@ -812,3 +812,42 @@ fn tick_hits_are_empty_for_other_objects() {
     assert!(rules.spinner_tick_hits(1).is_empty());
     assert!(rules.spinner_tick_hits(7).is_empty());
 }
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu.Tests/Mods/TestSceneOsuModSpunOut.cs (TestSpinnerAutoCompleted, TestSpinnerGetsNoBonusScore)
+#[test]
+fn spun_out_completes_spinners_without_bonus_at_any_rate() {
+    let map = spinner_map(500.0, 2500.0);
+    // Frames at 60 Hz with no button held and the cursor still: no input of the player's.
+    let frames: Vec<InputFrame> = (0..=180)
+        .map(|i| frame(f64::from(i) * 16.0, 400.0, 300.0, NONE))
+        .collect();
+    for rate in [1.0, 1.5, 0.75] {
+        let options = RulesOptions {
+            spun_out: true,
+            ..at_rate(rate)
+        };
+        let j = play(&map, options, &frames);
+        assert_eq!(result(&j, 0).result, Great, "{rate}");
+        let ticks = ticks(&j, 0);
+        assert!(ticks.contains(&SmallBonus), "{rate}");
+        assert!(!ticks.contains(&LargeBonus), "{rate}");
+        // Without Spun Out the same frames do not turn the spinner.
+        assert_eq!(result(&play(&map, at_rate(rate), &frames), 0).result, Miss);
+    }
+}
+
+#[test]
+fn spun_out_takes_no_input() {
+    let map = spinner_map(500.0, 2500.0);
+    let options = RulesOptions {
+        spun_out: true,
+        ..lazer()
+    };
+    // Spinning against the turn the mod gives would cancel it out if the spinner took input.
+    let frames = SpinFrames::new(500.0).spin(-7200.0, 2000.0).build();
+    let still: Vec<InputFrame> = frames
+        .iter()
+        .map(|f| frame(f.time, 400.0, 300.0, NONE))
+        .collect();
+    assert_eq!(play(&map, options, &frames), play(&map, options, &still));
+}
