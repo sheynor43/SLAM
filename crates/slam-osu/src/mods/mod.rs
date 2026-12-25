@@ -16,6 +16,7 @@ mod multiplier;
 mod random;
 mod select;
 mod setting;
+mod target_practice;
 
 use slam_formats::osr::{ApiMod, OsrError, Replay, ScoreInfo, SettingValue};
 use slam_formats::osu as osu_file;
@@ -33,6 +34,7 @@ pub use increase::{AccuracyChallengeSettings, AccuracyMode, FLASHLIGHT_SIZE, Fla
 pub use multiplier::{MultiplierVersion, TOTAL_SCORE_VERSION_MULTIPLIER_REBALANCE};
 pub use random::RandomSettings;
 pub use select::{ModType, mods_for, second_page_mods_for};
+pub use target_practice::{TargetPracticeSettings, UNDIM_DURATION};
 
 /// Lazer's `LegacyScoreEncoder.FIRST_LAZER_VERSION`: replays of older versions come from
 /// stable and are played with Classic.
@@ -361,6 +363,8 @@ pub enum Mod {
     StrictTracking,
     /// `AC`: the play fails when its accuracy drops too low.
     AccuracyChallenge(AccuracyChallengeSettings),
+    /// `TP`: the beatmap becomes circles on its beats, placed at random.
+    TargetPractice(TargetPracticeSettings),
     /// `RD`: the objects move to random positions, keeping their spacing.
     Random(RandomSettings),
     /// `AL`: the buttons must be pressed in turn.
@@ -425,6 +429,7 @@ impl Mod {
             "BL" => Mod::Blinds,
             "ST" => Mod::StrictTracking,
             "AC" => Mod::AccuracyChallenge(AccuracyChallengeSettings::default()),
+            "TP" => Mod::TargetPractice(TargetPracticeSettings::default()),
             "RD" => Mod::Random(RandomSettings::default()),
             "AL" => Mod::Alternate,
             "SG" => Mod::SingleTap,
@@ -551,6 +556,7 @@ impl Mod {
             ) => store(fail_on_slider_tail, bindable_bool()),
             (Mod::Flashlight(f), key) => f.set(key, value),
             (Mod::Random(r), key) => r.set(key, value),
+            (Mod::TargetPractice(t), key) => t.set(key, value),
             (Mod::AccuracyChallenge(a), key) => a.set(key, value),
             _ => false,
         }
@@ -640,6 +646,7 @@ impl Mod {
             Mod::Perfect { restart: false } => push("restart", SettingValue::Bool(false)),
             Mod::Flashlight(f) => f.push_settings(&mut push),
             Mod::Random(r) => r.push_settings(&mut push),
+            Mod::TargetPractice(t) => t.push_settings(&mut push),
             Mod::AccuracyChallenge(a) => a.push_settings(&mut push),
             Mod::Other { settings, .. } => out.clone_from(settings),
             _ => {}
@@ -694,22 +701,27 @@ impl Mod {
                 other,
                 SuddenDeath { .. } | Perfect { .. } | AccuracyChallenge(_)
             ),
-            SuddenDeath { .. } => matches!(other, NoFail | Perfect { .. }),
+            SuddenDeath { .. } => matches!(other, NoFail | Perfect { .. } | TargetPractice(_)),
             Perfect { .. } => matches!(other, NoFail | SuddenDeath { .. } | AccuracyChallenge(_)),
             AccuracyChallenge(_) => matches!(other, NoFail | Easy { .. } | Perfect { .. }),
             Easy { .. } => matches!(other, HardRock | DifficultyAdjust(_) | AccuracyChallenge(_)),
             HardRock => matches!(other, Easy { .. } | DifficultyAdjust(_) | Mirror { .. }),
-            DifficultyAdjust(_) => matches!(other, Easy { .. } | HardRock),
+            DifficultyAdjust(_) => matches!(other, Easy { .. } | HardRock | TargetPractice(_)),
             Mirror { .. } => matches!(other, HardRock),
             // `IRequiresApproachCircles` (Traceable) and `IHidesApproachCircles` (Hidden).
             Hidden { .. } => matches!(other, Traceable),
-            Traceable => matches!(other, Hidden { .. }),
+            Traceable => matches!(other, Hidden { .. } | TargetPractice(_)),
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, OsuModAutopilot.cs (IncompatibleMods)
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, InputBlockingMod.cs, OsuModAlternate.cs, OsuModSingleTap.cs (IncompatibleMods)
             Autoplay => matches!(other, Relax | Autopilot | Alternate | SingleTap),
             Relax => matches!(other, Autoplay | Autopilot | Alternate | SingleTap),
-            // Random lists Target Practice, which has no variant yet.
-            Random(_) => false,
+            Random(_) => matches!(other, TargetPractice(_)),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (IncompatibleMods)
+            // `IRequiresApproachCircles` is Traceable; Spun Out and Depth have no variant yet.
+            TargetPractice(_) => matches!(
+                other,
+                Traceable | Random(_) | StrictTracking | SuddenDeath { .. } | DifficultyAdjust(_)
+            ),
             Alternate => matches!(other, Autoplay | Relax | SingleTap),
             SingleTap => matches!(other, Autoplay | Relax | Alternate),
             Autopilot => matches!(other, Autoplay | Relax),
@@ -717,7 +729,7 @@ impl Mod {
             HalfTime(_) | Daycore { .. } | DoubleTime(_) | Nightcore { .. } => rate_adjust(other),
             Flashlight(_) => matches!(other, Blinds),
             Blinds => matches!(other, Flashlight(_)),
-            StrictTracking => matches!(other, Classic(_)),
+            StrictTracking => matches!(other, Classic(_) | TargetPractice(_)),
             Classic(_) => matches!(other, StrictTracking),
             Other { .. } => false,
         }
@@ -758,6 +770,7 @@ impl GameplayMod for Mod {
             Mod::Blinds => "BL",
             Mod::StrictTracking => "ST",
             Mod::AccuracyChallenge(_) => "AC",
+            Mod::TargetPractice(_) => "TP",
             Mod::Random(_) => "RD",
             Mod::Alternate => "AL",
             Mod::SingleTap => "SG",
@@ -816,6 +829,9 @@ impl GameplayMod for Mod {
                     difficulty.approach_rate = v;
                 }
             }
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyToDifficulty)
+            // A longer preempt.
+            Mod::TargetPractice(_) => difficulty.approach_rate *= 0.5,
             _ => {}
         }
     }
@@ -842,6 +858,9 @@ impl GameplayMod for Mod {
     fn apply_to_beatmap(&mut self, beatmap: &mut Beatmap) {
         if let Mod::Random(random) = self {
             random.apply(beatmap);
+        }
+        if let Mod::TargetPractice(practice) = self {
+            practice.apply(beatmap);
         }
         if let Mod::Hidden { .. } = self {
             for object in &mut beatmap.hit_objects {
@@ -917,6 +936,8 @@ impl GameplayMod for Mod {
                 }
                 fail_on_slider_tail && target == Target::SliderTail && !result.is_hit()
             }
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyToHealthProcessor)
+            Mod::TargetPractice(_) => result.affects_combo() && !result.is_hit(),
             Mod::Perfect { .. } => {
                 let relevant = |r: HitResult| r.affects_accuracy() || r.affects_combo();
                 let max = judgement.max_result;
@@ -964,6 +985,7 @@ impl GameplayMod for Mod {
                 Mod::Relax | Mod::Autopilot => 0.1,
                 Mod::Flashlight(_) if self.uses_default_configuration() => 1.12,
                 Mod::Blinds => 1.12,
+                Mod::TargetPractice(_) => 0.1,
                 _ => 1.0,
             },
             MultiplierVersion::V2 => match self {
@@ -994,6 +1016,7 @@ impl GameplayMod for Mod {
                 }
                 Mod::Relax | Mod::Autopilot => 0.1,
                 Mod::Random(_) => 0.7,
+                Mod::TargetPractice(_) => 0.01,
                 _ => 1.0,
             },
         }

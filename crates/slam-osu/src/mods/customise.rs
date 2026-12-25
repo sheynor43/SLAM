@@ -267,6 +267,9 @@ const RANDOM: [SettingInfo; 1] = [info(
         ANGLE_SHARPNESS_DECIMALS,
     ),
 )];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs
+// The seed has no box in the panel yet, as Random's.
+const TARGET_PRACTICE: [SettingInfo; 1] = [toggle("metronome", true)];
 // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs
 // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFailCondition.cs
 const ACCURACY_CHALLENGE: [SettingInfo; 3] = [
@@ -351,6 +354,7 @@ impl Mod {
             Mod::Perfect { .. } => &PERFECT,
             Mod::Flashlight(_) => &FLASHLIGHT,
             Mod::Random(_) => &RANDOM,
+            Mod::TargetPractice(_) => &TARGET_PRACTICE,
             Mod::AccuracyChallenge(_) => &ACCURACY_CHALLENGE,
             _ => &[],
         }
@@ -413,6 +417,7 @@ impl Mod {
                 Number(Some(super::float_setting(f.size_multiplier)))
             }
             (Mod::Flashlight(f), "combo_based_size") => Toggle(f.combo_based_size),
+            (Mod::TargetPractice(t), "metronome") => Toggle(t.metronome),
             (Mod::Random(r), "angle_sharpness") => {
                 Number(Some(super::float_setting(r.angle_sharpness)))
             }

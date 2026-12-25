@@ -21,7 +21,11 @@
 
 use slam_osu::hit_windows::HitWindows;
 use slam_osu::judgement::HitResult;
-use slam_osu::mods::HIDDEN_FADE_OUT_MULTIPLIER;
+use slam_osu::mods::{HIDDEN_FADE_OUT_MULTIPLIER, UNDIM_DURATION};
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyNormalVisibilityState)
+/// The grey Target Practice gives circles until a beat before them (`OsuColour.Gray(0.5f)`).
+const TARGET_PRACTICE_GREY: f32 = 0.5;
 use slam_osu::objects::{ComboInfo, OsuHitObjectKind};
 use slam_osu::rules::{CircleJudgement, LiveCircle, OsuRules};
 use slam_osu::{Beatmap, Mod, ModSet, Vec2};
@@ -134,6 +138,9 @@ pub struct CircleMods {
     pub traceable: bool,
     /// Classic's `FadeHitCircleEarly`, off when Hidden fades the circles.
     pub fade_early: bool,
+    /// Target Practice: circles grow in grey without approach circles and light up a beat
+    /// before they are hit.
+    pub target_practice: bool,
 }
 
 impl CircleMods {
@@ -156,13 +163,17 @@ impl CircleMods {
             hidden,
             traceable,
             fade_early: classic_early && !hidden_fading,
+            target_practice: mods
+                .mods()
+                .iter()
+                .any(|m| matches!(m, Mod::TargetPractice(_))),
         }
     }
 
-    /// Whether a visibility mod (Hidden or Traceable) is on, which the first object can be
-    /// spared from (`IncreaseFirstObjectVisibility`).
+    /// Whether a visibility mod (Hidden, Traceable or Target Practice) is on, which the first
+    /// object can be spared from (`IncreaseFirstObjectVisibility`).
     pub fn adjusts_visibility(&self) -> bool {
-        self.hidden.is_some() || self.traceable
+        self.hidden.is_some() || self.traceable || self.target_practice
     }
 }
 
@@ -203,6 +214,8 @@ pub struct CircleVisual {
     /// Whether Hidden or Traceable spares this circle as the first object (increased
     /// visibility).
     pub increased_visibility: bool,
+    /// When Target Practice's grey starts to lift: a beat and its fade before the start.
+    pub undim_time: f64,
 }
 
 /// How every circle of a play is drawn, apart from the textures.
@@ -280,6 +293,13 @@ impl CircleVisuals {
                     colour: combo_colour(&o.combo, beatmap_colours, skins),
                     number: u32::try_from(o.combo.index_in_current_combo + 1).unwrap_or(0),
                     increased_visibility: increase_first && first == Some(i),
+                    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyNormalVisibilityState)
+                    undim_time: o.start_time
+                        - beatmap
+                            .control_points
+                            .timing_point_at(o.start_time)
+                            .beat_length
+                        - UNDIM_DURATION,
                 }),
                 _ => None,
             })
@@ -605,6 +625,10 @@ pub struct CirclePose {
     pub approach_scale: f32,
     /// The kiai flash's alpha (0 outside kiai), set by the caller from [`crate::kiai`].
     pub kiai_flash: f32,
+    /// The scale of the whole drawable: Target Practice grows it.
+    pub object_scale: f32,
+    /// The grey the whole drawable is tinted with: Target Practice's.
+    pub object_tint: f32,
 }
 
 /// The appearance of `circle` at game `time`, judged as `judgement`.
@@ -638,6 +662,8 @@ pub fn circle_pose(
     let mut sprite_scale = Track::new(Kind::Scale);
     let mut number_alpha = Track::new(Kind::Alpha);
     let mut number_scale = Track::new(Kind::Scale);
+    let mut object_scale = Track::new(Kind::Scale);
+    let mut object_tint = Track::new(Kind::Colour);
 
     // Initial transforms, from the start of the preempt.
     brightness.add(appear, 0.0, DIM, Easing::None);
@@ -695,6 +721,17 @@ pub fn circle_pose(
         piece.fade_out(appear, 0.0);
     }
 
+    // Custom state: Target Practice grows the circle from half its size over the preempt,
+    // greys it until its undim and hides the approach circle; the first object is spared.
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyNormalVisibilityState)
+    if style.mods.target_practice && !circle.increased_visibility {
+        object_scale.add(appear, 0.0, 0.5, Easing::None);
+        object_scale.add(appear, preempt, 1.0, Easing::None);
+        object_tint.add(appear, 0.0, TARGET_PRACTICE_GREY, Easing::None);
+        approach_alpha.fade_out(appear, 0.0);
+        object_tint.add(circle.undim_time, UNDIM_DURATION, 1.0, Easing::None);
+    }
+
     // Custom state: Classic's early fade, into the miss.
     if style.mods.fade_early && !hit {
         object.fade_out(start + style.ok_window, style.meh_window - style.ok_window);
@@ -712,6 +749,8 @@ pub fn circle_pose(
         approach_alpha: approach_alpha.value(0.0, time),
         approach_scale: approach_scale.value(4.0, time),
         kiai_flash: 0.0,
+        object_scale: object_scale.value(1.0, time),
+        object_tint: object_tint.value(1.0, time),
     }
 }
 
@@ -996,8 +1035,9 @@ impl HitCircles {
             return;
         }
         let centre = layout.to_window(circle.position);
-        let object_scale = circle.scale * layout.scale();
+        let object_scale = circle.scale * layout.scale() * pose.object_scale;
         let white = Color::WHITE;
+        let brightness = pose.brightness * pose.object_tint;
         let sprite_scale = object_scale * pose.sprite_scale;
         let sprite_alpha = alpha * pose.sprite_alpha;
 
@@ -1012,7 +1052,7 @@ impl HitCircles {
             if let Some(t) = &piece.circle {
                 let size = Vec2::new(t.size.x * sprite_scale, t.size.y * sprite_scale);
                 let lit = kiai_lit(circle.colour);
-                let colour = tint(lit, pose.brightness, sprite_alpha * pose.kiai_flash);
+                let colour = tint(lit, brightness, sprite_alpha * pose.kiai_flash);
                 let mut sprite = centred(t, centre, size, colour);
                 sprite.blend = Blend::Additive;
                 batch.push(&sprite);
@@ -1022,7 +1062,7 @@ impl HitCircles {
             && let Some(t) = &piece.circle
         {
             let size = Vec2::new(t.size.x * sprite_scale, t.size.y * sprite_scale);
-            let colour = tint(circle.colour, pose.brightness, sprite_alpha);
+            let colour = tint(circle.colour, brightness, sprite_alpha);
             batch.push(&centred(t, centre, size, colour));
         }
         if layers == PieceLayers::Circle {
@@ -1032,13 +1072,13 @@ impl HitCircles {
         let overlay = |batch: &mut SpriteBatch| {
             if let Some(t) = &piece.overlay {
                 let size = Vec2::new(t.size.x * sprite_scale, t.size.y * sprite_scale);
-                let colour = tint(white, pose.brightness, sprite_alpha);
+                let colour = tint(white, brightness, sprite_alpha);
                 batch.push(&centred(t, centre, size, colour));
             }
         };
         let number = |batch: &mut SpriteBatch| {
             let scale = object_scale * NUMBER_SCALE * pose.number_scale;
-            let colour = tint(white, pose.brightness, alpha * pose.number_alpha);
+            let colour = tint(white, brightness, alpha * pose.number_alpha);
             if colour.a > 0.0 {
                 push_number(
                     batch,
@@ -1091,7 +1131,7 @@ pub(crate) fn push_approach(
     }
     // `LegacyApproachCircle` is a sprite of its texture's size.
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Skinning/Legacy/LegacyApproachCircle.cs
-    let scale = circle.scale * layout.scale() * pose.approach_scale;
+    let scale = circle.scale * layout.scale() * pose.object_scale * pose.approach_scale;
     let size = Vec2::new(approach.size.x * scale, approach.size.y * scale);
     let colour = tint(circle.colour, 1.0, alpha);
     let sprite = centred(approach, layout.to_window(circle.position), size, colour);
@@ -1137,6 +1177,7 @@ mod tests {
             colour: Color::WHITE,
             number: 1,
             increased_visibility: false,
+            undim_time: f64::NEG_INFINITY,
         }
     }
 
@@ -1146,6 +1187,7 @@ mod tests {
                 hidden,
                 traceable: false,
                 fade_early,
+                target_practice: false,
             },
             ok_window: OK,
             meh_window: MEH,
@@ -1335,7 +1377,8 @@ mod tests {
             CircleMods {
                 hidden: Some(true),
                 traceable: false,
-                fade_early: true
+                fade_early: true,
+                target_practice: false,
             }
         );
     }
@@ -1476,5 +1519,42 @@ mod tests {
             circle_pose(&c, missed, c.start_time + 50.0, &on),
             circle_pose(&c, missed, c.start_time + 50.0, &off)
         );
+    }
+
+    #[test]
+    fn target_practice_grows_grey_circles_without_approach_circles() {
+        let style = CircleStyle {
+            mods: CircleMods {
+                target_practice: true,
+                ..style(None, false).mods
+            },
+            ..style(None, false)
+        };
+        let c = CircleVisual {
+            undim_time: START - 500.0 - UNDIM_DURATION,
+            ..circle(400.0)
+        };
+        let appear = START - PREEMPT;
+        let at = |time| circle_pose(&c, None, time, &style);
+        assert_eq!(
+            (at(appear).object_scale, at(appear).object_tint),
+            (0.5, 0.5)
+        );
+        assert_eq!(at(appear + 10.0).approach_alpha, 0.0);
+        assert_close(at(appear + PREEMPT / 2.0).object_scale, 0.75);
+        assert_eq!(at(START).object_scale, 1.0);
+        assert_eq!(at(c.undim_time).object_tint, 0.5);
+        // Colours blend in linear light.
+        let half = at(c.undim_time + UNDIM_DURATION / 2.0).object_tint;
+        assert!(half > 0.75 && half < 1.0, "{half}");
+        assert_eq!(at(START - 500.0).object_tint, 1.0);
+        // The first object keeps its look and its approach circle.
+        let first = CircleVisual {
+            increased_visibility: true,
+            ..c
+        };
+        let pose = circle_pose(&first, None, appear + 100.0, &style);
+        assert_eq!((pose.object_scale, pose.object_tint), (1.0, 1.0));
+        assert!(pose.approach_alpha > 0.0);
     }
 }

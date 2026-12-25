@@ -185,6 +185,20 @@ impl PlaySession {
                 }
             }
         }
+        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/MetronomeBeat.cs (OnNewBeat)
+        // Target Practice's beat, from a bar before the first object; the practice has its own.
+        let practising = self.practising();
+        if let Some((beat, first)) = &mut self.target_beat {
+            let point = active_point(&self.timing, time.unwrap_or(*first))
+                .or(self.timing.first())
+                .copied()
+                .unwrap_or(TimingPoint::DEFAULT);
+            let bar = point.beat_length * f64::from(point.time_signature);
+            match time.filter(|&t| t >= *first - bar && !practising) {
+                Some(time) => beat.play(&self.timing, time, lead_ms, now_ns, sink),
+                None => beat.rest(),
+            }
+        }
     }
 
     /// Plays at `speed` times the mods' rate, the pitch kept; the clock takes it on its next
@@ -214,4 +228,23 @@ impl PlaySession {
         self.pending_seek = Some(target);
         self.last_time = target;
     }
+}
+
+/// Target Practice's metronome beat when its setting is on: a click on every beat, higher on
+/// the first of a bar, with SLAM's own click in place of lazer's `catch-banana` sample. Off the
+/// hot path: allocates the first time.
+pub(super) fn target_beat(beatmap: &Beatmap, mods: &ModSet) -> Option<(Metronome, f64)> {
+    let on = mods
+        .mods()
+        .iter()
+        .any(|m| matches!(m, slam_osu::Mod::TargetPractice(t) if t.metronome));
+    let first = beatmap.hit_objects.first()?.start_time;
+    on.then(|| {
+        let mut beat = Metronome::new();
+        beat.set_config(MetronomeConfig {
+            on: true,
+            ..MetronomeConfig::default()
+        });
+        (beat, first)
+    })
 }

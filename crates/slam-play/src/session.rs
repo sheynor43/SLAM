@@ -352,6 +352,8 @@ pub struct PlaySession {
     practice: Option<Practice>,
     /// Sounds in the practice only (ADR-0268).
     metronome: Metronome,
+    /// Target Practice's metronome beat, and the start of the first object (ADR-0300).
+    target_beat: Option<(Metronome, f64)>,
     /// Practice was used since the last restart: the attempt's hit errors tell nothing.
     practised: bool,
     /// The hit errors of the last attempt long enough to judge the timing by that this play
@@ -499,6 +501,7 @@ impl PlaySession {
             skip_breaks: false,
             practice: None,
             metronome: Metronome::new(),
+            target_beat: practising::target_beat(beatmap, mods),
             practised: false,
             timed: None,
             practice_allowed: false,

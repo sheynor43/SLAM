@@ -1359,6 +1359,7 @@ mod tests {
             hidden: None,
             traceable: false,
             fade_early: false,
+            target_practice: false,
         };
         let load = |dir: &std::path::Path| slam_skin::Skin::load(dir).unwrap();
         let mut chain = SkinChain::new(Some(load(&base)), load(&default));

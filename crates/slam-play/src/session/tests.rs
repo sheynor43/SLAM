@@ -176,3 +176,22 @@ fn the_cursor_flashes_red_for_a_second_after_a_blocked_press() {
     snapshot.time = 2000.0;
     assert_eq!(cursor_flash(&snapshot, 0), [1.0; 4]);
 }
+
+#[test]
+fn target_practice_beats_only_with_its_metronome() {
+    let map = Beatmap::decode(b"osu file format v14\n\n[HitObjects]\n256,192,1000,1,0\n").unwrap();
+    let set = |metronome| {
+        ModSet::new(vec![slam_osu::Mod::TargetPractice(
+            slam_osu::mods::TargetPracticeSettings {
+                seed: Some(1),
+                metronome,
+            },
+        )])
+        .unwrap()
+    };
+    let (beat, first) = practising::target_beat(&map, &set(true)).expect("a beat");
+    assert!(beat.config().on);
+    assert_eq!(first, 1000.0);
+    assert!(practising::target_beat(&map, &set(false)).is_none());
+    assert!(practising::target_beat(&map, &ModSet::default()).is_none());
+}

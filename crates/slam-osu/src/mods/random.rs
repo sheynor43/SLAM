@@ -92,7 +92,7 @@ impl RandomSettings {
 }
 
 /// osu-framework's `RNG.Next()`: a seed in `[0, int.MaxValue)`, different each play.
-fn fresh_seed() -> i32 {
+pub(super) fn fresh_seed() -> i32 {
     use std::hash::{BuildHasher, Hasher};
     let bits = std::collections::hash_map::RandomState::new()
         .build_hasher()

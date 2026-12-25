@@ -40,7 +40,7 @@ pub fn mods_for(ty: ModType) -> &'static [&'static str] {
 pub fn second_page_mods_for(ty: ModType) -> &'static [&'static str] {
     match ty {
         ModType::DifficultyIncrease => &["FL", "BL", "ST", "AC"],
-        ModType::Conversion => &["RD", "AL", "SG"],
+        ModType::Conversion => &["TP", "RD", "AL", "SG"],
         ModType::DifficultyReduction | ModType::Automation | ModType::Fun | ModType::System => &[],
     }
 }
@@ -66,6 +66,7 @@ impl Mod {
             Classic(_)
             | DifficultyAdjust(_)
             | Mirror { .. }
+            | TargetPractice(_)
             | Random(_)
             | Alternate
             | SingleTap => ModType::Conversion,
@@ -80,7 +81,6 @@ impl Mod {
 /// becomes its `UnknownMod`, a [`ModType::System`] mod.
 fn other_mod_type(acronym: &str) -> ModType {
     const TYPES: &[(ModType, &[&str])] = &[
-        (ModType::Conversion, &["TP"]),
         (ModType::Automation, &["AT", "CN", "RX", "AP", "SO"]),
         (
             ModType::Fun,

@@ -938,7 +938,7 @@ fn alternate_and_single_tap_exclude_each_other_and_the_automation() {
     assert_eq!(m("SG").mod_type(), ModType::Conversion);
     assert_eq!(
         second_page_mods_for(ModType::Conversion),
-        ["RD", "AL", "SG"]
+        ["TP", "RD", "AL", "SG"]
     );
     let set = ModSet::new(vec![m("AL"), m("HD")]).unwrap();
     assert_eq!(
@@ -1031,4 +1031,105 @@ fn random_settings_round_trip_through_the_api() {
     assert_eq!(settings.seed, None);
     assert_eq!(settings.angle_sharpness, 10.0);
     assert_eq!(Mod::from_acronym("RD").mod_type(), ModType::Conversion);
+}
+
+/// Two combos of a slider and circles on a 500 ms beat, with a break between them.
+fn practice_map() -> slam_formats::osu::Beatmap {
+    let text = "osu file format v14\n\n[Difficulty]\nCircleSize:4\nApproachRate:9\n\
+                SliderMultiplier:1\n\n[Events]\n2,3200,5800\n\n[TimingPoints]\n0,500,4,2,0,100,1,0\n\n\
+                [HitObjects]\n100,100,1000,6,2,L|300:100,2,200\n200,200,2500,1,8\n\
+                300,300,3000,1,0\n256,192,6000,5,4\n100,300,7000,1,0\n";
+    slam_formats::osu::decode_str(text).unwrap().beatmap
+}
+
+#[test]
+fn target_practice_puts_circles_on_the_beats() {
+    let practice = |seed| {
+        let mut tp = Mod::TargetPractice(TargetPracticeSettings {
+            seed: Some(seed),
+            metronome: true,
+        });
+        Beatmap::from_file_with_mods(practice_map(), std::slice::from_mut(&mut tp)).unwrap()
+    };
+    let map = practice(5);
+    let times: Vec<f64> = map.hit_objects.iter().map(|o| o.start_time).collect();
+    // Every beat from the first object to the last, but in the break and until the first
+    // object after it.
+    assert_eq!(
+        times,
+        [
+            1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 6000.0, 6500.0, 7000.0
+        ]
+    );
+    assert!(
+        map.hit_objects
+            .iter()
+            .all(|o| matches!(o.kind, OsuHitObjectKind::Circle))
+    );
+    // Two combos, numbered from 0.
+    let combos: Vec<(bool, i32, i32)> = map
+        .hit_objects
+        .iter()
+        .map(|o| {
+            (
+                o.new_combo,
+                o.combo.combo_index,
+                o.combo.index_in_current_combo,
+            )
+        })
+        .collect();
+    assert_eq!(combos[0], (true, 0, 0));
+    assert_eq!(combos[4], (false, 0, 4));
+    assert_eq!(combos[5], (true, 1, 0));
+    assert!(map.hit_objects[4].combo.last_in_combo);
+    // A beat inside the slider takes its nearest node's samples (lazer compares node
+    // indices within its 1 ms timing precision, so every beat in a slider is on a node), a
+    // circle's beat its samples, other beats the nearest object's without additions.
+    assert_eq!(map.hit_objects[1].samples.len(), 2);
+    assert_eq!(map.hit_objects[3].samples.len(), 2);
+    assert_eq!(map.hit_objects[6].samples.len(), 1);
+    // The approach rate halves.
+    assert_eq!(map.difficulty.approach_rate, 4.5);
+    let radius = map.hit_objects[0].defaults.radius() as f32;
+    for o in &map.hit_objects {
+        assert!(o.position.x >= radius && o.position.x <= 512.0 - radius);
+        assert!(o.position.y >= radius && o.position.y <= 384.0 - radius);
+    }
+    let positions = |map: &Beatmap| {
+        map.hit_objects
+            .iter()
+            .map(|o| o.position)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(positions(&practice(5)), positions(&map));
+    assert_ne!(positions(&practice(6)), positions(&map));
+}
+
+#[test]
+fn target_practice_fails_on_a_miss_and_excludes_its_conflicts() {
+    let m = Mod::from_acronym;
+    for other in ["TC", "RD", "ST", "SD", "DA"] {
+        assert!(m("TP").conflicts_with(&m(other)), "{other}");
+    }
+    assert!(!m("TP").conflicts_with(&m("HD")));
+    let tp = m("TP");
+    let judgement = |result| Judgement {
+        object: crate::judgement::ObjectRef {
+            index: 0,
+            nested: None,
+        },
+        time: 0.0,
+        result,
+        max_result: HitResult::Great,
+        keeps_combo: false,
+    };
+    assert!(tp.fail_condition(&judgement(HitResult::Miss), Target::Circle));
+    assert!(!tp.fail_condition(&judgement(HitResult::Meh), Target::Circle));
+    assert_eq!(tp.mod_type(), ModType::Conversion);
+    let mut tp = m("TP");
+    assert!(tp.set_setting("metronome", &SettingValue::Bool(false)));
+    assert_eq!(
+        tp.settings(),
+        [("metronome".to_owned(), SettingValue::Bool(false))]
+    );
 }

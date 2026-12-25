@@ -337,6 +337,8 @@ impl SliderVisuals {
                         colour,
                         number: u32::try_from(o.combo.index_in_current_combo + 1).unwrap_or(0),
                         increased_visibility,
+                        // Target Practice has no sliders.
+                        undim_time: f64::NEG_INFINITY,
                     },
                     tail: TailVisual {
                         start_time: tail.start_time,
