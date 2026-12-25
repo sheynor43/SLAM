@@ -141,6 +141,10 @@ pub struct CircleMods {
     /// Target Practice: circles grow in grey without approach circles and light up a beat
     /// before they are hit.
     pub target_practice: bool,
+    /// Approach Different: the approach circle's starting size and easing.
+    pub approach_different: Option<(f32, slam_osu::mods::AnimationStyle)>,
+    /// Synesthesia: objects take the colour of their beat division.
+    pub synesthesia: bool,
 }
 
 impl CircleMods {
@@ -167,6 +171,21 @@ impl CircleMods {
                 .mods()
                 .iter()
                 .any(|m| matches!(m, Mod::TargetPractice(_))),
+            approach_different: mods.mods().iter().find_map(|m| match m {
+                Mod::ApproachDifferent(a) => Some((a.scale, a.style)),
+                _ => None,
+            }),
+            synesthesia: mods.mods().iter().any(|m| matches!(m, Mod::Synesthesia)),
+        }
+    }
+
+    /// The accent colour of an object of `beatmap` starting at `time`: Synesthesia's or
+    /// `combo`, its combo colour.
+    pub(crate) fn object_colour(&self, beatmap: &Beatmap, time: f64, combo: Color) -> Color {
+        if self.synesthesia {
+            crate::fun_looks::synesthesia_colour(&beatmap.control_points, time)
+        } else {
+            combo
         }
     }
 
@@ -290,7 +309,11 @@ impl CircleVisuals {
                     scale: o.defaults.scale,
                     time_preempt: o.defaults.time_preempt,
                     time_fade_in: o.defaults.time_fade_in,
-                    colour: combo_colour(&o.combo, beatmap_colours, skins),
+                    colour: mods.object_colour(
+                        beatmap,
+                        o.start_time,
+                        combo_colour(&o.combo, beatmap_colours, skins),
+                    ),
                     number: u32::try_from(o.combo.index_in_current_combo + 1).unwrap_or(0),
                     increased_visibility: increase_first && first == Some(i),
                     // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyNormalVisibilityState)
@@ -475,6 +498,20 @@ pub fn circle_pose(
         object_tint.add(appear, 0.0, TARGET_PRACTICE_GREY, Easing::None);
         approach_alpha.fade_out(appear, 0.0);
         object_tint.add(circle.undim_time, UNDIM_DURATION, 1.0, Easing::None);
+    }
+
+    // Custom state: Approach Different restarts the approach circle's scale from its own
+    // size with its own easing.
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModApproachDifferent.cs (ApplyToDrawableHitObject)
+    if let Some((scale, style)) = style.mods.approach_different {
+        approach_scale = Track::new(Kind::Scale);
+        approach_scale.add(appear, 0.0, scale, Easing::None);
+        approach_scale.add(
+            appear,
+            preempt,
+            1.0,
+            crate::fun_looks::approach_easing(style),
+        );
     }
 
     // Custom state: Classic's early fade, into the miss.
@@ -933,6 +970,8 @@ mod tests {
                 traceable: false,
                 fade_early,
                 target_practice: false,
+                approach_different: None,
+                synesthesia: false,
             },
             ok_window: OK,
             meh_window: MEH,
@@ -1124,8 +1163,24 @@ mod tests {
                 traceable: false,
                 fade_early: true,
                 target_practice: false,
+                approach_different: None,
+                synesthesia: false,
             }
         );
+    }
+
+    #[test]
+    fn approach_different_shrinks_from_its_size_with_its_easing() {
+        let mods = ModSet::new(vec![Mod::from_acronym("AD")]).unwrap();
+        let mut s = style(None, false);
+        s.mods = CircleMods::new(&mods);
+        let c = circle(400.0);
+        let appear = c.start_time - c.time_preempt;
+        let at = |t| circle_pose(&c, None, t, &s).approach_scale;
+        assert_eq!(at(appear), 4.0);
+        // Gravity (`InBack`) first grows past the starting size.
+        assert!(at(appear + c.time_preempt * 0.2) > 4.0);
+        assert_eq!(at(c.start_time), 1.0);
     }
 
     fn traceable_style() -> CircleStyle {

@@ -283,7 +283,12 @@ impl SliderVisuals {
                     NestedKind::Tail { repeat_index } => Some((n, repeat_index)),
                     _ => None,
                 })?;
-                let colour = combo_colour(&o.combo, beatmap_colours, skins);
+                // Synesthesia colours the slider by its start; its tail and repeats keep it.
+                let colour = mods.object_colour(
+                    beatmap,
+                    o.start_time,
+                    combo_colour(&o.combo, beatmap_colours, skins),
+                );
                 let radius = OBJECT_RADIUS * o.defaults.scale;
                 let accent = [colour.r, colour.g, colour.b, colour.a];
                 let increased_visibility = increase_first && first == Some(i);

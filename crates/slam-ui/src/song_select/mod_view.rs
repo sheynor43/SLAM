@@ -643,14 +643,15 @@ impl ModPanelView {
                 for (index, line) in lines.iter_mut().enumerate() {
                     line.text.clear();
                     let blockers = snapshot.blockers[column][index];
-                    if blockers.iter().all(|&b| b == 0) {
+                    if blockers == 0 {
                         continue;
                     }
                     line.text.push_str(&self.labels.incompatible);
                     let mut first = true;
                     for (c, acronyms) in self.mod_columns.iter().enumerate() {
                         for (i, acronym) in acronyms.iter().enumerate() {
-                            if blockers[c] >> i & 1 != 0 {
+                            let bit = super::mod_select::tile_bit(&self.mod_columns, c, i);
+                            if bit.is_some_and(|bit| blockers >> bit & 1 != 0) {
                                 line.text.push_str(if first { " " } else { ", " });
                                 line.text.push_str(acronym);
                                 first = false;

@@ -228,3 +228,23 @@ fn binary_search_duplicate_scenarios() {
         );
     }
 }
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Beatmaps/ControlPoints/ControlPointInfo.cs (GetClosestBeatDivisor)
+#[test]
+fn closest_beat_divisor_prefers_the_smallest_of_equal_snaps() {
+    let mut cpi = ControlPoints::new();
+    cpi.add_timing(TimingPoint::new(100.0, 480.0, 4, false));
+    let divisor = |t: f64| cpi.closest_beat_divisor(t);
+    assert_eq!(divisor(100.0), 1);
+    assert_eq!(divisor(580.0), 1);
+    assert_eq!(divisor(340.0), 2);
+    assert_eq!(divisor(220.0), 4);
+    assert_eq!(divisor(260.0), 3);
+    assert_eq!(divisor(180.0), 6);
+    assert_eq!(divisor(130.0), 16);
+    // 1/12 of 480 ms is 40 ms; 1/9 is 53.3 ms.
+    assert_eq!(divisor(140.0), 12);
+    assert_eq!(divisor(100.0 + 480.0 / 9.0), 9);
+    // Before the first timing point it moves forward by whole beats first.
+    assert_eq!(divisor(-380.0), 1);
+}

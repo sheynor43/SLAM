@@ -1021,6 +1021,7 @@ fn view(map: &Beatmap) -> PlayView {
         follow_points: slam_play::follow_points::FollowPoints::new(map),
         judgements: slam_play::judgements::JudgementView::new(
             map,
+            mods,
             CircleSettings::default(),
             None,
             &chain,
@@ -1032,6 +1033,7 @@ fn view(map: &Beatmap) -> PlayView {
         ripples: false,
         particles: slam_play::particles::CursorParticles::default(),
         cover: slam_play::mod_cover::ModCover::None,
+        no_scope: None,
     }
 }
 

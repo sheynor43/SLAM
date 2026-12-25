@@ -44,7 +44,8 @@ pub fn second_page_mods_for(ty: ModType) -> &'static [&'static str] {
         ModType::Automation => &["CN", "SO"],
         // Lazer offers no system mod for selection (`ModSelectOverlay`): Touch Device is
         // applied by the touchscreen, Score V2 only marks stable scores.
-        ModType::DifficultyReduction | ModType::Fun | ModType::System => &[],
+        ModType::Fun => &["AD", "NS", "SY"],
+        ModType::DifficultyReduction | ModType::System => &[],
     }
 }
 
@@ -75,6 +76,7 @@ impl Mod {
             | SingleTap => ModType::Conversion,
             Autoplay | Cinema | Relax | Autopilot | SpunOut => ModType::Automation,
             TouchDevice | ScoreV2 => ModType::System,
+            ApproachDifferent(_) | NoScope { .. } | Synesthesia => ModType::Fun,
             Other { acronym, .. } => other_mod_type(acronym),
         }
     }

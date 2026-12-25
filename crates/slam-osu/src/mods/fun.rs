@@ -1,0 +1,180 @@
+//! Settings of the Fun mods that came with the second page of the mod panel (ADR-0300).
+
+use slam_formats::osr::SettingValue;
+
+use super::setting::{set_bindable_float, set_bindable_int, to_enum, to_f64, to_i32};
+
+fn store<T>(slot: &mut T, new: Option<T>) -> bool {
+    match new {
+        Some(v) => {
+            *slot = v;
+            true
+        }
+        None => false,
+    }
+}
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModApproachDifferent.cs
+/// `Scale` of Approach Different: default, minimum, maximum.
+pub(super) const APPROACH_SCALE: (f32, f32, f32) = (4.0, 1.5, 10.0);
+/// `Precision = 0.1` of `Scale`, as decimal places.
+pub(super) const APPROACH_SCALE_DECIMALS: u32 = 1;
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModApproachDifferent.cs (AnimationStyle)
+/// How Approach Different's approach circles shrink (lazer's `AnimationStyle`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AnimationStyle {
+    /// No easing.
+    Linear,
+    /// `Easing.InBack`: it grows a little, then falls in.
+    #[default]
+    Gravity,
+    /// `Easing.InOutCubic`.
+    InOut1,
+    /// `Easing.InOutQuint`.
+    InOut2,
+    /// `Easing.In` (quadratic).
+    Accelerate1,
+    /// `Easing.InCubic`.
+    Accelerate2,
+    /// `Easing.InQuint`.
+    Accelerate3,
+    /// `Easing.Out` (quadratic).
+    Decelerate1,
+    /// `Easing.OutCubic`.
+    Decelerate2,
+    /// `Easing.OutQuint`.
+    Decelerate3,
+    /// A value without a name, which a score block can carry: lazer throws on it when the
+    /// circle is drawn; here the approach circle shrinks linearly.
+    Undefined(i32),
+}
+
+/// The members of `AnimationStyle` as `Enum.Parse` sees them.
+pub(super) const ANIMATION_STYLE_NAMES: [(&str, i32); 10] = [
+    ("Linear", 0),
+    ("Gravity", 1),
+    ("InOut1", 2),
+    ("InOut2", 3),
+    ("Accelerate1", 4),
+    ("Accelerate2", 5),
+    ("Accelerate3", 6),
+    ("Decelerate1", 7),
+    ("Decelerate2", 8),
+    ("Decelerate3", 9),
+];
+
+impl AnimationStyle {
+    /// The enum of a raw value.
+    pub fn from_raw(value: i32) -> AnimationStyle {
+        use AnimationStyle::*;
+        match value {
+            0 => Linear,
+            1 => Gravity,
+            2 => InOut1,
+            3 => InOut2,
+            4 => Accelerate1,
+            5 => Accelerate2,
+            6 => Accelerate3,
+            7 => Decelerate1,
+            8 => Decelerate2,
+            9 => Decelerate3,
+            v => Undefined(v),
+        }
+    }
+
+    /// The raw value, as lazer writes it into a score block.
+    pub fn raw(self) -> i32 {
+        use AnimationStyle::*;
+        match self {
+            Linear => 0,
+            Gravity => 1,
+            InOut1 => 2,
+            InOut2 => 3,
+            Accelerate1 => 4,
+            Accelerate2 => 5,
+            Accelerate3 => 6,
+            Decelerate1 => 7,
+            Decelerate2 => 8,
+            Decelerate3 => 9,
+            Undefined(v) => v,
+        }
+    }
+}
+
+/// Settings of Approach Different.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ApproachDifferentSettings {
+    /// `scale`: the approach circle's size at the start of the preempt, in circle sizes.
+    pub scale: f32,
+    /// `style`: how it shrinks to the circle.
+    pub style: AnimationStyle,
+}
+
+impl Default for ApproachDifferentSettings {
+    fn default() -> ApproachDifferentSettings {
+        ApproachDifferentSettings {
+            scale: APPROACH_SCALE.0,
+            style: AnimationStyle::default(),
+        }
+    }
+}
+
+// Ported from osu-framework 2026.1117.0: osu.Framework/Bindables/BindableNumber.cs (IsDefault)
+fn is_default(value: f64, default: f64, precision: f64) -> bool {
+    (value - default).abs() <= precision / 2.0
+}
+
+impl ApproachDifferentSettings {
+    /// [`super::Mod::set_setting`] for Approach Different.
+    pub(super) fn set(&mut self, key: &str, value: &SettingValue) -> bool {
+        match key {
+            // `Convert.ChangeType` to `float` narrows the double.
+            "scale" => store(
+                &mut self.scale,
+                to_f64(value).and_then(|v| {
+                    set_bindable_float(
+                        v as f32,
+                        APPROACH_SCALE.1,
+                        APPROACH_SCALE.2,
+                        APPROACH_SCALE_DECIMALS,
+                    )
+                }),
+            ),
+            "style" => store(
+                &mut self.style,
+                to_enum(value, &ANIMATION_STYLE_NAMES).map(AnimationStyle::from_raw),
+            ),
+            _ => false,
+        }
+    }
+
+    /// The settings off their defaults, in lazer's declaration order.
+    pub(super) fn push_settings(&self, push: &mut dyn FnMut(&str, SettingValue)) {
+        if !is_default(
+            f64::from(self.scale),
+            f64::from(APPROACH_SCALE.0),
+            f64::from(0.1f32),
+        ) {
+            push(
+                "scale",
+                SettingValue::Float(super::float_setting(self.scale)),
+            );
+        }
+        if self.style != AnimationStyle::default() {
+            push("style", SettingValue::Int(i64::from(self.style.raw())));
+        }
+    }
+}
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModNoScope.cs (HiddenComboCount)
+/// `HiddenComboCount` of No Scope: default, minimum, maximum.
+pub(super) const HIDDEN_COMBO_COUNT: (i32, i32, i32) = (10, 0, 50);
+
+/// [`super::Mod::set_setting`] for No Scope's `hidden_combo_count`.
+pub(super) fn set_hidden_combo_count(slot: &mut i32, value: &SettingValue) -> bool {
+    store(
+        slot,
+        to_i32(value).map(|v| set_bindable_int(v, HIDDEN_COMBO_COUNT.1, HIDDEN_COMBO_COUNT.2)),
+    )
+}

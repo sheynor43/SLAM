@@ -826,6 +826,7 @@ pub fn prepare_with_huds(
         follow_points: slam_play::follow_points::FollowPoints::new(beatmap),
         judgements: JudgementView::new(
             beatmap,
+            circle_mods,
             circle_settings,
             Some(&loaded.beatmap_skin),
             &loaded.skins,
@@ -839,6 +840,7 @@ pub fn prepare_with_huds(
         ripples: settings.cursor_ripple,
         particles: slam_play::particles::CursorParticles::default(),
         cover: slam_play::mod_cover::ModCover::new(beatmap, mods),
+        no_scope: slam_play::no_scope::NoScope::new(beatmap, mods),
     };
 
     let (mut requests, uploads): (TextureRequests, TextureUploads) =
@@ -1751,7 +1753,7 @@ impl PlayScene {
                     &mut self.cursor_shapes,
                     &self.cursor_theme,
                     textures.white,
-                    slam_play::session::cursor_flash(snapshot, now_ns),
+                    self.view.cursor_tint(snapshot, now_ns),
                 );
             }
         }

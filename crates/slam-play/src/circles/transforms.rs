@@ -17,6 +17,11 @@ pub(crate) enum Easing {
     OutSine,
     InOutSine,
     OutBounce,
+    InCubic,
+    OutCubic,
+    InOutCubic,
+    InOutQuint,
+    InBack,
 }
 
 impl Easing {
@@ -50,6 +55,26 @@ impl Easing {
             Easing::InSine => 1.0 - (t * std::f64::consts::PI * 0.5).cos(),
             Easing::OutSine => (t * std::f64::consts::PI * 0.5).sin(),
             Easing::InOutSine => 0.5 - 0.5 * (std::f64::consts::PI * t).cos(),
+            // Ported from osu-framework 2026.921.1: osu.Framework/Graphics/Transforms/DefaultEasingFunction.cs (ApplyEasing)
+            Easing::InCubic => t * t * t,
+            Easing::OutCubic => {
+                let t = t - 1.0;
+                t * t * t + 1.0
+            }
+            Easing::InOutCubic if t < 0.5 => t * t * t * 4.0,
+            Easing::InOutCubic => {
+                let t = t - 1.0;
+                t * t * t * 4.0 + 1.0
+            }
+            Easing::InOutQuint if t < 0.5 => t * t * t * t * t * 16.0,
+            Easing::InOutQuint => {
+                let t = t - 1.0;
+                t * t * t * t * t * 16.0 + 1.0
+            }
+            Easing::InBack => {
+                const BACK: f64 = 1.70158;
+                t * t * ((BACK + 1.0) * t - BACK)
+            }
             Easing::OutBounce => {
                 if t < 1.0 / 2.75 {
                     7.5625 * t * t

@@ -1214,3 +1214,57 @@ fn system_mods_are_known_but_not_offered() {
     assert_eq!(sv2.mods(), [Mod::ScoreV2]);
     assert!(!sv2.is_supported());
 }
+
+#[test]
+fn approach_different_no_scope_and_synesthesia() {
+    let m = Mod::from_acronym;
+    assert_eq!(second_page_mods_for(ModType::Fun), ["AD", "NS", "SY"]);
+    for acronym in ["AD", "NS", "SY"] {
+        assert_eq!(m(acronym).mod_type(), ModType::Fun);
+        assert!(m(acronym).is_supported());
+    }
+    // Approach Different needs the approach circles that Hidden and Target Practice hide.
+    for other in ["HD", "TP"] {
+        assert!(m("AD").conflicts_with(&m(other)), "{other}");
+        assert!(m(other).conflicts_with(&m("AD")), "{other}");
+    }
+    assert!(!m("AD").conflicts_with(&m("TC")));
+    // Settings: scale goes to its precision and bounds, style by name or number.
+    let mut ad = m("AD");
+    assert!(ad.set_setting("scale", &SettingValue::Float(2.26)));
+    assert!(ad.set_setting("style", &SettingValue::String("Decelerate2".into())));
+    let Mod::ApproachDifferent(a) = ad else {
+        panic!()
+    };
+    assert_eq!(a.scale, 2.3);
+    assert_eq!(a.style, AnimationStyle::Decelerate2);
+    assert_eq!(
+        ad.settings(),
+        [
+            ("scale".to_owned(), SettingValue::Float(2.3)),
+            ("style".to_owned(), SettingValue::Int(8)),
+        ]
+    );
+    assert_eq!(Mod::from_api(&ad.to_api()), ad);
+    let mut ns = m("NS");
+    assert!(ns.set_setting("hidden_combo_count", &SettingValue::Int(99)));
+    assert_eq!(
+        ns,
+        Mod::NoScope {
+            hidden_combo_count: 50
+        }
+    );
+    assert!(m("NS").settings().is_empty());
+    let base = difficulty();
+    let multiplier = |mod_: Mod, version| {
+        mod_.score_multiplier(&MultiplierContext {
+            version,
+            difficulty_without_mods: &base,
+        })
+    };
+    assert_eq!(multiplier(m("AD"), MultiplierVersion::V2), 0.7);
+    assert_eq!(multiplier(m("AD"), MultiplierVersion::V1), 1.0);
+    assert_eq!(multiplier(m("SY"), MultiplierVersion::V2), 0.99);
+    assert_eq!(multiplier(m("SY"), MultiplierVersion::V1), 0.8);
+    assert_eq!(multiplier(m("NS"), MultiplierVersion::V2), 1.0);
+}

@@ -594,7 +594,7 @@ fn setting_rows() -> [SettingRow; 5] {
             SettingRowKind::Choice {
                 index: Some(0),
                 count: 2,
-                values: ["value-a", "value-a", ""],
+                values: &["value-a", "value-a"],
             },
         ),
         row(

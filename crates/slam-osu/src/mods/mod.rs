@@ -10,6 +10,7 @@
 //! [`GameplayMod`]; [`ModSet::playable_beatmap`] runs them in lazer's order.
 
 mod customise;
+mod fun;
 mod hotkeys;
 mod increase;
 mod multiplier;
@@ -29,6 +30,7 @@ use crate::scoring::ScoreRank;
 use setting::DifficultyRange;
 
 pub use customise::{DifficultyAttribute, SettingInfo, SettingKind, SettingState, SliderBounds};
+pub use fun::{AnimationStyle, ApproachDifferentSettings};
 pub use hotkeys::{APPROACH_RATE_STEP, SPEED_STEP, SpeedHotkeys, change_approach_rate};
 pub use increase::{AccuracyChallengeSettings, AccuracyMode, FLASHLIGHT_SIZE, FlashlightSettings};
 pub use multiplier::{MultiplierVersion, TOTAL_SCORE_VERSION_MULTIPLIER_REBALANCE};
@@ -379,6 +381,15 @@ pub enum Mod {
     TouchDevice,
     /// `SV2`: a stable score set with stable's ScoreV2 scoring, which is not modelled.
     ScoreV2,
+    /// `AD`: approach circles start at another size and shrink with another easing.
+    ApproachDifferent(ApproachDifferentSettings),
+    /// `NS`: the cursor fades out as the combo grows.
+    NoScope {
+        /// `hidden_combo_count`: the combo at which the cursor is gone; 0: always gone.
+        hidden_combo_count: i32,
+    },
+    /// `SY`: objects take the colour of their beat division.
+    Synesthesia,
     /// Any other acronym: kept with its raw settings, has no effect. A set with such a mod
     /// is not [`supported`](ModSet::is_supported).
     Other {
@@ -445,6 +456,11 @@ impl Mod {
             "SO" => Mod::SpunOut,
             "TD" => Mod::TouchDevice,
             "SV2" => Mod::ScoreV2,
+            "AD" => Mod::ApproachDifferent(ApproachDifferentSettings::default()),
+            "NS" => Mod::NoScope {
+                hidden_combo_count: fun::HIDDEN_COMBO_COUNT.0,
+            },
+            "SY" => Mod::Synesthesia,
             _ => Mod::Other {
                 acronym: acronym.to_owned(),
                 settings: Vec::new(),
@@ -570,6 +586,10 @@ impl Mod {
             (Mod::Random(r), key) => r.set(key, value),
             (Mod::TargetPractice(t), key) => t.set(key, value),
             (Mod::AccuracyChallenge(a), key) => a.set(key, value),
+            (Mod::ApproachDifferent(a), key) => a.set(key, value),
+            (Mod::NoScope { hidden_combo_count }, "hidden_combo_count") => {
+                fun::set_hidden_combo_count(hidden_combo_count, value)
+            }
             _ => false,
         }
     }
@@ -660,6 +680,15 @@ impl Mod {
             Mod::Random(r) => r.push_settings(&mut push),
             Mod::TargetPractice(t) => t.push_settings(&mut push),
             Mod::AccuracyChallenge(a) => a.push_settings(&mut push),
+            Mod::ApproachDifferent(a) => a.push_settings(&mut push),
+            Mod::NoScope { hidden_combo_count }
+                if *hidden_combo_count != fun::HIDDEN_COMBO_COUNT.0 =>
+            {
+                push(
+                    "hidden_combo_count",
+                    SettingValue::Int(i64::from(*hidden_combo_count)),
+                );
+            }
             Mod::Other { settings, .. } => out.clone_from(settings),
             _ => {}
         }
@@ -730,7 +759,10 @@ impl Mod {
             DifficultyAdjust(_) => matches!(other, Easy { .. } | HardRock | TargetPractice(_)),
             Mirror { .. } => matches!(other, HardRock),
             // `IRequiresApproachCircles` (Traceable) and `IHidesApproachCircles` (Hidden).
-            Hidden { .. } => matches!(other, Traceable),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModHidden.cs, OsuModApproachDifferent.cs (IncompatibleMods)
+            // `IRequiresApproachCircles` is Traceable and Approach Different.
+            Hidden { .. } => matches!(other, Traceable | ApproachDifferent(_)),
+            ApproachDifferent(_) => matches!(other, Hidden { .. }),
             Traceable => matches!(other, Hidden { .. } | TargetPractice(_)),
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, OsuModAutopilot.cs (IncompatibleMods)
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, InputBlockingMod.cs, OsuModAlternate.cs, OsuModSingleTap.cs (IncompatibleMods)
@@ -765,6 +797,7 @@ impl Mod {
             TargetPractice(_) => matches!(
                 other,
                 Traceable
+                    | ApproachDifferent(_)
                     | Random(_)
                     | StrictTracking
                     | SuddenDeath { .. }
@@ -781,7 +814,8 @@ impl Mod {
             Blinds => matches!(other, Flashlight(_)),
             StrictTracking => matches!(other, Classic(_) | TargetPractice(_)),
             Classic(_) => matches!(other, StrictTracking),
-            ScoreV2 | Other { .. } => false,
+            // No Scope lists Bloom, which has no variant yet; Synesthesia lists nothing.
+            NoScope { .. } | Synesthesia | ScoreV2 | Other { .. } => false,
         }
     }
 }
@@ -828,6 +862,9 @@ impl GameplayMod for Mod {
             Mod::SpunOut => "SO",
             Mod::TouchDevice => "TD",
             Mod::ScoreV2 => "SV2",
+            Mod::ApproachDifferent(_) => "AD",
+            Mod::NoScope { .. } => "NS",
+            Mod::Synesthesia => "SY",
             Mod::Other { acronym, .. } => acronym,
         }
     }
@@ -1042,6 +1079,7 @@ impl GameplayMod for Mod {
                 Mod::Blinds => 1.12,
                 Mod::TargetPractice(_) => 0.1,
                 Mod::SpunOut => 0.9,
+                Mod::Synesthesia => 0.8,
                 _ => 1.0,
             },
             MultiplierVersion::V2 => match self {
@@ -1074,6 +1112,8 @@ impl GameplayMod for Mod {
                 Mod::Random(_) => 0.7,
                 Mod::TargetPractice(_) => 0.01,
                 Mod::SpunOut => 0.95,
+                Mod::ApproachDifferent(_) => 0.7,
+                Mod::Synesthesia => 0.99,
                 _ => 1.0,
             },
         }

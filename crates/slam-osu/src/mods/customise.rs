@@ -4,6 +4,10 @@
 
 use slam_formats::osr::SettingValue;
 
+use super::fun::{
+    ANIMATION_STYLE_NAMES, APPROACH_SCALE, APPROACH_SCALE_DECIMALS, AnimationStyle,
+    HIDDEN_COMBO_COUNT,
+};
 use super::increase::{
     ACCURACY_DECIMALS, ACCURACY_MODE_NAMES, AccuracyMode, FOLLOW_DELAY, MINIMUM_ACCURACY,
     SIZE_DECIMALS, SIZE_MULTIPLIER,
@@ -292,6 +296,36 @@ const ACCURACY_CHALLENGE: [SettingInfo; 3] = [
     toggle("restart", false),
 ];
 
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModApproachDifferent.cs
+const APPROACH_DIFFERENT: [SettingInfo; 2] = [
+    info(
+        "scale",
+        number(
+            APPROACH_SCALE.0 as f64,
+            APPROACH_SCALE.1 as f64,
+            APPROACH_SCALE.2 as f64,
+            APPROACH_SCALE_DECIMALS,
+        ),
+    ),
+    info(
+        "style",
+        SettingKind::Choice {
+            count: ANIMATION_STYLE_NAMES.len(),
+            default: 1,
+        },
+    ),
+];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModNoScope.cs
+const NO_SCOPE: [SettingInfo; 1] = [info(
+    "hidden_combo_count",
+    number(
+        HIDDEN_COMBO_COUNT.0 as f64,
+        HIDDEN_COMBO_COUNT.1 as f64,
+        HIDDEN_COMBO_COUNT.2 as f64,
+        0,
+    ),
+)];
+
 impl SettingKind {
     /// The bounds of a number: the normal ones, or the extended ones with `extended` on
     /// (`DifficultyBindable.updateExtents`).
@@ -356,6 +390,8 @@ impl Mod {
             Mod::Random(_) => &RANDOM,
             Mod::TargetPractice(_) => &TARGET_PRACTICE,
             Mod::AccuracyChallenge(_) => &ACCURACY_CHALLENGE,
+            Mod::ApproachDifferent(_) => &APPROACH_DIFFERENT,
+            Mod::NoScope { .. } => &NO_SCOPE,
             _ => &[],
         }
     }
@@ -429,6 +465,14 @@ impl Mod {
                 })
             }
             (Mod::AccuracyChallenge(a), "restart") => Toggle(a.restart),
+            (Mod::ApproachDifferent(a), "scale") => Number(Some(super::float_setting(a.scale))),
+            (Mod::ApproachDifferent(a), "style") => Choice(match a.style {
+                AnimationStyle::Undefined(_) => None,
+                s => Some(s.raw() as usize),
+            }),
+            (Mod::NoScope { hidden_combo_count }, "hidden_combo_count") => {
+                Number(Some(f64::from(*hidden_combo_count)))
+            }
             _ => return None,
         })
     }

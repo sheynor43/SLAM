@@ -230,7 +230,9 @@ fn an_incompatible_tile_is_marked_and_keeps_its_height() {
     panel.set_blockers(0, 0, blockers);
     let snap = panel.snapshot();
     assert_eq!(snap.flow.blocked[0], 1);
-    assert_eq!(snap.blockers[0][0][1], 1);
+    // HR is the first tile of the second column.
+    let bit = tile_bit(panel.columns(), 1, 0).unwrap();
+    assert_eq!(snap.blockers[0][0], 1 << bit);
     assert_eq!(
         tile(&panel, &l, 0, 0).height,
         before,

@@ -5,9 +5,7 @@
 use slam_osu::mods::{
     DifficultyAttribute, GameplayMod as _, Mod, ModSet, SettingKind, SettingState, SliderBounds,
 };
-use slam_ui::song_select::{
-    MAX_CHOICES, MAX_SETTING_ROWS, SettingRow, SettingRowKind, SettingValue,
-};
+use slam_ui::song_select::{MAX_SETTING_ROWS, SettingRow, SettingRowKind, SettingValue};
 
 use super::mod_columns;
 use crate::songs::SongFile;
@@ -38,6 +36,8 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-name-ac",
     "song-select-mods-name-rd",
     "song-select-mods-name-tp",
+    "song-select-mods-name-ad",
+    "song-select-mods-name-ns",
     "song-select-mods-setting-retries",
     "song-select-mods-setting-speed-decrease",
     "song-select-mods-setting-speed-increase",
@@ -68,6 +68,19 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-mirror-both",
     "song-select-mods-accuracy-maximum",
     "song-select-mods-accuracy-standard",
+    "song-select-mods-setting-scale",
+    "song-select-mods-setting-style",
+    "song-select-mods-setting-hidden-combo-count",
+    "song-select-mods-approach-linear",
+    "song-select-mods-approach-gravity",
+    "song-select-mods-approach-in-out-1",
+    "song-select-mods-approach-in-out-2",
+    "song-select-mods-approach-accelerate-1",
+    "song-select-mods-approach-accelerate-2",
+    "song-select-mods-approach-accelerate-3",
+    "song-select-mods-approach-decelerate-1",
+    "song-select-mods-approach-decelerate-2",
+    "song-select-mods-approach-decelerate-3",
 ];
 
 // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (MinimumAccuracySlider)
@@ -95,6 +108,8 @@ fn name_key(acronym: &str) -> Option<&'static str> {
         "AC" => "song-select-mods-name-ac",
         "RD" => "song-select-mods-name-rd",
         "TP" => "song-select-mods-name-tp",
+        "AD" => "song-select-mods-name-ad",
+        "NS" => "song-select-mods-name-ns",
         _ => return None,
     })
 }
@@ -127,25 +142,40 @@ fn label_key(acronym: &str, key: &str) -> Option<&'static str> {
         (_, "accuracy_judge_mode") => "song-select-mods-setting-accuracy-judge-mode",
         (_, "angle_sharpness") => "song-select-mods-setting-angle-sharpness",
         (_, "metronome") => "song-select-mods-setting-metronome",
+        ("AD", "scale") => "song-select-mods-setting-scale",
+        ("AD", "style") => "song-select-mods-setting-style",
+        (_, "hidden_combo_count") => "song-select-mods-setting-hidden-combo-count",
         _ => return None,
     })
 }
 
 /// The keys of a choice's value names, by raw value.
-fn choice_keys(key: &str) -> [&'static str; MAX_CHOICES] {
+fn choice_keys(key: &str) -> &'static [&'static str] {
     match key {
-        "reflection" => [
+        "reflection" => &[
             "song-select-mods-mirror-horizontal",
             "song-select-mods-mirror-vertical",
             "song-select-mods-mirror-both",
         ],
         // By raw value: maximum achievable is 0.
-        "accuracy_judge_mode" => [
+        "accuracy_judge_mode" => &[
             "song-select-mods-accuracy-maximum",
             "song-select-mods-accuracy-standard",
-            "",
         ],
-        _ => [""; MAX_CHOICES],
+        // Approach Different's styles, by raw value.
+        "style" => &[
+            "song-select-mods-approach-linear",
+            "song-select-mods-approach-gravity",
+            "song-select-mods-approach-in-out-1",
+            "song-select-mods-approach-in-out-2",
+            "song-select-mods-approach-accelerate-1",
+            "song-select-mods-approach-accelerate-2",
+            "song-select-mods-approach-accelerate-3",
+            "song-select-mods-approach-decelerate-1",
+            "song-select-mods-approach-decelerate-2",
+            "song-select-mods-approach-decelerate-3",
+        ],
+        _ => &[],
     }
 }
 
@@ -310,10 +340,11 @@ fn row_kind(
             SettingRowKind::Toggle { value }
         }
         (SettingKind::Choice { count, .. }, SettingState::Choice(index)) => {
+            let values = choice_keys(key);
             SettingRowKind::Choice {
                 index,
-                count: count.min(MAX_CHOICES),
-                values: choice_keys(key),
+                count: count.min(values.len()),
+                values,
             }
         }
         _ => return None,

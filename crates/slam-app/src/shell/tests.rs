@@ -4103,8 +4103,10 @@ fn the_tiles_know_their_keys_settings_and_what_rules_them_out() {
         tile_of(&s, "HD"),
     );
     // Easy goes with no Hard Rock; Hidden does.
-    assert_eq!(view.blockers[ez.0][ez.1][hr.0], 1 << hr.1);
-    assert!(view.blockers[hd.0][hd.1].iter().all(|&b| b == 0));
+    let columns = s.song_select.mods().columns();
+    let bit = slam_ui::song_select::mod_select::tile_bit(columns, hr.0, hr.1).unwrap();
+    assert_eq!(view.blockers[ez.0][ez.1], 1 << bit);
+    assert_eq!(view.blockers[hd.0][hd.1], 0);
     // The sequential keys: Q for the first of the first column, A for the second's.
     assert_eq!(view.hotkeys[ez.0][ez.1], b'Q');
     assert_eq!(view.hotkeys[hr.0][hr.1], b'A');

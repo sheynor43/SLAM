@@ -20,6 +20,8 @@ pub struct PlayView {
     pub particles: crate::particles::CursorParticles,
     /// Flashlight's or Blinds' cover over the objects (ADR-0300).
     pub cover: crate::mod_cover::ModCover,
+    /// No Scope's fading of the cursor and the smoke (ADR-0300).
+    pub no_scope: Option<crate::no_scope::NoScope>,
 }
 
 impl PlayView {
@@ -118,8 +120,23 @@ impl PlayView {
                 },
                 smoke,
             );
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModNoScope.cs (Update)
+            // No Scope updates with the playfield, before the cursor is drawn.
+            let cursor_alpha = self.no_scope.as_mut().map_or(1.0, |ns| {
+                ns.update(
+                    time,
+                    snapshot.hud.combo,
+                    snapshot.is_break_time,
+                    snapshot.restarts,
+                )
+            });
             if let Some(smoke) = smoke {
+                let first = batch.len();
                 self.smoke.push(batch, layout, time, smoke);
+                if cursor_alpha != 1.0 {
+                    let tint = [1.0, 1.0, 1.0, cursor_alpha];
+                    batch.transform_from(first, &slam_render::sprite::Affine::IDENTITY, tint);
+                }
             }
             self.spinners.push(
                 batch,
@@ -281,11 +298,21 @@ impl PlayView {
                     particles.push(batch, layout, frame.time, star);
                 }
             });
-        let tint = cursor_flash(snapshot, now_ns);
+        let tint = self.cursor_tint(snapshot, now_ns);
         if tint != [1.0; 4] {
             batch.transform_from(first, &slam_render::sprite::Affine::IDENTITY, tint);
         }
         self.push_resume(batch, layout, snapshot, now_ns, textures);
+    }
+
+    /// What gameplay's cursor is multiplied by: [`cursor_flash`] after a blocked press, and
+    /// No Scope's alpha of the frame.
+    pub fn cursor_tint(&self, snapshot: &PlaySnapshot, now_ns: u64) -> [f32; 4] {
+        let mut tint = cursor_flash(snapshot, now_ns);
+        if let Some(ns) = &self.no_scope {
+            tint[3] *= ns.alpha();
+        }
+        tint
     }
 
     /// Writes the resume overlay's target alone: with the OS cursor in place of ours

@@ -14,7 +14,7 @@ use slam_render::{Blend, Color};
 use slam_skin::{AnimationOptions, SIXTY_FRAME_TIME, Skin, SkinChain, TextureFile, VersionRules};
 
 use crate::circles::{
-    CircleSettings, Easing, Kind, SkinSprite, Track, centred, combo_colour, tint,
+    CircleMods, CircleSettings, Easing, Kind, SkinSprite, Track, centred, combo_colour, tint,
 };
 use crate::playfield::PlayfieldLayout;
 use crate::ring::EventRing;
@@ -568,6 +568,7 @@ impl JudgementView {
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacyJudgementPieceOld.cs (PlayAnimation)
     pub fn new(
         beatmap: &Beatmap,
+        mods: CircleMods,
         settings: CircleSettings,
         beatmap_skin: Option<&Skin>,
         skins: &SkinChain,
@@ -578,7 +579,10 @@ impl JudgementView {
         let colours = beatmap
             .hit_objects
             .iter()
-            .map(|o| combo_colour(&o.combo, beatmap_colours, skins))
+            .map(|o| {
+                let combo = combo_colour(&o.combo, beatmap_colours, skins);
+                mods.object_colour(beatmap, o.start_time, combo)
+            })
             .collect();
         JudgementView {
             style: JudgementStyle {

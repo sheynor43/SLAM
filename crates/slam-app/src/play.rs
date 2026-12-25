@@ -233,11 +233,14 @@ pub(crate) fn parse_mods(value: &str) -> Result<ModSet, String> {
             | Mod::Alternate
             | Mod::SingleTap
             | Mod::SpunOut
-            | Mod::Cinema => mods.push(m),
+            | Mod::Cinema
+            | Mod::ApproachDifferent(_)
+            | Mod::NoScope { .. }
+            | Mod::Synesthesia => mods.push(m),
             _ => {
                 return Err(format!(
                     "--mods: {acronym} is not supported \
-                     (NF, EZ, HT, DC, HR, SD, PF, DT, NC, HD, FL, BL, ST, AC, DA, CL, MR, TP, RD, AL, SG, SO, CN are)"
+                     (NF, EZ, HT, DC, HR, SD, PF, DT, NC, HD, FL, BL, ST, AC, DA, CL, MR, TP, RD, AL, SG, SO, CN, AD, NS, SY are)"
                 ));
             }
         }

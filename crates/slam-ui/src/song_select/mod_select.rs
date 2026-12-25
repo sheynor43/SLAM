@@ -21,7 +21,7 @@ mod settings;
 pub use layout::ModSelectLayout;
 
 pub use settings::{
-    Customisation, CustomisationLayout, CustomisationSnapshot, CustomisationState, MAX_CHOICES,
+    Customisation, CustomisationLayout, CustomisationSnapshot, CustomisationState,
     MAX_SETTING_ROWS, SettingRow, SettingRowKind, SettingValue, settings_height,
 };
 
@@ -300,8 +300,18 @@ pub type TileDetails = [[TileDetail; MAX_COLUMN_MODS]; MAX_COLUMNS];
 /// The score multiplier of every tile, by column.
 pub type TileMultipliers = [[f64; MAX_COLUMN_MODS]; MAX_COLUMNS];
 
-/// The active tiles each tile cannot go with, by column and tile.
-pub type TileBlockers = [[TileFlags; MAX_COLUMN_MODS]; MAX_COLUMNS];
+/// The active tiles each tile cannot go with, by column and tile: a bit for each tile of
+/// the panel, numbered column by column ([`tile_bit`]). The panel has fewer than 64 tiles.
+pub type TileBlockers = [[u64; MAX_COLUMN_MODS]; MAX_COLUMNS];
+
+/// The bit of the tile `index` of `column` in a [`TileBlockers`] entry: the tiles of the
+/// earlier columns, then `index`; `None` past the 64th tile.
+pub fn tile_bit(columns: &ModColumns, column: usize, index: usize) -> Option<u32> {
+    let before: usize = columns.iter().take(column).map(|c| c.len()).sum();
+    u32::try_from(before + index)
+        .ok()
+        .filter(|&bit| bit < u64::BITS)
+}
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Utils/ModUtils.cs (FormatScoreMultiplier)
 /// Writes a score multiplier as lazer shows it: rounded to hundredths away from 1 (up above
@@ -506,7 +516,7 @@ impl ModSelect {
             details: TileDetails::default(),
             multipliers: [[1.0; MAX_COLUMN_MODS]; MAX_COLUMNS],
             total_multiplier: 1.0,
-            blockers: [[[0; MAX_COLUMNS]; MAX_COLUMN_MODS]; MAX_COLUMNS],
+            blockers: [[0; MAX_COLUMN_MODS]; MAX_COLUMNS],
             configurable: [0; MAX_COLUMNS],
             hotkeys: [[0; MAX_COLUMN_MODS]; MAX_COLUMNS],
             hover: ModHover::None,
@@ -755,9 +765,19 @@ impl ModSelect {
         if !self.holds(column, index) {
             return;
         }
-        self.blockers[column][index] = blockers;
+        let mut flat = 0u64;
+        for (c, &flags) in blockers.iter().enumerate() {
+            for i in 0..self.columns[c].len() {
+                if flags >> i & 1 != 0
+                    && let Some(bit) = tile_bit(&self.columns, c, i)
+                {
+                    flat |= 1 << bit;
+                }
+            }
+        }
+        self.blockers[column][index] = flat;
         let bit = 1u32 << index;
-        if blockers.iter().any(|&b| b != 0) {
+        if flat != 0 {
             self.flow.blocked[column] |= bit;
         } else {
             self.flow.blocked[column] &= !bit;
