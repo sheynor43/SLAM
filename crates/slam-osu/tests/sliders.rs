@@ -1104,6 +1104,13 @@ fn classic_head_pressed_too_early_is_missed() {
         classic_slider_behaviour: true,
         block_input_under_slider_heads: false,
         rate: 1.0,
+        strict_tracking: false,
+        input_block: None,
+        object_tween: None,
+        object_depth: None,
+        object_motion: None,
+        object_pull: None,
+        spun_out: false,
     };
     let j = play_from_start(&map, options, &[frame(1000.0, 0.0, 0.0, LEFT)]);
     let head = single(&j, 0, Part::Head);
@@ -1456,4 +1463,88 @@ fn nested_judgements_follow_the_beatmap_order_with_hit_state_times() {
     // Not a slider: nothing.
     assert_eq!(sim.rules().nested_judgements(1).count(), 0);
     assert_eq!(sim.rules().nested_judgements(u32::MAX).count(), 0);
+}
+
+// Strict Tracking
+
+fn strict() -> RulesOptions {
+    RulesOptions::for_mods(&ModSet::new(vec![Mod::from_acronym("ST")]).unwrap())
+}
+
+#[test]
+fn strict_tracking_options_follow_the_mod() {
+    assert!(strict().strict_tracking);
+    assert!(!lazer(HitPolicy::StartTimeOrdered).strict_tracking);
+    let stable = RulesOptions::for_profile(
+        slam_osu::RulesProfile::Stable,
+        &ModSet::new(vec![Mod::from_acronym("ST")]).unwrap(),
+    );
+    assert!(!stable.strict_tracking);
+}
+
+#[test]
+fn strict_tracking_keeps_a_fully_tracked_slider() {
+    let j = play_from_start(
+        &input_slider(),
+        strict(),
+        &[frame(TIME_SLIDER_START, 0.0, 0.0, LEFT)],
+    );
+    assert_all_max(&j);
+}
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModStrictTracking.cs (ApplyToDrawableHitObject, StrictTrackingTailJudgement)
+/// Lazer's own slider forgives a cursor that comes back; Strict Tracking misses the tail the
+/// moment tracking is lost, as a large tick miss that breaks the combo.
+#[test]
+fn strict_tracking_misses_the_tail_when_tracking_is_lost() {
+    let frames = [
+        frame(TIME_SLIDER_START, 0.0, 0.0, LEFT),
+        frame(TIME_DURING_SLIDE_1, 150.0, 150.0, LEFT),
+        frame(TIME_DURING_SLIDE_2, 200.0, 200.0, LEFT),
+        frame(TIME_DURING_SLIDE_3, 0.0, 0.0, LEFT),
+        frame(TIME_DURING_SLIDE_4, 0.0, 0.0, LEFT),
+    ];
+    let normal = play_from_start(&input_slider(), lazer(HitPolicy::StartTimeOrdered), &frames);
+    assert_eq!(second_last(&normal).result, SliderTailHit);
+    let j = play_from_start(&input_slider(), strict(), &frames);
+    let tail = single(&j, 0, Part::Tail);
+    assert_eq!(tail.result, LargeTickMiss);
+    assert_eq!(tail.max_result, SliderTailHit);
+    // Missed when the drawable sees tracking off, as the cursor leaves on its way to the
+    // first far frame: before the ticks missed after it. The tail starts 36 ms before the
+    // end (the tail leniency).
+    let missed_at = tail.offset + TIME_SLIDER_END - 36.0;
+    assert!(
+        TIME_SLIDER_START < missed_at && missed_at < TIME_DURING_SLIDE_1,
+        "{j:#?}"
+    );
+    assert_eq!(j[2].part, Part::Tail);
+    assert_eq!(j.last().unwrap().part, Part::Slider);
+    assert_eq!(result(&j, 0, Part::Head), Great);
+}
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu.Tests/Mods/TestSceneOsuModStrictTracking.cs (TestSliderInput)
+/// Losing tracking before the slider starts does not count.
+#[test]
+fn strict_tracking_ignores_tracking_lost_before_the_start() {
+    let map = beatmap(
+        &difficulty(5.0, 5.0, 1.4, 1.0),
+        BEAT_1000,
+        "0,0,1000,2,0,L|0:100,1,100\n",
+        0.7,
+    );
+    let j = play(
+        &map,
+        strict(),
+        &[
+            frame(0.0, 0.0, 0.0, LEFT),
+            frame(500.0, 200.0, 0.0, LEFT),
+            frame(501.0, 200.0, 0.0, NONE),
+            frame(1000.0, 0.0, 0.0, LEFT),
+            frame(1750.0, 0.0, 100.0, LEFT),
+            frame(1751.0, 0.0, 100.0, NONE),
+        ],
+    );
+    assert_eq!(result(&j, 0, Part::Head), Great);
+    assert_eq!(result(&j, 0, Part::Tail), SliderTailHit, "{j:#?}");
 }

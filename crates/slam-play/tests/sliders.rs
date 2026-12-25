@@ -123,6 +123,8 @@ fn live(
         head,
         tail,
         judgement,
+        motion_theta: 0.0,
+        pull_offset: Vec2::ZERO,
     }
 }
 
@@ -574,10 +576,14 @@ fn objects_draw_in_lazer_order_with_bodies_between_sprites() {
         LiveCircle {
             index: 0,
             judgement: None,
+            motion_theta: 0.0,
+            pull_offset: Vec2::ZERO,
         },
         LiveCircle {
             index: 2,
             judgement: None,
+            motion_theta: 0.0,
+            pull_offset: Vec2::ZERO,
         },
     ];
     let (circle_textures, slider_textures) = (circle_textures(), slider_textures());
@@ -654,8 +660,12 @@ fn shaken_scene(
     let layout = common::layout();
     let mut batch = SpriteBatch::new();
     let mut bodies = SliderBodies::new();
-    let live_circles =
-        [(0, None), (2, circle)].map(|(index, judgement)| LiveCircle { index, judgement });
+    let live_circles = [(0, None), (2, circle)].map(|(index, judgement)| LiveCircle {
+        index,
+        judgement,
+        motion_theta: 0.0,
+        pull_offset: Vec2::ZERO,
+    });
     let (circle_textures, slider_textures) = (circle_textures(), slider_textures());
     let live_sliders = snapshot(&map, live(head, None, None));
     let time = 1440.0;
@@ -2155,10 +2165,14 @@ fn kiai_beats_flash_circles_and_slider_heads_tails_and_repeats_in_play() {
         LiveCircle {
             index: 0,
             judgement: None,
+            motion_theta: 0.0,
+            pull_offset: Vec2::ZERO,
         },
         LiveCircle {
             index: 2,
             judgement: None,
+            motion_theta: 0.0,
+            pull_offset: Vec2::ZERO,
         },
     ];
     let (circle_textures, slider_textures) = (circle_textures(), slider_textures());
@@ -2343,4 +2357,102 @@ fn without_hit_animations_a_hit_slider_end_goes_at_once() {
     assert_eq!(tail(false, hit, 60.0).object_alpha, 0.0);
     let miss = HitResult::IgnoreMiss;
     assert_eq!(tail(true, miss, 50.0), tail(false, miss, 50.0));
+}
+
+/// The scene of [`shaken_scene`], unshaken, played with `mods`: where each sprite's first
+/// corner and the body's shift stand at 1440 ms.
+fn moved_scene(mods: &ModSet) -> (Vec<[f32; 2]>, Vec<BodyDraw>) {
+    let map = beatmap(mods);
+    let (circles, sliders) = objects(&map, mods, Snaking::LAZER);
+    let layout = common::layout();
+    let mut batch = SpriteBatch::new();
+    let mut bodies = SliderBodies::new();
+    let live_circles = [0, 2].map(|index| LiveCircle {
+        index,
+        judgement: None,
+        motion_theta: 0.0,
+        pull_offset: Vec2::ZERO,
+    });
+    let (circle_textures, slider_textures) = (circle_textures(), slider_textures());
+    let live_sliders = snapshot(&map, live(None, None, None));
+    let time = 1440.0;
+    let shakes = ObjectShakes::default();
+    let textures = ObjectTextures {
+        circles: &circle_textures,
+        sliders: &slider_textures,
+    };
+    let (circle_list, slider_list) = (&live_circles, &live_sliders);
+    push_objects(
+        &circles,
+        &sliders,
+        &mut batch,
+        &mut bodies,
+        &layout,
+        circle_list,
+        slider_list,
+        time,
+        &shakes,
+        textures,
+        None,
+    );
+    let live_heads = live_sliders.as_slice();
+    push_approaches(
+        &circles,
+        &sliders,
+        &mut batch,
+        &layout,
+        &live_circles,
+        live_heads,
+        time,
+        &shakes,
+        &circle_textures,
+        None,
+    );
+    let corners = batch.vertices().chunks(4).map(|q| q[0].position).collect();
+    (corners, bodies.as_slice().to_vec())
+}
+
+#[test]
+fn wiggle_moves_circles_sliders_and_slider_heads_twice() {
+    use slam_osu::object_motion::{MotionTiming, ObjectMotion};
+    let wg = ModSet::new(vec![Mod::from_acronym("WG")]).unwrap();
+    let Mod::Wiggle { strength } = wg.mods()[0] else {
+        unreachable!()
+    };
+    let wiggle = ObjectMotion::Wiggle { strength };
+    let (still, moved) = (moved_scene(&ModSet::default()), moved_scene(&wg));
+    let map = beatmap(&wg);
+    let time = 1440.0;
+    let scale = common::layout().scale();
+    let of = |index: usize, duration: Option<f64>| {
+        let o = &map.hit_objects[index];
+        let timing = MotionTiming {
+            start_time: o.start_time,
+            time_preempt: o.defaults.time_preempt,
+            time_fade_in: o.defaults.time_fade_in,
+            duration,
+        };
+        let origin = o.stacked_position();
+        wiggle.position(&timing, 0.0, origin, time) - origin
+    };
+    let (circle_0, circle_2) = (of(0, None), of(2, None));
+    let slider = of(1, Some(END - START));
+    let head = slider + wiggle.nested_offset(START, 600.0, time);
+    // At 1440 ms the slider still jumps through its duration; the circles hold their last
+    // points, the head its own last point inside the jumping slider.
+    assert!(circle_2 != Vec2::ZERO && slider != Vec2::ZERO && head != slider);
+    // Sprites: circle 2, the slider's tail and head, circle 0, then circle 2's approach.
+    let expected = [
+        circle_2, circle_2, slider, slider, head, head, circle_0, circle_0, circle_2,
+    ];
+    assert_eq!(still.0.len(), expected.len());
+    for (i, ((a, b), e)) in still.0.iter().zip(&moved.0).zip(expected).enumerate() {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        assert!(
+            (dx - e.x * scale).abs() < 1e-3 && (dy - e.y * scale).abs() < 1e-3,
+            "sprite {i}: ({dx}, {dy}) != {e:?} × {scale}"
+        );
+    }
+    let t = moved.1[0].transform;
+    assert!((t.tx - slider.x * scale).abs() < 1e-3 && (t.ty - slider.y * scale).abs() < 1e-3);
 }

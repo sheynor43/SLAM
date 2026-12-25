@@ -21,7 +21,11 @@
 
 use slam_osu::hit_windows::HitWindows;
 use slam_osu::judgement::HitResult;
-use slam_osu::mods::HIDDEN_FADE_OUT_MULTIPLIER;
+use slam_osu::mods::{HIDDEN_FADE_OUT_MULTIPLIER, UNDIM_DURATION};
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyNormalVisibilityState)
+/// The grey Target Practice gives circles until a beat before them (`OsuColour.Gray(0.5f)`).
+const TARGET_PRACTICE_GREY: f32 = 0.5;
 use slam_osu::objects::{ComboInfo, OsuHitObjectKind};
 use slam_osu::rules::{CircleJudgement, LiveCircle, OsuRules};
 use slam_osu::{Beatmap, Mod, ModSet, Vec2};
@@ -85,6 +89,8 @@ impl LiveCircles {
             circles: [LiveCircle {
                 index: 0,
                 judgement: None,
+                motion_theta: 0.0,
+                pull_offset: Vec2::ZERO,
             }; MAX_LIVE_CIRCLES],
             len: 0,
             dropped: 0,
@@ -134,6 +140,28 @@ pub struct CircleMods {
     pub traceable: bool,
     /// Classic's `FadeHitCircleEarly`, off when Hidden fades the circles.
     pub fade_early: bool,
+    /// Target Practice: circles grow in grey without approach circles and light up a beat
+    /// before they are hit.
+    pub target_practice: bool,
+    /// Approach Different: the approach circle's starting size and easing.
+    pub approach_different: Option<(f32, slam_osu::mods::AnimationStyle)>,
+    /// Synesthesia: objects take the colour of their beat division.
+    pub synesthesia: bool,
+    /// Grow, Deflate or Spin In: the drawables scale or spin over the preempt without
+    /// approach circles. Target Practice's growth is in [`CirclePose::object_scale`].
+    pub tween: Option<slam_osu::object_tween::ObjectTween>,
+    /// Transform or Wiggle: the drawables move about their positions.
+    pub motion: Option<slam_osu::object_motion::ObjectMotion>,
+    /// Magnetised or Repel: the cursor pulls the drawables about, where the rules say.
+    pub pull: bool,
+    /// Freeze Frame: approach circles start larger, to close in at the usual speed over the
+    /// longer preempt.
+    pub freeze_frame: bool,
+    /// Barrel Roll's `spin_speed` and `direction`: the playfield turns, circle pieces and the
+    /// cursor turn back.
+    pub barrel_roll: Option<(f64, i32)>,
+    /// Depth, and whether approach circles show under it.
+    pub depth: Option<(slam_osu::object_depth::ObjectDepth, bool)>,
 }
 
 impl CircleMods {
@@ -156,13 +184,95 @@ impl CircleMods {
             hidden,
             traceable,
             fade_early: classic_early && !hidden_fading,
+            target_practice: mods
+                .mods()
+                .iter()
+                .any(|m| matches!(m, Mod::TargetPractice(_))),
+            approach_different: mods.mods().iter().find_map(|m| match m {
+                Mod::ApproachDifferent(a) => Some((a.scale, a.style)),
+                _ => None,
+            }),
+            synesthesia: mods.mods().iter().any(|m| matches!(m, Mod::Synesthesia)),
+            tween: slam_osu::object_tween::ObjectTween::for_mods(mods)
+                .filter(|t| *t != slam_osu::object_tween::ObjectTween::TargetPractice),
+            motion: slam_osu::object_motion::ObjectMotion::for_mods(mods),
+            pull: slam_osu::object_pull::ObjectPull::for_mods(mods).is_some(),
+            freeze_frame: mods.mods().iter().any(|m| matches!(m, Mod::FreezeFrame)),
+            depth: mods.mods().iter().find_map(|m| match m {
+                Mod::Depth {
+                    max_depth,
+                    show_approach_circles,
+                } => Some((
+                    slam_osu::object_depth::ObjectDepth {
+                        max_depth: *max_depth,
+                    },
+                    *show_approach_circles,
+                )),
+                _ => None,
+            }),
+            barrel_roll: mods.mods().iter().find_map(|m| match m {
+                Mod::BarrelRoll {
+                    spin_speed,
+                    direction,
+                } => Some((*spin_speed, *direction)),
+                _ => None,
+            }),
         }
     }
 
-    /// Whether a visibility mod (Hidden or Traceable) is on, which the first object can be
-    /// spared from (`IncreaseFirstObjectVisibility`).
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFreezeFrame.cs (ApplyToDrawableHitObject)
+    /// The approach circle's starting scale for a circle with `time_preempt`: 4, or under
+    /// Freeze Frame 4 times its preempt over the beatmap's own.
+    pub(crate) fn approach_start(&self, time_preempt: f64, original_preempt: f64) -> f32 {
+        if self.freeze_frame {
+            4.0 * (time_preempt / original_preempt) as f32
+        } else {
+            4.0
+        }
+    }
+
+    /// Barrel Roll's rotation of the playfield at game `time`, in degrees clockwise; `None`
+    /// without it.
+    pub fn roll(&self, time: f64) -> Option<f32> {
+        self.barrel_roll
+            .map(|(speed, direction)| slam_osu::mods::barrel_roll_rotation(speed, direction, time))
+    }
+
+    /// Whether the follow points are hidden: the objects they join move (Magnetised, Repel).
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (ApplyToDrawableRuleset)
+    pub fn hides_follow_points(&self) -> bool {
+        self.pull || self.depth.is_some()
+    }
+
+    /// Whether approach circles are drawn: Depth may hide them.
+    pub fn shows_approach_circles(&self) -> bool {
+        self.depth.is_none_or(|(_, show)| show)
+    }
+
+    /// The timing a mod's motion of `circle`'s drawable follows.
+    pub(crate) fn circle_timing(circle: &CircleVisual) -> slam_osu::object_motion::MotionTiming {
+        slam_osu::object_motion::MotionTiming {
+            start_time: circle.start_time,
+            time_preempt: circle.time_preempt,
+            time_fade_in: circle.time_fade_in,
+            duration: None,
+        }
+    }
+
+    /// The accent colour of an object of `beatmap` starting at `time`: Synesthesia's or
+    /// `combo`, its combo colour.
+    pub(crate) fn object_colour(&self, beatmap: &Beatmap, time: f64, combo: Color) -> Color {
+        if self.synesthesia {
+            crate::fun_looks::synesthesia_colour(&beatmap.control_points, time)
+        } else {
+            combo
+        }
+    }
+
+    /// Whether a visibility mod (Hidden, Traceable or Target Practice) is on, which the first
+    /// object can be spared from (`IncreaseFirstObjectVisibility`).
     pub fn adjusts_visibility(&self) -> bool {
-        self.hidden.is_some() || self.traceable
+        self.hidden.is_some() || self.traceable || self.target_practice || self.tween.is_some()
     }
 }
 
@@ -203,6 +313,14 @@ pub struct CircleVisual {
     /// Whether Hidden or Traceable spares this circle as the first object (increased
     /// visibility).
     pub increased_visibility: bool,
+    /// Whether this is the beatmap's first object, spared with increased visibility by the
+    /// mods whose first adjustable object is any object, spinners included: Target Practice,
+    /// Grow, Deflate and Spin In (`ModWithVisibilityAdjustment.IsFirstAdjustableObject`).
+    pub first_object: bool,
+    /// The approach circle's scale at the start of the preempt: 4, more under Freeze Frame.
+    pub approach_start: f32,
+    /// When Target Practice's grey starts to lift: a beat and its fade before the start.
+    pub undim_time: f64,
 }
 
 /// How every circle of a play is drawn, apart from the textures.
@@ -264,6 +382,8 @@ impl CircleVisuals {
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTraceable.cs (IsFirstAdjustableObject)
         let first = beatmap.hit_objects.iter().position(|o| !o.is_spinner());
         let increase_first = mods.adjusts_visibility() && settings.increase_first_object_visibility;
+        let original_preempt =
+            slam_osu::objects::ObjectDefaults::new(&beatmap.difficulty).time_preempt;
         let beatmap_colours =
             beatmap_skin.filter(|s| settings.beatmap_colours && !s.ini().combo_colours.is_empty());
         let circles = beatmap
@@ -277,9 +397,22 @@ impl CircleVisuals {
                     scale: o.defaults.scale,
                     time_preempt: o.defaults.time_preempt,
                     time_fade_in: o.defaults.time_fade_in,
-                    colour: combo_colour(&o.combo, beatmap_colours, skins),
+                    colour: mods.object_colour(
+                        beatmap,
+                        o.start_time,
+                        combo_colour(&o.combo, beatmap_colours, skins),
+                    ),
                     number: u32::try_from(o.combo.index_in_current_combo + 1).unwrap_or(0),
                     increased_visibility: increase_first && first == Some(i),
+                    first_object: settings.increase_first_object_visibility && i == 0,
+                    approach_start: mods.approach_start(o.defaults.time_preempt, original_preempt),
+                    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyNormalVisibilityState)
+                    undim_time: o.start_time
+                        - beatmap
+                            .control_points
+                            .timing_point_at(o.start_time)
+                            .beat_length
+                        - UNDIM_DURATION,
                 }),
                 _ => None,
             })
@@ -327,248 +460,8 @@ fn pick(colours: &[Rgba], index: i32) -> [u8; 4] {
 
 // ---- Transforms ----
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Easing {
-    None,
-    /// osu-framework's `Easing.In` (quadratic).
-    In,
-    /// osu-framework's `Easing.Out` (quadratic).
-    Out,
-    OutQuint,
-    OutQuart,
-    InQuint,
-    OutElastic,
-    OutElasticHalf,
-    InSine,
-    OutSine,
-    InOutSine,
-}
-
-impl Easing {
-    // Ported from osu-framework 2026.921.1: osu.Framework/Graphics/Transforms/DefaultEasingFunction.cs (ApplyEasing)
-    pub(crate) fn apply(self, t: f64) -> f64 {
-        const ELASTIC_CONST: f64 = 2.0 * std::f64::consts::PI / 0.3;
-        const ELASTIC_CONST2: f64 = 0.3 / 4.0;
-        match self {
-            Easing::None => t,
-            Easing::In => t * t,
-            Easing::Out => t * (2.0 - t),
-            Easing::OutQuint => {
-                let t = t - 1.0;
-                t * t * t * t * t + 1.0
-            }
-            Easing::OutQuart => {
-                let t = t - 1.0;
-                1.0 - t * t * t * t
-            }
-            Easing::InQuint => t * t * t * t * t,
-            Easing::OutElastic => {
-                let offset = 2f64.powi(-10) * ((1.0 - ELASTIC_CONST2) * ELASTIC_CONST).sin();
-                2f64.powf(-10.0 * t) * ((t - ELASTIC_CONST2) * ELASTIC_CONST).sin() + 1.0
-                    - offset * t
-            }
-            Easing::OutElasticHalf => {
-                let offset = 2f64.powi(-10) * ((0.5 - ELASTIC_CONST2) * ELASTIC_CONST).sin();
-                2f64.powf(-10.0 * t) * ((0.5 * t - ELASTIC_CONST2) * ELASTIC_CONST).sin() + 1.0
-                    - offset * t
-            }
-            Easing::InSine => 1.0 - (t * std::f64::consts::PI * 0.5).cos(),
-            Easing::OutSine => (t * std::f64::consts::PI * 0.5).sin(),
-            Easing::InOutSine => 0.5 - 0.5 * (std::f64::consts::PI * t).cos(),
-        }
-    }
-}
-
-/// osu-framework's `Interpolation.ValueAt` of a `float` (interpolated in `double`), without
-/// clamping `time` to the range.
-// Ported from osu-framework 2026.921.1: osu.Framework/Utils/Interpolation.cs (ValueAt)
-pub(crate) fn value_at(time: f64, from: f32, to: f32, start: f64, end: f64, easing: Easing) -> f32 {
-    let (from, to) = (f64::from(from), f64::from(to));
-    if from == to {
-        return from as f32;
-    }
-    let current = time - start;
-    let duration = end - start;
-    if current == 0.0 {
-        return from as f32;
-    }
-    if duration == 0.0 {
-        return to as f32;
-    }
-    (from + easing.apply(current / duration) * (to - from)) as f32
-}
-
-/// One transform of a single property.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Tween {
-    start: f64,
-    duration: f64,
-    end: f32,
-    easing: Easing,
-}
-
-impl Tween {
-    const fn new(start: f64, duration: f64, end: f32, easing: Easing) -> Self {
-        Tween {
-            start,
-            duration,
-            end,
-            easing,
-        }
-    }
-
-    fn ease(&self, t: f64) -> f64 {
-        self.easing.apply(t)
-    }
-
-    /// The value at `time` (not before the start) when starting from `from`, interpolated as
-    /// osu-framework interpolates properties of type `kind`.
-    // Ported from osu-framework 2026.921.1: osu.Framework/Graphics/Transforms/Transform.cs
-    // Ported from osu-framework 2026.921.1: osu.Framework/Utils/Interpolation.cs (ValueAt, ApplyEasing)
-    fn value_at(&self, kind: Kind, from: f32, time: f64) -> f32 {
-        if time >= self.start + self.duration {
-            return self.end;
-        }
-        match kind {
-            Kind::Alpha => {
-                let t = self.ease((time - self.start) / self.duration);
-                let from = f64::from(from);
-                (from + t * (f64::from(self.end) - from)) as f32
-            }
-            Kind::Scale => {
-                let current = (time - self.start) as f32;
-                let duration = self.duration as f32;
-                if current == 0.0 {
-                    return from;
-                }
-                let t = self.ease(f64::from(current / duration)) as f32;
-                from + t * (self.end - from)
-            }
-            Kind::Colour => {
-                let current = time - self.start;
-                if from == self.end || current == 0.0 {
-                    return from;
-                }
-                let t = (self.ease(current / self.duration) as f32).clamp(0.0, 1.0);
-                let (a, b) = (to_linear(from), to_linear(self.end));
-                to_srgb(a + t * (b - a))
-            }
-        }
-    }
-}
-
-/// How osu-framework interpolates a property.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Kind {
-    /// A `float`, interpolated in `double`.
-    Alpha,
-    /// A `Vector2`, interpolated in `float`.
-    Scale,
-    /// One channel of a grey `Color4`, interpolated in linear space.
-    Colour,
-}
-
-/// osu-framework's gamma of sRGB.
-const GAMMA: f32 = 2.4;
-
-// Ported from osu-framework 2026.921.1: osu.Framework/Extensions/Color4Extensions/Color4Extensions.cs (ToLinear)
-pub(crate) fn to_linear(colour: f32) -> f32 {
-    if colour == 1.0 {
-        1.0
-    } else if colour <= 0.04045 {
-        colour / 12.92
-    } else {
-        ((colour + 0.055) / 1.055).powf(GAMMA)
-    }
-}
-
-// Ported from osu-framework 2026.921.1: osu.Framework/Extensions/Color4Extensions/Color4Extensions.cs (ToSRGB)
-pub(crate) fn to_srgb(colour: f32) -> f32 {
-    if colour == 1.0 {
-        1.0
-    } else if colour < 0.003_130_8 {
-        12.92 * colour
-    } else {
-        1.055 * colour.powf(1.0 / GAMMA) - 0.055
-    }
-}
-
-/// Most transforms a [`Track`] holds: a legacy judgement's scale takes five.
-const MAX_TWEENS: usize = 6;
-
-/// The transforms of one property, by start time. A circle's properties hold at most three at
-/// once (the approach circle's alpha: its fade-in, the fade at the start time and the fade on
-/// a hit); a legacy judgement's scale holds five.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Track {
-    kind: Kind,
-    tweens: [Tween; MAX_TWEENS],
-    len: usize,
-}
-
-impl Track {
-    pub(crate) const fn new(kind: Kind) -> Self {
-        Track {
-            kind,
-            tweens: [Tween::new(0.0, 0.0, 0.0, Easing::None); MAX_TWEENS],
-            len: 0,
-        }
-    }
-
-    // Ported from osu-framework 2026.921.1: osu.Framework/Graphics/Transforms/TargetGroupingTransformTracker.cs (AddTransform)
-    pub(crate) fn add(&mut self, start: f64, duration: f64, end: f32, easing: Easing) {
-        // Inserted after the transforms starting no later (osu-framework orders by start time,
-        // then by creation); the ones starting after it are removed.
-        let i = self.tweens[..self.len]
-            .iter()
-            .take_while(|t| t.start <= start)
-            .count();
-        assert!(i < self.tweens.len(), "too many transforms on one property");
-        self.tweens[i] = Tween::new(start, duration, end, easing);
-        self.len = i + 1;
-    }
-
-    /// Drops the transforms superseded by `time`: all but the latest started by then, which
-    /// starts from `initial`, updated to the value the property had when it started. Lets a
-    /// long series of transforms, added in time order, fit.
-    pub(crate) fn settle(&mut self, initial: &mut f32, time: f64) {
-        let started = self.tweens[..self.len]
-            .iter()
-            .take_while(|t| t.start <= time)
-            .count();
-        if started < 2 {
-            return;
-        }
-        let last = started - 1;
-        // As `value` steps from one transform to the next.
-        for j in 1..=last {
-            *initial = self.tweens[j - 1].value_at(self.kind, *initial, self.tweens[j].start);
-        }
-        self.tweens.copy_within(last..self.len, 0);
-        self.len -= last;
-    }
-
-    pub(crate) fn fade_out(&mut self, start: f64, duration: f64) {
-        self.add(start, duration, 0.0, Easing::None);
-    }
-
-    /// The value at `time` of a property starting at `initial`: the latest transform started by
-    /// then, from the value the property had when it started.
-    pub(crate) fn value(&self, initial: f32, time: f64) -> f32 {
-        let mut value = initial;
-        let mut active: Option<&Tween> = None;
-        for tween in &self.tweens[..self.len] {
-            if tween.start > time {
-                break;
-            }
-            if let Some(a) = active {
-                value = a.value_at(self.kind, value, tween.start);
-            }
-            active = Some(tween);
-        }
-        active.map_or(value, |a| a.value_at(self.kind, value, time))
-    }
-}
+mod transforms;
+pub(crate) use transforms::*;
 
 /// A circle's appearance at one moment.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -590,6 +483,10 @@ pub struct CirclePose {
     pub approach_scale: f32,
     /// The kiai flash's alpha (0 outside kiai), set by the caller from [`crate::kiai`].
     pub kiai_flash: f32,
+    /// The scale of the whole drawable: Target Practice grows it.
+    pub object_scale: f32,
+    /// The grey the whole drawable is tinted with: Target Practice's.
+    pub object_tint: f32,
 }
 
 /// The appearance of `circle` at game `time`, judged as `judgement`.
@@ -623,6 +520,8 @@ pub fn circle_pose(
     let mut sprite_scale = Track::new(Kind::Scale);
     let mut number_alpha = Track::new(Kind::Alpha);
     let mut number_scale = Track::new(Kind::Scale);
+    let mut object_scale = Track::new(Kind::Scale);
+    let mut object_tint = Track::new(Kind::Colour);
 
     // Initial transforms, from the start of the preempt.
     brightness.add(appear, 0.0, DIM, Easing::None);
@@ -680,6 +579,39 @@ pub fn circle_pose(
         piece.fade_out(appear, 0.0);
     }
 
+    // Custom state: Target Practice grows the circle from half its size over the preempt,
+    // greys it until its undim and hides the approach circle; the first object is spared.
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyNormalVisibilityState)
+    if style.mods.target_practice && !circle.first_object {
+        object_scale.add(appear, 0.0, 0.5, Easing::None);
+        object_scale.add(appear, preempt, 1.0, Easing::None);
+        object_tint.add(appear, 0.0, TARGET_PRACTICE_GREY, Easing::None);
+        approach_alpha.fade_out(appear, 0.0);
+        object_tint.add(circle.undim_time, UNDIM_DURATION, 1.0, Easing::None);
+    }
+
+    // Custom state: Approach Different restarts the approach circle's scale from its own
+    // size with its own easing.
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModApproachDifferent.cs (ApplyToDrawableHitObject)
+    if let Some((scale, style)) = style.mods.approach_different {
+        approach_scale = Track::new(Kind::Scale);
+        approach_scale.add(appear, 0.0, scale, Easing::None);
+        approach_scale.add(
+            appear,
+            preempt,
+            1.0,
+            crate::fun_looks::approach_easing(style),
+        );
+    }
+
+    // Custom state: Grow, Deflate and Spin In hide the approach circle from the start of the
+    // preempt; the first object is spared. Their scale and spin are on the whole drawable.
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModObjectScaleTween.cs (applyCustomState)
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpinIn.cs (applyZoomState)
+    if style.mods.tween.is_some() && !circle.first_object {
+        approach_alpha.fade_out(appear, 0.0);
+    }
+
     // Custom state: Classic's early fade, into the miss.
     if style.mods.fade_early && !hit {
         object.fade_out(start + style.ok_window, style.meh_window - style.ok_window);
@@ -695,8 +627,10 @@ pub fn circle_pose(
         number_alpha: number_alpha.value(1.0, time),
         number_scale: number_scale.value(1.0, time),
         approach_alpha: approach_alpha.value(0.0, time),
-        approach_scale: approach_scale.value(4.0, time),
+        approach_scale: approach_scale.value(circle.approach_start, time),
         kiai_flash: 0.0,
+        object_scale: object_scale.value(1.0, time),
+        object_tint: object_tint.value(1.0, time),
     }
 }
 
@@ -981,8 +915,9 @@ impl HitCircles {
             return;
         }
         let centre = layout.to_window(circle.position);
-        let object_scale = circle.scale * layout.scale();
+        let object_scale = circle.scale * layout.scale() * pose.object_scale;
         let white = Color::WHITE;
+        let brightness = pose.brightness * pose.object_tint;
         let sprite_scale = object_scale * pose.sprite_scale;
         let sprite_alpha = alpha * pose.sprite_alpha;
 
@@ -997,7 +932,7 @@ impl HitCircles {
             if let Some(t) = &piece.circle {
                 let size = Vec2::new(t.size.x * sprite_scale, t.size.y * sprite_scale);
                 let lit = kiai_lit(circle.colour);
-                let colour = tint(lit, pose.brightness, sprite_alpha * pose.kiai_flash);
+                let colour = tint(lit, brightness, sprite_alpha * pose.kiai_flash);
                 let mut sprite = centred(t, centre, size, colour);
                 sprite.blend = Blend::Additive;
                 batch.push(&sprite);
@@ -1007,7 +942,7 @@ impl HitCircles {
             && let Some(t) = &piece.circle
         {
             let size = Vec2::new(t.size.x * sprite_scale, t.size.y * sprite_scale);
-            let colour = tint(circle.colour, pose.brightness, sprite_alpha);
+            let colour = tint(circle.colour, brightness, sprite_alpha);
             batch.push(&centred(t, centre, size, colour));
         }
         if layers == PieceLayers::Circle {
@@ -1017,13 +952,13 @@ impl HitCircles {
         let overlay = |batch: &mut SpriteBatch| {
             if let Some(t) = &piece.overlay {
                 let size = Vec2::new(t.size.x * sprite_scale, t.size.y * sprite_scale);
-                let colour = tint(white, pose.brightness, sprite_alpha);
+                let colour = tint(white, brightness, sprite_alpha);
                 batch.push(&centred(t, centre, size, colour));
             }
         };
         let number = |batch: &mut SpriteBatch| {
             let scale = object_scale * NUMBER_SCALE * pose.number_scale;
-            let colour = tint(white, pose.brightness, alpha * pose.number_alpha);
+            let colour = tint(white, brightness, alpha * pose.number_alpha);
             if colour.a > 0.0 {
                 push_number(
                     batch,
@@ -1076,7 +1011,7 @@ pub(crate) fn push_approach(
     }
     // `LegacyApproachCircle` is a sprite of its texture's size.
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Skinning/Legacy/LegacyApproachCircle.cs
-    let scale = circle.scale * layout.scale() * pose.approach_scale;
+    let scale = circle.scale * layout.scale() * pose.object_scale * pose.approach_scale;
     let size = Vec2::new(approach.size.x * scale, approach.size.y * scale);
     let colour = tint(circle.colour, 1.0, alpha);
     let sprite = centred(approach, layout.to_window(circle.position), size, colour);
@@ -1122,6 +1057,9 @@ mod tests {
             colour: Color::WHITE,
             number: 1,
             increased_visibility: false,
+            first_object: false,
+            approach_start: 4.0,
+            undim_time: f64::NEG_INFINITY,
         }
     }
 
@@ -1131,6 +1069,15 @@ mod tests {
                 hidden,
                 traceable: false,
                 fade_early,
+                target_practice: false,
+                approach_different: None,
+                synesthesia: false,
+                tween: None,
+                motion: None,
+                pull: false,
+                freeze_frame: false,
+                barrel_roll: None,
+                depth: None,
             },
             ok_window: OK,
             meh_window: MEH,
@@ -1269,6 +1216,8 @@ mod tests {
         let fade_in = PREEMPT * 0.4;
         let first = CircleVisual {
             increased_visibility: true,
+            first_object: true,
+            approach_start: 4.0,
             ..circle(fade_in)
         };
         let s = style(Some(false), false);
@@ -1320,9 +1269,32 @@ mod tests {
             CircleMods {
                 hidden: Some(true),
                 traceable: false,
-                fade_early: true
+                fade_early: true,
+                target_practice: false,
+                approach_different: None,
+                synesthesia: false,
+                tween: None,
+                motion: None,
+                pull: false,
+                freeze_frame: false,
+                barrel_roll: None,
+                depth: None,
             }
         );
+    }
+
+    #[test]
+    fn approach_different_shrinks_from_its_size_with_its_easing() {
+        let mods = ModSet::new(vec![Mod::from_acronym("AD")]).unwrap();
+        let mut s = style(None, false);
+        s.mods = CircleMods::new(&mods);
+        let c = circle(400.0);
+        let appear = c.start_time - c.time_preempt;
+        let at = |t| circle_pose(&c, None, t, &s).approach_scale;
+        assert_eq!(at(appear), 4.0);
+        // Gravity (`InBack`) first grows past the starting size.
+        assert!(at(appear + c.time_preempt * 0.2) > 4.0);
+        assert_eq!(at(c.start_time), 1.0);
     }
 
     fn traceable_style() -> CircleStyle {
@@ -1357,6 +1329,8 @@ mod tests {
     fn traceable_spares_the_first_object() {
         let first = CircleVisual {
             increased_visibility: true,
+            first_object: true,
+            approach_start: 4.0,
             ..circle(400.0)
         };
         let p = circle_pose(&first, None, APPEAR + 400.0, &traceable_style());
@@ -1461,5 +1435,44 @@ mod tests {
             circle_pose(&c, missed, c.start_time + 50.0, &on),
             circle_pose(&c, missed, c.start_time + 50.0, &off)
         );
+    }
+
+    #[test]
+    fn target_practice_grows_grey_circles_without_approach_circles() {
+        let style = CircleStyle {
+            mods: CircleMods {
+                target_practice: true,
+                ..style(None, false).mods
+            },
+            ..style(None, false)
+        };
+        let c = CircleVisual {
+            undim_time: START - 500.0 - UNDIM_DURATION,
+            ..circle(400.0)
+        };
+        let appear = START - PREEMPT;
+        let at = |time| circle_pose(&c, None, time, &style);
+        assert_eq!(
+            (at(appear).object_scale, at(appear).object_tint),
+            (0.5, 0.5)
+        );
+        assert_eq!(at(appear + 10.0).approach_alpha, 0.0);
+        assert_close(at(appear + PREEMPT / 2.0).object_scale, 0.75);
+        assert_eq!(at(START).object_scale, 1.0);
+        assert_eq!(at(c.undim_time).object_tint, 0.5);
+        // Colours blend in linear light.
+        let half = at(c.undim_time + UNDIM_DURATION / 2.0).object_tint;
+        assert!(half > 0.75 && half < 1.0, "{half}");
+        assert_eq!(at(START - 500.0).object_tint, 1.0);
+        // The first object keeps its look and its approach circle.
+        let first = CircleVisual {
+            increased_visibility: true,
+            first_object: true,
+            approach_start: 4.0,
+            ..c
+        };
+        let pose = circle_pose(&first, None, appear + 100.0, &style);
+        assert_eq!((pose.object_scale, pose.object_tint), (1.0, 1.0));
+        assert!(pose.approach_alpha > 0.0);
     }
 }

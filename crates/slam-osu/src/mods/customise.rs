@@ -4,6 +4,17 @@
 
 use slam_formats::osr::SettingValue;
 
+use super::fun::{
+    ANIMATION_STYLE_NAMES, APPROACH_SCALE, APPROACH_SCALE_DECIMALS, AnimationStyle, DEFLATE_SCALE,
+    DEFLATE_SCALE_DECIMALS, GROW_SCALE, GROW_SCALE_DECIMALS, HIDDEN_COMBO_COUNT, PULL_STRENGTH,
+    ROLL_SPEED, ROLL_SPEED_DECIMALS, ROTATION_DIRECTION_NAMES, WIGGLE_STRENGTH,
+    WIGGLE_STRENGTH_DECIMALS,
+};
+use super::increase::{
+    ACCURACY_DECIMALS, ACCURACY_MODE_NAMES, AccuracyMode, FOLLOW_DELAY, MINIMUM_ACCURACY,
+    SIZE_DECIMALS, SIZE_MULTIPLIER,
+};
+use super::random::{ANGLE_SHARPNESS, ANGLE_SHARPNESS_DECIMALS};
 use super::setting::{DifficultyRange, set_bindable_double, set_bindable_int};
 use super::{
     DA_AR_RANGE, DA_RANGE, EASY_RETRIES, GameplayMod, MIRROR_TYPE_NAMES, MirrorType, Mod, ModSet,
@@ -14,7 +25,7 @@ use super::{
 pub(super) const DA_DECIMALS: u32 = 1;
 
 /// The step of a number by its decimal places.
-const STEPS: [f64; 3] = [1.0, 0.1, 0.01];
+const STEPS: [f64; 4] = [1.0, 0.1, 0.01, 0.001];
 
 /// The beatmap attribute an unset Difficulty Adjust setting stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,8 +55,11 @@ pub enum SettingKind {
         extended_min: Option<f64>,
         /// See `extended_min`.
         extended_max: Option<f64>,
-        /// `Precision` as decimal places.
+        /// `Precision` as decimal places: the places a value shows.
         decimals: u32,
+        /// `Precision` as a step, where it is not `10^-decimals` (Flashlight's follow delay,
+        /// 120); `None` otherwise.
+        step: Option<f64>,
         /// What an unset value shows: the beatmap's attribute.
         beatmap: Option<DifficultyAttribute>,
     },
@@ -91,6 +105,21 @@ const fn number(default: f64, min: f64, max: f64, decimals: u32) -> SettingKind 
         extended_min: None,
         extended_max: None,
         decimals,
+        step: None,
+        beatmap: None,
+    }
+}
+
+/// A number whose precision is the whole `step`.
+const fn number_step(default: f64, min: f64, max: f64, step: f64) -> SettingKind {
+    SettingKind::Number {
+        default: Some(default),
+        min,
+        max,
+        extended_min: None,
+        extended_max: None,
+        decimals: 0,
+        step: Some(step),
         beatmap: None,
     }
 }
@@ -109,6 +138,7 @@ const fn difficulty(range: DifficultyRange, beatmap: DifficultyAttribute) -> Set
             None => None,
         },
         decimals: DA_DECIMALS,
+        step: None,
         beatmap: Some(beatmap),
     }
 }
@@ -207,6 +237,210 @@ const SUDDEN_DEATH: [SettingInfo; 2] = [
 ];
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModPerfect.cs
 const PERFECT: [SettingInfo; 1] = [toggle("restart", true)];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs
+/// The osu! class declares all three: the follow delay first, then the overridden size
+/// settings.
+const FLASHLIGHT: [SettingInfo; 3] = [
+    info(
+        "follow_delay",
+        number_step(
+            FOLLOW_DELAY.0,
+            FOLLOW_DELAY.1,
+            FOLLOW_DELAY.2,
+            FOLLOW_DELAY.0,
+        ),
+    ),
+    info(
+        "size_multiplier",
+        number(
+            SIZE_MULTIPLIER.0 as f64,
+            SIZE_MULTIPLIER.1 as f64,
+            SIZE_MULTIPLIER.2 as f64,
+            SIZE_DECIMALS,
+        ),
+    ),
+    toggle("combo_based_size", true),
+];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRandom.cs
+// The seed is lazer's number box; the panel has no box yet, so only a score block sets it.
+const RANDOM: [SettingInfo; 1] = [info(
+    "angle_sharpness",
+    number(
+        ANGLE_SHARPNESS.0 as f64,
+        ANGLE_SHARPNESS.1 as f64,
+        ANGLE_SHARPNESS.2 as f64,
+        ANGLE_SHARPNESS_DECIMALS,
+    ),
+)];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs
+// The seed has no box in the panel yet, as Random's.
+const TARGET_PRACTICE: [SettingInfo; 1] = [toggle("metronome", true)];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFailCondition.cs
+const ACCURACY_CHALLENGE: [SettingInfo; 3] = [
+    info(
+        "minimum_accuracy",
+        number(
+            MINIMUM_ACCURACY.0,
+            MINIMUM_ACCURACY.1,
+            MINIMUM_ACCURACY.2,
+            ACCURACY_DECIMALS,
+        ),
+    ),
+    info(
+        "accuracy_judge_mode",
+        SettingKind::Choice {
+            count: ACCURACY_MODE_NAMES.len(),
+            default: 0,
+        },
+    ),
+    toggle("restart", false),
+];
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModApproachDifferent.cs
+const APPROACH_DIFFERENT: [SettingInfo; 2] = [
+    info(
+        "scale",
+        number(
+            APPROACH_SCALE.0 as f64,
+            APPROACH_SCALE.1 as f64,
+            APPROACH_SCALE.2 as f64,
+            APPROACH_SCALE_DECIMALS,
+        ),
+    ),
+    info(
+        "style",
+        SettingKind::Choice {
+            count: ANIMATION_STYLE_NAMES.len(),
+            default: 1,
+        },
+    ),
+];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModNoScope.cs
+const NO_SCOPE: [SettingInfo; 1] = [info(
+    "hidden_combo_count",
+    number(
+        HIDDEN_COMBO_COUNT.0 as f64,
+        HIDDEN_COMBO_COUNT.1 as f64,
+        HIDDEN_COMBO_COUNT.2 as f64,
+        0,
+    ),
+)];
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModWiggle.cs
+const WIGGLE: [SettingInfo; 1] = [info(
+    "strength",
+    number(
+        WIGGLE_STRENGTH.0,
+        WIGGLE_STRENGTH.1,
+        WIGGLE_STRENGTH.2,
+        WIGGLE_STRENGTH_DECIMALS,
+    ),
+)];
+
+/// A strength of Magnetised or Repel under `key`: 0.05 steps.
+const fn pull(key: &'static str) -> [SettingInfo; 1] {
+    [info(
+        key,
+        SettingKind::Number {
+            default: Some(PULL_STRENGTH.0 as f64),
+            min: PULL_STRENGTH.1 as f64,
+            max: PULL_STRENGTH.2 as f64,
+            extended_min: None,
+            extended_max: None,
+            decimals: 2,
+            step: Some(0.05),
+            beatmap: None,
+        },
+    )]
+}
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs
+const BARREL_ROLL: [SettingInfo; 2] = [
+    info(
+        "spin_speed",
+        number(
+            ROLL_SPEED.0,
+            ROLL_SPEED.1,
+            ROLL_SPEED.2,
+            ROLL_SPEED_DECIMALS,
+        ),
+    ),
+    info(
+        "direction",
+        SettingKind::Choice {
+            count: ROTATION_DIRECTION_NAMES.len(),
+            default: 0,
+        },
+    ),
+];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs
+const BLOOM: [SettingInfo; 2] = [
+    info(
+        "max_size_combo_count",
+        number(
+            super::fun::BLOOM_COMBO.0 as f64,
+            super::fun::BLOOM_COMBO.1 as f64,
+            super::fun::BLOOM_COMBO.2 as f64,
+            0,
+        ),
+    ),
+    info(
+        "max_cursor_size",
+        number_step(
+            super::fun::BLOOM_SIZE.0 as f64,
+            super::fun::BLOOM_SIZE.1 as f64,
+            super::fun::BLOOM_SIZE.2 as f64,
+            0.5,
+        ),
+    ),
+];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs
+const DEPTH: [SettingInfo; 2] = [
+    info(
+        "max_depth",
+        number_step(
+            super::fun::MAX_DEPTH.0 as f64,
+            super::fun::MAX_DEPTH.1 as f64,
+            super::fun::MAX_DEPTH.2 as f64,
+            10.0,
+        ),
+    ),
+    toggle("show_approach_circles", true),
+];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModMuted.cs
+/// The combo count's minimum is 1 under inverted muting; setting it clamps.
+const MUTED: [SettingInfo; 4] = [
+    toggle("inverse_muting", false),
+    toggle("enable_metronome", true),
+    info("mute_combo_count", number(100.0, 0.0, 500.0, 0)),
+    toggle("affects_hit_sounds", true),
+];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs
+const MAGNETISED: [SettingInfo; 1] = pull("attraction_strength");
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRepel.cs
+const REPEL: [SettingInfo; 1] = pull("repulsion_strength");
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModGrow.cs
+const GROW: [SettingInfo; 1] = [info(
+    "start_scale",
+    number(
+        GROW_SCALE.0 as f64,
+        GROW_SCALE.1 as f64,
+        GROW_SCALE.2 as f64,
+        GROW_SCALE_DECIMALS,
+    ),
+)];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDeflate.cs
+const DEFLATE: [SettingInfo; 1] = [info(
+    "start_scale",
+    number(
+        DEFLATE_SCALE.0 as f64,
+        DEFLATE_SCALE.1 as f64,
+        DEFLATE_SCALE.2 as f64,
+        DEFLATE_SCALE_DECIMALS,
+    ),
+)];
 
 impl SettingKind {
     /// The bounds of a number: the normal ones, or the extended ones with `extended` on
@@ -232,7 +466,12 @@ impl SettingKind {
     /// The step of one press: the precision of a number, nothing for the other kinds.
     pub fn step(&self) -> Option<f64> {
         match *self {
-            SettingKind::Number { decimals, .. } => STEPS.get(decimals as usize).copied(),
+            SettingKind::Number {
+                decimals,
+                step: None,
+                ..
+            } => STEPS.get(decimals as usize).copied(),
+            SettingKind::Number { step, .. } => step,
             _ => None,
         }
     }
@@ -263,6 +502,21 @@ impl Mod {
             Mod::Mirror { .. } => &MIRROR,
             Mod::SuddenDeath { .. } => &SUDDEN_DEATH,
             Mod::Perfect { .. } => &PERFECT,
+            Mod::Flashlight(_) => &FLASHLIGHT,
+            Mod::Random(_) => &RANDOM,
+            Mod::TargetPractice(_) => &TARGET_PRACTICE,
+            Mod::AccuracyChallenge(_) => &ACCURACY_CHALLENGE,
+            Mod::ApproachDifferent(_) => &APPROACH_DIFFERENT,
+            Mod::NoScope { .. } => &NO_SCOPE,
+            Mod::Wiggle { .. } => &WIGGLE,
+            Mod::Magnetised { .. } => &MAGNETISED,
+            Mod::BarrelRoll { .. } => &BARREL_ROLL,
+            Mod::Muted(_) => &MUTED,
+            Mod::Depth { .. } => &DEPTH,
+            Mod::Bloom { .. } => &BLOOM,
+            Mod::Repel { .. } => &REPEL,
+            Mod::Grow { .. } => &GROW,
+            Mod::Deflate { .. } => &DEFLATE,
             _ => &[],
         }
     }
@@ -319,6 +573,75 @@ impl Mod {
                 },
                 "fail_on_slider_tail",
             ) => Toggle(*fail_on_slider_tail),
+            (Mod::Flashlight(f), "follow_delay") => Number(Some(f.follow_delay)),
+            (Mod::Flashlight(f), "size_multiplier") => {
+                Number(Some(super::float_setting(f.size_multiplier)))
+            }
+            (Mod::Flashlight(f), "combo_based_size") => Toggle(f.combo_based_size),
+            (Mod::TargetPractice(t), "metronome") => Toggle(t.metronome),
+            (Mod::Random(r), "angle_sharpness") => {
+                Number(Some(super::float_setting(r.angle_sharpness)))
+            }
+            (Mod::AccuracyChallenge(a), "minimum_accuracy") => Number(Some(a.minimum_accuracy)),
+            (Mod::AccuracyChallenge(a), "accuracy_judge_mode") => {
+                Choice(match a.accuracy_judge_mode {
+                    AccuracyMode::Undefined(_) => None,
+                    m => Some(m.raw() as usize),
+                })
+            }
+            (Mod::AccuracyChallenge(a), "restart") => Toggle(a.restart),
+            (Mod::ApproachDifferent(a), "scale") => Number(Some(super::float_setting(a.scale))),
+            (Mod::ApproachDifferent(a), "style") => Choice(match a.style {
+                AnimationStyle::Undefined(_) => None,
+                s => Some(s.raw() as usize),
+            }),
+            (Mod::NoScope { hidden_combo_count }, "hidden_combo_count") => {
+                Number(Some(f64::from(*hidden_combo_count)))
+            }
+            (Mod::Wiggle { strength }, "strength") => Number(Some(*strength)),
+            (Mod::BarrelRoll { spin_speed, .. }, "spin_speed") => Number(Some(*spin_speed)),
+            (
+                Mod::Bloom {
+                    max_size_combo_count,
+                    ..
+                },
+                "max_size_combo_count",
+            ) => Number(Some(f64::from(*max_size_combo_count))),
+            (
+                Mod::Bloom {
+                    max_cursor_size, ..
+                },
+                "max_cursor_size",
+            ) => Number(Some(super::float_setting(*max_cursor_size))),
+            (Mod::Depth { max_depth, .. }, "max_depth") => {
+                Number(Some(super::float_setting(*max_depth)))
+            }
+            (
+                Mod::Depth {
+                    show_approach_circles,
+                    ..
+                },
+                "show_approach_circles",
+            ) => Toggle(*show_approach_circles),
+            (Mod::Muted(m), "inverse_muting") => Toggle(m.inverse_muting),
+            (Mod::Muted(m), "enable_metronome") => Toggle(m.enable_metronome),
+            (Mod::Muted(m), "mute_combo_count") => Number(Some(f64::from(m.mute_combo_count))),
+            (Mod::Muted(m), "affects_hit_sounds") => Toggle(m.affects_hit_sounds),
+            (Mod::BarrelRoll { direction, .. }, "direction") => {
+                Choice(usize::try_from(*direction).ok().filter(|d| *d < 2))
+            }
+            (
+                Mod::Magnetised {
+                    attraction_strength: s,
+                }
+                | Mod::Repel {
+                    repulsion_strength: s,
+                },
+                _,
+            ) => Number(Some(super::float_setting(*s))),
+            (Mod::Grow { start_scale } | Mod::Deflate { start_scale }, "start_scale") => {
+                Number(Some(super::float_setting(*start_scale)))
+            }
             _ => return None,
         })
     }
@@ -346,6 +669,10 @@ impl Mod {
                 return false;
             }
             (SettingKind::Number { .. }, SettingState::Number(None)) => SettingValue::Null,
+            (SettingKind::Number { step: Some(_), .. }, SettingState::Number(Some(v))) => {
+                // `set_setting` clamps and rounds to the step.
+                SettingValue::Float(crate::dotnet::clamp(v, low, high))
+            }
             (SettingKind::Number { decimals: 0, .. }, SettingState::Number(Some(v))) => {
                 // `int.CreateTruncating` saturates; NaN gives 0.
                 let v = if v.is_nan() { 0 } else { v.trunc() as i32 };

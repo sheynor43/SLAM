@@ -5,9 +5,7 @@
 use slam_osu::mods::{
     DifficultyAttribute, GameplayMod as _, Mod, ModSet, SettingKind, SettingState, SliderBounds,
 };
-use slam_ui::song_select::{
-    MAX_CHOICES, MAX_SETTING_ROWS, SettingRow, SettingRowKind, SettingValue,
-};
+use slam_ui::song_select::{MAX_SETTING_ROWS, SettingRow, SettingRowKind, SettingValue};
 
 use super::mod_columns;
 use crate::songs::SongFile;
@@ -34,6 +32,21 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-name-mr",
     "song-select-mods-name-sd",
     "song-select-mods-name-pf",
+    "song-select-mods-name-fl",
+    "song-select-mods-name-ac",
+    "song-select-mods-name-rd",
+    "song-select-mods-name-tp",
+    "song-select-mods-name-ad",
+    "song-select-mods-name-ns",
+    "song-select-mods-name-br",
+    "song-select-mods-name-mu",
+    "song-select-mods-name-dp",
+    "song-select-mods-name-bm",
+    "song-select-mods-name-wg",
+    "song-select-mods-name-mg",
+    "song-select-mods-name-rp",
+    "song-select-mods-name-gr",
+    "song-select-mods-name-df",
     "song-select-mods-setting-retries",
     "song-select-mods-setting-speed-decrease",
     "song-select-mods-setting-speed-increase",
@@ -52,10 +65,55 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-setting-reflection",
     "song-select-mods-setting-fail-on-slider-tail",
     "song-select-mods-setting-restart",
+    "song-select-mods-setting-follow-delay",
+    "song-select-mods-setting-size-multiplier",
+    "song-select-mods-setting-combo-based-size",
+    "song-select-mods-setting-minimum-accuracy",
+    "song-select-mods-setting-accuracy-judge-mode",
+    "song-select-mods-setting-angle-sharpness",
+    "song-select-mods-setting-metronome",
     "song-select-mods-mirror-horizontal",
     "song-select-mods-mirror-vertical",
     "song-select-mods-mirror-both",
+    "song-select-mods-accuracy-maximum",
+    "song-select-mods-accuracy-standard",
+    "song-select-mods-setting-scale",
+    "song-select-mods-setting-style",
+    "song-select-mods-setting-hidden-combo-count",
+    "song-select-mods-setting-start-scale",
+    "song-select-mods-setting-strength",
+    "song-select-mods-setting-attraction-strength",
+    "song-select-mods-setting-repulsion-strength",
+    "song-select-mods-setting-roll-speed",
+    "song-select-mods-setting-direction",
+    "song-select-mods-rotation-clockwise",
+    "song-select-mods-rotation-counterclockwise",
+    "song-select-mods-setting-inverse-muting",
+    "song-select-mods-setting-enable-metronome",
+    "song-select-mods-setting-mute-combo-count",
+    "song-select-mods-setting-affects-hit-sounds",
+    "song-select-mods-setting-max-depth",
+    "song-select-mods-setting-show-approach-circles",
+    "song-select-mods-setting-max-size-combo-count",
+    "song-select-mods-setting-max-cursor-size",
+    "song-select-mods-approach-linear",
+    "song-select-mods-approach-gravity",
+    "song-select-mods-approach-in-out-1",
+    "song-select-mods-approach-in-out-2",
+    "song-select-mods-approach-accelerate-1",
+    "song-select-mods-approach-accelerate-2",
+    "song-select-mods-approach-accelerate-3",
+    "song-select-mods-approach-decelerate-1",
+    "song-select-mods-approach-decelerate-2",
+    "song-select-mods-approach-decelerate-3",
 ];
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (MinimumAccuracySlider)
+/// Whether the setting `key` shows as a percentage, as lazer's `SettingsPercentageSlider`:
+/// Accuracy Challenge's minimum accuracy.
+pub(super) fn is_percent(key: &str) -> bool {
+    key == "minimum_accuracy"
+}
 
 /// The key of a mod's name.
 fn name_key(acronym: &str) -> Option<&'static str> {
@@ -71,6 +129,21 @@ fn name_key(acronym: &str) -> Option<&'static str> {
         "MR" => "song-select-mods-name-mr",
         "SD" => "song-select-mods-name-sd",
         "PF" => "song-select-mods-name-pf",
+        "FL" => "song-select-mods-name-fl",
+        "AC" => "song-select-mods-name-ac",
+        "RD" => "song-select-mods-name-rd",
+        "TP" => "song-select-mods-name-tp",
+        "AD" => "song-select-mods-name-ad",
+        "NS" => "song-select-mods-name-ns",
+        "WG" => "song-select-mods-name-wg",
+        "MG" => "song-select-mods-name-mg",
+        "RP" => "song-select-mods-name-rp",
+        "GR" => "song-select-mods-name-gr",
+        "DF" => "song-select-mods-name-df",
+        "BR" => "song-select-mods-name-br",
+        "MU" => "song-select-mods-name-mu",
+        "DP" => "song-select-mods-name-dp",
+        "BM" => "song-select-mods-name-bm",
         _ => return None,
     })
 }
@@ -96,19 +169,66 @@ fn label_key(acronym: &str, key: &str) -> Option<&'static str> {
         (_, "reflection") => "song-select-mods-setting-reflection",
         (_, "fail_on_slider_tail") => "song-select-mods-setting-fail-on-slider-tail",
         (_, "restart") => "song-select-mods-setting-restart",
+        (_, "follow_delay") => "song-select-mods-setting-follow-delay",
+        (_, "size_multiplier") => "song-select-mods-setting-size-multiplier",
+        (_, "combo_based_size") => "song-select-mods-setting-combo-based-size",
+        (_, "minimum_accuracy") => "song-select-mods-setting-minimum-accuracy",
+        (_, "accuracy_judge_mode") => "song-select-mods-setting-accuracy-judge-mode",
+        (_, "angle_sharpness") => "song-select-mods-setting-angle-sharpness",
+        (_, "metronome") => "song-select-mods-setting-metronome",
+        ("AD", "scale") => "song-select-mods-setting-scale",
+        ("AD", "style") => "song-select-mods-setting-style",
+        (_, "hidden_combo_count") => "song-select-mods-setting-hidden-combo-count",
+        (_, "start_scale") => "song-select-mods-setting-start-scale",
+        (_, "strength") => "song-select-mods-setting-strength",
+        (_, "attraction_strength") => "song-select-mods-setting-attraction-strength",
+        (_, "repulsion_strength") => "song-select-mods-setting-repulsion-strength",
+        (_, "spin_speed") => "song-select-mods-setting-roll-speed",
+        (_, "direction") => "song-select-mods-setting-direction",
+        (_, "inverse_muting") => "song-select-mods-setting-inverse-muting",
+        (_, "enable_metronome") => "song-select-mods-setting-enable-metronome",
+        (_, "mute_combo_count") => "song-select-mods-setting-mute-combo-count",
+        (_, "affects_hit_sounds") => "song-select-mods-setting-affects-hit-sounds",
+        (_, "max_depth") => "song-select-mods-setting-max-depth",
+        (_, "show_approach_circles") => "song-select-mods-setting-show-approach-circles",
+        (_, "max_size_combo_count") => "song-select-mods-setting-max-size-combo-count",
+        (_, "max_cursor_size") => "song-select-mods-setting-max-cursor-size",
         _ => return None,
     })
 }
 
 /// The keys of a choice's value names, by raw value.
-fn choice_keys(key: &str) -> [&'static str; MAX_CHOICES] {
+fn choice_keys(key: &str) -> &'static [&'static str] {
     match key {
-        "reflection" => [
+        "reflection" => &[
             "song-select-mods-mirror-horizontal",
             "song-select-mods-mirror-vertical",
             "song-select-mods-mirror-both",
         ],
-        _ => [""; MAX_CHOICES],
+        // By raw value: maximum achievable is 0.
+        "accuracy_judge_mode" => &[
+            "song-select-mods-accuracy-maximum",
+            "song-select-mods-accuracy-standard",
+        ],
+        // Approach Different's styles, by raw value.
+        "style" => &[
+            "song-select-mods-approach-linear",
+            "song-select-mods-approach-gravity",
+            "song-select-mods-approach-in-out-1",
+            "song-select-mods-approach-in-out-2",
+            "song-select-mods-approach-accelerate-1",
+            "song-select-mods-approach-accelerate-2",
+            "song-select-mods-approach-accelerate-3",
+            "song-select-mods-approach-decelerate-1",
+            "song-select-mods-approach-decelerate-2",
+            "song-select-mods-approach-decelerate-3",
+        ],
+        // Barrel Roll's directions, by raw value: clockwise is 0.
+        "direction" => &[
+            "song-select-mods-rotation-clockwise",
+            "song-select-mods-rotation-counterclockwise",
+        ],
+        _ => &[],
     }
 }
 
@@ -192,7 +312,11 @@ impl SettingRows {
                 let Some(kind) = row_kind(m, info.key, info.kind, state, bounds, file) else {
                     continue;
                 };
-                let suffix = if info.key == "speed_change" { "x" } else { "" };
+                let suffix = match info.key {
+                    "speed_change" => "x",
+                    key if is_percent(key) => "%",
+                    _ => "",
+                };
                 let target = Target {
                     acronym,
                     key: info.key,
@@ -250,11 +374,17 @@ fn row_kind(
             // An unset value shows the beatmap's, within the bounds and to the precision.
             let scale = 10f64.powi(decimals as i32);
             let beatmap_value = from_beatmap.map(|v| (v.clamp(low, high) * scale).round() / scale);
+            // A percentage shows a hundred times its value, two places fewer.
+            let (times, decimals) = if is_percent(key) {
+                (100.0, decimals.saturating_sub(2))
+            } else {
+                (1.0, decimals)
+            };
             SettingRowKind::Number {
-                value: value.or(beatmap_value).unwrap_or(low),
-                min: low,
-                max: high,
-                step: kind.step()?,
+                value: value.or(beatmap_value).unwrap_or(low) * times,
+                min: low * times,
+                max: high * times,
+                step: kind.step()? * times,
                 decimals: decimals as u8,
                 unset: value.is_none(),
             }
@@ -263,10 +393,11 @@ fn row_kind(
             SettingRowKind::Toggle { value }
         }
         (SettingKind::Choice { count, .. }, SettingState::Choice(index)) => {
+            let values = choice_keys(key);
             SettingRowKind::Choice {
                 index,
-                count: count.min(MAX_CHOICES),
-                values: choice_keys(key),
+                count: count.min(values.len()),
+                values,
             }
         }
         _ => return None,

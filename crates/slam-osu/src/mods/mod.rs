@@ -10,10 +10,16 @@
 //! [`GameplayMod`]; [`ModSet::playable_beatmap`] runs them in lazer's order.
 
 mod customise;
+mod fun;
 mod hotkeys;
+mod increase;
 mod multiplier;
+mod muted;
+mod random;
 mod select;
+mod set;
 mod setting;
+mod target_practice;
 
 use slam_formats::osr::{ApiMod, OsrError, Replay, ScoreInfo, SettingValue};
 use slam_formats::osu as osu_file;
@@ -26,9 +32,19 @@ use crate::scoring::ScoreRank;
 use setting::DifficultyRange;
 
 pub use customise::{DifficultyAttribute, SettingInfo, SettingKind, SettingState, SliderBounds};
+pub use fun::{
+    AnimationStyle, ApproachDifferentSettings, barrel_roll_rotation, barrel_roll_sin_cos,
+};
 pub use hotkeys::{APPROACH_RATE_STEP, SPEED_STEP, SpeedHotkeys, change_approach_rate};
+pub use increase::{AccuracyChallengeSettings, AccuracyMode, FLASHLIGHT_SIZE, FlashlightSettings};
 pub use multiplier::{MultiplierVersion, TOTAL_SCORE_VERSION_MULTIPLIER_REBALANCE};
-pub use select::{ModType, mods_for};
+pub use muted::{MUTED_START_VOLUME, MUTED_VOLUME_DURATION, MutedSettings};
+pub use random::RandomSettings;
+pub use select::{ModType, mods_for, second_page_mods_for};
+pub use set::ModSet;
+#[cfg(test)]
+use set::legacy;
+pub use target_practice::{TargetPracticeSettings, UNDIM_DURATION};
 
 /// Lazer's `LegacyScoreEncoder.FIRST_LAZER_VERSION`: replays of older versions come from
 /// stable and are played with Classic.
@@ -85,6 +101,10 @@ pub struct MultiplierContext<'a> {
 pub trait GameplayMod {
     /// The mod's acronym, e.g. `DT`.
     fn acronym(&self) -> &str;
+
+    /// Changes the converted objects before the difficulty mods and the defaults
+    /// (lazer's `IApplicableAfterBeatmapConversion`).
+    fn apply_after_conversion(&self, _objects: &mut [OsuHitObject]) {}
 
     /// Changes the difficulty settings before the objects get their defaults
     /// (lazer's `IApplicableToDifficulty`).
@@ -341,10 +361,101 @@ pub enum Mod {
     },
     /// `AT`: the game plays the beatmap, from frames of [`crate::auto`] (ADR-0153).
     Autoplay,
+    /// `CN`: Autoplay with the playfield and the HUD hidden, over the undimmed background.
+    Cinema,
     /// `RX`: the game presses the buttons (ADR-0153).
     Relax,
     /// `AP`: the game moves the cursor (ADR-0153).
     Autopilot,
+    /// `FL`: only the area around the cursor is visible.
+    Flashlight(FlashlightSettings),
+    /// `BL`: blinds close in from the sides as the health rises and open in breaks.
+    Blinds,
+    /// `ST`: once a slider is started, losing it misses its tail.
+    StrictTracking,
+    /// `AC`: the play fails when its accuracy drops too low.
+    AccuracyChallenge(AccuracyChallengeSettings),
+    /// `TP`: the beatmap becomes circles on its beats, placed at random.
+    TargetPractice(TargetPracticeSettings),
+    /// `MU`: the music fades as the combo builds, with a metronome in its place.
+    Muted(MutedSettings),
+    /// `BU`: judgements leave bubbles that swell with the combo; the judgements are hidden.
+    Bubbles,
+    /// `BM`: the cursor grows with the combo.
+    Bloom {
+        /// `max_size_combo_count`: the combo at which the cursor is largest.
+        max_size_combo_count: i32,
+        /// `max_cursor_size`: how many times larger it grows.
+        max_cursor_size: f32,
+    },
+    /// `DP`: circles and sliders come from far away.
+    Depth {
+        /// `max_depth`: how far away objects appear.
+        max_depth: f32,
+        /// `show_approach_circles`: whether circles keep their approach circles.
+        show_approach_circles: bool,
+    },
+    /// `RD`: the objects move to random positions, keeping their spacing.
+    Random(RandomSettings),
+    /// `AL`: the buttons must be pressed in turn.
+    Alternate,
+    /// `SG`: only one button may be pressed.
+    SingleTap,
+    /// `SO`: spinners turn by themselves.
+    SpunOut,
+    /// `TD`: the play was made on a touchscreen; only the rating changes.
+    TouchDevice,
+    /// `SV2`: a stable score set with stable's ScoreV2 scoring, which is not modelled.
+    ScoreV2,
+    /// `AD`: approach circles start at another size and shrink with another easing.
+    ApproachDifferent(ApproachDifferentSettings),
+    /// `NS`: the cursor fades out as the combo grows.
+    NoScope {
+        /// `hidden_combo_count`: the combo at which the cursor is gone; 0: always gone.
+        hidden_combo_count: i32,
+    },
+    /// `SY`: objects take the colour of their beat division.
+    Synesthesia,
+    /// `TR`: objects come in from an offset that turns from one object to the next.
+    Transform,
+    /// `WG`: objects jump about their positions until they start, sliders and spinners
+    /// until they end.
+    Wiggle {
+        /// `strength`: how far they jump, a multiple of 7 osu!pixels.
+        strength: f64,
+    },
+    /// `MG`: circles and sliders are drawn to the cursor.
+    Magnetised {
+        /// `attraction_strength`: how strong the pull is.
+        attraction_strength: f32,
+    },
+    /// `RP`: circles and sliders run from the cursor.
+    Repel {
+        /// `repulsion_strength`: how strong the push is.
+        repulsion_strength: f32,
+    },
+    /// `FR`: every object of a combo appears with its first, approach circles at the usual
+    /// speed.
+    FreezeFrame,
+    /// `BR`: the playfield turns on a wheel.
+    BarrelRoll {
+        /// `spin_speed`: turns a minute.
+        spin_speed: f64,
+        /// `direction`: lazer's `RotationDirection`, 1 for counterclockwise, as read.
+        direction: i32,
+    },
+    /// `SI`: circles spin in and sliders grow in, without approach circles.
+    SpinIn,
+    /// `GR`: objects grow to their size over the preempt, without approach circles.
+    Grow {
+        /// `start_scale`: the size they start at.
+        start_scale: f32,
+    },
+    /// `DF`: objects shrink to their size over the preempt, without approach circles.
+    Deflate {
+        /// `start_scale`: the size they start at.
+        start_scale: f32,
+    },
     /// Any other acronym: kept with its raw settings, has no effect. A set with such a mod
     /// is not [`supported`](ModSet::is_supported).
     Other {
@@ -397,8 +508,57 @@ impl Mod {
             },
             "PF" => Mod::Perfect { restart: true },
             "AT" => Mod::Autoplay,
+            "CN" => Mod::Cinema,
             "RX" => Mod::Relax,
             "AP" => Mod::Autopilot,
+            "FL" => Mod::Flashlight(FlashlightSettings::default()),
+            "BL" => Mod::Blinds,
+            "ST" => Mod::StrictTracking,
+            "AC" => Mod::AccuracyChallenge(AccuracyChallengeSettings::default()),
+            "TP" => Mod::TargetPractice(TargetPracticeSettings::default()),
+            "MU" => Mod::Muted(MutedSettings::default()),
+            "BU" => Mod::Bubbles,
+            "BM" => Mod::Bloom {
+                max_size_combo_count: fun::BLOOM_COMBO.0,
+                max_cursor_size: fun::BLOOM_SIZE.0,
+            },
+            "DP" => Mod::Depth {
+                max_depth: fun::MAX_DEPTH.0,
+                show_approach_circles: true,
+            },
+            "RD" => Mod::Random(RandomSettings::default()),
+            "AL" => Mod::Alternate,
+            "SG" => Mod::SingleTap,
+            "SO" => Mod::SpunOut,
+            "TD" => Mod::TouchDevice,
+            "SV2" => Mod::ScoreV2,
+            "AD" => Mod::ApproachDifferent(ApproachDifferentSettings::default()),
+            "NS" => Mod::NoScope {
+                hidden_combo_count: fun::HIDDEN_COMBO_COUNT.0,
+            },
+            "SY" => Mod::Synesthesia,
+            "TR" => Mod::Transform,
+            "WG" => Mod::Wiggle {
+                strength: fun::WIGGLE_STRENGTH_INITIAL,
+            },
+            "MG" => Mod::Magnetised {
+                attraction_strength: fun::PULL_STRENGTH.0,
+            },
+            "RP" => Mod::Repel {
+                repulsion_strength: fun::PULL_STRENGTH.0,
+            },
+            "FR" => Mod::FreezeFrame,
+            "BR" => Mod::BarrelRoll {
+                spin_speed: fun::ROLL_SPEED.0,
+                direction: 0,
+            },
+            "SI" => Mod::SpinIn,
+            "GR" => Mod::Grow {
+                start_scale: fun::GROW_SCALE.0,
+            },
+            "DF" => Mod::Deflate {
+                start_scale: fun::DEFLATE_SCALE.0,
+            },
             _ => Mod::Other {
                 acronym: acronym.to_owned(),
                 settings: Vec::new(),
@@ -520,6 +680,69 @@ impl Mod {
                 },
                 "fail_on_slider_tail",
             ) => store(fail_on_slider_tail, bindable_bool()),
+            (Mod::Flashlight(f), key) => f.set(key, value),
+            (Mod::Random(r), key) => r.set(key, value),
+            (Mod::TargetPractice(t), key) => t.set(key, value),
+            (Mod::Muted(m), key) => m.set(key, value),
+            (
+                Mod::Bloom {
+                    max_size_combo_count,
+                    ..
+                },
+                "max_size_combo_count",
+            ) => fun::set_bloom_combo(max_size_combo_count, value),
+            (
+                Mod::Bloom {
+                    max_cursor_size, ..
+                },
+                "max_cursor_size",
+            ) => fun::set_bloom_size(max_cursor_size, value),
+            (Mod::Depth { max_depth, .. }, "max_depth") => fun::set_max_depth(max_depth, value),
+            (
+                Mod::Depth {
+                    show_approach_circles,
+                    ..
+                },
+                "show_approach_circles",
+            ) => setting::to_bool(value, true)
+                .map(|v| *show_approach_circles = v)
+                .is_some(),
+            (Mod::AccuracyChallenge(a), key) => a.set(key, value),
+            (Mod::ApproachDifferent(a), key) => a.set(key, value),
+            (Mod::NoScope { hidden_combo_count }, "hidden_combo_count") => {
+                fun::set_hidden_combo_count(hidden_combo_count, value)
+            }
+            (Mod::Wiggle { strength }, "strength") => fun::set_wiggle_strength(strength, value),
+            (Mod::BarrelRoll { spin_speed, .. }, "spin_speed") => {
+                fun::set_roll_speed(spin_speed, value)
+            }
+            (Mod::BarrelRoll { direction, .. }, "direction") => {
+                fun::set_roll_direction(direction, value)
+            }
+            (
+                Mod::Magnetised {
+                    attraction_strength: strength,
+                },
+                "attraction_strength",
+            )
+            | (
+                Mod::Repel {
+                    repulsion_strength: strength,
+                },
+                "repulsion_strength",
+            ) => fun::set_pull_strength(strength, value),
+            (Mod::Grow { start_scale }, "start_scale") => fun::set_start_scale(
+                start_scale,
+                value,
+                fun::GROW_SCALE,
+                fun::GROW_SCALE_DECIMALS,
+            ),
+            (Mod::Deflate { start_scale }, "start_scale") => fun::set_start_scale(
+                start_scale,
+                value,
+                fun::DEFLATE_SCALE,
+                fun::DEFLATE_SCALE_DECIMALS,
+            ),
             _ => false,
         }
     }
@@ -606,6 +829,102 @@ impl Mod {
                 }
             }
             Mod::Perfect { restart: false } => push("restart", SettingValue::Bool(false)),
+            Mod::Flashlight(f) => f.push_settings(&mut push),
+            Mod::Random(r) => r.push_settings(&mut push),
+            Mod::TargetPractice(t) => t.push_settings(&mut push),
+            Mod::Muted(m) => m.push_settings(&mut push),
+            Mod::Bloom {
+                max_size_combo_count,
+                max_cursor_size,
+            } => {
+                if *max_size_combo_count != fun::BLOOM_COMBO.0 {
+                    push(
+                        "max_size_combo_count",
+                        SettingValue::Int(i64::from(*max_size_combo_count)),
+                    );
+                }
+                if *max_cursor_size != fun::BLOOM_SIZE.0 {
+                    push(
+                        "max_cursor_size",
+                        SettingValue::Float(float_setting(*max_cursor_size)),
+                    );
+                }
+            }
+            Mod::Depth {
+                max_depth,
+                show_approach_circles,
+            } => {
+                if *max_depth != fun::MAX_DEPTH.0 {
+                    push("max_depth", SettingValue::Float(float_setting(*max_depth)));
+                }
+                if !show_approach_circles {
+                    push("show_approach_circles", SettingValue::Bool(false));
+                }
+            }
+            Mod::AccuracyChallenge(a) => a.push_settings(&mut push),
+            Mod::ApproachDifferent(a) => a.push_settings(&mut push),
+            Mod::NoScope { hidden_combo_count }
+                if *hidden_combo_count != fun::HIDDEN_COMBO_COUNT.0 =>
+            {
+                push(
+                    "hidden_combo_count",
+                    SettingValue::Int(i64::from(*hidden_combo_count)),
+                );
+            }
+            Mod::Wiggle { strength } if fun::wiggle_strength_changed(*strength) => {
+                push("strength", SettingValue::Float(*strength));
+            }
+            Mod::BarrelRoll {
+                spin_speed,
+                direction,
+            } => {
+                if fun::roll_speed_changed(*spin_speed) {
+                    push("spin_speed", SettingValue::Float(*spin_speed));
+                }
+                if *direction != 0 {
+                    push("direction", SettingValue::Int(i64::from(*direction)));
+                }
+            }
+            Mod::Magnetised {
+                attraction_strength,
+            } if fun::pull_strength_changed(*attraction_strength) => {
+                push(
+                    "attraction_strength",
+                    SettingValue::Float(float_setting(*attraction_strength)),
+                );
+            }
+            Mod::Repel { repulsion_strength }
+                if fun::pull_strength_changed(*repulsion_strength) =>
+            {
+                push(
+                    "repulsion_strength",
+                    SettingValue::Float(float_setting(*repulsion_strength)),
+                );
+            }
+            Mod::Grow { start_scale }
+                if fun::start_scale_changed(
+                    *start_scale,
+                    fun::GROW_SCALE,
+                    fun::GROW_SCALE_DECIMALS,
+                ) =>
+            {
+                push(
+                    "start_scale",
+                    SettingValue::Float(float_setting(*start_scale)),
+                );
+            }
+            Mod::Deflate { start_scale }
+                if fun::start_scale_changed(
+                    *start_scale,
+                    fun::DEFLATE_SCALE,
+                    fun::DEFLATE_SCALE_DECIMALS,
+                ) =>
+            {
+                push(
+                    "start_scale",
+                    SettingValue::Float(float_setting(*start_scale)),
+                );
+            }
             Mod::Other { settings, .. } => out.clone_from(settings),
             _ => {}
         }
@@ -628,7 +947,8 @@ impl Mod {
 
     /// Whether SLAM implements this mod.
     pub fn is_supported(&self) -> bool {
-        !matches!(self, Mod::Other { .. })
+        // Stable's ScoreV2 scores and judges differently, which SLAM does not model.
+        !matches!(self, Mod::Other { .. } | Mod::ScoreV2)
     }
 
     /// Whether this mod and `other` cannot be selected together: the same mod, or one lists
@@ -640,9 +960,11 @@ impl Mod {
     }
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/*.cs, osu.Game/Rulesets/Mods/*.cs (IncompatibleMods)
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs, OsuModBlinds.cs, OsuModStrictTracking.cs, OsuModClassic.cs (IncompatibleMods)
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs, ModPerfect.cs, ModEasyWithExtraLives.cs, ModNoFail.cs (IncompatibleMods)
     /// Whether `other` is of a type in this mod's `IncompatibleMods`. Types lazer lists that
-    /// have no variant here (Cinema, Target Practice, Accuracy Challenge, Depth, ...) are left
-    /// out; [`Mod::Other`] lists nothing and is listed by nothing.
+    /// have no variant here (Touch Device, Bloom, ...) are left out;
+    /// [`Mod::Other`] lists nothing and is listed by nothing.
     fn lists_incompatible(&self, other: &Mod) -> bool {
         use Mod::*;
         let rate_adjust = |m: &Mod| {
@@ -652,31 +974,197 @@ impl Mod {
             )
         };
         match self {
-            // `ModFailCondition`.
-            NoFail => matches!(other, SuddenDeath { .. } | Perfect { .. }),
-            SuddenDeath { .. } => matches!(other, NoFail | Perfect { .. }),
-            Perfect { .. } => matches!(other, NoFail | SuddenDeath { .. }),
-            Easy { .. } => matches!(other, HardRock | DifficultyAdjust(_)),
+            // `ModFailCondition`, Accuracy Challenge among them.
+            // Cinema lists `ModNoFail` and `ModFailCondition`.
+            NoFail => matches!(
+                other,
+                SuddenDeath { .. } | Perfect { .. } | AccuracyChallenge(_) | Cinema
+            ),
+            SuddenDeath { .. } => {
+                matches!(other, NoFail | Perfect { .. } | TargetPractice(_) | Cinema)
+            }
+            Perfect { .. } => matches!(
+                other,
+                NoFail | SuddenDeath { .. } | AccuracyChallenge(_) | Cinema
+            ),
+            AccuracyChallenge(_) => {
+                matches!(other, NoFail | Easy { .. } | Perfect { .. } | Cinema)
+            }
+            Easy { .. } => matches!(other, HardRock | DifficultyAdjust(_) | AccuracyChallenge(_)),
             HardRock => matches!(other, Easy { .. } | DifficultyAdjust(_) | Mirror { .. }),
-            DifficultyAdjust(_) => matches!(other, Easy { .. } | HardRock),
+            DifficultyAdjust(_) => matches!(other, Easy { .. } | HardRock | TargetPractice(_)),
             Mirror { .. } => matches!(other, HardRock),
             // `IRequiresApproachCircles` (Traceable) and `IHidesApproachCircles` (Hidden).
-            Hidden { .. } => matches!(other, Traceable),
-            Traceable => matches!(other, Hidden { .. }),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModHidden.cs, OsuModApproachDifferent.cs (IncompatibleMods)
+            // `IRequiresApproachCircles` is Traceable and Approach Different.
+            Hidden { .. } => {
+                matches!(
+                    other,
+                    Traceable | ApproachDifferent(_) | SpinIn | FreezeFrame
+                )
+            }
+            // `IHidesApproachCircles` is Hidden, Spin In, Grow and Deflate.
+            ApproachDifferent(_) => matches!(
+                other,
+                Hidden { .. } | SpinIn | Grow { .. } | Deflate { .. } | FreezeFrame
+            ),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFreezeFrame.cs (IncompatibleMods)
+            // It also lists Depth, whose own list holds it.
+            FreezeFrame => matches!(other, ApproachDifferent(_) | Transform | Hidden { .. }),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpinIn.cs, OsuModObjectScaleTween.cs (IncompatibleMods)
+            // Both also list Depth, whose own list holds them.
+            SpinIn => matches!(
+                other,
+                Traceable | ApproachDifferent(_) | Grow { .. } | Deflate { .. } | Hidden { .. }
+            ),
+            Grow { .. } | Deflate { .. } => matches!(
+                other,
+                Traceable | ApproachDifferent(_) | SpinIn | Grow { .. } | Deflate { .. }
+            ),
+            Traceable => matches!(
+                other,
+                Hidden { .. } | TargetPractice(_) | SpinIn | Grow { .. } | Deflate { .. }
+            ),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTransform.cs, OsuModWiggle.cs (IncompatibleMods)
+            // Both also list Depth, whose own list holds them.
+            // Wiggle lists `OsuModAutoplay`, which Cinema is not.
+            Transform => matches!(
+                other,
+                Wiggle { .. } | Magnetised { .. } | Repel { .. } | FreezeFrame
+            ),
+            Wiggle { .. } => matches!(
+                other,
+                Autoplay | Transform | Magnetised { .. } | Repel { .. }
+            ),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs, OsuModRepel.cs (IncompatibleMods)
+            // Both list `ModAutoplay`, Cinema among them, and Depth, whose own list holds them.
+            Magnetised { .. } => matches!(
+                other,
+                Autopilot
+                    | Wiggle { .. }
+                    | Transform
+                    | Autoplay
+                    | Cinema
+                    | Relax
+                    | Repel { .. }
+                    | Bubbles
+            ),
+            Repel { .. } => matches!(
+                other,
+                Autopilot
+                    | Wiggle { .. }
+                    | Transform
+                    | Autoplay
+                    | Cinema
+                    | Magnetised { .. }
+                    | Bubbles
+            ),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (IncompatibleMods)
+            // `OsuModAutoplay` (not Cinema), Magnetised, Repel, Freeze Frame, and every
+            // `ModWithVisibilityAdjustment`: Hidden, Traceable, Target Practice, Spin In, Grow,
+            // Deflate, Transform, Wiggle and Depth itself.
+            Depth { .. } => matches!(
+                other,
+                Autoplay
+                    | Magnetised { .. }
+                    | Repel { .. }
+                    | FreezeFrame
+                    | Hidden { .. }
+                    | Traceable
+                    | TargetPractice(_)
+                    | SpinIn
+                    | Grow { .. }
+                    | Deflate { .. }
+                    | Transform
+                    | Wiggle { .. }
+                    | Depth { .. }
+            ),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs, OsuModBarrelRoll.cs (IncompatibleMods)
+            Bubbles => matches!(other, BarrelRoll { .. } | Magnetised { .. } | Repel { .. }),
+            BarrelRoll { .. } => matches!(other, Bubbles),
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, OsuModAutopilot.cs (IncompatibleMods)
-            Autoplay => matches!(other, Relax | Autopilot),
-            Relax => matches!(other, Autoplay | Autopilot),
-            Autopilot => matches!(other, Autoplay | Relax),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, InputBlockingMod.cs, OsuModAlternate.cs, OsuModSingleTap.cs (IncompatibleMods)
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpunOut.cs (IncompatibleMods)
+            Autoplay => matches!(
+                other,
+                Relax
+                    | Autopilot
+                    | Alternate
+                    | SingleTap
+                    | SpunOut
+                    | Wiggle { .. }
+                    | Magnetised { .. }
+                    | Repel { .. }
+                    | Cinema
+                    | TouchDevice
+            ),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTouchDevice.cs, osu.Game.Rulesets.Osu/Mods/OsuModTouchDevice.cs (IncompatibleMods)
+            // `ICreateReplayData` is Autoplay and Cinema; Bloom has no variant yet.
+            TouchDevice => matches!(other, Autoplay | Cinema | Autopilot),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModCinema.cs, osu.Game.Rulesets.Osu/Mods/OsuModCinema.cs (IncompatibleMods)
+            // Cinema is an Autoplay: what lists `ModAutoplay` excludes it too.
+            Cinema => matches!(
+                other,
+                Autoplay
+                    | Relax
+                    | NoFail
+                    | SuddenDeath { .. }
+                    | Perfect { .. }
+                    | AccuracyChallenge(_)
+                    | Autopilot
+                    | SpunOut
+                    | Alternate
+                    | SingleTap
+                    | TouchDevice
+            ),
+            Relax => matches!(
+                other,
+                Autoplay | Cinema | Autopilot | Magnetised { .. } | Alternate | SingleTap
+            ),
+            Random(_) => matches!(other, TargetPractice(_)),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (IncompatibleMods)
+            // `IRequiresApproachCircles` is Traceable; Depth's own list holds it.
+            TargetPractice(_) => matches!(
+                other,
+                Traceable
+                    | ApproachDifferent(_)
+                    | Random(_)
+                    | StrictTracking
+                    | SuddenDeath { .. }
+                    | DifficultyAdjust(_)
+                    | SpunOut
+            ),
+            SpunOut => matches!(other, Autoplay | Cinema | Autopilot | TargetPractice(_)),
+            Alternate => matches!(other, Autoplay | Cinema | Relax | SingleTap),
+            SingleTap => matches!(other, Autoplay | Cinema | Relax | Alternate),
+            Autopilot => matches!(
+                other,
+                Autoplay
+                    | Cinema
+                    | Relax
+                    | SpunOut
+                    | Magnetised { .. }
+                    | Repel { .. }
+                    | TouchDevice
+            ),
             // `ModRateAdjust` lists itself.
             HalfTime(_) | Daycore { .. } | DoubleTime(_) | Nightcore { .. } => rate_adjust(other),
-            Classic(_) | Other { .. } => false,
+            Flashlight(_) => matches!(other, Blinds),
+            Blinds => matches!(other, Flashlight(_)),
+            StrictTracking => matches!(other, Classic(_) | TargetPractice(_)),
+            Classic(_) => matches!(other, StrictTracking),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs, OsuModNoScope.cs (IncompatibleMods)
+            Bloom { .. } => matches!(other, Flashlight(_) | NoScope { .. } | TouchDevice),
+            NoScope { .. } => matches!(other, Bloom { .. }),
+            // Synesthesia and Muted list nothing.
+            Synesthesia | Muted(_) | ScoreV2 | Other { .. } => false,
         }
     }
 }
 
 /// A `float` setting as the `double` that Newtonsoft's text of it (the shortest round-trip
 /// form) reads back as, so a written block shows `8.3`, not `8.300000190734863`.
-fn float_setting(v: f32) -> f64 {
+pub(super) fn float_setting(v: f32) -> f64 {
     if v.is_finite() {
         v.to_string().parse().unwrap_or(f64::from(v))
     } else {
@@ -702,14 +1190,55 @@ impl GameplayMod for Mod {
             Mod::SuddenDeath { .. } => "SD",
             Mod::Perfect { .. } => "PF",
             Mod::Autoplay => "AT",
+            Mod::Cinema => "CN",
             Mod::Relax => "RX",
             Mod::Autopilot => "AP",
+            Mod::Flashlight(_) => "FL",
+            Mod::Blinds => "BL",
+            Mod::StrictTracking => "ST",
+            Mod::AccuracyChallenge(_) => "AC",
+            Mod::TargetPractice(_) => "TP",
+            Mod::Muted(_) => "MU",
+            Mod::Bubbles => "BU",
+            Mod::Bloom { .. } => "BM",
+            Mod::Depth { .. } => "DP",
+            Mod::Random(_) => "RD",
+            Mod::Alternate => "AL",
+            Mod::SingleTap => "SG",
+            Mod::SpunOut => "SO",
+            Mod::TouchDevice => "TD",
+            Mod::ScoreV2 => "SV2",
+            Mod::ApproachDifferent(_) => "AD",
+            Mod::NoScope { .. } => "NS",
+            Mod::Synesthesia => "SY",
+            Mod::Transform => "TR",
+            Mod::Wiggle { .. } => "WG",
+            Mod::Magnetised { .. } => "MG",
+            Mod::Repel { .. } => "RP",
+            Mod::FreezeFrame => "FR",
+            Mod::BarrelRoll { .. } => "BR",
+            Mod::SpinIn => "SI",
+            Mod::Grow { .. } => "GR",
+            Mod::Deflate { .. } => "DF",
             Mod::Other { acronym, .. } => acronym,
         }
     }
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModHardRock.cs (ApplyToDifficulty)
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModHardRock.cs (ApplyToDifficulty)
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModStrictTracking.cs (ApplyToBeatmap, StrictTrackingSlider)
+    fn apply_after_conversion(&self, objects: &mut [OsuHitObject]) {
+        if let Mod::StrictTracking = self {
+            // Lazer swaps each slider for a copy that does not copy `GenerateTicks`, so the
+            // copies make ticks even where the beat length turned them off.
+            for object in objects {
+                if let OsuHitObjectKind::Slider(slider) = &mut object.kind {
+                    slider.generate_ticks = true;
+                }
+            }
+        }
+    }
+
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModEasy.cs (ApplyToDifficulty)
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModEasy.cs (ApplyToDifficulty)
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModDifficultyAdjust.cs (ApplySettings)
@@ -746,6 +1275,9 @@ impl GameplayMod for Mod {
                     difficulty.approach_rate = v;
                 }
             }
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyToDifficulty)
+            // A longer preempt.
+            Mod::TargetPractice(_) => difficulty.approach_rate *= 0.5,
             _ => {}
         }
     }
@@ -770,6 +1302,15 @@ impl GameplayMod for Mod {
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModHidden.cs (ApplyToBeatmap)
     fn apply_to_beatmap(&mut self, beatmap: &mut Beatmap) {
+        if let Mod::Random(random) = self {
+            random.apply(beatmap);
+        }
+        if let Mod::TargetPractice(practice) = self {
+            practice.apply(beatmap);
+        }
+        if let Mod::FreezeFrame = self {
+            fun::freeze_frame(beatmap);
+        }
         if let Mod::Hidden { .. } = self {
             for object in &mut beatmap.hit_objects {
                 // Sliders keep their default fade-in to match stable; their nested objects do not.
@@ -811,7 +1352,8 @@ impl GameplayMod for Mod {
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModEasyWithExtraLives.cs (PerformFail)
     fn perform_fail(&mut self, health: &mut f64) -> bool {
         match self {
-            Mod::NoFail => false,
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModCinema.cs (PerformFail)
+            Mod::NoFail | Mod::Cinema => false,
             Mod::Easy {
                 retries,
                 lives_used,
@@ -844,6 +1386,8 @@ impl GameplayMod for Mod {
                 }
                 fail_on_slider_tail && target == Target::SliderTail && !result.is_hit()
             }
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyToHealthProcessor)
+            Mod::TargetPractice(_) => result.affects_combo() && !result.is_hit(),
             Mod::Perfect { .. } => {
                 let relevant = |r: HitResult| r.affects_accuracy() || r.affects_combo();
                 let max = judgement.max_result;
@@ -857,15 +1401,17 @@ impl GameplayMod for Mod {
     fn restart_on_fail(&self) -> bool {
         match *self {
             Mod::SuddenDeath { restart, .. } | Mod::Perfect { restart } => restart,
+            Mod::AccuracyChallenge(a) => a.restart,
             _ => false,
         }
     }
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModHidden.cs (AdjustRank)
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs (AdjustRank)
     fn adjust_rank(&self, rank: ScoreRank, _accuracy: f64) -> ScoreRank {
         match (self, rank) {
-            (Mod::Hidden { .. }, ScoreRank::X) => ScoreRank::XH,
-            (Mod::Hidden { .. }, ScoreRank::S) => ScoreRank::SH,
+            (Mod::Hidden { .. } | Mod::Flashlight(_), ScoreRank::X) => ScoreRank::XH,
+            (Mod::Hidden { .. } | Mod::Flashlight(_), ScoreRank::S) => ScoreRank::SH,
             _ => rank,
         }
     }
@@ -887,6 +1433,12 @@ impl GameplayMod for Mod {
                 Mod::Classic(_) => 0.96,
                 Mod::DifficultyAdjust(_) => 0.5,
                 Mod::Relax | Mod::Autopilot => 0.1,
+                Mod::Flashlight(_) if self.uses_default_configuration() => 1.12,
+                Mod::Blinds => 1.12,
+                Mod::TargetPractice(_) => 0.1,
+                Mod::SpunOut => 0.9,
+                Mod::Synesthesia => 0.8,
+                Mod::Magnetised { .. } => 0.5,
                 _ => 1.0,
             },
             MultiplierVersion::V2 => match self {
@@ -898,11 +1450,13 @@ impl GameplayMod for Mod {
                 Mod::HardRock => 1.09,
                 Mod::DoubleTime(RateAdjust { speed_change, .. })
                 | Mod::Nightcore { speed_change } => double_time_v2(*speed_change),
-                // No supported mod forms a combination with Hidden.
+                // The combinations with Hidden or Traceable are in `ModSet::score_multiplier`.
                 Mod::Hidden {
                     only_fade_approach_circles,
                 } => hidden_v2(*only_fade_approach_circles, false),
                 Mod::Traceable => 1.02,
+                Mod::Flashlight(f) => f.multiplier_v2(),
+                Mod::Blinds => BLINDS_V2,
                 Mod::DifficultyAdjust(d) => {
                     difficulty_adjust_v2(d, context.difficulty_without_mods)
                 }
@@ -914,299 +1468,25 @@ impl GameplayMod for Mod {
                     }
                 }
                 Mod::Relax | Mod::Autopilot => 0.1,
+                Mod::Random(_) => 0.7,
+                Mod::TargetPractice(_) => 0.01,
+                Mod::SpunOut => 0.95,
+                Mod::ApproachDifferent(_) => 0.7,
+                Mod::Synesthesia => 0.99,
+                // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs (Magnetised)
+                Mod::Magnetised {
+                    attraction_strength,
+                } => 0.7 - f64::from(*attraction_strength) * 0.6,
+                Mod::Deflate { start_scale } => fun::deflate_multiplier(*start_scale),
                 _ => 1.0,
             },
         }
     }
 }
 
-// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Beatmaps/Legacy/LegacyMods.cs
-/// Bits of stable's mods bitmask that lazer converts for osu!standard.
-mod legacy {
-    pub const NO_FAIL: u32 = 1;
-    pub const EASY: u32 = 1 << 1;
-    pub const TOUCH_DEVICE: u32 = 1 << 2;
-    pub const HIDDEN: u32 = 1 << 3;
-    pub const HARD_ROCK: u32 = 1 << 4;
-    pub const SUDDEN_DEATH: u32 = 1 << 5;
-    pub const DOUBLE_TIME: u32 = 1 << 6;
-    pub const RELAX: u32 = 1 << 7;
-    pub const HALF_TIME: u32 = 1 << 8;
-    pub const NIGHTCORE: u32 = 1 << 9;
-    pub const FLASHLIGHT: u32 = 1 << 10;
-    pub const AUTOPLAY: u32 = 1 << 11;
-    pub const SPUN_OUT: u32 = 1 << 12;
-    pub const AUTOPILOT: u32 = 1 << 13;
-    pub const PERFECT: u32 = 1 << 14;
-    pub const CINEMA: u32 = 1 << 22;
-    pub const TARGET: u32 = 1 << 23;
-    pub const SCORE_V2: u32 = 1 << 29;
-}
-
-/// The mods of a play, in order.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct ModSet {
-    mods: Vec<Mod>,
-}
-
-impl ModSet {
-    /// A set of the given mods; each acronym may appear once (in any letter case).
-    pub fn new(mods: Vec<Mod>) -> Result<ModSet, ModError> {
-        for (i, m) in mods.iter().enumerate() {
-            let same = |other: &Mod| other.acronym().eq_ignore_ascii_case(m.acronym());
-            if mods[..i].iter().any(same) {
-                return Err(ModError::Duplicate(m.acronym().to_owned()));
-            }
-        }
-        Ok(ModSet { mods })
-    }
-
-    /// The mods of a lazer score block, in order.
-    pub fn from_api(mods: &[ApiMod]) -> Result<ModSet, ModError> {
-        ModSet::new(mods.iter().map(Mod::from_api).collect())
-    }
-
-    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/OsuRuleset.cs (ConvertFromLegacyMods)
-    /// The mods of stable's bitmask, in lazer's order. Nightcore implies Double Time and
-    /// Perfect implies Sudden Death, as in stable; bits lazer does not convert for
-    /// osu!standard (keys, Fade In, Random, Mirror, ...) are ignored.
-    pub fn from_legacy(mask: u32) -> ModSet {
-        use legacy::*;
-        let has = |bit: u32| mask & bit != 0;
-        let mut mods = Vec::new();
-        let mut add = |acronym: &str| mods.push(Mod::from_acronym(acronym));
-
-        if has(NIGHTCORE) {
-            add("NC");
-        } else if has(DOUBLE_TIME) {
-            add("DT");
-        }
-        if has(PERFECT) {
-            add("PF");
-        } else if has(SUDDEN_DEATH) {
-            add("SD");
-        }
-        if has(AUTOPILOT) {
-            add("AP");
-        }
-        if has(CINEMA) {
-            add("CN");
-        } else if has(AUTOPLAY) {
-            add("AT");
-        }
-        let rest = [
-            (EASY, "EZ"),
-            (FLASHLIGHT, "FL"),
-            (HALF_TIME, "HT"),
-            (HARD_ROCK, "HR"),
-            (HIDDEN, "HD"),
-            (NO_FAIL, "NF"),
-            (RELAX, "RX"),
-            (SPUN_OUT, "SO"),
-            (TARGET, "TP"),
-            (TOUCH_DEVICE, "TD"),
-            (SCORE_V2, "SV2"),
-        ];
-        for (bit, acronym) in rest {
-            if has(bit) {
-                add(acronym);
-            }
-        }
-        ModSet { mods }
-    }
-
-    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Ruleset.cs (ConvertToLegacyMods)
-    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/OsuRuleset.cs (ConvertToLegacyMods)
-    /// Stable's bitmask of the set, as lazer writes it into a replay. Nightcore adds Double
-    /// Time, Perfect adds Sudden Death and Cinema adds Autoplay; mods without a bit (Classic,
-    /// Daycore, Traceable, ...) add nothing, and rate mods give their bit at any speed.
-    pub fn to_legacy(&self) -> u32 {
-        use legacy::*;
-        self.mods
-            .iter()
-            .map(|m| match m.acronym() {
-                "NF" => NO_FAIL,
-                "EZ" => EASY,
-                "HD" => HIDDEN,
-                "HR" => HARD_ROCK,
-                "PF" => PERFECT | SUDDEN_DEATH,
-                "SD" => SUDDEN_DEATH,
-                "NC" => NIGHTCORE | DOUBLE_TIME,
-                "DT" => DOUBLE_TIME,
-                "RX" => RELAX,
-                "HT" => HALF_TIME,
-                "FL" => FLASHLIGHT,
-                "CN" => CINEMA | AUTOPLAY,
-                "AT" => AUTOPLAY,
-                "SV2" => SCORE_V2,
-                "AP" => AUTOPILOT,
-                "SO" => SPUN_OUT,
-                "TP" => TARGET,
-                "TD" => TOUCH_DEVICE,
-                _ => 0,
-            })
-            .fold(0, |mask, bit| mask | bit)
-    }
-
-    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Scoring/Legacy/LegacyScoreDecoder.cs (Parse)
-    /// The mods of a replay from its parts: the score block's mods when it has a non-empty
-    /// block, otherwise the bitmask, plus Classic for versions before lazer. The version is
-    /// not checked against the block: the `.osr` decoder reads a block only from versions that
-    /// have one.
-    pub fn from_replay_parts(
-        version: i32,
-        legacy_mask: u32,
-        score_info: Option<&ScoreInfo>,
-    ) -> Result<ModSet, ModError> {
-        if let Some(info) = score_info {
-            return ModSet::from_api(&info.mods);
-        }
-        let mut set = ModSet::from_legacy(legacy_mask);
-        if version < FIRST_LAZER_VERSION {
-            set.mods.push(Mod::Classic(ClassicSettings::default()));
-        }
-        Ok(set)
-    }
-
-    /// The mods of a decoded replay, see [`ModSet::from_replay_parts`].
-    pub fn from_replay(replay: &Replay) -> Result<ModSet, ModError> {
-        let info = replay.score_info()?;
-        ModSet::from_replay_parts(replay.version, replay.mods, info.as_ref())
-    }
-
-    /// The playable beatmap of a decoded `.osu` file with these mods applied, see
-    /// [`Beatmap::from_file_with_mods`]. Mods may keep state from their beatmap hooks and
-    /// [`perform_fail`](Self::perform_fail), so each play (and each retry) takes a fresh clone
-    /// of the selected set, as lazer deep-clones the mods for every `Player`.
-    pub fn playable_beatmap(&mut self, file: osu_file::Beatmap) -> Result<Beatmap, BeatmapError> {
-        Beatmap::from_file_with_mods(file, &mut self.mods)
-    }
-
-    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Utils/ModUtils.cs (CheckCompatibleSet)
-    /// Whether lazer allows these mods together: no mod lists another of the set as
-    /// incompatible. Duplicates are already refused by [`ModSet::new`]. The error names the
-    /// first offending pair in set order.
-    pub fn check_compatible(&self) -> Result<(), ModError> {
-        for (i, m) in self.mods.iter().enumerate() {
-            for (j, other) in self.mods.iter().enumerate() {
-                if i != j && m.lists_incompatible(other) {
-                    return Err(ModError::Incompatible(
-                        m.acronym().to_owned(),
-                        other.acronym().to_owned(),
-                    ));
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// The mods in order.
-    pub fn mods(&self) -> &[Mod] {
-        &self.mods
-    }
-
-    /// The mod with the given acronym.
-    pub fn get(&self, acronym: &str) -> Option<&Mod> {
-        self.mods.iter().find(|m| m.acronym() == acronym)
-    }
-
-    /// Whether SLAM implements every mod of the set.
-    pub fn is_supported(&self) -> bool {
-        self.mods.iter().all(Mod::is_supported)
-    }
-
-    /// Whether the set has an automation mod (Autoplay, Relax, Autopilot): the game makes
-    /// part of the input, so a recorded replay cannot be judged from its frames alone
-    /// (ADR-0153).
-    pub fn has_automation(&self) -> bool {
-        self.mods
-            .iter()
-            .any(|m| matches!(m, Mod::Autoplay | Mod::Relax | Mod::Autopilot))
-    }
-
-    /// The lazer `APIMod`s of the set.
-    pub fn to_api(&self) -> Vec<ApiMod> {
-        self.mods.iter().map(Mod::to_api).collect()
-    }
-
-    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Utils/ModUtils.cs (CalculateRateWithMods)
-    /// The combined speed change: rates multiplied in mod order, starting from 1.
-    pub fn rate(&self) -> RateChange {
-        let mut rate = RateChange {
-            rate: 1.0,
-            frequency: 1.0,
-        };
-        for change in self.mods.iter().filter_map(GameplayMod::rate) {
-            rate.rate *= change.rate;
-            rate.frequency *= change.frequency;
-        }
-        rate
-    }
-
-    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/GameplayClockExtensions.cs (GetTrueGameplayRate)
-    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModNightcore.cs (ApplyToTrack)
-    /// The gameplay rate at full playback speed, as lazer's gameplay clock reports it: the
-    /// product of the track's frequency adjustments times the product of its tempo adjustments.
-    /// It equals [`ModSet::rate`] but for rounding, which this reproduces.
-    pub fn true_gameplay_rate(&self) -> f64 {
-        let mut frequency = 1.0;
-        let mut tempo = 1.0;
-        for change in self.mods.iter().filter_map(GameplayMod::rate) {
-            frequency *= change.frequency;
-            // Each mod's tempo adjustment is the speed over its frequency adjustment: the speed
-            // for Double Time without pitch, 1 with it, the speed over the default for
-            // Nightcore and Daycore.
-            tempo *= change.rate / change.frequency;
-        }
-        // The clock runs forwards: the sign of its rate is 1.
-        1.0 * frequency * tempo
-    }
-
-    /// Clears the state a play leaves in the mods (Easy's used lives), as lazer's deep clone
-    /// for a new `Player` copies only the settings.
-    pub fn reset_play_state(&mut self) {
-        for m in &mut self.mods {
-            if let Mod::Easy { lives_used, .. } = m {
-                *lives_used = 0;
-            }
-        }
-    }
-
-    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/Player.cs (CheckModsAllowFailure)
-    /// Asks the mods in order whether the player fails; stops at the first that prevents it,
-    /// so later mods keep their state (lazer's `All(m => m.PerformFail())`). Mods may change
-    /// the current `health`.
-    pub fn perform_fail(&mut self, health: &mut f64) -> bool {
-        self.mods.iter_mut().all(|m| m.perform_fail(health))
-    }
-
-    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Scoring/HealthProcessor.cs (meetsAnyFailCondition)
-    /// Whether any mod's [fail condition](GameplayMod::fail_condition) is met by `judgement`.
-    pub fn meets_fail_condition(&self, judgement: &Judgement, target: Target) -> bool {
-        self.mods
-            .iter()
-            .any(|m| m.fail_condition(judgement, target))
-    }
-
-    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/Player.cs (PerformFail)
-    /// Whether a failed play restarts the beatmap: any mod asks for it.
-    pub fn restart_on_fail(&self) -> bool {
-        self.mods.iter().any(GameplayMod::restart_on_fail)
-    }
-
-    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Scoring/ScoreMultiplierCalculator.cs (CalculateFor)
-    /// The score multiplier of the set: the mods' multipliers multiplied in mod order.
-    /// Lazer's combination multipliers (Hidden with Blinds, Wiggle, ...) involve only mods SLAM
-    /// does not implement. Those count as 1, so the result is lazer's only for a
-    /// [`supported`](Self::is_supported) set.
-    pub fn score_multiplier(&self, context: &MultiplierContext<'_>) -> f64 {
-        let mut result = 1.0;
-        for m in &self.mods {
-            result *= m.score_multiplier(context);
-        }
-        result
-    }
-}
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs
+/// `blinds_multiplier` of the V2 table: Blinds alone and with Hidden or Traceable.
+const BLINDS_V2: f64 = 1.24;
 
 #[cfg(test)]
 mod tests;

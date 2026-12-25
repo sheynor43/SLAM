@@ -34,6 +34,11 @@ const MOD_COLUMNS: ModColumns = [
     &["AT", "RX"],
     &["DA", "CL"],
     &[],
+    &["FL"],
+    &[],
+    &[],
+    &[],
+    &[],
 ];
 
 fn list_of(count: u64) -> Arc<SongList> {
@@ -160,6 +165,7 @@ fn labels() -> SongSelectLabels {
             "Automation".into(),
             "Conversion".into(),
             "Fun".into(),
+            "System".into(),
         ],
         mod_texts: MOD_COLUMNS.map(|column| {
             column
@@ -588,7 +594,7 @@ fn setting_rows() -> [SettingRow; 5] {
             SettingRowKind::Choice {
                 index: Some(0),
                 count: 2,
-                values: ["value-a", "value-a", ""],
+                values: &["value-a", "value-a"],
             },
         ),
         row(

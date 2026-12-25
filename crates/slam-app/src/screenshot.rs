@@ -38,7 +38,7 @@ pub use settings::{render_player, render_settings};
 pub use song_select::{render_song_select, render_song_select_variants};
 
 pub const USAGE: &str = "usage: slam-app screenshot MAP.osu --time MS [--time MS ...] \
-                         [--skin DIR] [--scores DIR] [--size WxH] [--dim PERCENT] [--pause slam|stable] [--skip slam|lazer|skin] [--hud BUILTIN_ID] [--game-scale FACTOR] [--layouts] [--fail] [--breaks slam|section] [--practice] [--metronome] [--language LANG] [--out DIR] [--any-renderer]";
+                         [--skin DIR] [--mods ACRONYMS] [--scores DIR] [--size WxH] [--dim PERCENT] [--pause slam|stable] [--skip slam|lazer|skin] [--hud BUILTIN_ID] [--game-scale FACTOR] [--layouts] [--fail] [--breaks slam|section] [--practice] [--metronome] [--language LANG] [--out DIR] [--any-renderer]";
 
 /// The renderer the references are drawn with.
 pub const REFERENCE_RENDERER: &str = "llvmpipe";
@@ -426,6 +426,7 @@ impl Options {
                     times.push(time);
                 }
                 "--skin" => settings.skin = Some(value()?.into()),
+                "--mods" => settings.mods = crate::play::parse_mods(&value()?)?,
                 "--scores" => settings.scores = Some(value()?.into()),
                 "--size" => size = parse_size(&value()?)?,
                 "--dim" => {

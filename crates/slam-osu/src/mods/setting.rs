@@ -362,6 +362,155 @@ pub(crate) fn set_bindable_double(value: f64, min: f64, max: f64, decimals: u32)
 }
 
 // Ported from osu-framework 2026.921.1: osu.Framework/Bindables/BindableNumber.cs (setValue)
+/// [`set_bindable_step`] with the step given as a `double`: a `float` literal such as `0.1f`
+/// widened, whose `decimal` has 15 significant digits (`0.100000001490116`).
+pub(crate) fn set_bindable_double_by(
+    value: f64,
+    min: f64,
+    max: f64,
+    precision: f64,
+) -> Option<f64> {
+    let (_, step, scale) = decimal_from_f64(precision)?;
+    if step == 0 {
+        return None;
+    }
+    set_bindable_step(value, min, max, step, u32::try_from(scale).ok()?)
+}
+
+// Ported from dotnet/runtime (.NET 10): src/libraries/System.Private.CoreLib/src/System/Decimal.DecCalc.cs (VarDecFromR4)
+// Written without a local copy of the runtime sources, after `decimal_from_f64`: the float
+// variant rounds to 7 significant digits through the same double multiplication.
+/// The explicit `float` → `decimal` conversion, as `(negative, mantissa, scale)`; see
+/// [`decimal_from_f64`].
+fn decimal_from_f32(input: f32) -> Option<(bool, u64, i32)> {
+    const SNGBIAS: i32 = 126;
+    if !input.is_finite() {
+        return None;
+    }
+    let exp = ((input.to_bits() >> 23) & 0xff) as i32 - SNGBIAS;
+    if exp < -94 {
+        return Some((false, 0, 0));
+    }
+    if exp > 96 {
+        return None;
+    }
+
+    let negative = input < 0.0;
+    let mut dbl = f64::from(input.abs());
+
+    let mut power = 6 - ((exp * 19728) >> 16);
+    if power >= 0 {
+        if power > DEC_SCALE_MAX {
+            power = DEC_SCALE_MAX;
+        }
+        dbl *= DOUBLE_POWERS_10[power as usize];
+    } else if power != -1 || dbl >= 1e7 {
+        dbl /= DOUBLE_POWERS_10[(-power) as usize];
+    } else {
+        power = 0;
+    }
+
+    if dbl < 1e6 && power < DEC_SCALE_MAX {
+        dbl *= 10.0;
+        power += 1;
+    }
+
+    let mant = dbl.round_ties_even() as u64;
+    if mant == 0 {
+        return Some((false, 0, 0));
+    }
+    Some((negative, mant, power))
+}
+
+/// `Math.Round(value / step)` in `decimal`, half to even, then times the step, as a double
+/// (`VarR8FromDec`). The value is `(negative, mantissa, scale)` and the step
+/// `step_mant * 10^-step_scale`. `None` where the quotient overflows `decimal`.
+fn round_decimal_to_step(
+    (negative, mant, scale): (bool, u64, i32),
+    step_mant: u64,
+    step_scale: u32,
+) -> Option<f64> {
+    // value / step = mant * 10^(step_scale - scale) / step_mant.
+    let shift = step_scale as i32 - scale;
+    let (num, den) = if shift >= 0 {
+        let num = u128::from(mant).checked_mul(10u128.checked_pow(shift as u32)?)?;
+        (num, u128::from(step_mant))
+    } else {
+        let den = u128::from(step_mant).checked_mul(10u128.checked_pow((-shift) as u32)?)?;
+        (u128::from(mant), den)
+    };
+    let q = num / den;
+    let r = num % den;
+    // The 96-bit mantissa of `decimal` overflows: the division throws.
+    if q >= 1u128 << 96 {
+        return None;
+    }
+    // Math.Round(decimal): MidpointRounding.ToEven
+    let rounded = if r * 2 > den || (r * 2 == den && q % 2 == 1) {
+        q + 1
+    } else {
+        q
+    };
+    let product = rounded.checked_mul(u128::from(step_mant))?;
+    let low = product as u64;
+    let high = (product >> 64) as u64;
+    let mut magnitude = low as f64;
+    if high != 0 {
+        magnitude += high as f64 * 18_446_744_073_709_551_616.0;
+    }
+    let result = magnitude / DOUBLE_POWERS_10[step_scale as usize];
+    Some(if negative { -result } else { result })
+}
+
+// Ported from osu-framework 2026.1117.0: osu.Framework/Bindables/BindableNumber.cs (setValue)
+/// `BindableDouble.Value = value` with a precision that is not a power of ten (Flashlight's
+/// follow delay, 120): `step_mant * 10^-step_scale`. As [`set_bindable_double`].
+pub(crate) fn set_bindable_step(
+    value: f64,
+    min: f64,
+    max: f64,
+    step_mant: u64,
+    step_scale: u32,
+) -> Option<f64> {
+    let clamped = crate::dotnet::clamp(value, min, max);
+    if clamped.is_nan() {
+        return Some(crate::dotnet::clamp(0.0, min, max));
+    }
+    let result = round_decimal_to_step(decimal_from_f64(clamped)?, step_mant, step_scale)?;
+    Some(crate::dotnet::clamp(result, min, max))
+}
+
+// Ported from osu-framework 2026.1117.0: osu.Framework/Bindables/BindableNumber.cs (setValue)
+/// `BindableFloat.Value = value` with `Precision = 10^-decimals`: as [`set_bindable_double`],
+/// through the `float` conversions of `decimal` (7 significant digits; back through a double).
+pub(crate) fn set_bindable_float(value: f32, min: f32, max: f32, decimals: u32) -> Option<f32> {
+    let clamped = crate::dotnet::clamp_f32(value, min, max);
+    if clamped.is_nan() {
+        return Some(crate::dotnet::clamp_f32(0.0, min, max));
+    }
+    let result = round_decimal_to_step(decimal_from_f32(clamped)?, 1, decimals)? as f32;
+    Some(crate::dotnet::clamp_f32(result, min, max))
+}
+
+// Ported from osu-framework 2026.921.1: osu.Framework/Bindables/BindableNumber.cs (setValue)
+/// `BindableFloat.Value = value` with a precision that is no power of ten (`0.05f`):
+/// `step_mant * 10^-step_scale`, the precision's 7-digit `decimal`. As [`set_bindable_float`].
+pub(crate) fn set_bindable_float_step(
+    value: f32,
+    min: f32,
+    max: f32,
+    step_mant: u64,
+    step_scale: u32,
+) -> Option<f32> {
+    let clamped = crate::dotnet::clamp_f32(value, min, max);
+    if clamped.is_nan() {
+        return Some(crate::dotnet::clamp_f32(0.0, min, max));
+    }
+    let result = round_decimal_to_step(decimal_from_f32(clamped)?, step_mant, step_scale)? as f32;
+    Some(crate::dotnet::clamp_f32(result, min, max))
+}
+
+// Ported from osu-framework 2026.921.1: osu.Framework/Bindables/BindableNumber.cs (setValue)
 /// `BindableInt.Value = value` with the given bounds (the default precision 1 does not change
 /// an integer).
 pub(crate) fn set_bindable_int(value: i32, min: i32, max: i32) -> i32 {
@@ -472,5 +621,39 @@ mod tests {
         // Beyond `decimal`: lazer throws and keeps the old value.
         assert_eq!(set_bindable_double(1e300, f64::MIN, f64::MAX, 2), None);
         assert_eq!(set_bindable_double(1e27, f64::MIN, f64::MAX, 2), None);
+    }
+
+    #[test]
+    fn float_precision_rounds_to_its_decimal() {
+        let p = f64::from(0.1f32);
+        // 12 * 0.100000001490116, as lazer stores Wiggle's strength set to 1.2.
+        assert_eq!(
+            set_bindable_double_by(1.2, p, 2.0, p),
+            Some(1.200000017881392)
+        );
+        assert_eq!(
+            set_bindable_double_by(1.0, p, 2.0, p),
+            Some(1.00000001490116)
+        );
+        // Rounded to one step, then clamped back up to the minimum.
+        assert_eq!(set_bindable_double_by(0.0, p, 2.0, p), Some(p));
+        assert_eq!(set_bindable_double_by(f64::NAN, p, 2.0, p), Some(p));
+        assert_eq!(set_bindable_double_by(9.0, p, 2.0, p), Some(2.0));
+    }
+
+    #[test]
+    fn steps_and_floats_round_through_decimal() {
+        assert_eq!(set_bindable_step(250.0, 120.0, 1200.0, 120, 0), Some(240.0));
+        assert_eq!(set_bindable_step(180.0, 120.0, 1200.0, 120, 0), Some(240.0));
+        assert_eq!(set_bindable_step(420.0, 120.0, 1200.0, 120, 0), Some(480.0));
+        assert_eq!(
+            set_bindable_step(f64::NAN, 120.0, 1200.0, 120, 0),
+            Some(120.0)
+        );
+        assert_eq!(set_bindable_float(1.25, 0.5, 2.0, 1), Some(1.2));
+        assert_eq!(set_bindable_float(1.35, 0.5, 2.0, 1), Some(1.4));
+        assert_eq!(set_bindable_float(0.7, 0.5, 2.0, 1), Some(0.7));
+        assert_eq!(set_bindable_float(9.0, 0.5, 2.0, 1), Some(2.0));
+        assert_eq!(set_bindable_float(f32::NAN, 0.5, 2.0, 1), Some(0.5));
     }
 }

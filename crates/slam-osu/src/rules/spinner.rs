@@ -12,6 +12,7 @@ use crate::dotnet;
 use crate::judgement::{HitResult, Judgement, JudgementLog, ObjectRef};
 use crate::math;
 use crate::objects::{OsuHitObject, Spinner, stable_spinner_tick_at};
+use crate::precision;
 use crate::replay::Actions;
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableSpinner.cs (fade_out_duration, UpdateHitStateTransforms)
@@ -157,6 +158,10 @@ pub(super) struct SpinnerState {
     /// spins needed do not depend on the speed.
     rate: f64,
     history: SpinHistory,
+    /// Spun Out: the spinner turns by itself and takes no input.
+    spun_out: bool,
+    /// Lazer's `Spinner.Duration`, kept as the object has it.
+    duration: f64,
     /// `completedFullSpins`: the whole spins already turned into ticks.
     completed_full_spins: i32,
     /// When `completed_full_spins` last changed.
@@ -223,6 +228,7 @@ impl SpinnerState {
         spinner: &Spinner,
         rate: f64,
         stable: bool,
+        spun_out: bool,
     ) -> SpinnerState {
         let tick_count = if stable {
             spinner.stable_tick_count()
@@ -261,6 +267,8 @@ impl SpinnerState {
             time_completed: None,
             rate,
             history: SpinHistory::new(),
+            spun_out,
+            duration: spinner.duration,
             completed_full_spins: 0,
             full_spins_changed: None,
             bonus_max_spins: 0,
@@ -284,9 +292,12 @@ impl SpinnerState {
         self.tick_count + 1
     }
 
-    /// The tracker receives the cursor position.
+    /// The tracker receives the cursor position, unless Spun Out keeps input from the
+    /// spinner.
     pub(super) fn set_mouse(&mut self, position: Vec2) {
-        self.mouse = Some(position);
+        if !self.spun_out {
+            self.mouse = Some(position);
+        }
     }
 
     /// The scoring rotation so far, in degrees.
@@ -418,9 +429,13 @@ impl SpinnerState {
         frame: Option<SpinFrame>,
         log: &mut JudgementLog,
     ) -> Option<HitResult> {
-        // The spinner has no result yet, or it would not be updated.
-        self.tracking = self.is_spinnable_time(time)
-            && (held.contains(Actions::LEFT) || held.contains(Actions::RIGHT));
+        if self.spun_out {
+            self.spin_out(time, elapsed);
+        } else {
+            // The spinner has no result yet, or it would not be updated.
+            self.tracking = self.is_spinnable_time(time)
+                && (held.contains(Actions::LEFT) || held.contains(Actions::RIGHT));
+        }
 
         self.update_tracker(time, elapsed);
         if let Some(frame) = frame {
@@ -431,6 +446,27 @@ impl SpinnerState {
         let result = self.check_for_result(index, time, log);
         self.update_bonus_score(index, time, log);
         result
+    }
+
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpunOut.cs (onSpinnerUpdate)
+    /// Spun Out's turn of the spinner, run after the spinner's own update and before its
+    /// tracker's: it tracks through its whole time and turns 1.01 times as fast as finishing
+    /// its required spins over its duration needs, in real time (`elapsed` without the rate,
+    /// which the tracker puts back).
+    fn spin_out(&mut self, time: f64, elapsed: f64) {
+        self.tracking = self.is_spinnable_time(time);
+        // Lazer skips a paused clock (rate 0); the rate here is the mods', never 0, so the
+        // check only keeps the division safe. The first update of a play has no previous
+        // one; lazer's first frame has an elapsed time of 0, so no turn either.
+        if precision::almost_equals_f64(self.rate, 0.0) || !elapsed.is_finite() {
+            return;
+        }
+        let rate_independent_elapsed = elapsed / self.rate;
+        let rotation_speed = (1.01 * f64::from(self.spins_required) / self.duration) as f32;
+        let delta = radians_to_degrees(
+            rate_independent_elapsed as f32 * rotation_speed * std::f32::consts::PI * 2.0,
+        );
+        self.add_rotation(time, delta);
     }
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Skinning/Default/SpinnerRotationTracker.cs (Update)

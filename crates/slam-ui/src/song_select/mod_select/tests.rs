@@ -8,6 +8,11 @@ const COLUMNS: ModColumns = [
     &["AT", "RX"],
     &["DA", "CL"],
     &[],
+    &[],
+    &[],
+    &[],
+    &[],
+    &[],
 ];
 
 fn layout_at(width: f32, height: f32) -> ModSelectLayout {
@@ -102,7 +107,7 @@ fn a_window_too_narrow_for_the_panel_draws_it_smaller() {
     let theme = |ui_scale: f32| Theme::new(Default::default(), ui_scale);
     let at = |width: f32, ui_scale: f32| {
         let mut layout = ModSelectLayout::new(width, 1080.0, &theme(ui_scale));
-        layout.place([4, 7, 3, 3, 0]);
+        layout.place([4, 7, 3, 3, 0, 0, 0, 0, 0, 0]);
         layout
     };
     // Wide enough at 0.8: as large as the menu scale has it.
@@ -225,7 +230,9 @@ fn an_incompatible_tile_is_marked_and_keeps_its_height() {
     panel.set_blockers(0, 0, blockers);
     let snap = panel.snapshot();
     assert_eq!(snap.flow.blocked[0], 1);
-    assert_eq!(snap.blockers[0][0][1], 1);
+    // HR is the first tile of the second column.
+    let bit = tile_bit(panel.columns(), 1, 0).unwrap();
+    assert_eq!(snap.blockers[0][0], 1 << bit);
     assert_eq!(
         tile(&panel, &l, 0, 0).height,
         before,
@@ -255,7 +262,7 @@ fn flags_are_set_by_the_application() {
     panel.set_active(1, 3, true);
     panel.set_active(1, 40, true);
     assert!(panel.is_active(1, 3));
-    assert_eq!(panel.active_flags(), [0, 1 << 3, 0, 0, 0]);
+    assert_eq!(panel.active_flags(), [0, 1 << 3, 0, 0, 0, 0, 0, 0, 0, 0]);
     panel.set_active(1, 3, false);
     assert!(!panel.is_active(1, 3));
 }
@@ -1008,7 +1015,7 @@ fn a_large_menu_scale_leaves_the_mods_names_whole() {
     let at = |ui_scale: f32| {
         let theme = Theme::new(Default::default(), ui_scale);
         let mut layout = ModSelectLayout::new(1920.0, 1080.0, &theme);
-        layout.place([4, 7, 3, 3, 0]);
+        layout.place([4, 7, 3, 3, 0, 0, 0, 0, 0, 0]);
         layout
     };
     let usual = at(0.8);
@@ -1016,4 +1023,30 @@ fn a_large_menu_scale_leaves_the_mods_names_whole() {
         assert!((usual.scale - large.scale).abs() < 1e-3);
         assert!((large.name_width(2, true) - usual.name_width(2, true)).abs() < 0.1);
     }
+}
+
+#[test]
+fn tile_bits_count_the_tiles_of_the_earlier_columns() {
+    let a: &[&str] = &["A", "B", "C"];
+    let b: &[&str] = &["D"];
+    let long: Vec<&str> = (0..20).map(|_| "X").collect();
+    let long: &'static [&str] = Box::leak(long.into_boxed_slice());
+    let mut columns: ModColumns = [&[]; MAX_COLUMNS];
+    columns[0] = a;
+    columns[2] = b;
+    columns[3] = long;
+    assert_eq!(tile_bit(&columns, 0, 2), Some(2));
+    assert_eq!(tile_bit(&columns, 2, 0), Some(3));
+    // A tile past the 16th of its column.
+    assert_eq!(tile_bit(&columns, 3, 18), Some(22));
+    let mut panel = ModSelect::new(columns);
+    panel.set_active(3, 18, true);
+    let mut blockers = [0; MAX_COLUMNS];
+    blockers[3] = 1 << 18;
+    panel.set_blockers(0, 1, blockers);
+    let snap = panel.snapshot();
+    assert_eq!(snap.blockers[0][1], 1 << 22);
+    assert_eq!(snap.flow.blocked[0], 1 << 1);
+    // Past the 64th tile there is no bit.
+    assert_eq!(tile_bit(&columns, 9, 41), None);
 }

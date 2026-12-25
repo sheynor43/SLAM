@@ -76,6 +76,9 @@ pub(super) struct Nested {
     role: Role,
     start_time: f64,
     max_result: HitResult,
+    /// The result of a miss: the best result's, but a large tick miss for a tail under
+    /// Strict Tracking.
+    min_result: HitResult,
     /// [`HitResult::None`] until judged.
     result: HitResult,
     /// When it was judged; NaN until then.
@@ -129,6 +132,12 @@ pub(super) struct SliderState {
     last_pressed: Actions,
     /// The last cursor position the slider received; none before it has seen input.
     mouse: Option<Vec2>,
+    /// Where a mod's motion has moved the drawable from the slider's position at the update:
+    /// the follow area moves with it.
+    drawn_offset: Vec2,
+    drawn_scale: f32,
+    /// Strict Tracking is on.
+    strict: bool,
     /// Stable's state, under the stable profile.
     stable: Option<Stable>,
 }
@@ -146,6 +155,7 @@ impl SliderState {
         slider: &Slider,
         classic: bool,
         stable: bool,
+        strict: bool,
     ) -> SliderState {
         // Stable's sliders count their parts like Classic's.
         let classic = classic || stable;
@@ -167,10 +177,16 @@ impl SliderState {
                     NestedKind::Tail { .. } if classic => (Role::Tail, HitResult::SmallTickHit),
                     NestedKind::Tail { .. } => (Role::Tail, HitResult::SliderTailHit),
                 };
+                // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModStrictTracking.cs (StrictTrackingTailJudgement)
+                let min_result = match role {
+                    Role::Tail if strict => HitResult::LargeTickMiss,
+                    _ => max_result.min_result(),
+                };
                 Nested {
                     role,
                     start_time: n.start_time,
                     max_result,
+                    min_result,
                     result: HitResult::None,
                     time: f64::NAN,
                 }
@@ -203,6 +219,9 @@ impl SliderState {
             time_to_accept_any_key_after: None,
             last_pressed: Actions::NONE,
             mouse: None,
+            drawn_offset: Vec2::ZERO,
+            drawn_scale: 1.0,
+            strict,
             stable: stable.then(|| Stable::new(object.start_time, slider)),
         }
     }
@@ -283,11 +302,30 @@ impl SliderState {
     /// Records the tracking the drawable sees in an update at `time`, before the input manager
     /// updates; call it first in every update of a live slider. `judged` is whether the slider
     /// is: a judged slider's follow circle ignores tracking changes.
-    pub(super) fn begin_update(&mut self, time: f64, judged: bool) {
+    /// Returns whether Strict Tracking misses the tail now (see
+    /// [`strict_tracking_lost`](Self::strict_tracking_lost)).
+    pub(super) fn begin_update(&mut self, time: f64, judged: bool) -> bool {
         if self.tracking && !self.drawable_tracking && !judged {
             self.press_time = Some(time);
         }
+        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModStrictTracking.cs (ApplyToDrawableHitObject)
+        // The drawable's `Tracking` turning off, past the start, before the slider is judged.
+        let lost = self.strict
+            && self.drawable_tracking
+            && !self.tracking
+            && !judged
+            && time >= self.start_time;
         self.drawable_tracking = self.tracking;
+        lost
+    }
+
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModStrictTracking.cs (ApplyToDrawableHitObject)
+    /// Strict Tracking: the slider lost tracking, so its tail is missed forcefully if it is
+    /// not judged yet.
+    pub(super) fn strict_tracking_lost(&mut self, index: usize, time: f64, log: &mut JudgementLog) {
+        if !self.nested[self.tail].judged() {
+            self.judge_nested_forcefully(index, self.tail, time, false, log);
+        }
     }
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/SliderInputManager.cs (updateTracking)
@@ -337,6 +375,33 @@ impl SliderState {
         self.mouse = Some(position);
     }
 
+    /// The ball's position relative to the head at `time` (`SliderBall.UpdateProgress`).
+    pub(super) fn ball_position(&self, time: f64) -> Vec2 {
+        let progress = ((time - self.start_time) / self.duration).clamp(0.0, 1.0);
+        curve_position_at(&self.path, self.span_count, progress)
+    }
+
+    /// Sets where a mod's motion has moved the drawable at this update. Lazer takes the
+    /// cursor into the slider's local space in the update, after the drawable's transforms.
+    /// Depth's scale of the slider's drawable about its head, which the follow area and the
+    /// ticks' checks are inside.
+    pub(super) fn set_drawn_scale(&mut self, scale: f32) {
+        self.drawn_scale = scale;
+    }
+
+    pub(super) fn set_drawn_offset(&mut self, offset: Vec2) {
+        self.drawn_offset = offset;
+    }
+
+    /// The cursor `mouse` relative to the slider's drawable.
+    fn in_slider(&self, mouse: Vec2) -> Vec2 {
+        let local = mouse - self.position - self.drawn_offset;
+        if self.drawn_scale == 1.0 {
+            return local;
+        }
+        Vec2::new(local.x / self.drawn_scale, local.y / self.drawn_scale)
+    }
+
     /// Judges the head and sets its lifetime: `lifetime` after its hit state time, the
     /// judgement time clamped to the end of its miss window (`JudgementResult.TimeAbsolute`).
     pub(super) fn judge_head(
@@ -362,7 +427,7 @@ impl SliderState {
         let n = &mut self.nested[k];
         debug_assert!(!n.judged(), "nested object judged twice");
         debug_assert!(
-            result == n.max_result || result == n.max_result.min_result() || n.role == Role::Head,
+            result == n.max_result || result == n.min_result || n.role == Role::Head,
             "invalid result for a nested object"
         );
         n.result = result;
@@ -388,8 +453,8 @@ impl SliderState {
         hit: bool,
         log: &mut JudgementLog,
     ) {
-        let max = self.nested[k].max_result;
-        let result = if hit { max } else { max.min_result() };
+        let n = &self.nested[k];
+        let result = if hit { n.max_result } else { n.min_result };
         self.judge_nested(index, k, time, result, log);
     }
 
@@ -447,7 +512,7 @@ impl SliderState {
         let Some(mouse) = self.mouse else {
             return;
         };
-        let mouse_position_in_slider = mouse - self.position;
+        let mouse_position_in_slider = self.in_slider(mouse);
 
         let mut all_ticks_in_range = true;
         for n in &self.nested {
@@ -588,7 +653,7 @@ impl SliderState {
         let follow_progress = ((time - self.start_time) / self.duration).clamp(0.0, 1.0);
         let follow_circle_position =
             curve_position_at(&self.path, self.span_count, follow_progress);
-        let mouse_position_in_slider = mouse - self.position;
+        let mouse_position_in_slider = self.in_slider(mouse);
         length_squared(mouse_position_in_slider - follow_circle_position) <= radius * radius
     }
 
@@ -848,7 +913,7 @@ impl SliderState {
             let place = curve_position_at(&self.path, self.span_count, progress);
             let radius = stable.follow_radius;
             let inside = self.mouse.is_some_and(|mouse| {
-                length_squared(mouse - self.position - place) < radius * radius
+                length_squared(self.in_slider(mouse) - place) < radius * radius
             });
             self.judge_nested_forcefully(index, k, time, click_held && inside, log);
         }

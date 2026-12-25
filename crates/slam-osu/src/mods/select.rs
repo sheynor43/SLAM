@@ -21,8 +21,9 @@ pub enum ModType {
 }
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/OsuRuleset.cs (GetModsFor)
-/// The acronyms of the built-in mods of a mod type, in lazer's order, with lazer's `MultiMod`s
-/// flattened as the mod select overlay shows them. Mods SLAM does not implement are left out.
+/// The acronyms of a mod type on the first page of the mod panel: the mods SLAM had before
+/// the second page (ADR-0300), in lazer's order, with lazer's `MultiMod`s flattened as the mod
+/// select overlay shows them.
 pub fn mods_for(ty: ModType) -> &'static [&'static str] {
     match ty {
         ModType::DifficultyReduction => &["EZ", "NF", "HT", "DC"],
@@ -30,6 +31,24 @@ pub fn mods_for(ty: ModType) -> &'static [&'static str] {
         ModType::Conversion => &["DA", "CL", "MR"],
         ModType::Automation => &["AT", "RX", "AP"],
         ModType::Fun | ModType::System => &[],
+    }
+}
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/OsuRuleset.cs (GetModsFor)
+/// The acronyms of a mod type on the second page of the mod panel (ADR-0300): the rest of
+/// lazer's osu!standard mods, in lazer's order. Mods SLAM does not implement yet are left out.
+pub fn second_page_mods_for(ty: ModType) -> &'static [&'static str] {
+    match ty {
+        ModType::DifficultyIncrease => &["FL", "BL", "ST", "AC"],
+        ModType::Conversion => &["TP", "RD", "AL", "SG"],
+        ModType::Automation => &["CN", "SO"],
+        // Lazer offers no system mod for selection (`ModSelectOverlay`): Touch Device is
+        // applied by the touchscreen, Score V2 only marks stable scores.
+        ModType::Fun => &[
+            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "MU", "NS", "MG", "RP", "FR", "BU", "SY",
+            "DP", "BM",
+        ],
+        ModType::DifficultyReduction | ModType::System => &[],
     }
 }
 
@@ -46,9 +65,36 @@ impl Mod {
             | Hidden { .. }
             | Traceable
             | SuddenDeath { .. }
-            | Perfect { .. } => ModType::DifficultyIncrease,
-            Classic(_) | DifficultyAdjust(_) | Mirror { .. } => ModType::Conversion,
-            Autoplay | Relax | Autopilot => ModType::Automation,
+            | Perfect { .. }
+            | Flashlight(_)
+            | Blinds
+            | StrictTracking
+            | AccuracyChallenge(_) => ModType::DifficultyIncrease,
+            Classic(_)
+            | DifficultyAdjust(_)
+            | Mirror { .. }
+            | TargetPractice(_)
+            | Random(_)
+            | Alternate
+            | SingleTap => ModType::Conversion,
+            Autoplay | Cinema | Relax | Autopilot | SpunOut => ModType::Automation,
+            TouchDevice | ScoreV2 => ModType::System,
+            ApproachDifferent(_)
+            | NoScope { .. }
+            | Synesthesia
+            | Transform
+            | Wiggle { .. }
+            | Magnetised { .. }
+            | Repel { .. }
+            | FreezeFrame
+            | BarrelRoll { .. }
+            | SpinIn
+            | Grow { .. }
+            | Deflate { .. }
+            | Muted(_)
+            | Bubbles
+            | Depth { .. }
+            | Bloom { .. } => ModType::Fun,
             Other { acronym, .. } => other_mod_type(acronym),
         }
     }
@@ -59,8 +105,6 @@ impl Mod {
 /// becomes its `UnknownMod`, a [`ModType::System`] mod.
 fn other_mod_type(acronym: &str) -> ModType {
     const TYPES: &[(ModType, &[&str])] = &[
-        (ModType::DifficultyIncrease, &["FL", "BL", "ST", "AC"]),
-        (ModType::Conversion, &["TP", "RD", "AL", "SG"]),
         (ModType::Automation, &["AT", "CN", "RX", "AP", "SO"]),
         (
             ModType::Fun,

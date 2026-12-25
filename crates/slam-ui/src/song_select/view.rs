@@ -120,7 +120,8 @@ pub struct SongSelectLabels {
     /// The texts of the settings panel by Fluent key: section headers (mod names), setting
     /// labels and the names of choice values. A key a row uses and this lacks draws nothing.
     pub setting_texts: Vec<(&'static str, String)>,
-    pub mod_column_titles: [String; MAX_COLUMNS],
+    /// By [`super::mod_select::column_kind`].
+    pub mod_column_titles: [String; super::mod_select::COLUMN_KINDS],
     /// Each tile's texts, by column, in the order of `mod_columns` (ADR-0152); a tile
     /// without them shows its acronym only.
     pub mod_texts: [Vec<super::ModTexts>; MAX_COLUMNS],
@@ -360,7 +361,7 @@ pub struct SongSelectView {
     mod_panel: super::mod_view::ModPanelView,
     /// "Mods: HD DT" under the list, for the flags it was written for.
     mods_selected: Line,
-    mods_selected_for: Option<([u16; MAX_COLUMNS], TileDetails, u64)>,
+    mods_selected_for: Option<([u32; MAX_COLUMNS], TileDetails, u64)>,
     mod_columns: ModColumns,
     slots: Vec<RowSlot>,
     /// Widths of the ellipsis at the title and detail sizes and in the caption and note

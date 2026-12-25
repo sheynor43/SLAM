@@ -231,7 +231,7 @@ impl OfflinePlay {
             sounds,
             Offsets::default(),
         );
-        let events = autoplay(beatmap, &layout, session.start_time());
+        let events = autoplay(beatmap, mods, &layout, session.start_time());
         let mut play = Self {
             session,
             track,
@@ -471,14 +471,31 @@ fn target(beatmap: &Beatmap, time: f64) -> Vec2 {
 
 /// The scripted player's window events in engine time: the cursor every millisecond, and
 /// a key held over each object, Z and X in turn. Not lazer's autoplay: it checks drawing,
-/// not autoplay's paths, and gets Great on beatmaps whose objects do not overlap.
-fn autoplay(beatmap: &Beatmap, layout: &PlayfieldLayout, start_time: f64) -> Vec<InputEvent> {
+/// not autoplay's paths, and gets Great on beatmaps whose objects do not overlap. Under
+/// Barrel Roll it points where the turning playfield shows the target, as a player would.
+fn autoplay(
+    beatmap: &Beatmap,
+    mods: &ModSet,
+    layout: &PlayfieldLayout,
+    start_time: f64,
+) -> Vec<InputEvent> {
+    let roll = mods.mods().iter().find_map(|m| match m {
+        slam_osu::mods::Mod::BarrelRoll {
+            spin_speed,
+            direction,
+        } => Some((*spin_speed, *direction)),
+        _ => None,
+    });
     let objects = &beatmap.hit_objects;
     let end = objects.last().map_or(start_time, |o| o.end_time()) + 500.0;
     let mut events = Vec::new();
     let mut time = start_time.ceil();
     while time <= end {
-        let window = layout.to_window(target(beatmap, time));
+        let mut window = layout.to_window(target(beatmap, time));
+        if let Some((speed, direction)) = roll {
+            let degrees = slam_osu::mods::barrel_roll_rotation(speed, direction, time);
+            window = slam_play::fun_looks::roll_forward(layout, degrees, window);
+        }
         events.push(InputEvent {
             time_ns: engine_ns(time, start_time),
             kind: InputKind::MouseMove {

@@ -348,7 +348,15 @@ fn view_lit(hit_lighting: bool) -> JudgementView {
     let map = common::beatmap();
     let dir = common::skin::SampleDir::new(&[]);
     let chain = SkinChain::new(None, Skin::load(&dir.0).unwrap());
-    JudgementView::new(&map, CircleSettings::default(), None, &chain, hit_lighting)
+    let mods = slam_play::circles::CircleMods::new(&slam_osu::ModSet::default());
+    JudgementView::new(
+        &map,
+        mods,
+        CircleSettings::default(),
+        None,
+        &chain,
+        hit_lighting,
+    )
 }
 
 fn on(index: u32, time: f64, result: HitResult) -> ShownJudgement {

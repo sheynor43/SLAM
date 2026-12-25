@@ -375,8 +375,8 @@ fn set_multiplier_is_the_product_in_mod_order() {
     );
     assert_eq!(ModSet::default().score_multiplier(&v2), 1.0);
 
-    // Unsupported mods count as 1; Classic depends on its note lock in V2 only.
-    let set = ModSet::from_replay_parts(20_240_101, legacy::SPUN_OUT, None).unwrap();
+    // Score V2 counts as 1; Classic depends on its note lock in V2 only.
+    let set = ModSet::from_replay_parts(20_240_101, legacy::SCORE_V2, None).unwrap();
     assert_eq!(set.score_multiplier(&v2), 0.985);
     assert_eq!(set.score_multiplier(&v1), 0.96);
     let cl = Mod::Classic(ClassicSettings {
@@ -609,6 +609,11 @@ fn incompatible_mods_are_rejected_like_lazer() {
         ("NC", "DC"),
         ("DT", "DC"),
         ("HT", "NC"),
+        ("FL", "BL"),
+        ("ST", "CL"),
+        ("AC", "NF"),
+        ("AC", "EZ"),
+        ("AC", "PF"),
     ];
     for (a, b) in pairs {
         assert!(!compatible(&format!("{a} {b}")), "{a} {b}");
@@ -646,6 +651,10 @@ fn compatible_sets_pass() {
         "DA HD",
         "MR EZ",
         "XX HR EZ2",
+        "FL HD HR DT",
+        "BL HD",
+        "ST HR",
+        "AC SD HD",
     ] {
         assert!(compatible(acronyms), "{acronyms}");
     }
@@ -680,8 +689,11 @@ fn every_column_mod_is_supported_and_of_its_column_type() {
         ModType::DifficultyReduction,
         ModType::DifficultyIncrease,
         ModType::Conversion,
+        ModType::Automation,
+        ModType::Fun,
+        ModType::System,
     ] {
-        for acronym in mods_for(ty) {
+        for acronym in mods_for(ty).iter().chain(second_page_mods_for(ty)) {
             let m = Mod::from_acronym(acronym);
             assert!(m.is_supported(), "{acronym}");
             assert_eq!(m.mod_type(), ty, "{acronym}");
@@ -788,9 +800,9 @@ fn an_empty_selection_deselects_everything() {
 
 #[test]
 fn a_mod_slam_does_not_implement_takes_part_in_the_selection() {
-    let mut mods = selected(&["FL"]);
-    mods.apply_selection(&[Mod::from_acronym("FL"), Mod::from_acronym("HD")]);
-    assert_eq!(acronyms(&mods), ["FL", "HD"]);
+    let mut mods = selected(&["WG"]);
+    mods.apply_selection(&[Mod::from_acronym("WG"), Mod::from_acronym("HD")]);
+    assert_eq!(acronyms(&mods), ["WG", "HD"]);
 }
 
 #[test]
@@ -851,4 +863,719 @@ fn automation_mods_are_built_in_and_exclude_each_other() {
     // Stable's bits come back as the mods.
     let set = ModSet::from_legacy(legacy::RELAX | legacy::AUTOPILOT);
     assert!(set.get("RX").is_some() && set.get("AP").is_some());
+}
+
+#[test]
+fn blinds_combines_with_hidden_or_traceable_in_v2() {
+    let difficulty = difficulty();
+    let v2 = MultiplierContext {
+        version: MultiplierVersion::V2,
+        difficulty_without_mods: &difficulty,
+    };
+    let v1 = MultiplierContext {
+        version: MultiplierVersion::V1,
+        ..v2
+    };
+    assert_eq!(set("BL").score_multiplier(&v2), 1.24);
+    assert_eq!(set("HD BL").score_multiplier(&v2), 1.24);
+    assert_eq!(set("BL HR TC").score_multiplier(&v2), 1.24 * 1.09);
+    assert_eq!(set("HD BL").score_multiplier(&v1), 1.06 * 1.12);
+    assert_eq!(set("FL").score_multiplier(&v1), 1.12);
+    assert_eq!(set("FL").score_multiplier(&v2), 1.2);
+    assert_eq!(set("ST AC").score_multiplier(&v2), 1.0);
+    let mut fl = Mod::from_acronym("FL");
+    assert!(fl.set_setting("follow_delay", &SettingValue::Int(240)));
+    assert_eq!(fl.score_multiplier(&v1), 1.0);
+}
+
+#[test]
+fn flashlight_silvers_the_rank_and_accuracy_challenge_restarts() {
+    let fl = Mod::from_acronym("FL");
+    assert_eq!(fl.adjust_rank(ScoreRank::X, 1.0), ScoreRank::XH);
+    assert_eq!(fl.adjust_rank(ScoreRank::A, 0.9), ScoreRank::A);
+    let mut ac = Mod::from_acronym("AC");
+    assert!(!ac.restart_on_fail());
+    assert!(ac.set_setting("restart", &SettingValue::Bool(true)));
+    assert!(ac.restart_on_fail());
+    assert_eq!(ModSet::from_legacy(legacy::FLASHLIGHT).mods(), &[fl]);
+}
+
+#[test]
+fn strict_tracking_sliders_make_ticks_where_the_beat_length_turned_them_off() {
+    // An inherited point with a NaN beat length turns the ticks off (`GenerateTicks`).
+    let text = "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,2,0,100,1,0\n0,NaN,4,2,0,100,0,0\n\n[HitObjects]\n0,192,1000,2,0,L|400:192,1,400\n";
+    let ticks = |mods: &mut [Mod]| {
+        let file = slam_formats::osu::decode_str(text).unwrap().beatmap;
+        let map = Beatmap::from_file_with_mods(file, mods).unwrap();
+        let OsuHitObjectKind::Slider(slider) = &map.hit_objects[0].kind else {
+            panic!("a slider");
+        };
+        slider
+            .nested
+            .iter()
+            .filter(|n| matches!(n.kind, crate::objects::NestedKind::Tick { .. }))
+            .count()
+    };
+    assert_eq!(ticks(&mut []), 0);
+    assert!(ticks(&mut [Mod::StrictTracking]) > 0);
+}
+
+#[test]
+fn alternate_and_single_tap_exclude_each_other_and_the_automation() {
+    let m = Mod::from_acronym;
+    for (a, b) in [
+        ("AL", "SG"),
+        ("AL", "AT"),
+        ("AL", "RX"),
+        ("SG", "AT"),
+        ("SG", "RX"),
+    ] {
+        assert!(m(a).conflicts_with(&m(b)), "{a} {b}");
+        assert!(m(b).conflicts_with(&m(a)), "{b} {a}");
+    }
+    assert!(!m("AL").conflicts_with(&m("AP")));
+    assert_eq!(m("AL").mod_type(), ModType::Conversion);
+    assert_eq!(m("SG").mod_type(), ModType::Conversion);
+    assert_eq!(
+        second_page_mods_for(ModType::Conversion),
+        ["TP", "RD", "AL", "SG"]
+    );
+    let set = ModSet::new(vec![m("AL"), m("HD")]).unwrap();
+    assert_eq!(
+        crate::rules::RulesOptions::for_mods(&set).input_block,
+        Some(crate::rules::BlockKind::Alternate)
+    );
+}
+
+/// Lazer's `TestSceneOsuModRandom` jump beatmap: circles alternating between the origin and
+/// `spacing` to the right, eight a spacing, 300 ms apart on a 600 ms beat.
+fn random_jumps() -> slam_formats::osu::Beatmap {
+    let mut text = String::from(
+        "osu file format v14\n\n[General]\nStackLeniency:0\n\n[Difficulty]\nApproachRate:8.5\n\n\
+         [TimingPoints]\n0,600,4,2,0,100,1,0\n\n[HitObjects]\n",
+    );
+    let mut count = 0;
+    for spacing in [100, 200, 300, 400] {
+        for i in 0..8 {
+            let x = if count % 2 == 0 { 0 } else { spacing };
+            let kind = if i == 0 { 5 } else { 1 };
+            text.push_str(&format!("{x},0,{},{kind},0\n", 300 * count));
+            count += 1;
+        }
+    }
+    slam_formats::osu::decode_str(&text).unwrap().beatmap
+}
+
+#[test]
+fn random_moves_objects_by_its_seed_and_keeps_them_inside() {
+    let positions = |seed: Option<i32>, sharpness: f32| {
+        let mut random = Mod::Random(RandomSettings {
+            seed,
+            angle_sharpness: sharpness,
+        });
+        let map = Beatmap::from_file_with_mods(random_jumps(), std::slice::from_mut(&mut random))
+            .unwrap();
+        let Mod::Random(settings) = random else {
+            unreachable!()
+        };
+        let positions: Vec<_> = map.hit_objects.iter().map(|o| o.position).collect();
+        (positions, settings.seed)
+    };
+    let (first, seed) = positions(Some(1234), 7.0);
+    assert_eq!(seed, Some(1234));
+    assert_eq!(positions(Some(1234), 7.0).0, first);
+    assert_ne!(positions(Some(4321), 7.0).0, first);
+    assert_ne!(positions(Some(1234), 1.0).0, first);
+    let plain = Beatmap::from_file(random_jumps()).unwrap();
+    assert_ne!(
+        first,
+        plain
+            .hit_objects
+            .iter()
+            .map(|o| o.position)
+            .collect::<Vec<_>>()
+    );
+    let radius = plain.hit_objects[0].defaults.radius() as f32;
+    for p in &first {
+        assert!(p.x >= radius && p.x <= 512.0 - radius, "{p:?}");
+        assert!(p.y >= radius && p.y <= 384.0 - radius, "{p:?}");
+    }
+    // A play without a seed picks one and keeps it.
+    let (_, picked) = positions(None, 7.0);
+    let picked = picked.expect("a seed");
+    assert!(picked >= 0);
+    assert_eq!(
+        positions(Some(picked), 7.0).0,
+        positions(Some(picked), 7.0).0
+    );
+}
+
+#[test]
+fn random_settings_round_trip_through_the_api() {
+    let mut m = Mod::from_acronym("RD");
+    assert!(m.uses_default_configuration());
+    assert!(m.set_setting("seed", &SettingValue::Int(99)));
+    assert!(m.set_setting("angle_sharpness", &SettingValue::Float(3.04)));
+    assert_eq!(
+        m.settings(),
+        [
+            ("angle_sharpness".to_owned(), SettingValue::Float(3.0)),
+            ("seed".to_owned(), SettingValue::Int(99)),
+        ]
+    );
+    assert!(m.set_setting("seed", &SettingValue::Null));
+    assert!(m.set_setting("angle_sharpness", &SettingValue::Float(20.0)));
+    let Mod::Random(settings) = m else {
+        unreachable!()
+    };
+    assert_eq!(settings.seed, None);
+    assert_eq!(settings.angle_sharpness, 10.0);
+    assert_eq!(Mod::from_acronym("RD").mod_type(), ModType::Conversion);
+}
+
+/// Two combos of a slider and circles on a 500 ms beat, with a break between them.
+fn practice_map() -> slam_formats::osu::Beatmap {
+    let text = "osu file format v14\n\n[Difficulty]\nCircleSize:4\nApproachRate:9\n\
+                SliderMultiplier:1\n\n[Events]\n2,3200,5800\n\n[TimingPoints]\n0,500,4,2,0,100,1,0\n\n\
+                [HitObjects]\n100,100,1000,6,2,L|300:100,2,200\n200,200,2500,1,8\n\
+                300,300,3000,1,0\n256,192,6000,5,4\n100,300,7000,1,0\n";
+    slam_formats::osu::decode_str(text).unwrap().beatmap
+}
+
+#[test]
+fn target_practice_puts_circles_on_the_beats() {
+    let practice = |seed| {
+        let mut tp = Mod::TargetPractice(TargetPracticeSettings {
+            seed: Some(seed),
+            metronome: true,
+        });
+        Beatmap::from_file_with_mods(practice_map(), std::slice::from_mut(&mut tp)).unwrap()
+    };
+    let map = practice(5);
+    let times: Vec<f64> = map.hit_objects.iter().map(|o| o.start_time).collect();
+    // Every beat from the first object to the last, but in the break and until the first
+    // object after it.
+    assert_eq!(
+        times,
+        [
+            1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 6000.0, 6500.0, 7000.0
+        ]
+    );
+    assert!(
+        map.hit_objects
+            .iter()
+            .all(|o| matches!(o.kind, OsuHitObjectKind::Circle))
+    );
+    // Two combos, numbered from 0.
+    let combos: Vec<(bool, i32, i32)> = map
+        .hit_objects
+        .iter()
+        .map(|o| {
+            (
+                o.new_combo,
+                o.combo.combo_index,
+                o.combo.index_in_current_combo,
+            )
+        })
+        .collect();
+    assert_eq!(combos[0], (true, 0, 0));
+    assert_eq!(combos[4], (false, 0, 4));
+    assert_eq!(combos[5], (true, 1, 0));
+    assert!(map.hit_objects[4].combo.last_in_combo);
+    // A beat inside the slider takes its nearest node's samples (lazer compares node
+    // indices within its 1 ms timing precision, so every beat in a slider is on a node), a
+    // circle's beat its samples, other beats the nearest object's without additions.
+    assert_eq!(map.hit_objects[1].samples.len(), 2);
+    assert_eq!(map.hit_objects[3].samples.len(), 2);
+    assert_eq!(map.hit_objects[6].samples.len(), 1);
+    // The approach rate halves.
+    assert_eq!(map.difficulty.approach_rate, 4.5);
+    let radius = map.hit_objects[0].defaults.radius() as f32;
+    for o in &map.hit_objects {
+        assert!(o.position.x >= radius && o.position.x <= 512.0 - radius);
+        assert!(o.position.y >= radius && o.position.y <= 384.0 - radius);
+    }
+    let positions = |map: &Beatmap| {
+        map.hit_objects
+            .iter()
+            .map(|o| o.position)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(positions(&practice(5)), positions(&map));
+    assert_ne!(positions(&practice(6)), positions(&map));
+}
+
+#[test]
+fn target_practice_fails_on_a_miss_and_excludes_its_conflicts() {
+    let m = Mod::from_acronym;
+    for other in ["TC", "RD", "ST", "SD", "DA"] {
+        assert!(m("TP").conflicts_with(&m(other)), "{other}");
+    }
+    assert!(!m("TP").conflicts_with(&m("HD")));
+    let tp = m("TP");
+    let judgement = |result| Judgement {
+        object: crate::judgement::ObjectRef {
+            index: 0,
+            nested: None,
+        },
+        time: 0.0,
+        result,
+        max_result: HitResult::Great,
+        keeps_combo: false,
+    };
+    assert!(tp.fail_condition(&judgement(HitResult::Miss), Target::Circle));
+    assert!(!tp.fail_condition(&judgement(HitResult::Meh), Target::Circle));
+    assert_eq!(tp.mod_type(), ModType::Conversion);
+    let mut tp = m("TP");
+    assert!(tp.set_setting("metronome", &SettingValue::Bool(false)));
+    assert_eq!(
+        tp.settings(),
+        [("metronome".to_owned(), SettingValue::Bool(false))]
+    );
+}
+
+#[test]
+fn spun_out_is_an_automation_mod_for_the_player() {
+    let m = Mod::from_acronym;
+    assert_eq!(m("SO"), Mod::SpunOut);
+    assert_eq!(m("SO").mod_type(), ModType::Automation);
+    for other in ["AT", "AP", "TP"] {
+        assert!(m("SO").conflicts_with(&m(other)), "{other}");
+        assert!(m(other).conflicts_with(&m("SO")), "{other}");
+    }
+    assert!(!m("SO").conflicts_with(&m("RX")));
+    let set = ModSet::new(vec![m("SO")]).unwrap();
+    assert_eq!(set.to_legacy(), 1 << 12);
+    assert_eq!(ModSet::from_legacy(1 << 12), set);
+    assert!(crate::rules::RulesOptions::for_mods(&set).spun_out);
+    let base = difficulty();
+    let multiplier = |version| {
+        m("SO").score_multiplier(&MultiplierContext {
+            version,
+            difficulty_without_mods: &base,
+        })
+    };
+    assert_eq!(multiplier(MultiplierVersion::V1), 0.9);
+    assert_eq!(multiplier(MultiplierVersion::V2), 0.95);
+}
+
+#[test]
+fn cinema_is_an_autoplay_that_cannot_fail() {
+    let m = Mod::from_acronym;
+    assert_eq!(m("CN"), Mod::Cinema);
+    assert_eq!(m("CN").mod_type(), ModType::Automation);
+    assert_eq!(second_page_mods_for(ModType::Automation), ["CN", "SO"]);
+    for other in ["AT", "RX", "NF", "SD", "PF", "AC", "AP", "SO", "AL", "SG"] {
+        assert!(m("CN").conflicts_with(&m(other)), "{other}");
+        assert!(m(other).conflicts_with(&m("CN")), "{other}");
+    }
+    for other in ["HD", "DT", "FL", "TP", "EZ"] {
+        assert!(!m("CN").conflicts_with(&m(other)), "{other}");
+    }
+    let mut set = ModSet::new(vec![m("DT"), m("CN")]).unwrap();
+    assert!(set.is_autoplay() && set.is_cinema() && set.has_automation());
+    assert!(!set.perform_fail(&mut 0.0));
+    assert_eq!(ModSet::from_legacy(set.to_legacy()).mods(), set.mods());
+    let autoplay = ModSet::new(vec![m("AT")]).unwrap();
+    assert!(autoplay.is_autoplay() && !autoplay.is_cinema());
+}
+
+#[test]
+fn spun_out_is_lazer_only_and_cinema_is_in_both_profiles() {
+    use crate::profile::RulesProfile;
+    use crate::rules::RulesOptions;
+    assert!(!RulesProfile::Stable.offers_mod("SO"));
+    assert!(RulesProfile::Lazer.offers_mod("SO"));
+    assert!(RulesProfile::Stable.offers_mod("CN"));
+    let set = ModSet::new(vec![Mod::from_acronym("SO")]).unwrap();
+    assert!(RulesOptions::for_profile(RulesProfile::Lazer, &set).spun_out);
+    assert!(!RulesOptions::for_profile(RulesProfile::Stable, &set).spun_out);
+}
+
+#[test]
+fn system_mods_are_known_but_not_offered() {
+    let m = Mod::from_acronym;
+    assert_eq!(m("TD"), Mod::TouchDevice);
+    assert_eq!(m("SV2"), Mod::ScoreV2);
+    for acronym in ["TD", "SV2"] {
+        assert_eq!(m(acronym).mod_type(), ModType::System);
+    }
+    assert!(second_page_mods_for(ModType::System).is_empty());
+    for other in ["AT", "CN", "AP"] {
+        assert!(m("TD").conflicts_with(&m(other)), "{other}");
+        assert!(m(other).conflicts_with(&m("TD")), "{other}");
+    }
+    assert!(!m("TD").conflicts_with(&m("RX")));
+    let td = ModSet::from_legacy(legacy::TOUCH_DEVICE);
+    assert_eq!(td.mods(), [Mod::TouchDevice]);
+    assert!(td.is_supported());
+    assert_eq!(td.to_legacy(), legacy::TOUCH_DEVICE);
+    let sv2 = ModSet::from_legacy(legacy::SCORE_V2);
+    assert_eq!(sv2.mods(), [Mod::ScoreV2]);
+    assert!(!sv2.is_supported());
+}
+
+#[test]
+fn approach_different_no_scope_and_synesthesia() {
+    let m = Mod::from_acronym;
+    for acronym in ["AD", "NS", "SY"] {
+        assert_eq!(m(acronym).mod_type(), ModType::Fun);
+        assert!(m(acronym).is_supported());
+    }
+    // Approach Different needs the approach circles that Hidden and Target Practice hide.
+    for other in ["HD", "TP"] {
+        assert!(m("AD").conflicts_with(&m(other)), "{other}");
+        assert!(m(other).conflicts_with(&m("AD")), "{other}");
+    }
+    assert!(!m("AD").conflicts_with(&m("TC")));
+    // Settings: scale goes to its precision and bounds, style by name or number.
+    let mut ad = m("AD");
+    assert!(ad.set_setting("scale", &SettingValue::Float(2.26)));
+    assert!(ad.set_setting("style", &SettingValue::String("Decelerate2".into())));
+    let Mod::ApproachDifferent(a) = ad else {
+        panic!()
+    };
+    assert_eq!(a.scale, 2.3);
+    assert_eq!(a.style, AnimationStyle::Decelerate2);
+    assert_eq!(
+        ad.settings(),
+        [
+            ("scale".to_owned(), SettingValue::Float(2.3)),
+            ("style".to_owned(), SettingValue::Int(8)),
+        ]
+    );
+    assert_eq!(Mod::from_api(&ad.to_api()), ad);
+    let mut ns = m("NS");
+    assert!(ns.set_setting("hidden_combo_count", &SettingValue::Int(99)));
+    assert_eq!(
+        ns,
+        Mod::NoScope {
+            hidden_combo_count: 50
+        }
+    );
+    assert!(m("NS").settings().is_empty());
+    let base = difficulty();
+    let multiplier = |mod_: Mod, version| {
+        mod_.score_multiplier(&MultiplierContext {
+            version,
+            difficulty_without_mods: &base,
+        })
+    };
+    assert_eq!(multiplier(m("AD"), MultiplierVersion::V2), 0.7);
+    assert_eq!(multiplier(m("AD"), MultiplierVersion::V1), 1.0);
+    assert_eq!(multiplier(m("SY"), MultiplierVersion::V2), 0.99);
+    assert_eq!(multiplier(m("SY"), MultiplierVersion::V1), 0.8);
+    assert_eq!(multiplier(m("NS"), MultiplierVersion::V2), 1.0);
+}
+
+#[test]
+fn grow_deflate_and_spin_in() {
+    let m = Mod::from_acronym;
+    assert_eq!(
+        second_page_mods_for(ModType::Fun),
+        [
+            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "MU", "NS", "MG", "RP", "FR", "BU", "SY",
+            "DP", "BM"
+        ]
+    );
+    // They hide the approach circles that Traceable and Approach Different need.
+    for a in ["SI", "GR", "DF"] {
+        for b in ["TC", "AD"] {
+            assert!(
+                m(a).conflicts_with(&m(b)) && m(b).conflicts_with(&m(a)),
+                "{a} {b}"
+            );
+        }
+    }
+    assert!(m("GR").conflicts_with(&m("DF")) && m("SI").conflicts_with(&m("GR")));
+    assert!(m("SI").conflicts_with(&m("HD")) && m("HD").conflicts_with(&m("SI")));
+    assert!(!m("GR").conflicts_with(&m("HD")) && !m("GR").conflicts_with(&m("TP")));
+    let mut df = m("DF");
+    assert!(df.set_setting("start_scale", &SettingValue::Float(3.04)));
+    assert_eq!(df, Mod::Deflate { start_scale: 3.0 });
+    assert_eq!(
+        df.settings(),
+        [("start_scale".to_owned(), SettingValue::Float(3.0))]
+    );
+    let mut gr = m("GR");
+    assert!(gr.set_setting("start_scale", &SettingValue::Float(1.5)));
+    assert_eq!(gr, Mod::Grow { start_scale: 0.99 });
+    let base = difficulty();
+    let v2 = MultiplierContext {
+        version: MultiplierVersion::V2,
+        difficulty_without_mods: &base,
+    };
+    // 0.02 off for each step of the start scale above 2.
+    assert!((df.score_multiplier(&v2) - 0.98).abs() < 1e-9);
+    // Hidden with Deflate or Grow: Hidden's multiplier as if timing were shown otherwise.
+    let hd_df = ModSet::new(vec![m("HD"), df.clone()]).unwrap();
+    let expected = multiplier::hidden_v2(false, true) * df.score_multiplier(&v2);
+    assert!((hd_df.score_multiplier(&v2) - expected).abs() < 1e-12);
+    let hd_gr = ModSet::new(vec![m("GR"), m("HD")]).unwrap();
+    assert_eq!(
+        hd_gr.score_multiplier(&v2),
+        multiplier::hidden_v2(false, true)
+    );
+    // Blinds takes Hidden first.
+    let hd_bl_gr = ModSet::new(vec![m("HD"), m("BL"), m("GR")]).unwrap();
+    assert_eq!(hd_bl_gr.score_multiplier(&v2), BLINDS_V2);
+}
+
+#[test]
+fn transform_and_wiggle() {
+    let m = Mod::from_acronym;
+    assert_eq!(m("TR").mod_type(), ModType::Fun);
+    assert_eq!(m("WG").acronym(), "WG");
+    assert!(m("TR").conflicts_with(&m("WG")) && m("WG").conflicts_with(&m("TR")));
+    // Wiggle and Autoplay list each other; Cinema is no `OsuModAutoplay`.
+    assert!(m("WG").conflicts_with(&m("AT")) && m("AT").conflicts_with(&m("WG")));
+    assert!(!m("WG").conflicts_with(&m("CN")) && !m("CN").conflicts_with(&m("WG")));
+    assert!(!m("TR").conflicts_with(&m("GR")) && !m("WG").conflicts_with(&m("SI")));
+    // A fresh strength is the default re-applied through the `float` precision.
+    let mut wg = m("WG");
+    assert_eq!(
+        wg,
+        Mod::Wiggle {
+            strength: 1.00000001490116
+        }
+    );
+    assert!(wg.settings().is_empty());
+    assert!(wg.set_setting("strength", &SettingValue::Float(1.2)));
+    assert_eq!(
+        wg,
+        Mod::Wiggle {
+            strength: 1.200000017881392
+        }
+    );
+    assert_eq!(
+        wg.settings(),
+        [(
+            "strength".to_owned(),
+            SettingValue::Float(1.200000017881392)
+        )]
+    );
+    assert!(wg.set_setting("strength", &SettingValue::Float(5.0)));
+    assert_eq!(wg, Mod::Wiggle { strength: 2.0 });
+    let base = difficulty();
+    let v2 = MultiplierContext {
+        version: MultiplierVersion::V2,
+        difficulty_without_mods: &base,
+    };
+    let v1 = MultiplierContext {
+        version: MultiplierVersion::V1,
+        difficulty_without_mods: &base,
+    };
+    for a in ["TR", "WG"] {
+        assert_eq!(m(a).score_multiplier(&v1), 1.0);
+        assert_eq!(m(a).score_multiplier(&v2), 1.0);
+    }
+    // Hidden with Wiggle: Hidden's multiplier as if timing were shown otherwise.
+    let hd_wg = ModSet::new(vec![m("WG"), m("HD")]).unwrap();
+    assert_eq!(
+        hd_wg.score_multiplier(&v2),
+        multiplier::hidden_v2(false, true)
+    );
+}
+
+#[test]
+fn magnetised_and_repel() {
+    let m = Mod::from_acronym;
+    assert_eq!(
+        second_page_mods_for(ModType::Fun),
+        [
+            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "MU", "NS", "MG", "RP", "FR", "BU", "SY",
+            "DP", "BM"
+        ]
+    );
+    assert!(m("MG").conflicts_with(&m("RP")));
+    for a in ["MG", "RP"] {
+        for b in ["AP", "AT", "CN", "TR", "WG"] {
+            assert!(
+                m(a).conflicts_with(&m(b)) && m(b).conflicts_with(&m(a)),
+                "{a} {b}"
+            );
+        }
+    }
+    assert!(m("MG").conflicts_with(&m("RX")) && !m("RP").conflicts_with(&m("RX")));
+    let mut mg = m("MG");
+    assert!(mg.set_setting("attraction_strength", &SettingValue::Float(0.73)));
+    assert_eq!(
+        mg,
+        Mod::Magnetised {
+            attraction_strength: 0.75
+        }
+    );
+    assert_eq!(
+        mg.settings(),
+        [(
+            "attraction_strength".to_owned(),
+            SettingValue::Float(super::float_setting(0.75))
+        )]
+    );
+    assert!(m("RP").settings().is_empty());
+    let base = difficulty();
+    let v1 = MultiplierContext {
+        version: MultiplierVersion::V1,
+        difficulty_without_mods: &base,
+    };
+    let v2 = MultiplierContext {
+        version: MultiplierVersion::V2,
+        difficulty_without_mods: &base,
+    };
+    assert_eq!(m("MG").score_multiplier(&v1), 0.5);
+    assert_eq!(m("RP").score_multiplier(&v1), 1.0);
+    // 0.7 − 0.6 × the strength.
+    assert!((mg.score_multiplier(&v2) - (0.7 - 0.75 * 0.6)).abs() < 1e-9);
+    let hd_rp = ModSet::new(vec![m("HD"), m("RP")]).unwrap();
+    assert_eq!(
+        hd_rp.score_multiplier(&v2),
+        multiplier::hidden_v2(false, true)
+    );
+}
+
+#[test]
+fn freeze_frame() {
+    let m = Mod::from_acronym;
+    for b in ["AD", "TR", "HD"] {
+        assert!(
+            m("FR").conflicts_with(&m(b)) && m(b).conflicts_with(&m("FR")),
+            "{b}"
+        );
+    }
+    assert!(!m("FR").conflicts_with(&m("GR")));
+    let base = difficulty();
+    let v2 = MultiplierContext {
+        version: MultiplierVersion::V2,
+        difficulty_without_mods: &base,
+    };
+    assert_eq!(m("FR").score_multiplier(&v2), 1.0);
+    // Flashlight with Freeze Frame: half of Flashlight's bonus.
+    let fl = m("FL");
+    let fl_fr = ModSet::new(vec![m("FR"), fl.clone()]).unwrap();
+    let expected = 1.0 + (fl.score_multiplier(&v2) - 1.0) / 2.0;
+    assert!((fl_fr.score_multiplier(&v2) - expected).abs() < 1e-12);
+}
+
+#[test]
+fn barrel_roll() {
+    let m = Mod::from_acronym;
+    let mut br = m("BR");
+    assert!(br.settings().is_empty());
+    assert!(br.set_setting("spin_speed", &SettingValue::Float(3.333)));
+    assert!(br.set_setting("direction", &SettingValue::Int(1)));
+    assert_eq!(
+        br,
+        Mod::BarrelRoll {
+            spin_speed: 3.33,
+            direction: 1
+        }
+    );
+    assert_eq!(
+        br.settings(),
+        [
+            ("spin_speed".to_owned(), SettingValue::Float(3.33)),
+            ("direction".to_owned(), SettingValue::Int(1)),
+        ]
+    );
+    assert!(br.set_setting("spin_speed", &SettingValue::Float(20.0)));
+    assert!(matches!(br, Mod::BarrelRoll { spin_speed, .. } if spin_speed == 12.0));
+    let base = difficulty();
+    for version in [MultiplierVersion::V1, MultiplierVersion::V2] {
+        let ctx = MultiplierContext {
+            version,
+            difficulty_without_mods: &base,
+        };
+        assert_eq!(m("BR").score_multiplier(&ctx), 1.0);
+    }
+    // Half a turn a minute: a quarter turn at 30 s, clockwise unless counterclockwise.
+    assert_eq!(super::barrel_roll_rotation(0.5, 0, 30_000.0), 90.0);
+    assert_eq!(super::barrel_roll_rotation(0.5, 1, 30_000.0), -90.0);
+}
+
+#[test]
+fn bubbles() {
+    let m = Mod::from_acronym;
+    for b in ["BR", "MG", "RP"] {
+        assert!(
+            m("BU").conflicts_with(&m(b)) && m(b).conflicts_with(&m("BU")),
+            "{b}"
+        );
+    }
+    assert!(m("BU").settings().is_empty());
+    let base = difficulty();
+    let v2 = MultiplierContext {
+        version: MultiplierVersion::V2,
+        difficulty_without_mods: &base,
+    };
+    assert_eq!(m("BU").score_multiplier(&v2), 1.0);
+}
+
+#[test]
+fn depth() {
+    let m = Mod::from_acronym;
+    for b in [
+        "AT", "MG", "RP", "FR", "HD", "TC", "TP", "SI", "GR", "DF", "TR", "WG",
+    ] {
+        assert!(
+            m("DP").conflicts_with(&m(b)) && m(b).conflicts_with(&m("DP")),
+            "{b}"
+        );
+    }
+    assert!(!m("DP").conflicts_with(&m("CN")));
+    let mut dp = m("DP");
+    assert!(dp.set_setting("max_depth", &SettingValue::Float(134.0)));
+    assert!(dp.set_setting("show_approach_circles", &SettingValue::Bool(false)));
+    assert_eq!(
+        dp,
+        Mod::Depth {
+            max_depth: 130.0,
+            show_approach_circles: false
+        }
+    );
+    assert!(dp.set_setting("max_depth", &SettingValue::Float(900.0)));
+    assert!(matches!(dp, Mod::Depth { max_depth, .. } if max_depth == 200.0));
+    assert_eq!(
+        dp.settings(),
+        [
+            ("max_depth".to_owned(), SettingValue::Float(200.0)),
+            (
+                "show_approach_circles".to_owned(),
+                SettingValue::Bool(false)
+            ),
+        ]
+    );
+    let base = difficulty();
+    let v2 = MultiplierContext {
+        version: MultiplierVersion::V2,
+        difficulty_without_mods: &base,
+    };
+    assert_eq!(m("DP").score_multiplier(&v2), 1.0);
+}
+
+#[test]
+fn bloom() {
+    let m = Mod::from_acronym;
+    for b in ["FL", "NS", "TD"] {
+        assert!(
+            m("BM").conflicts_with(&m(b)) && m(b).conflicts_with(&m("BM")),
+            "{b}"
+        );
+    }
+    let mut bm = m("BM");
+    assert!(bm.set_setting("max_size_combo_count", &SettingValue::Int(2)));
+    assert!(bm.set_setting("max_cursor_size", &SettingValue::Float(7.3)));
+    assert_eq!(
+        bm,
+        Mod::Bloom {
+            max_size_combo_count: 5,
+            max_cursor_size: 7.5
+        }
+    );
+    assert_eq!(
+        bm.settings(),
+        [
+            ("max_size_combo_count".to_owned(), SettingValue::Int(5)),
+            ("max_cursor_size".to_owned(), SettingValue::Float(7.5)),
+        ]
+    );
 }

@@ -264,9 +264,10 @@ fn extra_of(r: &Record) -> ScoreExtra {
     }
 }
 
-/// Whether a play with `mods` keeps its replay and score: not Autoplay's (ADR-0153).
+/// Whether a play with `mods` keeps its replay and score: not Autoplay's or Cinema's
+/// (ADR-0153).
 pub fn is_kept_play(mods: &slam_osu::ModSet) -> bool {
-    mods.get("AT").is_none()
+    !mods.is_autoplay()
 }
 
 /// Whether the attempt is saved as a score: lazer does not keep failed ones.

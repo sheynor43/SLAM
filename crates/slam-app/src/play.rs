@@ -200,7 +200,7 @@ impl Options {
 
 /// The mods of `--mods`: two-letter acronyms run together, in any letter case and order.
 /// The mods take their default settings; the set must be one lazer accepts.
-fn parse_mods(value: &str) -> Result<ModSet, String> {
+pub(crate) fn parse_mods(value: &str) -> Result<ModSet, String> {
     if value.is_empty() || !value.is_ascii() || !value.len().is_multiple_of(2) {
         return Err(format!(
             "--mods {value}: expected two-letter acronyms run together, like HDHR"
@@ -223,11 +223,37 @@ fn parse_mods(value: &str) -> Result<ModSet, String> {
             | Mod::Nightcore { .. }
             | Mod::DifficultyAdjust(_)
             | Mod::Mirror { .. }
-            | Mod::Classic(_) => mods.push(m),
+            | Mod::Classic(_)
+            | Mod::Flashlight(_)
+            | Mod::Blinds
+            | Mod::StrictTracking
+            | Mod::AccuracyChallenge(_)
+            | Mod::TargetPractice(_)
+            | Mod::Random(_)
+            | Mod::Alternate
+            | Mod::SingleTap
+            | Mod::SpunOut
+            | Mod::Cinema
+            | Mod::ApproachDifferent(_)
+            | Mod::NoScope { .. }
+            | Mod::Synesthesia
+            | Mod::Transform
+            | Mod::Wiggle { .. }
+            | Mod::Magnetised { .. }
+            | Mod::Repel { .. }
+            | Mod::FreezeFrame
+            | Mod::SpinIn
+            | Mod::Grow { .. }
+            | Mod::Deflate { .. }
+            | Mod::BarrelRoll { .. }
+            | Mod::Muted(_)
+            | Mod::Bubbles
+            | Mod::Depth { .. }
+            | Mod::Bloom { .. } => mods.push(m),
             _ => {
                 return Err(format!(
                     "--mods: {acronym} is not supported \
-                     (NF, EZ, HT, DC, HR, SD, PF, DT, NC, HD, DA, CL, MR are)"
+                     (NF, EZ, HT, DC, HR, SD, PF, DT, NC, HD, FL, BL, ST, AC, DA, CL, MR, TP, RD, AL, SG, SO, CN, AD, NS, SY, TR, WG, MG, RP, FR, SI, GR, DF, BR, MU, BU, DP, BM are)"
                 ));
             }
         }
@@ -897,6 +923,12 @@ mod tests {
         assert_eq!(acronyms(&["map.osu", "--mods", "nc"]), ["NC"]);
         assert_eq!(acronyms(&["map.osu", "--mods", "HTCL"]), ["HT", "CL"]);
         assert_eq!(
+            acronyms(&["map.osu", "--mods", "FLSTAC"]),
+            ["FL", "ST", "AC"]
+        );
+        assert_eq!(acronyms(&["map.osu", "--mods", "BLHD"]), ["BL", "HD"]);
+        assert_eq!(acronyms(&["map.osu", "--mods", "ALHR"]), ["AL", "HR"]);
+        assert_eq!(
             acronyms(&["map.osu", "--mods", "DCMRDA"]),
             ["DC", "MR", "DA"]
         );
@@ -912,7 +944,7 @@ mod tests {
         for value in ["", "H", "HDH", "HDé", "HD HR"] {
             assert!(bad(value).contains("two-letter"), "{value}");
         }
-        for value in ["FL", "HDTC", "XX", "RX"] {
+        for value in ["WU", "WD", "AS", "HDTC", "XX", "RX"] {
             assert!(bad(value).contains("not supported"), "{value}");
         }
         // Sets lazer does not accept.
@@ -921,7 +953,7 @@ mod tests {
         }
         for value in [
             "HREZ", "EZHR", "SDPF", "NFSD", "PFNF", "HDNFHRPF", "DTHT", "NCDT", "DCHT", "HRMR",
-            "DAHR", "EZDA",
+            "DAHR", "EZDA", "FLBL", "NFAC", "CLST", "ALSG",
         ] {
             assert!(bad(value).contains("incompatible"), "{value}");
         }

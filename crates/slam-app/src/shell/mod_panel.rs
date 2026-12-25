@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use slam_osu::Difficulty;
 use slam_osu::mods::{GameplayMod as _, Mod, ModSet, SettingState};
-use slam_ui::song_select::mod_select::{HOTKEY_COLUMNS, MAX_COLUMNS};
+use slam_ui::song_select::mod_select::{HOTKEY_COLUMNS, MAX_COLUMNS, has_hotkey_column};
 use slam_ui::song_select::{ModEffect, ModSelect, ScoreMods, TileFlags};
 
 use super::{CLASSIC_MOD_HOTKEYS, MOD_HOTKEY_ROWS, ShellState, language};
@@ -30,11 +30,15 @@ fn letter(scancode: u16) -> Option<char> {
 
 /// The key a tile's mod toggles with, as its corner shows it.
 fn hotkey_of(style: ModHotkeyStyle, column: usize, index: usize, acronym: &str) -> Option<char> {
-    if column >= HOTKEY_COLUMNS {
+    if !has_hotkey_column(column) {
         return None;
     }
     match style {
-        ModHotkeyStyle::Sequential => letter(*MOD_HOTKEY_ROWS[column].get(index)?),
+        // Lazer's keys by place belong to the first page's first columns.
+        ModHotkeyStyle::Sequential if column < HOTKEY_COLUMNS => {
+            letter(*MOD_HOTKEY_ROWS[column].get(index)?)
+        }
+        ModHotkeyStyle::Sequential => None,
         ModHotkeyStyle::Classic => CLASSIC_MOD_HOTKEYS
             .iter()
             .find(|(_, mods)| mods.contains(&acronym))

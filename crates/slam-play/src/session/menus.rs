@@ -174,8 +174,9 @@ impl PlaySession {
         } else {
             self.phase = Phase::Resuming;
             self.resumes = self.resumes.wrapping_add(1);
-            // The gameplay cursor stood still while paused.
-            self.resume_target = self.input.position();
+            // The gameplay cursor stood still while paused; the overlay is outside the
+            // playfield Barrel Roll turns.
+            self.resume_target = self.input.shown_position();
         }
     }
 

@@ -18,6 +18,14 @@ pub struct PlayView {
     pub ripples: bool,
     /// The `star2` particles of legacy skins.
     pub particles: crate::particles::CursorParticles,
+    /// Flashlight's or Blinds' cover over the objects (ADR-0300).
+    pub cover: crate::mod_cover::ModCover,
+    /// No Scope's fading of the cursor and the smoke (ADR-0300).
+    pub no_scope: Option<crate::no_scope::NoScope>,
+    /// Bubbles' size and life, with the mod (ADR-0300).
+    pub bubbles: Option<crate::bubbles::BubbleLooks>,
+    /// Bloom's growing of the cursor (ADR-0300).
+    pub bloom: Option<crate::bloom::Bloom>,
 }
 
 impl PlayView {
@@ -25,17 +33,18 @@ impl PlayView {
     /// the skin's textures would be, `cursor_gameplay_size` osu!pixels across at the
     /// cursor's size. Allocation-free once `shapes` has room for
     /// [`MAX_CURSOR_SHAPES`](slam_ui::cursor::MAX_CURSOR_SHAPES) twice.
+    ///
+    /// `tint` multiplies them: [`cursor_flash`] while a press was just blocked.
     pub fn push_slam_cursors(
         &self,
         shapes: &mut slam_render::shape::ShapeBatch,
         theme: &slam_ui::theme::Theme,
         white: Option<AtlasRegion>,
+        tint: [f32; 4],
     ) {
         let Some(white) = white else { return };
-        for pose in [self.cursor.slam_pose(), self.resume.cursor().slam_pose()]
-            .into_iter()
-            .flatten()
-        {
+        let draw = |shapes: &mut slam_render::shape::ShapeBatch,
+                    pose: crate::cursor::CursorPose| {
             slam_ui::cursor::push_gameplay_cursor(
                 shapes,
                 theme,
@@ -44,7 +53,44 @@ impl PlayView {
                 theme.cursor_gameplay_size * pose.scale,
                 pose.expand,
             );
+        };
+        // Lazer flashes the gameplay cursor only, not the resume overlay's.
+        if let Some(pose) = self.cursor.slam_pose() {
+            let first = shapes.len();
+            draw(shapes, pose);
+            if tint != [1.0; 4] {
+                shapes.transform_from(first, &slam_render::sprite::Affine::IDENTITY, tint);
+            }
         }
+        if let Some(pose) = self.resume.cursor().slam_pose() {
+            draw(shapes, pose);
+        }
+    }
+
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToDrawableRuleset)
+    /// Writes the bubbles of `snapshot` drawn at engine time `now_ns`, over the playfield.
+    /// Allocation-free once `shapes` has room for
+    /// [`MAX_BUBBLE_SHAPES`](crate::bubbles::MAX_BUBBLE_SHAPES).
+    pub fn push_bubbles(
+        &self,
+        shapes: &mut slam_render::shape::ShapeBatch,
+        layout: &PlayfieldLayout,
+        snapshot: &PlaySnapshot,
+        now_ns: u64,
+        textures: &FrameTextures,
+    ) {
+        let (Some(looks), Some(white)) = (&self.bubbles, textures.white) else {
+            return;
+        };
+        crate::bubbles::push_bubbles(
+            shapes,
+            layout,
+            &snapshot.bubbles,
+            looks,
+            snapshot.time_at(now_ns),
+            |object| self.judgements.colour(object),
+            white,
+        );
     }
 
     /// Writes the ripples of `snapshot` drawn at engine time `now_ns` as lazer's default
@@ -63,6 +109,7 @@ impl PlayView {
             return;
         }
         let Some(white) = textures.white else { return };
+        let first = shapes.len();
         crate::ripple::push_rings(
             shapes,
             layout,
@@ -71,6 +118,18 @@ impl PlayView {
             self.cursor.scale().scale,
             white,
         );
+        // The rings are in the turned playfield.
+        if let Some(degrees) = self.circles.style.mods.roll(snapshot.time_at(now_ns)) {
+            let roll = crate::fun_looks::roll_affine(layout, degrees);
+            shapes.transform_from(first, &roll, [1.0; 4]);
+        }
+        // The rings are in the cursor's container, which No Scope fades.
+        if let Some(ns) = &self.no_scope
+            && ns.alpha() != 1.0
+        {
+            let tint = [1.0, 1.0, 1.0, ns.alpha()];
+            shapes.transform_from(first, &slam_render::sprite::Affine::IDENTITY, tint);
+        }
     }
 
     /// Writes the playfield's sprites of `snapshot` drawn at engine time `now_ns` on a
@@ -104,8 +163,37 @@ impl PlayView {
                 },
                 smoke,
             );
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModNoScope.cs (Update)
+            // No Scope updates with the playfield, before the cursor is drawn.
+            let cursor_alpha = self.no_scope.as_mut().map_or(1.0, |ns| {
+                ns.update(
+                    time,
+                    snapshot.hud.combo,
+                    snapshot.is_break_time,
+                    snapshot.restarts,
+                )
+            });
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs (Update)
+            // Bloom updates with the playfield too.
+            if let Some(bloom) = &mut self.bloom {
+                let adjust = bloom.update(
+                    time,
+                    snapshot.hud.combo,
+                    snapshot.is_break_time,
+                    snapshot.restarts,
+                );
+                self.cursor.set_mod_scale(adjust);
+            }
+            // Everything from the smoke to the approach circles is in the playfield, which
+            // Barrel Roll turns.
+            let playfield_first = batch.len();
             if let Some(smoke) = smoke {
+                let first = batch.len();
                 self.smoke.push(batch, layout, time, smoke);
+                if cursor_alpha != 1.0 {
+                    let tint = [1.0, 1.0, 1.0, cursor_alpha];
+                    batch.transform_from(first, &slam_render::sprite::Affine::IDENTITY, tint);
+                }
             }
             self.spinners.push(
                 batch,
@@ -149,6 +237,45 @@ impl PlayView {
                 &textures.circles,
                 fail,
             );
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (Update)
+            if let Some(degrees) = self.circles.style.mods.roll(time) {
+                let roll = crate::fun_looks::roll_affine(layout, degrees);
+                batch.transform_from(playfield_first, &roll, [1.0; 4]);
+                bodies.transform_from(0, &roll, 1.0);
+            }
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs (ApplyToDrawableRuleset)
+            // The mods' overlays are over the objects, under the combo bursts and the HUD.
+            if let Some(white) = textures.white {
+                // The cover is outside the turned playfield: it follows the cursor where
+                // Barrel Roll draws it.
+                let cursor = match self.circles.style.mods.roll(time) {
+                    Some(degrees) => layout.to_playfield(crate::fun_looks::roll_forward(
+                        layout,
+                        degrees,
+                        layout.to_window(snapshot.cursor),
+                    )),
+                    None => snapshot.cursor,
+                };
+                let playfield_scale = match self.circles.style.mods.roll(time) {
+                    Some(_) => crate::fun_looks::BARREL_ROLL_SCALE,
+                    None => 1.0,
+                };
+                let frame = crate::mod_cover::CoverFrame {
+                    time,
+                    cursor,
+                    playfield_scale,
+                    combo: snapshot.hud.combo,
+                    is_break_time: snapshot.is_break_time,
+                    health: snapshot.health,
+                    slider_held: self.slider_held(snapshot, time),
+                    restarts: snapshot.restarts,
+                };
+                let textures = crate::mod_cover::CoverTextures {
+                    white,
+                    mask: textures.flashlight,
+                };
+                self.cover.push(batch, layout, &frame, textures);
+            }
             snapshot.combo_bursts.push(
                 batch,
                 [width, height],
@@ -157,6 +284,23 @@ impl PlayView {
                 textures.cursor.star,
             );
         }
+    }
+
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs (OnSliderUpdate)
+    /// Whether a slider of `snapshot` is held past its start at game `time`: Flashlight dims
+    /// then.
+    fn slider_held(&self, snapshot: &PlaySnapshot, time: f64) -> bool {
+        if !matches!(self.cover, crate::mod_cover::ModCover::Flashlight(_)) {
+            return false;
+        }
+        snapshot.sliders.as_slice().iter().any(|live| {
+            live.tracking
+                && self
+                    .sliders
+                    .visuals
+                    .get(live.index)
+                    .is_some_and(|slider| time >= slider.timing.start_time)
+        })
     }
 
     /// Writes the cursor of `snapshot` drawn at engine time `now_ns` and its trail; call
@@ -180,6 +324,15 @@ impl PlayView {
         pointer: Option<Vec2>,
         textures: &FrameTextures,
     ) {
+        if let Some(ns) = &mut self.no_scope {
+            ns.follow_restarts(snapshot.restarts);
+        }
+        let roll = self.circles.style.mods.roll(snapshot.time_at(now_ns));
+        // Under Barrel Roll the pointer is on the turned playfield.
+        let pointer = match roll {
+            Some(degrees) => pointer.map(|p| crate::fun_looks::roll_back(layout, degrees, p)),
+            None => pointer,
+        };
         let frame = CursorFrame {
             path: &snapshot.cursor_path,
             position: cursor_position(snapshot, layout, pointer),
@@ -213,6 +366,8 @@ impl PlayView {
             .as_ref()
             .filter(|_| frame.visible)
             .map(|s| crate::particles::Star::new(s, textures.cursor.config.star_colour));
+        let first = batch.len();
+        let cursor_first = std::cell::Cell::new(None);
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/UI/Cursor/OsuCursorContainer.cs (OsuCursorContainer)
         // The ripples, then the particles, are between the trail and the cursor.
         self.cursor
@@ -230,8 +385,44 @@ impl PlayView {
                 if let Some(star) = &star {
                     particles.push(batch, layout, frame.time, star);
                 }
+                cursor_first.set(Some(batch.len()));
             });
+        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBarrelRoll.cs (Update)
+        // The cursor is in the turned playfield; its own sprites turn back.
+        if let Some(degrees) = roll {
+            if let Some(from) = cursor_first.get() {
+                let centre = layout.to_window(frame.position);
+                let back = crate::fun_looks::turn_about(centre, -degrees);
+                batch.transform_from(from, &back, [1.0; 4]);
+            }
+            let turn = crate::fun_looks::roll_affine(layout, degrees);
+            batch.transform_from(first, &turn, [1.0; 4]);
+            // SLAM's own cursor is drawn apart, upright: where the playfield puts it, as large.
+            self.cursor.map_slam_pose(|pose| {
+                let at = Vec2::new(pose.at[0], pose.at[1]);
+                let at = crate::fun_looks::roll_forward(layout, degrees, at);
+                crate::cursor::CursorPose {
+                    at: [at.x, at.y],
+                    scale: pose.scale * crate::fun_looks::BARREL_ROLL_SCALE,
+                    ..pose
+                }
+            });
+        }
+        let tint = self.cursor_tint(snapshot, now_ns);
+        if tint != [1.0; 4] {
+            batch.transform_from(first, &slam_render::sprite::Affine::IDENTITY, tint);
+        }
         self.push_resume(batch, layout, snapshot, now_ns, textures);
+    }
+
+    /// What gameplay's cursor is multiplied by: [`cursor_flash`] after a blocked press, and
+    /// No Scope's alpha of the frame.
+    pub fn cursor_tint(&self, snapshot: &PlaySnapshot, now_ns: u64) -> [f32; 4] {
+        let mut tint = cursor_flash(snapshot, now_ns);
+        if let Some(ns) = &self.no_scope {
+            tint[3] *= ns.alpha();
+        }
+        tint
     }
 
     /// Writes the resume overlay's target alone: with the OS cursor in place of ours
@@ -253,6 +444,32 @@ impl PlayView {
             &textures.cursor,
         );
     }
+}
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/InputBlockingMod.cs (checkCorrectAction)
+/// How long the cursor flashes red after Alternate or Single Tap blocks a press, in ms.
+const BLOCKED_FLASH: f64 = 1000.0;
+
+/// The colour the cursor of `snapshot` is tinted with at engine time `now_ns`: red right
+/// after a blocked press, back to white over a second (osu-framework's `FlashColour` with
+/// `Easing.OutQuint`, interpolated in linear light).
+pub fn cursor_flash(snapshot: &PlaySnapshot, now_ns: u64) -> [f32; 4] {
+    let Some(blocked) = snapshot.blocked_press else {
+        return [1.0; 4];
+    };
+    let elapsed = snapshot.time_at(now_ns) - blocked;
+    if !(0.0..BLOCKED_FLASH).contains(&elapsed) {
+        return [1.0; 4];
+    }
+    let t = crate::circles::Easing::OutQuint.apply(elapsed / BLOCKED_FLASH);
+    // Green and blue go from 0 to 1 in linear light; red stays 1.
+    let linear = t as f32;
+    let srgb = if linear <= 0.003_130_8 {
+        12.92 * linear
+    } else {
+        1.055 * linear.powf(1.0 / 2.4) - 0.055
+    };
+    [1.0, srgb, srgb, 1.0]
 }
 
 /// Where a frame draws the cursor of `snapshot`, in osu!pixels: at `pointer` (window pixels)

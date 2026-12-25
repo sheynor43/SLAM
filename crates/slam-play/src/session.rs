@@ -92,6 +92,7 @@ use crate::time::Offsets;
 mod attempt;
 mod hud_textures;
 mod menus;
+mod muted;
 mod practising;
 mod skipping;
 mod snapshot;
@@ -105,7 +106,7 @@ pub use textures::{
     FrameTextures, PAUSE_IMAGES, PauseTextures, PlayTextures, RequestError, SERVICE_IMAGES,
     skin_image_check,
 };
-pub use view::{PlayView, cursor_position};
+pub use view::{PlayView, cursor_flash, cursor_position};
 
 use hud_textures::HudRequests;
 use practising::PRACTICE_LEAD_MS;
@@ -276,6 +277,9 @@ pub struct PlaySession {
     kiai: KiaiObjects,
     smoke: SmokeTracker,
     ripples: RippleRing,
+    /// Bubbles' bubbles, and where judgements leave them (ADR-0300).
+    bubbles: Box<crate::bubbles::BubbleRing>,
+    bubble_source: Option<Box<crate::bubbles::BubbleSource>>,
     log: JudgementLog,
     /// Which judgements show popups.
     popup_targets: PopupTargets,
@@ -344,6 +348,8 @@ pub struct PlaySession {
     /// first tick: the previous play may have left it failing).
     track_effects: TrackEffects,
     applied_effects: Option<TrackEffects>,
+    /// Muted's audio, if it plays (ADR-0300).
+    muted: Option<crate::muted::MutedAudio>,
     /// The rate mods' speed (ADR-0055): the clock's rate, the track's tempo and its
     /// frequency, set once the clock takes commands.
     speed: Speed,
@@ -352,6 +358,8 @@ pub struct PlaySession {
     practice: Option<Practice>,
     /// Sounds in the practice only (ADR-0268).
     metronome: Metronome,
+    /// Target Practice's metronome beat, and the start of the first object (ADR-0300).
+    target_beat: Option<(Metronome, f64)>,
     /// Practice was used since the last restart: the attempt's hit errors tell nothing.
     practised: bool,
     /// The hit errors of the last attempt long enough to judge the timing by that this play
@@ -499,6 +507,7 @@ impl PlaySession {
             skip_breaks: false,
             practice: None,
             metronome: Metronome::new(),
+            target_beat: practising::target_beat(beatmap, mods),
             practised: false,
             timed: None,
             practice_allowed: false,
@@ -534,6 +543,8 @@ impl PlaySession {
             kiai: KiaiObjects::new(beatmap),
             smoke: SmokeTracker::default(),
             ripples: RippleRing::default(),
+            bubbles: Box::default(),
+            bubble_source: bubble_source(beatmap, mods),
             log,
             popup_targets: PopupTargets::new(beatmap, mods),
             popups: JudgementRing::default(),
@@ -574,6 +585,7 @@ impl PlaySession {
             clock_errors: 0,
             track_effects: TrackEffects::Neutral,
             applied_effects: None,
+            muted: muted::muted_audio(mods, start_time),
             speed,
             speed_set: false,
             fail: None,
@@ -713,7 +725,7 @@ impl PlaySession {
                     Ok(()) => self.started = true,
                     Err(_) => self.clock_errors += 1,
                 }
-                self.sync_track(track);
+                self.sync_track(track, self.start_time);
                 return self.waiting(events, sink, snapshot);
             }
             None => return self.waiting(events, sink, snapshot),
@@ -999,7 +1011,7 @@ impl PlaySession {
         if self.sync_clock(now_ns, track).is_err() {
             self.clock_errors += 1;
         }
-        self.sync_track(track);
+        self.sync_track(track, current);
 
         snapshot.state = match self.phase {
             Phase::Playing => PlayState::Playing,
@@ -1199,9 +1211,18 @@ impl PlaySession {
         }
         // Lazer's spinners count their rate after their children, in the playfield's update.
         self.spm.update(&self.rules, step.time);
-        self.sounds.update(step.time, &self.log, &self.rules, sink);
+        self.update_sounds(step.time, sink);
+        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToDrawableRuleset)
+        // Bubbles hides the judgements (`DisplayJudgements`).
+        let shows_popups = self.bubble_source.is_none();
         for judgement in self.log.events_since(self.popups_seen) {
-            if let Some(shown) = self.popup_targets.shown(judgement) {
+            if let Some(mut shown) = self.popup_targets.shown(judgement).filter(|_| shows_popups) {
+                // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableOsuJudgement.cs (Apply)
+                // The popup takes where the judged drawable stands, which a mod's motion moves.
+                let index = judgement.object.index;
+                shown.position = self
+                    .rules
+                    .drawn_point(index, shown.position, judgement.time);
                 self.popups.push(shown);
             }
             if let Some(error) = self.hit_error_targets.error(judgement) {
@@ -1228,12 +1249,32 @@ impl PlaySession {
                 self.health.apply(judgement, &mut self.mods);
             }
             let old_combo = self.score.statistics().combo;
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToDrawableHitObject)
+            // The drawable's result comes to Bubbles before the score processor.
+            if let Some(source) = &self.bubble_source
+                && let Some(bubble) = source.bubble(judgement, old_combo, &self.rules)
+            {
+                self.bubbles.push(bubble);
+            }
             self.score.apply(judgement, failed_before);
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (ApplyToScoreProcessor)
+            // Accuracy Challenge watches the score processor's accuracy.
+            if !practising
+                && !self.health.has_failed()
+                && self
+                    .mods
+                    .fails_on_accuracy(self.score.accuracy(), self.score.maximum_accuracy())
+            {
+                self.health.fail_from_mod(&mut self.mods);
+            }
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/Player.cs (createGameplayComponents)
             // `ComboEffects` follows the score processor's combo, at the gameplay clock's time.
             let new_combo = self.score.statistics().combo;
             self.sounds
                 .combo_changed(old_combo, new_combo, step.time, sink);
+            if let Some(muted) = &mut self.muted {
+                muted.follow_combo(new_combo, step.time);
+            }
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Scoring/ScoreProcessor.cs (ApplyResultInternal)
             // Judgements after the fail make no hit events.
             if !failed_before {
@@ -1285,6 +1326,20 @@ impl PlaySession {
             self.input.hold(events);
             return;
         }
+        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (Update)
+        // Barrel Roll turns the playfield under the cursor before the frame's input.
+        let roll = self.mods.mods().iter().find_map(|m| match m {
+            slam_osu::mods::Mod::BarrelRoll {
+                spin_speed,
+                direction,
+            } => Some(slam_osu::mods::barrel_roll_rotation(
+                *spin_speed,
+                *direction,
+                time.game_time(now_ns),
+            )),
+            _ => None,
+        });
+        self.input.set_roll(roll);
         let live = self.input.step(events, now_ns, time);
         // A copy, so that the step does not hold the live input while the session takes it.
         let mut buffer = [NO_EVENT; MAX_LIVE_STEP_EVENTS];
@@ -1432,6 +1487,7 @@ impl PlaySession {
         self.expand.reset();
         self.smoke.restart();
         self.ripples.restart();
+        self.bubbles.restart();
         self.health_graph.restart();
         self.health = self.initial.health.clone();
         self.score = self.initial.score.clone();
@@ -1446,6 +1502,7 @@ impl PlaySession {
         self.sounds.stop_pause_loop(sink);
         self.sounds.stop_fail(sink);
         self.track_effects = TrackEffects::Neutral;
+        self.muted = muted::muted_audio(&self.initial.mods, self.start_time);
         self.fail = None;
         self.recorder.clear();
         self.attempt_trace.clear();
@@ -1523,18 +1580,6 @@ impl PlaySession {
         }
     }
 
-    /// Gives the track the effects wanted, if it does not have them; a full queue retries on
-    /// the next tick.
-    fn sync_track(&mut self, track: &mut impl TrackControl) {
-        if self.applied_effects == Some(self.track_effects) {
-            return;
-        }
-        match track.adjust(&self.track_effects.adjustments(self.speed.frequency)) {
-            Ok(()) => self.applied_effects = Some(self.track_effects),
-            Err(_) => self.clock_errors += 1,
-        }
-    }
-
     fn waiting(
         &mut self,
         events: &[InputEvent],
@@ -1605,6 +1650,7 @@ impl PlaySession {
         snapshot.judgements.clone_from(&self.popups);
         snapshot.smoke.clone_from(self.smoke.events());
         snapshot.ripples.clone_from(&self.ripples);
+        snapshot.bubbles.clone_from(&self.bubbles);
         snapshot.combo_bursts = self.sounds.combo_bursts();
         snapshot.hit_errors.clone_from(&self.hit_errors);
         snapshot.aim_errors.clone_from(&self.aim_errors);
@@ -1628,6 +1674,15 @@ pub(crate) fn hovers(target: Vec2, at: Vec2) -> bool {
         && at.x < left + RESUME_CURSOR_SIZE
         && top <= at.y
         && at.y < top + RESUME_CURSOR_SIZE
+}
+
+/// Where Bubbles' judgements leave bubbles, with the mod; off the hot path.
+fn bubble_source(beatmap: &Beatmap, mods: &ModSet) -> Option<Box<crate::bubbles::BubbleSource>> {
+    mods.mods()
+        .iter()
+        .any(|m| matches!(m, slam_osu::Mod::Bubbles))
+        .then(|| crate::bubbles::BubbleSource::new(beatmap).map(Box::new))
+        .flatten()
 }
 
 /// Moves the track's fade to `volume` over `duration_ns` (ADR-0160). Returns whether the

@@ -3,7 +3,18 @@
 use super::SongSelectInput as I;
 use super::*;
 
-const MOD_COLUMNS: ModColumns = [&["EZ", "HT"], &["HR", "DT"], &["RX"], &[], &[]];
+const MOD_COLUMNS: ModColumns = [
+    &["EZ", "HT"],
+    &["HR", "DT"],
+    &["RX"],
+    &[],
+    &[],
+    &[],
+    &[],
+    &[],
+    &[],
+    &[],
+];
 
 fn layout() -> SongSelectLayout {
     SongSelectLayout::new(1280.0, 720.0, &Theme::default()).with_mod_columns(&MOD_COLUMNS)

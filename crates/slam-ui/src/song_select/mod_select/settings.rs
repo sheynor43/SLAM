@@ -16,8 +16,6 @@ use crate::widgets::{
 
 /// Most rows the settings hold; the rest are dropped.
 pub const MAX_SETTING_ROWS: usize = 32;
-/// Most named values of a choice row.
-pub const MAX_CHOICES: usize = 3;
 
 /// Whether the settings show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -51,8 +49,8 @@ pub enum SettingRowKind {
         /// `None`: a value without a name.
         index: Option<usize>,
         count: usize,
-        /// Keys of the value names; the first `count` count.
-        values: [&'static str; MAX_CHOICES],
+        /// Keys of the value names, by raw value; the first `count` count.
+        values: &'static [&'static str],
     },
 }
 

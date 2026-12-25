@@ -363,6 +363,8 @@ struct Sink {
     last_stopped: Option<VoiceId>,
     /// Looping voices started and not stopped since.
     looping: Vec<VoiceId>,
+    /// The gain of the last voice started outside the effects group.
+    last_gain: f32,
 }
 
 impl VoiceSink for Sink {
@@ -372,6 +374,8 @@ impl VoiceSink for Sink {
         if params.group == VoiceGroup::Effects {
             self.effects += 1;
             self.last_effect = Some(voice);
+        } else {
+            self.last_gain = params.gain;
         }
         if params.looping {
             self.looping.push(voice);
@@ -1021,6 +1025,7 @@ fn view(map: &Beatmap) -> PlayView {
         follow_points: slam_play::follow_points::FollowPoints::new(map),
         judgements: slam_play::judgements::JudgementView::new(
             map,
+            mods,
             CircleSettings::default(),
             None,
             &chain,
@@ -1031,6 +1036,10 @@ fn view(map: &Beatmap) -> PlayView {
         smoke: slam_play::smoke::SmokeView::new(),
         ripples: false,
         particles: slam_play::particles::CursorParticles::default(),
+        cover: slam_play::mod_cover::ModCover::None,
+        no_scope: None,
+        bubbles: None,
+        bloom: None,
     }
 }
 
@@ -1972,6 +1981,30 @@ fn no_fail_plays_to_the_end() {
     d.run_until(12_000, |s| s.state == PlayState::Passed);
     assert!(!d.session.health().has_failed());
     assert_eq!(d.snapshot.health, 0.0);
+}
+
+#[test]
+fn accuracy_challenge_fails_when_the_accuracy_drops() {
+    use slam_osu::mods::{AccuracyChallengeSettings, AccuracyMode, Mod};
+    let map = beatmap();
+    let challenge = |mode| {
+        mods(vec![Mod::AccuracyChallenge(AccuracyChallengeSettings {
+            accuracy_judge_mode: mode,
+            ..AccuracyChallengeSettings::default()
+        })])
+    };
+    // The accuracy so far is 0 after the first miss.
+    let mut d = Driver::new(&map, challenge(AccuracyMode::Standard));
+    d.run_until(10_000, |s| s.state == PlayState::Failing);
+    assert_eq!(d.session.counted_judgements(), 1);
+    assert!(d.snapshot.health > 0.0);
+    // The default watches the best accuracy still possible: on this short map one miss
+    // already takes it below 90 %.
+    let mut d = Driver::new(&map, challenge(AccuracyMode::MaximumAchievable));
+    d.run_until(10_000, |s| s.state == PlayState::Failing);
+    assert_eq!(d.session.counted_judgements(), 1);
+    assert!(d.session.score().maximum_accuracy() < 0.9);
+    assert!(d.snapshot.health > 0.0);
 }
 
 // ---- Passing and the results ----
@@ -6088,4 +6121,70 @@ fn the_pp_calculator_hears_every_judgement_and_the_hud_shows_its_answer() {
     d.hold(None, GRAVE, 300);
     assert_eq!(d.snapshot.restarts, 1);
     assert_eq!(d.snapshot.hud.pp, None);
+}
+
+/// The last volume the track was given.
+fn last_volume(track: &Track) -> Option<f32> {
+    track.adjustments.iter().rev().find_map(|a| match a {
+        TrackAdjustment::Volume(v) => Some(*v),
+        _ => None,
+    })
+}
+
+#[test]
+fn muted_fades_the_track_and_hit_sounds_as_the_combo_builds() {
+    let map = beatmap();
+    let muted = slam_osu::mods::Mod::Muted(slam_osu::mods::MutedSettings {
+        mute_combo_count: 1,
+        ..Default::default()
+    });
+    let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail, muted]));
+    // Before any combo the track rises from half volume to full.
+    d.run_to(900.0);
+    assert_eq!(last_volume(&d.track), Some(1.0));
+    let aim = d.mouse(Vec2::new(100.0, 100.0));
+    d.tick(&[aim]);
+    d.run_to(1000.0);
+    d.tap(Z);
+    assert_eq!(d.session.score().statistics().combo, 1);
+    // The circle's hit sound plays at the volume of the moment.
+    assert!(d.sink.last_gain > 0.5, "{}", d.sink.last_gain);
+    // A combo of 1 is the final volume: the track fades out along OutQuint in 500 ms, past
+    // 0.97 of the way in half of it.
+    d.run_to(1250.0);
+    let volume = last_volume(&d.track).unwrap();
+    assert!(volume < 0.05, "{volume}");
+    // Hit sounds fade with it.
+    d.run_to(1300.0);
+    let aim = d.mouse(Vec2::new(120.0, 120.0));
+    d.tick(&[aim]);
+    d.tap(Z);
+    assert!(d.sink.last_gain < 0.05, "{}", d.sink.last_gain);
+    d.run_to(1500.0);
+    assert_eq!(last_volume(&d.track), Some(0.0));
+}
+
+#[test]
+fn bubbles_hide_the_popups_and_leave_a_bubble_for_each_judgement() {
+    let map = beatmap();
+    let mut d = Driver::new(
+        &map,
+        mods(vec![
+            slam_osu::mods::Mod::NoFail,
+            slam_osu::mods::Mod::Bubbles,
+        ]),
+    );
+    d.run_to(990.0);
+    let aim = d.mouse(Vec2::new(100.0, 100.0));
+    d.tick(&[aim]);
+    d.run_to(1000.0);
+    d.tap(Z);
+    d.run_to(2000.0);
+    assert_eq!(d.snapshot.judgements.written(), 0);
+    let bubbles: Vec<_> = d.snapshot.bubbles.since(0).copied().collect();
+    // The circle's hit first, where it stands; the slider's parts after it.
+    let first = bubbles.first().expect("a bubble");
+    assert_eq!((first.object, first.hit, first.max_size), (0, true, 1.25));
+    assert_eq!(first.position, Vec2::new(100.0, 100.0));
+    assert!(bubbles.len() > 1);
 }

@@ -151,6 +151,8 @@ struct Held {
 pub struct LiveInput {
     bindings: Bindings,
     layout: PlayfieldLayout,
+    /// Barrel Roll's turn of the playfield in degrees, if it turns.
+    roll: Option<f32>,
     mouse_buttons_disabled: bool,
     /// Last cursor position in window units, if the cursor moved yet.
     window_position: Option<Vec2>,
@@ -207,6 +209,7 @@ impl LiveInput {
         LiveInput {
             bindings,
             layout,
+            roll: None,
             mouse_buttons_disabled: false,
             window_position: None,
             position: Vec2::ZERO,
@@ -255,8 +258,47 @@ impl LiveInput {
     pub fn set_layout(&mut self, layout: PlayfieldLayout) {
         self.layout = layout;
         if let Some(window) = self.window_position {
-            self.position = layout.to_playfield(window);
+            self.position = self.to_playfield(window);
         }
+    }
+
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (Update)
+    /// Turns the playfield by Barrel Roll's `degrees` (`None` without it). The cursor keeps its
+    /// window position, so on the turning playfield its osu!pixel position moves, as lazer's
+    /// local-space position does each frame.
+    pub fn set_roll(&mut self, degrees: Option<f32>) {
+        if self.roll == degrees {
+            return;
+        }
+        self.roll = degrees;
+        if let Some(window) = self.window_position.filter(|_| !self.suspended) {
+            self.position = self.to_playfield(window);
+            self.path.push(self.position);
+        }
+    }
+
+    /// Where the cursor is shown, in osu!pixels of the unturned playfield: under Barrel Roll,
+    /// where the turned playfield draws [`position`](Self::position). The resume overlay,
+    /// outside the turned playfield, puts its target there.
+    pub fn shown_position(&self) -> Vec2 {
+        match self.roll {
+            Some(degrees) => {
+                let window = self.layout.to_window(self.position);
+                let shown = crate::fun_looks::roll_forward(&self.layout, degrees, window);
+                self.layout.to_playfield(shown)
+            }
+            None => self.position,
+        }
+    }
+
+    /// The osu!pixel position of window position `window`, on the playfield as Barrel Roll
+    /// turns it.
+    fn to_playfield(&self, window: Vec2) -> Vec2 {
+        let window = match self.roll {
+            Some(degrees) => crate::fun_looks::roll_back(&self.layout, degrees, window),
+            None => window,
+        };
+        self.layout.to_playfield(window)
     }
 
     /// Ignores mouse button presses (lazer's "disable mouse buttons" setting). A button held
@@ -334,7 +376,7 @@ impl LiveInput {
         self.sync_pending = false;
         self.resume_press = None;
         self.parent_window = self.window_position;
-        self.parent_path.push_jump(self.position);
+        self.parent_path.push_jump(self.shown_position());
         self.parent_len = self.held_len;
         for (parent, held) in self.parent_held.iter_mut().zip(&self.held_inputs) {
             *parent = held.input;
@@ -383,8 +425,9 @@ impl LiveInput {
     /// The cursor position the window has, in osu!pixels.
     fn parent_position(&self) -> Vec2 {
         if self.suspended {
+            // The resume overlay is outside the turned playfield.
             self.parent_window
-                .map_or(self.position, |w| self.layout.to_playfield(w))
+                .map_or(self.shown_position(), |w| self.layout.to_playfield(w))
         } else {
             self.position
         }
@@ -456,7 +499,7 @@ impl LiveInput {
     pub fn reset(&mut self) {
         if let Some(window) = self.parent_window.filter(|_| self.suspended) {
             self.window_position = Some(window);
-            self.position = self.layout.to_playfield(window);
+            self.position = self.to_playfield(window);
             self.path.push_jump(self.position);
         }
         self.held_len = 0;
@@ -553,7 +596,7 @@ impl LiveInput {
         }
         if let Some(window) = self.parent_window {
             self.window_position = Some(window);
-            self.position = self.layout.to_playfield(window);
+            self.position = self.to_playfield(window);
             // Where the cursor went while suspended: a jump, not a move to draw a trail along.
             self.path.push_jump(self.position);
         }
@@ -614,7 +657,7 @@ impl LiveInput {
             InputKind::MouseMove { x, y } => {
                 let window = Vec2::new(x, y);
                 self.window_position = Some(window);
-                self.position = self.layout.to_playfield(window);
+                self.position = self.to_playfield(window);
                 self.path.push(self.position);
                 return true;
             }
@@ -1138,6 +1181,26 @@ mod tests {
     }
 
     #[test]
+    fn barrel_roll_turns_the_playfield_under_a_still_cursor() {
+        let mut input = live();
+        // A hundred window points right of the centre, which is playfield (256, 184).
+        input.step(&[moved(1.0, 420.0, 240.0)], ms(2.0), &Linear);
+        assert_eq!(input.position(), Vec2::new(356.0, 184.0));
+        // A quarter turn clockwise at three quarters the size: the cursor is above the
+        // centre on the playfield, a hundred over 0.75 points away.
+        input.set_roll(Some(90.0));
+        let p = input.position();
+        assert!(
+            (p - Vec2::new(256.0, 184.0 - 100.0 / 0.75)).length() < 1e-3,
+            "{p:?}"
+        );
+        let step = input.step(&[], ms(3.0), &Linear);
+        assert!((step.position - p).length() < 1e-6);
+        input.set_roll(None);
+        assert!((input.position() - Vec2::new(356.0, 184.0)).length() < 1e-3);
+    }
+
+    #[test]
     fn waiting_events_come_out_in_order_across_the_ring() {
         // Each event presses or releases one action: Z, X, C down, then up, repeated.
         let keys = [SCANCODE_Z, SCANCODE_X, SCANCODE_C];
@@ -1181,6 +1244,30 @@ mod tests {
         let step = input.step(&[], ms(51.0), &Linear);
         assert_eq!(step.position, Vec2::new(999.0, 0.0));
         assert_eq!(step.held, Actions::LEFT | Actions::RIGHT);
+    }
+
+    #[test]
+    fn the_resume_overlay_is_outside_the_turned_playfield() {
+        let mut input = live();
+        input.step(&[moved(1.0, 420.0, 240.0)], ms(2.0), &Linear);
+        input.set_roll(Some(90.0));
+        // Gameplay's cursor is on the turned playfield; the overlay shows it where the
+        // pointer is, on the unturned one.
+        assert!((input.shown_position() - Vec2::new(356.0, 184.0)).length() < 1e-3);
+        input.suspend();
+        assert!((input.window_cursor() - Vec2::new(356.0, 184.0)).length() < 1e-3);
+        // While paused the window maps to the overlay without the turn.
+        input.follow_suspended(&[moved(3.0, 320.0, 140.0)], |_, _| false);
+        assert_eq!(input.window_cursor(), Vec2::new(256.0, 84.0));
+        // On resume gameplay takes the pointer on the turned playfield again.
+        input.resume();
+        input.step(&[], ms(4.0), &Linear);
+        let p = input.position();
+        // A quarter turn clockwise brings the playfield's left up under the pointer.
+        assert!(
+            (p - Vec2::new(256.0 - 100.0 / 0.75, 184.0)).length() < 1e-3,
+            "{p:?}"
+        );
     }
 
     #[test]

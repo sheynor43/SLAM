@@ -823,9 +823,16 @@ pub fn prepare_with_huds(
             visuals: SpinnerVisuals::new(beatmap),
             style: SpinnerStyle::new(circle_mods, &loaded.skins),
         },
-        follow_points: slam_play::follow_points::FollowPoints::new(beatmap),
+        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs, OsuModRepel.cs (ApplyToDrawableRuleset)
+        // Magnetised and Repel hide the follow points: the objects move.
+        follow_points: if circle_mods.hides_follow_points() {
+            slam_play::follow_points::FollowPoints::default()
+        } else {
+            slam_play::follow_points::FollowPoints::new(beatmap)
+        },
         judgements: JudgementView::new(
             beatmap,
+            circle_mods,
             circle_settings,
             Some(&loaded.beatmap_skin),
             &loaded.skins,
@@ -838,6 +845,15 @@ pub fn prepare_with_huds(
         smoke: slam_play::smoke::SmokeView::new(),
         ripples: settings.cursor_ripple,
         particles: slam_play::particles::CursorParticles::default(),
+        cover: slam_play::mod_cover::ModCover::new(beatmap, mods),
+        no_scope: slam_play::no_scope::NoScope::new(beatmap, mods),
+        bubbles: mods
+            .mods()
+            .iter()
+            .any(|m| matches!(m, slam_osu::Mod::Bubbles))
+            .then(|| slam_play::bubbles::BubbleSource::new(beatmap).map(|s| s.looks))
+            .flatten(),
+        bloom: slam_play::bloom::Bloom::new(mods),
     };
 
     let (mut requests, uploads): (TextureRequests, TextureUploads) =
@@ -890,7 +906,7 @@ pub fn prepare_with_huds(
             mods: hud_mods(&loaded.mods),
             player: crate::replays::PLAYER_NAME.to_owned(),
             scores: board_scores(settings, &loaded.beatmap_hash),
-            watched: loaded.mods.get("AT").is_some(),
+            watched: loaded.mods.is_autoplay(),
         },
         key_overlay: settings.key_overlay,
         interface_scale: settings.game_scale,
@@ -901,6 +917,7 @@ pub fn prepare_with_huds(
     let (hud, skip_element) = maker.view(&settings.hud_layout, labels);
     // The layout decides how much text the HUD draws.
     let text_room = MAX_GLYPH_SPRITES.max(hud.max_glyphs());
+    let cinema = loaded.mods.is_cinema();
     let scene = PlayScene {
         requests,
         uploads,
@@ -910,14 +927,18 @@ pub fn prepare_with_huds(
         hud,
         background,
         default_background,
+        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModCinema.cs (ApplyToPlayer)
+        // Cinema ignores the player's dim.
         background_view: BackgroundView::new(BackgroundSettings {
-            dim_level: settings.dim,
+            dim_level: if cinema { 0.0 } else { settings.dim },
             ..BackgroundSettings::default()
         }),
+        cinema,
         batch: SpriteBatch::with_capacity(
             MAX_SPRITES
                 + slam_play::smoke::MAX_SMOKE_POINTS
-                + slam_play::combo_burst::MAX_BURST_SPRITES,
+                + slam_play::combo_burst::MAX_BURST_SPRITES
+                + slam_play::mod_cover::MAX_COVER_SPRITES,
         ),
         bodies: SliderBodies::new(),
         meshes: SliderVisuals::meshes(beatmap),
@@ -935,6 +956,8 @@ pub fn prepare_with_huds(
         ),
         hud_shapes: ShapeBatch::with_capacity(slam_play::skip::MAX_SKIP_SHAPES + 1),
         cover_shapes: ShapeBatch::with_capacity(1),
+        bubble_shapes: ShapeBatch::with_capacity(slam_play::bubbles::MAX_BUBBLE_SHAPES),
+        bubbles_at: 0,
         cursor_style: settings.cursor_style,
         cursor_theme: Theme::new(settings.cursor_scheme, 1.0),
         menu,
@@ -1171,6 +1194,9 @@ pub struct PlayScene {
     /// SLAM's own background, drawn when the beatmap's is missing or failed (ADR-0076).
     default_background: Option<TextureHandle>,
     background_view: BackgroundView,
+    /// Cinema: only the background, the skip button and the menus are drawn (lazer hides the
+    /// playfield, the HUD and the break overlay).
+    cinema: bool,
     /// The background, the playfield and the HUD's shapes.
     batch: SpriteBatch,
     /// Slider bodies between the sprites of `batch`.
@@ -1193,6 +1219,10 @@ pub struct PlayScene {
     /// The restart's black (ADR-0164): over the HUD's text, under the cursor, outside the
     /// fail layer.
     cover_shapes: ShapeBatch,
+    /// Bubbles' bubbles, over the playfield and under the HUD (ADR-0300).
+    bubble_shapes: ShapeBatch,
+    /// Where in `batch` the playfield ends and the bubbles go.
+    bubbles_at: u32,
     cursor_style: CursorStyle,
     cursor_theme: Theme,
     /// The pause and fail menus, on top of everything (ADR-0052).
@@ -1523,6 +1553,7 @@ impl PlayScene {
         // The other styles have a place of their own on the screen, whatever the element's.
         let skip = slam_play::skip::SkipStyle::Skin;
         self.resolve_hud(r, device, size, now_ns, snapshot, skip);
+        self.hud.set_skip_only(false);
         let textures = &*self.resolved;
         self.batch.clear();
         self.text.clear();
@@ -1580,6 +1611,7 @@ impl PlayScene {
         self.cursor_shapes.clear();
         self.hud_shapes.clear();
         self.cover_shapes.clear();
+        self.bubble_shapes.clear();
         self.menu_shapes.clear();
         self.menu_text.clear();
         let background = slam_play::background::shown_region(
@@ -1609,7 +1641,8 @@ impl PlayScene {
                 self.batch.push(&black);
             }
         }
-        if let Some(white) = textures.white {
+        let cinema = self.cinema;
+        if let Some(white) = textures.white.filter(|_| !cinema) {
             push_border(
                 &mut self.batch,
                 white,
@@ -1618,22 +1651,32 @@ impl PlayScene {
                 self.object_radius,
             );
         }
-        self.view.push(
-            &mut self.batch,
-            &mut self.bodies,
-            &layout,
-            snapshot,
-            now_ns,
-            textures,
-        );
-        // The countdown, warning arrows and section pass or fail (ADR-0140), under the HUD.
-        slam_play::service::ServiceView::new(width, height).push(
-            &mut self.batch,
-            &snapshot.service,
-            time,
-            &textures.service,
-        );
+        if cinema {
+            self.bodies.clear();
+        } else {
+            self.view.push(
+                &mut self.batch,
+                &mut self.bodies,
+                &layout,
+                snapshot,
+                now_ns,
+                textures,
+            );
+            self.view
+                .push_bubbles(&mut self.bubble_shapes, &layout, snapshot, now_ns, textures);
+            // The countdown, warning arrows and section pass or fail (ADR-0140), under the
+            // HUD.
+            slam_play::service::ServiceView::new(width, height).push(
+                &mut self.batch,
+                &snapshot.service,
+                time,
+                &textures.service,
+            );
+        }
+        self.bubbles_at = self.batch.len() as u32;
         let hud_first = self.batch.len();
+        // Lazer's player keeps the skip overlay outside the HUD that Cinema hides.
+        self.hud.set_skip_only(cinema);
         self.hud.push_shapes(
             &mut self.batch,
             snapshot,
@@ -1706,8 +1749,10 @@ impl PlayScene {
                 .transform_from(0, &Affine::IDENTITY, [1.0, 1.0, 1.0, hud]);
         }
         // The OS cursor stays with `system`: nothing of the cursor is drawn but the resume
-        // overlay's target, which the player must click.
-        if self.cursor_style == CursorStyle::System {
+        // overlay's target, which the player must click. Cinema draws no cursor.
+        if cinema {
+            // Lazer hides the cursor with the playfield.
+        } else if self.cursor_style == CursorStyle::System {
             self.view
                 .push_resume(&mut self.cursor, &layout, snapshot, now_ns, textures);
         } else {
@@ -1731,6 +1776,7 @@ impl PlayScene {
                     &mut self.cursor_shapes,
                     &self.cursor_theme,
                     textures.white,
+                    self.view.cursor_tint(snapshot, now_ns),
                 );
             }
         }
@@ -1740,6 +1786,7 @@ impl PlayScene {
             self.batch.transform_from(layer_first, &layer, layer_tint);
             self.text.transform_from(0, &layer, layer_tint);
             self.hud_shapes.transform_from(0, &layer, layer_tint);
+            self.bubble_shapes.transform_from(0, &layer, layer_tint);
             self.cursor.transform_from(0, &layer, layer_tint);
             self.cursor_shapes.transform_from(0, &layer, layer_tint);
         }
@@ -1755,7 +1802,7 @@ impl PlayScene {
         };
         self.break_countdown
             .update(width, height, &snapshot.service, time, stats);
-        if let Some(white) = textures.white {
+        if let Some(white) = textures.white.filter(|_| !cinema) {
             self.break_countdown.push_shapes(
                 &mut self.menu_shapes,
                 &snapshot.service,
@@ -1765,14 +1812,16 @@ impl PlayScene {
                 snapshot.menu.full_motion,
             );
         }
-        self.break_countdown.push_text(
-            &mut self.menu_text,
-            &snapshot.service,
-            time,
-            &mut self.glyphs,
-            snapshot.menu.scheme,
-            snapshot.menu.full_motion,
-        );
+        if !cinema {
+            self.break_countdown.push_text(
+                &mut self.menu_text,
+                &snapshot.service,
+                time,
+                &mut self.glyphs,
+                snapshot.menu.scheme,
+                snapshot.menu.full_motion,
+            );
+        }
         // Under the pause menu the countdown is gone: its texts would lie over the buttons.
         let paused = snapshot.menu.alpha.value_at(now_ns).clamp(0.0, 1.0);
         if paused > 0.0 {
@@ -1939,11 +1988,20 @@ impl PlayScene {
                     device.begin_pass(target, None);
                 }
             }
-            if let Ok(stats) =
-                r.renderer
-                    .draw_range(device, &uploaded, &self.batch, from..u32::MAX, texture)
-            {
-                self.stats.sprites += stats;
+            // The playfield, the bubbles over it, then the HUD.
+            let bubbles_at = self.bubbles_at.max(from);
+            for range in [from..bubbles_at, bubbles_at..u32::MAX] {
+                if range.start == bubbles_at && !self.bubble_shapes.is_empty() {
+                    let _ =
+                        r.shape_renderer
+                            .draw(device, &self.bubble_shapes, &projection, texture);
+                }
+                if let Ok(stats) =
+                    r.renderer
+                        .draw_range(device, &uploaded, &self.batch, range, texture)
+                {
+                    self.stats.sprites += stats;
+                }
             }
         }
         if !self.hud_shapes.is_empty() {
@@ -2033,6 +2091,7 @@ impl PlayScene {
                 &mut self.cursor_shapes,
                 &self.cursor_theme,
                 textures.white,
+                self.view.cursor_tint(snapshot, now_ns),
             );
         }
         device.begin_pass(Some(target), Some(clear));

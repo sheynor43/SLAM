@@ -218,6 +218,8 @@ pub struct PlayTextures {
     white: TextureHandle,
     /// The hit error meters' disc, gradient and triangle.
     disc: TextureHandle,
+    /// Flashlight's mask (ADR-0300).
+    flashlight: TextureHandle,
     gradient: TextureHandle,
     triangle: TextureHandle,
     outline: TextureHandle,
@@ -468,6 +470,8 @@ impl PlayTextures {
             TextureKind::Atlas,
         )?;
         let disc = requests.load_pixels(disc_image(), TextureKind::Atlas)?;
+        let flashlight =
+            requests.load_pixels(crate::mod_cover::flashlight_image(), TextureKind::Atlas)?;
         let gradient = requests.load_pixels(gradient_image(), TextureKind::Atlas)?;
         let triangle = requests.load_pixels(triangle_image(), TextureKind::Atlas)?;
         let outline = requests.load_pixels(outline_image(), TextureKind::Atlas)?;
@@ -522,6 +526,7 @@ impl PlayTextures {
             requested,
             white,
             disc,
+            flashlight,
             gradient,
             triangle,
             outline,
@@ -566,6 +571,9 @@ impl PlayTextures {
         }
         if let TextureState::Ready(disc) = uploads.get(self.disc) {
             frame.disc = Some(disc);
+        }
+        if let TextureState::Ready(mask) = uploads.get(self.flashlight) {
+            frame.flashlight = Some(mask);
         }
         if let (
             Some(white),
@@ -801,6 +809,8 @@ pub struct FrameTextures {
     pub meter: Option<MeterTextures>,
     /// A white disc on transparent.
     pub disc: Option<AtlasRegion>,
+    /// Flashlight's mask (ADR-0300).
+    pub flashlight: Option<AtlasRegion>,
     /// The HUD's skin textures.
     pub hud: HudTextures,
     /// Stable's pause and fail menus' images (ADR-0122).

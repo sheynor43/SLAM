@@ -895,7 +895,7 @@ impl PlayHost {
         session.set_menu_effects(self.effects);
         session.set_restart_animation(self.restart_animation);
         // Autoplay is watched, not practised.
-        let watched = mods.get("AT").is_some();
+        let watched = mods.is_autoplay();
         session.set_practice_allowed(self.practice && !watched);
         session.set_metronome(self.metronome);
         let replay_beatmap = Arc::new(ReplayBeatmap {

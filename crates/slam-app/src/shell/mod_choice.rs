@@ -27,18 +27,54 @@ pub(super) fn tile_detail(m: &Mod) -> TileDetail {
 /// with `mods_for(ModType::Conversion)`; a test checks that.
 pub(super) const CONVERSION_WITHOUT_CLASSIC: &[&str] = &["DA", "MR"];
 
+/// The second page's difficulty increase in the stable profile: only the mods that leave
+/// lazer's judgement alone (ADR-0300). Must stay in step with
+/// `second_page_mods_for(ModType::DifficultyIncrease)`; a test checks that.
+pub(super) const STABLE_SECOND_INCREASE: &[&str] = &["FL", "BL"];
+
+/// The second page's automation in the stable profile: Cinema, without Spun Out, whose
+/// stable spinners are not modelled. Must stay in step with
+/// `second_page_mods_for(ModType::Automation)`; a test checks that.
+pub(super) const STABLE_SECOND_AUTOMATION: &[&str] = &["CN"];
+
 /// The columns of the mod select panel: lazer's mod types, with the mods SLAM has and the
-/// profile offers.
+/// profile offers, on two pages (ADR-0300): the first page's reduction, increase,
+/// automation, conversion and fun, then the second page's increase, automation,
+/// conversion, fun and system.
 pub fn mod_columns(profile: RulesProfile) -> ModColumns {
+    let lazer = profile == RulesProfile::Lazer;
     [
         mods_for(ModType::DifficultyReduction),
         mods_for(ModType::DifficultyIncrease),
         mods_for(ModType::Automation),
-        match profile {
-            RulesProfile::Lazer => mods_for(ModType::Conversion),
-            RulesProfile::Stable => CONVERSION_WITHOUT_CLASSIC,
+        if lazer {
+            mods_for(ModType::Conversion)
+        } else {
+            CONVERSION_WITHOUT_CLASSIC
         },
         mods_for(ModType::Fun),
+        if lazer {
+            second_page_mods_for(ModType::DifficultyIncrease)
+        } else {
+            STABLE_SECOND_INCREASE
+        },
+        if lazer {
+            second_page_mods_for(ModType::Automation)
+        } else {
+            STABLE_SECOND_AUTOMATION
+        },
+        // Alternate and Single Tap only block presses: the stable profile has them too.
+        second_page_mods_for(ModType::Conversion),
+        if lazer {
+            second_page_mods_for(ModType::Fun)
+        } else {
+            &[]
+        },
+        if lazer {
+            second_page_mods_for(ModType::System)
+        } else {
+            &[]
+        },
     ]
 }
 
@@ -51,7 +87,7 @@ pub(crate) fn mod_templates(profile: RulesProfile) -> Vec<Vec<Mod>> {
 }
 
 /// The mods the player can have selected at the most (every tile of the panel).
-pub(super) const SELECTED_MODS_CAPACITY: usize = 16;
+pub(super) const SELECTED_MODS_CAPACITY: usize = 32;
 
 impl ShellState {
     /// The mods the mod select has selected.
@@ -221,6 +257,13 @@ impl ShellState {
         let Some(target) = self.setting_rows.target(row) else {
             return;
         };
+        // A percentage comes back a hundred times its value.
+        let value = value.map(|v| match v {
+            SettingValue::Number(n) if mod_settings::is_percent(target.key) => {
+                SettingValue::Number(n / 100.0)
+            }
+            v => v,
+        });
         let state = value.map_or_else(|| target.kind.default_state(), mod_settings::state_of);
         self.selected_mods.set_setting_state(
             target.acronym,

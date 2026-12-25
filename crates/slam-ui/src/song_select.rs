@@ -59,12 +59,12 @@ pub use filter_bar::FilterWidths;
 pub use filter_view::{COUNT_MARK, FilterLabels, measure_filter_boxes};
 pub use info_panel::measure_chip_rows;
 pub use mod_select::{
-    CustomisationLayout, CustomisationSnapshot, CustomisationState, Flow, MAX_CHOICES,
-    MAX_PRESET_NAME, MAX_PRESETS, MAX_SETTING_ROWS, MenuItem, ModColumns, ModEffect, ModHover,
-    ModSelect, ModSelectAction, ModSelectLayout, ModSelectSnapshot, ModTexts, MultiplierTone,
-    PresetEntry, PresetMenu, SaveForm, SaveFormParts, SaveSkin, SettingRow, SettingRowKind,
-    SettingValue, TileBlockers, TileDetail, TileDetails, TileFlags, TileMeasure, TileMultipliers,
-    column_counts, push_multiplier,
+    CustomisationLayout, CustomisationSnapshot, CustomisationState, Flow, MAX_PRESET_NAME,
+    MAX_PRESETS, MAX_SETTING_ROWS, MenuItem, ModColumns, ModEffect, ModHover, ModSelect,
+    ModSelectAction, ModSelectLayout, ModSelectSnapshot, ModTexts, MultiplierTone, PresetEntry,
+    PresetMenu, SaveForm, SaveFormParts, SaveSkin, SettingRow, SettingRowKind, SettingValue,
+    TileBlockers, TileDetail, TileDetails, TileFlags, TileMeasure, TileMultipliers, column_counts,
+    push_multiplier,
 };
 pub use mod_view::{ModPanelLabels, measure_mod_select};
 pub use score_card::{ScoreItem, ScoreMenu};

@@ -74,6 +74,8 @@ impl RatingMods {
     pub const TRACEABLE: u8 = 4;
     /// Hidden fades only the approach circles.
     pub const HIDDEN_APPROACH_ONLY: u8 = 8;
+    /// Blinds is selected: it changes the performance, not the stars.
+    pub const BLINDS: u8 = 16;
 
     /// No mods.
     pub const NONE: RatingMods = RatingMods {
@@ -96,6 +98,7 @@ impl RatingMods {
                     }
                 }
                 Mod::Traceable => out.flags |= RatingMods::TRACEABLE,
+                Mod::Blinds => out.flags |= RatingMods::BLINDS,
                 Mod::Hidden {
                     only_fade_approach_circles: true,
                 } => out.flags |= RatingMods::HIDDEN_APPROACH_ONLY,
@@ -158,6 +161,9 @@ impl RatingMods {
         }
         if self.flags & RatingMods::TRACEABLE != 0 {
             set.insert(GameModIntermode::Traceable);
+        }
+        if self.flags & RatingMods::BLINDS != 0 {
+            set.insert(GameModIntermode::Blinds);
         }
         let mut lazer = set.with_mode(GameMode::Osu);
         for m in lazer.iter_mut() {
@@ -621,6 +627,10 @@ mod tests {
         // Traceable has no stable bit; rosu-pp gives it a bonus.
         let traceable = rate(vec![Mod::Traceable]);
         assert_ne!(traceable.pp, nomod.pp);
+        // Blinds has none either; it raises the performance, not the stars.
+        let blinds = rate(vec![Mod::Blinds]);
+        assert!(blinds.pp > nomod.pp, "{} {}", blinds.pp, nomod.pp);
+        assert_eq!(blinds.stars, nomod.stars);
         let hidden = |approach_only| Mod::Hidden {
             only_fade_approach_circles: approach_only,
         };

@@ -32,7 +32,7 @@ fn choice(index: Option<usize>) -> SettingRow {
         kind: SettingRowKind::Choice {
             index,
             count: 3,
-            values: ["a", "b", "c"],
+            values: &["a", "b", "c"],
         },
     }
 }

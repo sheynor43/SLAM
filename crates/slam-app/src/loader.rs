@@ -438,8 +438,8 @@ fn prepare_preview(
     if !mods.is_supported() {
         return fail("unsupported mods".to_owned());
     }
-    // Without a replay only Autoplay plays by itself.
-    if replay.is_none() && mods.get("AT").is_none() {
+    // Without a replay only Autoplay (or Cinema) plays by itself.
+    if replay.is_none() && !mods.is_autoplay() {
         return fail("no replay".to_owned());
     }
     apply_options(config, options, sample_rate);

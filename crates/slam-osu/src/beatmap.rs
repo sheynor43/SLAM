@@ -158,6 +158,10 @@ impl Beatmap {
             ));
         }
 
+        for m in mods.iter() {
+            m.apply_after_conversion(&mut hit_objects);
+        }
+
         let difficulty_without_mods = difficulty;
         let mut difficulty = difficulty;
         for m in mods.iter() {

@@ -42,7 +42,18 @@ fn details(rows: &[ScoreRow], replay: bool) -> BeatmapDetails {
 
 /// A screen listing `rows`, with its layout and the centre of the first score.
 fn screen(rows: &[ScoreRow], replay: bool) -> (SongSelect, SongSelectLayout, [f32; 2]) {
-    let columns: ModColumns = [&["EZ", "NF"], &["HD", "HR", "DT"], &[], &[], &[]];
+    let columns: ModColumns = [
+        &["EZ", "NF"],
+        &["HD", "HR", "DT"],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+    ];
     let mut screen = SongSelect::new();
     *screen.mods_mut() = ModSelect::new(columns);
     screen.set_status(SongSelectStatus::Ready);

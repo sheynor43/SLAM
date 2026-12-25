@@ -683,6 +683,8 @@ pub struct CursorView {
     /// [`CursorPose`] for the shape drawer instead of sprites.
     slam: bool,
     pose: Option<CursorPose>,
+    /// The cursor's own scale, under a mod's adjustment (Bloom's); `None` until one.
+    base_scale: Option<CursorScale>,
 }
 
 /// Where and how large the cursor of the frame is, for drawing SLAM's cursor in its place.
@@ -721,6 +723,7 @@ impl CursorView {
             ..CursorView::default()
         };
         view.trail.set_cursor_scale(scale);
+        view.base_scale = Some(scale);
         view
     }
 
@@ -739,9 +742,26 @@ impl CursorView {
         self.pose
     }
 
+    /// Changes the pose of SLAM's cursor of the last frame, if it has one: Barrel Roll moves
+    /// it with the playfield.
+    pub(crate) fn map_slam_pose(&mut self, f: impl FnOnce(CursorPose) -> CursorPose) {
+        self.pose = self.pose.map(f);
+    }
+
     /// Whether the trail is drawn.
     pub fn trail_shown(&self) -> bool {
         !self.trail_hidden
+    }
+
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/UI/Cursor/OsuCursor.cs (ModScaleAdjust, CalculateCursorScale)
+    /// Multiplies the cursor's scale by a mod's `ModScaleAdjust` (Bloom's): the cursor, its
+    /// trail and its ripples grow with it.
+    pub fn set_mod_scale(&mut self, adjust: f32) {
+        let base = *self.base_scale.get_or_insert(self.trail.cursor_scale);
+        self.trail.set_cursor_scale(CursorScale {
+            scale: base.scale * adjust,
+            ..base
+        });
     }
 
     /// The cursor's size it draws with.

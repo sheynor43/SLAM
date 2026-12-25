@@ -387,6 +387,43 @@ impl ControlPoints {
             .unwrap_or(fallback)
     }
 
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Beatmaps/ControlPoints/ControlPointInfo.cs (GetClosestBeatDivisor, getClosestPositiveSnappedTime)
+    /// Lazer's `GetClosestBeatDivisor`: of the editor's divisors, the one whose snap is
+    /// closest to `time`; of equally close ones, the smallest.
+    pub fn closest_beat_divisor(&self, time: f64) -> i32 {
+        const PREDEFINED_DIVISORS: [i32; 11] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 16];
+        let timing_point = self.timing_point_at(time);
+        let snapped = |time: f64, divisor: i32| {
+            let beat_length = timing_point.beat_length / f64::from(divisor);
+            let beats = (time.max(0.0) - timing_point.time) / beat_length;
+            // `(int)Math.Round(beats, MidpointRounding.AwayFromZero)`, saturating.
+            let rounded = beats.round() as i32;
+            let snapped_time = timing_point.time + f64::from(rounded) * beat_length;
+            if snapped_time >= 0.0 {
+                snapped_time
+            } else {
+                snapped_time + beat_length
+            }
+        };
+        let mut time = time;
+        // The snaps are never negative, so a negative time moves forward by whole beats.
+        if time < 0.0 {
+            let offset_beats = (-time / timing_point.beat_length).ceil() as i32;
+            time += f64::from(offset_beats) * timing_point.beat_length;
+        }
+        let mut closest_divisor = 0;
+        let mut closest_time = f64::MAX;
+        for divisor in PREDEFINED_DIVISORS {
+            let distance = (time - snapped(time, divisor)).abs();
+            // `Precision.DefinitelyBigger`.
+            if closest_time - crate::precision::DOUBLE_EPSILON > distance {
+                closest_divisor = divisor;
+                closest_time = distance;
+            }
+        }
+        closest_divisor
+    }
+
     /// Lazer's `DifficultyPointAt`: the active difficulty point or [`DifficultyPoint::DEFAULT`].
     pub fn difficulty_point_at(&self, time: f64) -> DifficultyPoint {
         active_point(&self.difficulty, time)

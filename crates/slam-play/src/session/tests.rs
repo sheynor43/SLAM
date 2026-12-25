@@ -46,6 +46,8 @@ fn objects_are_kiai_by_the_effect_point_a_millisecond_after_their_start() {
                 head: None,
                 tail: None,
                 judgement: None,
+                motion_theta: 0.0,
+                pull_offset: Vec2::ZERO,
             },
             [],
         );
@@ -159,4 +161,39 @@ fn a_font_is_loaded_once_no_glyph_is_pending() {
         let _ = r.map(|r| glyph_sprite(TextureState::Pending, r.scale, &mut loaded));
     }
     assert!(loaded);
+}
+
+#[test]
+fn the_cursor_flashes_red_for_a_second_after_a_blocked_press() {
+    let mut snapshot = PlaySnapshot {
+        time: 1000.0,
+        ..PlaySnapshot::default()
+    };
+    assert_eq!(cursor_flash(&snapshot, 0), [1.0; 4]);
+    snapshot.blocked_press = Some(1000.0);
+    assert_eq!(cursor_flash(&snapshot, 0), [1.0, 0.0, 0.0, 1.0]);
+    snapshot.time = 1100.0;
+    let [r, g, b, a] = cursor_flash(&snapshot, 0);
+    assert!(r == 1.0 && a == 1.0 && g == b && g > 0.5 && g < 1.0, "{g}");
+    snapshot.time = 2000.0;
+    assert_eq!(cursor_flash(&snapshot, 0), [1.0; 4]);
+}
+
+#[test]
+fn target_practice_beats_only_with_its_metronome() {
+    let map = Beatmap::decode(b"osu file format v14\n\n[HitObjects]\n256,192,1000,1,0\n").unwrap();
+    let set = |metronome| {
+        ModSet::new(vec![slam_osu::Mod::TargetPractice(
+            slam_osu::mods::TargetPracticeSettings {
+                seed: Some(1),
+                metronome,
+            },
+        )])
+        .unwrap()
+    };
+    let (beat, first) = practising::target_beat(&map, &set(true)).expect("a beat");
+    assert!(beat.config().on);
+    assert_eq!(first, 1000.0);
+    assert!(practising::target_beat(&map, &set(false)).is_none());
+    assert!(practising::target_beat(&map, &ModSet::default()).is_none());
 }
