@@ -229,7 +229,8 @@ impl ShellState {
     /// Stable's mod key `scancode` as the tile it toggles (ADR-0155): the key's only mod;
     /// of two, the one after the selected one (Shift: before), none past either end, which
     /// toggles the selected one off. The panel drops the other of the two, as they exclude
-    /// each other. The first three columns have keys, as in lazer, and the second page's increase (ADR-0300). Does not allocate.
+    /// each other. The first three columns have keys, as in lazer, and the second page's increase
+    /// and automation (ADR-0300). Does not allocate.
     pub(super) fn classic_mod_hotkey(&self, scancode: u16) -> Option<SongSelectInput> {
         let (_, acronyms) = CLASSIC_MOD_HOTKEYS
             .iter()
@@ -238,8 +239,8 @@ impl ShellState {
         // The key's mods in the panel, in column order, at most two.
         let mut matching = [(0, 0, false); 2];
         let mut count = 0;
-        // The first page's first columns, and the second page's difficulty increase
-        // (Flashlight and Blinds, ADR-0300).
+        // The first page's first columns, and the second page's difficulty increase and
+        // automation (Flashlight, Blinds and Cinema, ADR-0300).
         for (column, mods) in columns
             .iter()
             .enumerate()

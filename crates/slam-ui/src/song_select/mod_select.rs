@@ -58,10 +58,10 @@ pub const MAX_COLUMN_MODS: usize = 16;
 pub const HOTKEY_COLUMNS: usize = 3;
 
 /// Whether a tile of `column` may have a hotkey: the first page's first columns, and the
-/// second page's difficulty increase, where stable's keys find Flashlight and Blinds
-/// (ADR-0300).
+/// second page's difficulty increase and automation, where stable's keys find Flashlight,
+/// Blinds and Cinema (ADR-0300).
 pub const fn has_hotkey_column(column: usize) -> bool {
-    column < HOTKEY_COLUMNS || column == PAGE_COLUMNS
+    column < HOTKEY_COLUMNS || column == PAGE_COLUMNS || column == PAGE_COLUMNS + 1
 }
 /// Most presets the presets column holds (ADR-0242).
 pub const MAX_PRESETS: usize = 12;

@@ -1179,3 +1179,15 @@ fn cinema_is_an_autoplay_that_cannot_fail() {
     let autoplay = ModSet::new(vec![m("AT")]).unwrap();
     assert!(autoplay.is_autoplay() && !autoplay.is_cinema());
 }
+
+#[test]
+fn spun_out_is_lazer_only_and_cinema_is_in_both_profiles() {
+    use crate::profile::RulesProfile;
+    use crate::rules::RulesOptions;
+    assert!(!RulesProfile::Stable.offers_mod("SO"));
+    assert!(RulesProfile::Lazer.offers_mod("SO"));
+    assert!(RulesProfile::Stable.offers_mod("CN"));
+    let set = ModSet::new(vec![Mod::from_acronym("SO")]).unwrap();
+    assert!(RulesOptions::for_profile(RulesProfile::Lazer, &set).spun_out);
+    assert!(!RulesOptions::for_profile(RulesProfile::Stable, &set).spun_out);
+}

@@ -791,6 +791,9 @@ pub struct HudView {
     skip_hint: Layout,
     /// How the skip button looks, resolved (ADR-0160).
     skip_style: crate::skip::SkipStyle,
+    /// Only the skip button is drawn: Cinema hides the HUD, not the skip overlay, which
+    /// lazer's player keeps outside it.
+    skip_only: bool,
     skip_anim: crate::skip::SkipAnimation,
     /// The offset panel's texts: at zero, earlier, later ([`OffsetWording`]).
     offset_templates: [Template; 3],
@@ -993,6 +996,7 @@ impl HudView {
             slam_skip: Layout::new(),
             skip_hint: Layout::new(),
             skip_style: crate::skip::SkipStyle::default(),
+            skip_only: false,
             skip_anim: crate::skip::SkipAnimation::default(),
             offset_templates,
             offset_shown: None,
@@ -1615,6 +1619,11 @@ impl HudView {
         self.skip_style = style;
     }
 
+    /// Draws only the skip button (`true`, Cinema) or the whole HUD.
+    pub fn set_skip_only(&mut self, skip_only: bool) {
+        self.skip_only = skip_only;
+    }
+
     /// The skip button's pose of the last [`HudView::animate`].
     fn skip_pose(&self, snapshot: &PlaySnapshot) -> crate::skip::SkipPose {
         if !self.animations {
@@ -1744,6 +1753,9 @@ impl HudView {
         };
         for (placed, map, alpha) in self.placed(snapshot, textures) {
             let (part, digits) = (placed.part, placed.digits);
+            if self.skip_only && part != Part::SkipButton {
+                continue;
+            }
             let first = batch.len();
             let mut alpha = alpha;
             let Color { r, g, b, .. } = placed.tint;
@@ -1958,7 +1970,7 @@ impl HudView {
         };
         for (placed, map, alpha) in self.placed(snapshot, textures) {
             let (part, digits) = (placed.part, placed.digits);
-            if textures.font(part, digits).is_some() {
+            if textures.font(part, digits).is_some() || self.skip_only && part != Part::SkipButton {
                 continue;
             }
             let first = batch.len();

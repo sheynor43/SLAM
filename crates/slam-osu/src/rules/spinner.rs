@@ -160,6 +160,8 @@ pub(super) struct SpinnerState {
     history: SpinHistory,
     /// Spun Out: the spinner turns by itself and takes no input.
     spun_out: bool,
+    /// Lazer's `Spinner.Duration`, kept as the object has it.
+    duration: f64,
     /// `completedFullSpins`: the whole spins already turned into ticks.
     completed_full_spins: i32,
     /// When `completed_full_spins` last changed.
@@ -266,6 +268,7 @@ impl SpinnerState {
             rate,
             history: SpinHistory::new(),
             spun_out,
+            duration: spinner.duration,
             completed_full_spins: 0,
             full_spins_changed: None,
             bonus_max_spins: 0,
@@ -452,13 +455,14 @@ impl SpinnerState {
     /// which the tracker puts back).
     fn spin_out(&mut self, time: f64, elapsed: f64) {
         self.tracking = self.is_spinnable_time(time);
-        // The first update of a play has no previous one: lazer's clock always has one.
+        // Lazer skips a paused clock (rate 0); the rate here is the mods', never 0, so the
+        // check only keeps the division safe. The first update of a play has no previous
+        // one; lazer's first frame has an elapsed time of 0, so no turn either.
         if precision::almost_equals_f64(self.rate, 0.0) || !elapsed.is_finite() {
             return;
         }
         let rate_independent_elapsed = elapsed / self.rate;
-        let rotation_speed =
-            (1.01 * f64::from(self.spins_required) / (self.end_time - self.start_time)) as f32;
+        let rotation_speed = (1.01 * f64::from(self.spins_required) / self.duration) as f32;
         let delta = radians_to_degrees(
             rate_independent_elapsed as f32 * rotation_speed * std::f32::consts::PI * 2.0,
         );

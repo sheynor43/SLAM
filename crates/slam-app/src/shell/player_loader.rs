@@ -372,9 +372,13 @@ impl ShellState {
     /// play that `starts_in_break` (its intro) shows its background lighter than its dim:
     /// the screen goes to that rather than to black (ADR-0249).
     pub fn set_play_prepared(&mut self, now_ns: u64, starts_in_break: bool) {
-        let intro = (self.settings.gameplay.dim as f32
-            - slam_play::background::BREAK_LIGHTEN_AMOUNT)
-            .max(0.0);
+        // Cinema's background has no dim (lazer's `ModCinema.ApplyToPlayer`).
+        let dim = if self.selected_mods.is_cinema() {
+            0.0
+        } else {
+            self.settings.gameplay.dim as f32
+        };
+        let intro = (dim - slam_play::background::BREAK_LIGHTEN_AMOUNT).max(0.0);
         self.soft_start = starts_in_break.then_some(intro);
         let target = starts_in_break.then(|| {
             let song = self.settings.song_select.background_dim as f32;

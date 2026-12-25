@@ -1532,6 +1532,7 @@ impl PlayScene {
         // The other styles have a place of their own on the screen, whatever the element's.
         let skip = slam_play::skip::SkipStyle::Skin;
         self.resolve_hud(r, device, size, now_ns, snapshot, skip);
+        self.hud.set_skip_only(false);
         let textures = &*self.resolved;
         self.batch.clear();
         self.text.clear();
@@ -1649,16 +1650,16 @@ impl PlayScene {
             );
         }
         let hud_first = self.batch.len();
-        if !cinema {
-            self.hud.push_shapes(
-                &mut self.batch,
-                snapshot,
-                now_ns,
-                textures.white,
-                textures.meter.as_ref(),
-                &textures.hud,
-            );
-        }
+        // Lazer's player keeps the skip overlay outside the HUD that Cinema hides.
+        self.hud.set_skip_only(cinema);
+        self.hud.push_shapes(
+            &mut self.batch,
+            snapshot,
+            now_ns,
+            textures.white,
+            textures.meter.as_ref(),
+            &textures.hud,
+        );
         self.hud
             .push_skip_shapes(&mut self.hud_shapes, snapshot, textures.white);
         let (risen, hud) = self.reveal;
@@ -1711,15 +1712,13 @@ impl PlayScene {
                 self.cover_shapes.push_shape(&black(cover));
             }
         }
-        if !cinema {
-            self.hud.push_text(
-                &mut self.text,
-                snapshot,
-                now_ns,
-                &mut self.glyphs,
-                &textures.hud,
-            );
-        }
+        self.hud.push_text(
+            &mut self.text,
+            snapshot,
+            now_ns,
+            &mut self.glyphs,
+            &textures.hud,
+        );
         if hud < 1.0 {
             self.text
                 .transform_from(0, &Affine::IDENTITY, [1.0, 1.0, 1.0, hud]);

@@ -3454,6 +3454,14 @@ fn classic_mod_hotkeys_follow_stable() {
     // W is No Fail, which drops Sudden Death; a letter without a mod does nothing.
     s.tick(at(11), &[key(KEY_W), key(KEY_L)], &mut snap);
     assert_eq!(acronyms(&s), ["HR", "NF", "TC"]);
+    // V: Autoplay, then Cinema on the second page (which drops No Fail), then neither.
+    const KEY_V: u16 = 25;
+    s.tick(at(12), &[key(KEY_V)], &mut snap);
+    assert_eq!(acronyms(&s), ["AT", "HR", "NF", "TC"]);
+    s.tick(at(13), &[key(KEY_V)], &mut snap);
+    assert_eq!(acronyms(&s), ["CN", "HR", "TC"]);
+    s.tick(at(14), &[key(KEY_V)], &mut snap);
+    assert_eq!(acronyms(&s), ["HR", "TC"]);
 }
 
 /// A saved replay shows the toast; a click on it is the toast's, not the screen's under it

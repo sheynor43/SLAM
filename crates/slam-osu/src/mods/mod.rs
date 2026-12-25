@@ -691,7 +691,7 @@ impl Mod {
     // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs, OsuModBlinds.cs, OsuModStrictTracking.cs, OsuModClassic.cs (IncompatibleMods)
     // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs, ModPerfect.cs, ModEasyWithExtraLives.cs, ModNoFail.cs (IncompatibleMods)
     /// Whether `other` is of a type in this mod's `IncompatibleMods`. Types lazer lists that
-    /// have no variant here (Cinema, Target Practice, Bloom, Depth, ...) are left out;
+    /// have no variant here (Touch Device, Magnetised, Repel, Depth, ...) are left out;
     /// [`Mod::Other`] lists nothing and is listed by nothing.
     fn lists_incompatible(&self, other: &Mod) -> bool {
         use Mod::*;
