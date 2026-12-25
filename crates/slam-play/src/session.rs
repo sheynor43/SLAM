@@ -105,7 +105,7 @@ pub use textures::{
     FrameTextures, PAUSE_IMAGES, PauseTextures, PlayTextures, RequestError, SERVICE_IMAGES,
     skin_image_check,
 };
-pub use view::{PlayView, cursor_position};
+pub use view::{PlayView, cursor_flash, cursor_position};
 
 use hud_textures::HudRequests;
 use practising::PRACTICE_LEAD_MS;

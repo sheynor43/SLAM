@@ -359,6 +359,10 @@ pub enum Mod {
     StrictTracking,
     /// `AC`: the play fails when its accuracy drops too low.
     AccuracyChallenge(AccuracyChallengeSettings),
+    /// `AL`: the buttons must be pressed in turn.
+    Alternate,
+    /// `SG`: only one button may be pressed.
+    SingleTap,
     /// Any other acronym: kept with its raw settings, has no effect. A set with such a mod
     /// is not [`supported`](ModSet::is_supported).
     Other {
@@ -417,6 +421,8 @@ impl Mod {
             "BL" => Mod::Blinds,
             "ST" => Mod::StrictTracking,
             "AC" => Mod::AccuracyChallenge(AccuracyChallengeSettings::default()),
+            "AL" => Mod::Alternate,
+            "SG" => Mod::SingleTap,
             _ => Mod::Other {
                 acronym: acronym.to_owned(),
                 settings: Vec::new(),
@@ -692,8 +698,11 @@ impl Mod {
             Hidden { .. } => matches!(other, Traceable),
             Traceable => matches!(other, Hidden { .. }),
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, OsuModAutopilot.cs (IncompatibleMods)
-            Autoplay => matches!(other, Relax | Autopilot),
-            Relax => matches!(other, Autoplay | Autopilot),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, InputBlockingMod.cs, OsuModAlternate.cs, OsuModSingleTap.cs (IncompatibleMods)
+            Autoplay => matches!(other, Relax | Autopilot | Alternate | SingleTap),
+            Relax => matches!(other, Autoplay | Autopilot | Alternate | SingleTap),
+            Alternate => matches!(other, Autoplay | Relax | SingleTap),
+            SingleTap => matches!(other, Autoplay | Relax | Alternate),
             Autopilot => matches!(other, Autoplay | Relax),
             // `ModRateAdjust` lists itself.
             HalfTime(_) | Daycore { .. } | DoubleTime(_) | Nightcore { .. } => rate_adjust(other),
@@ -740,6 +749,8 @@ impl GameplayMod for Mod {
             Mod::Blinds => "BL",
             Mod::StrictTracking => "ST",
             Mod::AccuracyChallenge(_) => "AC",
+            Mod::Alternate => "AL",
+            Mod::SingleTap => "SG",
             Mod::Other { acronym, .. } => acronym,
         }
     }

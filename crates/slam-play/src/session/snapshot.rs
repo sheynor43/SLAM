@@ -201,6 +201,9 @@ pub struct PlaySnapshot {
     pub is_break_time: bool,
     /// Kiai, with a kiai slider or spinner tracked: the kiai particles spew.
     pub kiai_tracking: bool,
+    /// When Alternate or Single Tap last blocked a press, in game time: the cursor flashes
+    /// red.
+    pub blocked_press: Option<f64>,
     /// The left and right buttons held: where the break particles go.
     pub buttons: [bool; 2],
     /// Health, 0..=1.
@@ -270,6 +273,7 @@ impl Default for PlaySnapshot {
             // Lazer's `BreakTracker` starts in a break.
             is_break_time: true,
             kiai_tracking: false,
+            blocked_press: None,
             buttons: [false; 2],
             health: 1.0,
             service: ServiceState::default(),
@@ -392,6 +396,7 @@ impl PlaySession {
         snapshot.spinners.capture(&self.rules, &self.spm);
         snapshot.shakes = self.shakes;
         snapshot.kiai_tracking = self.kiai.tracking(self.last_time, snapshot);
+        snapshot.blocked_press = self.rules.blocked_press_time();
         snapshot.buttons = self.expand.buttons();
     }
 }

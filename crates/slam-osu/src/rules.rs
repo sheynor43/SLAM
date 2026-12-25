@@ -7,6 +7,7 @@
 //! data the hit area and the hit policies read. Sliders keep theirs in [`slider`], spinners in
 //! [`spinner`].
 
+mod input_block;
 mod slider;
 mod spinner;
 
@@ -20,6 +21,8 @@ use crate::objects::{OBJECT_RADIUS, OsuHitObjectKind};
 use crate::profile::RulesProfile;
 use crate::replay::{ActionEvent, Actions, Rules, StepInput};
 
+pub use input_block::BlockKind;
+use input_block::InputBlock;
 use slider::SliderState;
 use spinner::SpinnerState;
 
@@ -142,6 +145,8 @@ pub struct RulesOptions {
     /// Strict Tracking: a slider that loses tracking after its start misses its tail, and a
     /// missed tail breaks the combo (a large tick miss).
     pub strict_tracking: bool,
+    /// Alternate or Single Tap: which presses of the buttons reach the objects.
+    pub input_block: Option<BlockKind>,
 }
 
 impl RulesOptions {
@@ -155,6 +160,11 @@ impl RulesOptions {
             block_input_under_slider_heads: classic.is_some_and(|c| c.classic_note_lock),
             rate: mods.true_gameplay_rate(),
             strict_tracking: mods.mods().iter().any(|m| matches!(m, Mod::StrictTracking)),
+            input_block: mods.mods().iter().find_map(|m| match m {
+                Mod::Alternate => Some(BlockKind::Alternate),
+                Mod::SingleTap => Some(BlockKind::SingleTap),
+                _ => None,
+            }),
         }
     }
 
@@ -186,6 +196,7 @@ impl RulesOptions {
             block_input_under_slider_heads: false,
             rate: 1.0,
             strict_tracking: false,
+            input_block: None,
         }
     }
 
@@ -410,6 +421,8 @@ pub struct OsuRules {
     shake_count: usize,
     /// Shakes dropped over the play for exceeding [`MAX_SHAKES_PER_UPDATE`].
     dropped_shakes: usize,
+    /// Alternate's or Single Tap's state.
+    input_block: Option<InputBlock>,
 }
 
 impl OsuRules {
@@ -516,6 +529,9 @@ impl OsuRules {
             }; MAX_SHAKES_PER_UPDATE],
             shake_count: 0,
             dropped_shakes: 0,
+            input_block: options
+                .input_block
+                .map(|kind| InputBlock::new(kind, beatmap)),
         }
     }
 
@@ -603,6 +619,11 @@ impl OsuRules {
     /// (lazer's `CursorPositionAtHit` once it is judged), in osu!pixels.
     pub fn closest_press(&self, index: u32) -> Option<Vec2> {
         self.objects.get(index as usize)?.closest_press
+    }
+
+    /// The time of the last press Alternate or Single Tap blocked.
+    pub fn blocked_press_time(&self) -> Option<f64> {
+        self.input_block.as_ref().and_then(InputBlock::blocked_at)
     }
 
     /// The objects shaken by presses in the last update, in press order.
@@ -1418,7 +1439,16 @@ impl Rules for OsuRules {
                 if event.action == Actions::LEFT || event.action == Actions::RIGHT {
                     self.last_pressed = Some(event.action);
                 }
-                self.press(event, held, log);
+                // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/InputBlockingMod.cs (InputInterceptor)
+                // A blocked press still counts as held, as the key binding container's
+                // pressed actions do, but no object receives it.
+                let accepted = self
+                    .input_block
+                    .as_mut()
+                    .is_none_or(|block| block.accepts(event.action, event.time));
+                if accepted {
+                    self.press(event, held, log);
+                }
             } else {
                 held = held.difference(event.action);
             }
@@ -1461,6 +1491,10 @@ impl Rules for OsuRules {
         let elapsed = step.time - self.time;
         self.time = step.time;
         self.update_objects(step.time, elapsed, step.held, frame, log);
+        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/InputBlockingMod.cs (Update)
+        if let Some(block) = &mut self.input_block {
+            block.update(step.time);
+        }
     }
 
     fn is_complete(&self) -> bool {

@@ -227,11 +227,13 @@ pub(crate) fn parse_mods(value: &str) -> Result<ModSet, String> {
             | Mod::Flashlight(_)
             | Mod::Blinds
             | Mod::StrictTracking
-            | Mod::AccuracyChallenge(_) => mods.push(m),
+            | Mod::AccuracyChallenge(_)
+            | Mod::Alternate
+            | Mod::SingleTap => mods.push(m),
             _ => {
                 return Err(format!(
                     "--mods: {acronym} is not supported \
-                     (NF, EZ, HT, DC, HR, SD, PF, DT, NC, HD, FL, BL, ST, AC, DA, CL, MR are)"
+                     (NF, EZ, HT, DC, HR, SD, PF, DT, NC, HD, FL, BL, ST, AC, DA, CL, MR, AL, SG are)"
                 ));
             }
         }
@@ -905,6 +907,7 @@ mod tests {
             ["FL", "ST", "AC"]
         );
         assert_eq!(acronyms(&["map.osu", "--mods", "BLHD"]), ["BL", "HD"]);
+        assert_eq!(acronyms(&["map.osu", "--mods", "ALHR"]), ["AL", "HR"]);
         assert_eq!(
             acronyms(&["map.osu", "--mods", "DCMRDA"]),
             ["DC", "MR", "DA"]
@@ -930,7 +933,7 @@ mod tests {
         }
         for value in [
             "HREZ", "EZHR", "SDPF", "NFSD", "PFNF", "HDNFHRPF", "DTHT", "NCDT", "DCHT", "HRMR",
-            "DAHR", "EZDA", "FLBL", "NFAC", "CLST",
+            "DAHR", "EZDA", "FLBL", "NFAC", "CLST", "ALSG",
         ] {
             assert!(bad(value).contains("incompatible"), "{value}");
         }

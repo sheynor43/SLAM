@@ -40,11 +40,8 @@ pub fn mods_for(ty: ModType) -> &'static [&'static str] {
 pub fn second_page_mods_for(ty: ModType) -> &'static [&'static str] {
     match ty {
         ModType::DifficultyIncrease => &["FL", "BL", "ST", "AC"],
-        ModType::DifficultyReduction
-        | ModType::Conversion
-        | ModType::Automation
-        | ModType::Fun
-        | ModType::System => &[],
+        ModType::Conversion => &["AL", "SG"],
+        ModType::DifficultyReduction | ModType::Automation | ModType::Fun | ModType::System => &[],
     }
 }
 
@@ -66,7 +63,9 @@ impl Mod {
             | Blinds
             | StrictTracking
             | AccuracyChallenge(_) => ModType::DifficultyIncrease,
-            Classic(_) | DifficultyAdjust(_) | Mirror { .. } => ModType::Conversion,
+            Classic(_) | DifficultyAdjust(_) | Mirror { .. } | Alternate | SingleTap => {
+                ModType::Conversion
+            }
             Autoplay | Relax | Autopilot => ModType::Automation,
             Other { acronym, .. } => other_mod_type(acronym),
         }
@@ -78,7 +77,7 @@ impl Mod {
 /// becomes its `UnknownMod`, a [`ModType::System`] mod.
 fn other_mod_type(acronym: &str) -> ModType {
     const TYPES: &[(ModType, &[&str])] = &[
-        (ModType::Conversion, &["TP", "RD", "AL", "SG"]),
+        (ModType::Conversion, &["TP", "RD"]),
         (ModType::Automation, &["AT", "CN", "RX", "AP", "SO"]),
         (
             ModType::Fun,

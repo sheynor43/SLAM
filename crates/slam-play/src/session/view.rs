@@ -27,13 +27,17 @@ impl PlayView {
     /// the skin's textures would be, `cursor_gameplay_size` osu!pixels across at the
     /// cursor's size. Allocation-free once `shapes` has room for
     /// [`MAX_CURSOR_SHAPES`](slam_ui::cursor::MAX_CURSOR_SHAPES) twice.
+    ///
+    /// `tint` multiplies them: [`cursor_flash`] while a press was just blocked.
     pub fn push_slam_cursors(
         &self,
         shapes: &mut slam_render::shape::ShapeBatch,
         theme: &slam_ui::theme::Theme,
         white: Option<AtlasRegion>,
+        tint: [f32; 4],
     ) {
         let Some(white) = white else { return };
+        let first = shapes.len();
         for pose in [self.cursor.slam_pose(), self.resume.cursor().slam_pose()]
             .into_iter()
             .flatten()
@@ -46,6 +50,9 @@ impl PlayView {
                 theme.cursor_gameplay_size * pose.scale,
                 pose.expand,
             );
+        }
+        if tint != [1.0; 4] {
+            shapes.transform_from(first, &slam_render::sprite::Affine::IDENTITY, tint);
         }
     }
 
@@ -250,6 +257,7 @@ impl PlayView {
             .as_ref()
             .filter(|_| frame.visible)
             .map(|s| crate::particles::Star::new(s, textures.cursor.config.star_colour));
+        let first = batch.len();
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/UI/Cursor/OsuCursorContainer.cs (OsuCursorContainer)
         // The ripples, then the particles, are between the trail and the cursor.
         self.cursor
@@ -268,6 +276,10 @@ impl PlayView {
                     particles.push(batch, layout, frame.time, star);
                 }
             });
+        let tint = cursor_flash(snapshot, now_ns);
+        if tint != [1.0; 4] {
+            batch.transform_from(first, &slam_render::sprite::Affine::IDENTITY, tint);
+        }
         self.push_resume(batch, layout, snapshot, now_ns, textures);
     }
 
@@ -290,6 +302,32 @@ impl PlayView {
             &textures.cursor,
         );
     }
+}
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/InputBlockingMod.cs (checkCorrectAction)
+/// How long the cursor flashes red after Alternate or Single Tap blocks a press, in ms.
+const BLOCKED_FLASH: f64 = 1000.0;
+
+/// The colour the cursor of `snapshot` is tinted with at engine time `now_ns`: red right
+/// after a blocked press, back to white over a second (osu-framework's `FlashColour` with
+/// `Easing.OutQuint`, interpolated in linear light).
+pub fn cursor_flash(snapshot: &PlaySnapshot, now_ns: u64) -> [f32; 4] {
+    let Some(blocked) = snapshot.blocked_press else {
+        return [1.0; 4];
+    };
+    let elapsed = snapshot.time_at(now_ns) - blocked;
+    if !(0.0..BLOCKED_FLASH).contains(&elapsed) {
+        return [1.0; 4];
+    }
+    let t = crate::circles::Easing::OutQuint.apply(elapsed / BLOCKED_FLASH);
+    // Green and blue go from 0 to 1 in linear light; red stays 1.
+    let linear = t as f32;
+    let srgb = if linear <= 0.003_130_8 {
+        12.92 * linear
+    } else {
+        1.055 * linear.powf(1.0 / 2.4) - 0.055
+    };
+    [1.0, srgb, srgb, 1.0]
 }
 
 /// Where a frame draws the cursor of `snapshot`, in osu!pixels: at `pointer` (window pixels)

@@ -59,11 +59,8 @@ pub fn mod_columns(profile: RulesProfile) -> ModColumns {
         } else {
             &[]
         },
-        if lazer {
-            second_page_mods_for(ModType::Conversion)
-        } else {
-            &[]
-        },
+        // Alternate and Single Tap only block presses: the stable profile has them too.
+        second_page_mods_for(ModType::Conversion),
         if lazer {
             second_page_mods_for(ModType::Fun)
         } else {

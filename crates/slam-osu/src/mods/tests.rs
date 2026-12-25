@@ -919,3 +919,27 @@ fn strict_tracking_sliders_make_ticks_where_the_beat_length_turned_them_off() {
     assert_eq!(ticks(&mut []), 0);
     assert!(ticks(&mut [Mod::StrictTracking]) > 0);
 }
+
+#[test]
+fn alternate_and_single_tap_exclude_each_other_and_the_automation() {
+    let m = Mod::from_acronym;
+    for (a, b) in [
+        ("AL", "SG"),
+        ("AL", "AT"),
+        ("AL", "RX"),
+        ("SG", "AT"),
+        ("SG", "RX"),
+    ] {
+        assert!(m(a).conflicts_with(&m(b)), "{a} {b}");
+        assert!(m(b).conflicts_with(&m(a)), "{b} {a}");
+    }
+    assert!(!m("AL").conflicts_with(&m("AP")));
+    assert_eq!(m("AL").mod_type(), ModType::Conversion);
+    assert_eq!(m("SG").mod_type(), ModType::Conversion);
+    assert_eq!(second_page_mods_for(ModType::Conversion), ["AL", "SG"]);
+    let set = ModSet::new(vec![m("AL"), m("HD")]).unwrap();
+    assert_eq!(
+        crate::rules::RulesOptions::for_mods(&set).input_block,
+        Some(crate::rules::BlockKind::Alternate)
+    );
+}

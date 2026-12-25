@@ -160,3 +160,19 @@ fn a_font_is_loaded_once_no_glyph_is_pending() {
     }
     assert!(loaded);
 }
+
+#[test]
+fn the_cursor_flashes_red_for_a_second_after_a_blocked_press() {
+    let mut snapshot = PlaySnapshot {
+        time: 1000.0,
+        ..PlaySnapshot::default()
+    };
+    assert_eq!(cursor_flash(&snapshot, 0), [1.0; 4]);
+    snapshot.blocked_press = Some(1000.0);
+    assert_eq!(cursor_flash(&snapshot, 0), [1.0, 0.0, 0.0, 1.0]);
+    snapshot.time = 1100.0;
+    let [r, g, b, a] = cursor_flash(&snapshot, 0);
+    assert!(r == 1.0 && a == 1.0 && g == b && g > 0.5 && g < 1.0, "{g}");
+    snapshot.time = 2000.0;
+    assert_eq!(cursor_flash(&snapshot, 0), [1.0; 4]);
+}
