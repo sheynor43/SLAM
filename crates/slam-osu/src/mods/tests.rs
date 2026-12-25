@@ -1273,7 +1273,7 @@ fn grow_deflate_and_spin_in() {
     let m = Mod::from_acronym;
     assert_eq!(
         second_page_mods_for(ModType::Fun),
-        ["SI", "GR", "DF", "AD", "NS", "SY"]
+        ["TR", "WG", "SI", "GR", "DF", "AD", "NS", "SY"]
     );
     // They hide the approach circles that Traceable and Approach Different need.
     for a in ["SI", "GR", "DF"] {
@@ -1316,4 +1316,60 @@ fn grow_deflate_and_spin_in() {
     // Blinds takes Hidden first.
     let hd_bl_gr = ModSet::new(vec![m("HD"), m("BL"), m("GR")]).unwrap();
     assert_eq!(hd_bl_gr.score_multiplier(&v2), BLINDS_V2);
+}
+
+#[test]
+fn transform_and_wiggle() {
+    let m = Mod::from_acronym;
+    assert_eq!(m("TR").mod_type(), ModType::Fun);
+    assert_eq!(m("WG").acronym(), "WG");
+    assert!(m("TR").conflicts_with(&m("WG")) && m("WG").conflicts_with(&m("TR")));
+    // Wiggle and Autoplay list each other; Cinema is no `OsuModAutoplay`.
+    assert!(m("WG").conflicts_with(&m("AT")) && m("AT").conflicts_with(&m("WG")));
+    assert!(!m("WG").conflicts_with(&m("CN")) && !m("CN").conflicts_with(&m("WG")));
+    assert!(!m("TR").conflicts_with(&m("GR")) && !m("WG").conflicts_with(&m("SI")));
+    // A fresh strength is the default re-applied through the `float` precision.
+    let mut wg = m("WG");
+    assert_eq!(
+        wg,
+        Mod::Wiggle {
+            strength: 1.00000001490116
+        }
+    );
+    assert!(wg.settings().is_empty());
+    assert!(wg.set_setting("strength", &SettingValue::Float(1.2)));
+    assert_eq!(
+        wg,
+        Mod::Wiggle {
+            strength: 1.200000017881392
+        }
+    );
+    assert_eq!(
+        wg.settings(),
+        [(
+            "strength".to_owned(),
+            SettingValue::Float(1.200000017881392)
+        )]
+    );
+    assert!(wg.set_setting("strength", &SettingValue::Float(5.0)));
+    assert_eq!(wg, Mod::Wiggle { strength: 2.0 });
+    let base = difficulty();
+    let v2 = MultiplierContext {
+        version: MultiplierVersion::V2,
+        difficulty_without_mods: &base,
+    };
+    let v1 = MultiplierContext {
+        version: MultiplierVersion::V1,
+        difficulty_without_mods: &base,
+    };
+    for a in ["TR", "WG"] {
+        assert_eq!(m(a).score_multiplier(&v1), 1.0);
+        assert_eq!(m(a).score_multiplier(&v2), 1.0);
+    }
+    // Hidden with Wiggle: Hidden's multiplier as if timing were shown otherwise.
+    let hd_wg = ModSet::new(vec![m("WG"), m("HD")]).unwrap();
+    assert_eq!(
+        hd_wg.score_multiplier(&v2),
+        multiplier::hidden_v2(false, true)
+    );
 }

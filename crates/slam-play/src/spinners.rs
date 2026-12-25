@@ -381,6 +381,7 @@ pub(crate) const EMPTY_LIVE: LiveSpinner = LiveSpinner {
     time_completed: None,
     last_bonus_hit: None,
     judgement: None,
+    motion_theta: 0.0,
 };
 
 impl LiveSpinners {
@@ -913,6 +914,24 @@ impl HitSpinners {
                 let first = batch.len();
                 let pose = spinner_pose(spinner, entry, time, &self.style);
                 self.push_spinner(batch, layout, kind, entry, spinner, &pose, time, textures);
+                // A mod's motion moves the spinner's drawable.
+                let timing = slam_osu::object_motion::MotionTiming {
+                    start_time: spinner.start_time,
+                    time_preempt: spinner.time_preempt,
+                    time_fade_in: spinner.time_fade_in,
+                    duration: Some(spinner.duration),
+                };
+                let theta = entry.live.motion_theta;
+                let offset = crate::fun_looks::motion_offset(
+                    self.style.mods.motion,
+                    &timing,
+                    theta,
+                    spinner.position,
+                    time,
+                );
+                if let Some(shift) = crate::fun_looks::shift_affine(offset, layout) {
+                    batch.transform_from(first, &shift, [1.0; 4]);
+                }
                 if let Some(fail) = fail {
                     let appear = spinner.start_time - spinner.time_preempt;
                     let index = entry.live.index;
@@ -1363,6 +1382,7 @@ mod tests {
             approach_different: None,
             synesthesia: false,
             tween: None,
+            motion: None,
         };
         let load = |dir: &std::path::Path| slam_skin::Skin::load(dir).unwrap();
         let mut chain = SkinChain::new(Some(load(&base)), load(&default));

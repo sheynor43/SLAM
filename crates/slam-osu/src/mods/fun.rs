@@ -2,7 +2,9 @@
 
 use slam_formats::osr::SettingValue;
 
-use super::setting::{set_bindable_float, set_bindable_int, to_enum, to_f64, to_i32};
+use super::setting::{
+    set_bindable_double_by, set_bindable_float, set_bindable_int, to_enum, to_f64, to_i32,
+};
 
 fn store<T>(slot: &mut T, new: Option<T>) -> bool {
     match new {
@@ -217,4 +219,35 @@ pub(super) fn start_scale_changed(start_scale: f32, range: (f32, f32, f32), deci
 /// Deflate's V2 multiplier: 0.02 less for each step of the start scale above its default.
 pub(super) fn deflate_multiplier(start_scale: f32) -> f64 {
     1.0 - crate::dotnet::max(0.0, 0.02 * f64::from(start_scale - DEFLATE_SCALE.0))
+}
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModWiggle.cs (Strength)
+/// `Strength` of Wiggle: default, minimum (`0.1f` widened), maximum.
+pub(super) const WIGGLE_STRENGTH: (f64, f64, f64) = (1.0, 0.1f32 as f64, 2.0);
+/// `Precision = 0.1f` of `Strength`: a `float` widened to `double`.
+pub(super) const WIGGLE_STRENGTH_PRECISION: f64 = 0.1f32 as f64;
+/// The value of a fresh Wiggle's `Strength`: setting the precision re-applies the default 1
+/// through the precision's `decimal`, 0.100000001490116, so it becomes ten of those.
+pub(super) const WIGGLE_STRENGTH_INITIAL: f64 = 1.000_000_014_901_16;
+/// `Precision = 0.1` of `Strength`, as the decimal places the panel shows.
+pub(super) const WIGGLE_STRENGTH_DECIMALS: u32 = 1;
+
+/// [`super::Mod::set_setting`] for Wiggle's `strength`.
+pub(super) fn set_wiggle_strength(slot: &mut f64, value: &SettingValue) -> bool {
+    store(
+        slot,
+        to_f64(value).and_then(|v| {
+            set_bindable_double_by(
+                v,
+                WIGGLE_STRENGTH.1,
+                WIGGLE_STRENGTH.2,
+                WIGGLE_STRENGTH_PRECISION,
+            )
+        }),
+    )
+}
+
+/// Whether Wiggle's `strength` is off its default.
+pub(super) fn wiggle_strength_changed(strength: f64) -> bool {
+    !is_default(strength, WIGGLE_STRENGTH.0, WIGGLE_STRENGTH_PRECISION)
 }

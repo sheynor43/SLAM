@@ -46,6 +46,7 @@ fn objects_are_kiai_by_the_effect_point_a_millisecond_after_their_start() {
                 head: None,
                 tail: None,
                 judgement: None,
+                motion_theta: 0.0,
             },
             [],
         );

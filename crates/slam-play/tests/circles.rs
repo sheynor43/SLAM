@@ -195,7 +195,11 @@ fn circles(map: &Beatmap, overlay_above_number: bool) -> HitCircles {
 }
 
 fn live(index: u32, judgement: Option<CircleJudgement>) -> LiveCircle {
-    LiveCircle { index, judgement }
+    LiveCircle {
+        index,
+        judgement,
+        motion_theta: 0.0,
+    }
 }
 
 /// The textures of the written batches, in order.

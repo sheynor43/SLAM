@@ -18,6 +18,7 @@ use crate::beatmap::Beatmap;
 use crate::hit_windows::{HitWindows, MISS_WINDOW};
 use crate::judgement::{HitResult, Judgement, JudgementLog, ObjectRef};
 use crate::mods::{Mod, ModSet};
+use crate::object_motion::{MotionTiming, ObjectMotion, transform_turn};
 use crate::objects::OsuHitObjectKind;
 use crate::profile::RulesProfile;
 use crate::replay::{ActionEvent, Actions, Rules, StepInput};
@@ -152,6 +153,9 @@ pub struct RulesOptions {
     /// Target Practice, Grow, Deflate or Spin In: the drawables of circles and sliders scale
     /// or spin over the preempt, and so does the area that takes their presses.
     pub object_tween: Option<crate::object_tween::ObjectTween>,
+    /// Transform or Wiggle: the drawables of objects move about their positions, and with them
+    /// the areas that take presses, follow sliders and turn spinners.
+    pub object_motion: Option<ObjectMotion>,
     /// Spun Out: spinners turn by themselves and take no input.
     pub spun_out: bool,
 }
@@ -173,6 +177,7 @@ impl RulesOptions {
                 _ => None,
             }),
             object_tween: crate::object_tween::ObjectTween::for_mods(mods),
+            object_motion: ObjectMotion::for_mods(mods),
             spun_out: mods.mods().iter().any(|m| matches!(m, Mod::SpunOut)),
         }
     }
@@ -210,6 +215,7 @@ impl RulesOptions {
             strict_tracking: false,
             input_block: None,
             object_tween: None,
+            object_motion: None,
             spun_out: false,
         }
     }
@@ -221,7 +227,6 @@ impl RulesOptions {
         })
     }
 }
-
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRelax.cs (RELAX_LENIENCY)
 /// How early before an object Relax starts looking at it, in milliseconds.
@@ -255,6 +260,9 @@ pub struct LiveSlider {
     pub tail: Option<CircleJudgement>,
     /// The slider's own judgement, once judged (after its tail, at its end time or later).
     pub judgement: Option<CircleJudgement>,
+    /// Transform's angle at the drawable's last state update: see
+    /// [`ObjectMotion::position`](crate::object_motion::ObjectMotion::position).
+    pub motion_theta: f32,
 }
 
 /// A hit circle alive at the last update of [`OsuRules`].
@@ -264,6 +272,9 @@ pub struct LiveCircle {
     pub index: u32,
     /// The circle's judgement, once judged.
     pub judgement: Option<CircleJudgement>,
+    /// Transform's angle at the drawable's last state update: see
+    /// [`ObjectMotion::position`](crate::object_motion::ObjectMotion::position).
+    pub motion_theta: f32,
 }
 
 /// How a hit circle (or a slider, or one of its nested objects) was judged, as its drawable
@@ -319,6 +330,9 @@ pub struct LiveSpinner {
     pub last_bonus_hit: Option<f64>,
     /// The spinner's own judgement, once judged (at its end time or later).
     pub judgement: Option<CircleJudgement>,
+    /// Transform's angle at the drawable's last state update: see
+    /// [`ObjectMotion::position`](crate::object_motion::ObjectMotion::position).
+    pub motion_theta: f32,
 }
 
 /// The osu!standard rules of a play.
@@ -358,6 +372,8 @@ pub struct OsuRules {
     dropped_shakes: usize,
     /// Alternate's or Single Tap's state.
     input_block: Option<InputBlock>,
+    /// Transform's angle, turned at every state update of a top-level drawable.
+    transform_theta: f32,
 }
 
 impl OsuRules {
@@ -445,6 +461,9 @@ impl OsuRules {
                                     && *t != crate::object_tween::ObjectTween::TargetPractice
                         })
                         .filter(|_| !std::ptr::eq(o, &beatmap.hit_objects[0])),
+                    timing: MotionTiming::of(o),
+                    applied: false,
+                    motion_theta: 0.0,
                 }
             })
             .collect();
@@ -479,6 +498,7 @@ impl OsuRules {
             input_block: options
                 .input_block
                 .map(|kind| InputBlock::new(kind, beatmap)),
+            transform_theta: 0.0,
         }
     }
 
@@ -515,6 +535,7 @@ impl OsuRules {
         }
         // As if updated just then: a press on the first update finds the objects alive.
         self.time = time;
+        self.apply_alive(time);
     }
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRelax.cs (Update)
@@ -526,7 +547,7 @@ impl OsuRules {
         let mut wants = RelaxWants::default();
         let alive_time = self.time;
         let hittable_under = |i: usize, o: &ObjectState| {
-            o.hit_area_contains(alive_time, position)
+            o.hit_area_contains(self.options.object_motion, alive_time, position)
                 && self.hit_windows.can_be_hit(self.time_offset(i, time))
         };
         for i in self.live_range(alive_time) {
@@ -641,6 +662,7 @@ impl OsuRules {
                             time: o.hit_state_time,
                             result,
                         }),
+                        motion_theta: o.motion_theta,
                     })
                 }
                 _ => None,
@@ -688,6 +710,7 @@ impl OsuRules {
                         time: o.hit_state_time,
                         result,
                     }),
+                    motion_theta: o.motion_theta,
                 }),
                 _ => None,
             }
@@ -727,11 +750,24 @@ impl OsuRules {
                             time: o.hit_state_time,
                             result,
                         }),
+                        motion_theta: o.motion_theta,
                     })
                 }
                 _ => None,
             }
         })
+    }
+
+    /// Where a mod's motion (Transform, Wiggle) has moved the drawable of the top-level
+    /// object with index `index` from its position at `time`, by the state it has now: what
+    /// lazer's judgement popups follow. Zero without one.
+    pub fn drawn_offset(&self, index: u32, time: f64) -> Vec2 {
+        match self.objects.get(index as usize) {
+            Some(o) if self.options.object_motion.is_some() => {
+                o.drawn_position(self.options.object_motion, time) - o.position
+            }
+            _ => Vec2::ZERO,
+        }
     }
 
     /// Whether the tail of the slider with object index `index` is judged as a hit; false for
@@ -807,7 +843,7 @@ impl OsuRules {
                 self.objects[i].take_press(event.position);
             }
             let o = &self.objects[i];
-            if !o.hit_area_contains(alive_time, event.position) {
+            if !o.hit_area_contains(self.options.object_motion, alive_time, event.position) {
                 continue;
             }
             match o.kind {
@@ -919,6 +955,29 @@ impl OsuRules {
         o.hit_state_time = hit_state_time;
         o.lifetime_end = hit_state_time + lifetime;
         self.remaining -= 1;
+        self.update_state(i);
+    }
+
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTransform.cs (applyTransform)
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Objects/Drawables/DrawableHitObject.cs (UpdateState)
+    /// A state update of object `i`'s drawable, when it comes alive and when it is judged:
+    /// Transform takes the angle for its offset, then turns it.
+    fn update_state(&mut self, i: usize) {
+        let o = &mut self.objects[i];
+        o.motion_theta = self.transform_theta;
+        self.transform_theta += transform_turn(o.timing.time_fade_in);
+    }
+
+    /// Applies the state of the drawables that came alive by `time`, in start time order, as
+    /// the playfield's lifetime manager does before it updates its children.
+    fn apply_alive(&mut self, time: f64) {
+        for i in self.live_range(time) {
+            let o = &mut self.objects[i];
+            if o.is_alive(time) && !o.applied {
+                o.applied = true;
+                self.update_state(i);
+            }
+        }
     }
 
     fn record(
@@ -1082,7 +1141,7 @@ impl OsuRules {
                 self.objects[i].take_press(event.position);
             }
             let o = &self.objects[i];
-            let under = o.hit_area_contains(alive_time, event.position);
+            let under = o.hit_area_contains(self.options.object_motion, alive_time, event.position);
             match self.objects[i].kind {
                 Kind::Circle if under => {
                     if blocked {
@@ -1239,6 +1298,7 @@ impl OsuRules {
             }
             self.head += 1;
         }
+        self.apply_alive(time);
 
         for i in self.live_range(time).rev() {
             let o = &mut self.objects[i];
@@ -1285,6 +1345,11 @@ impl OsuRules {
         held: Actions,
         log: &mut JudgementLog,
     ) {
+        if self.options.object_motion.is_some() {
+            let o = &self.objects[i];
+            let offset = o.drawn_position(self.options.object_motion, time) - o.position;
+            self.sliders[s].set_drawn_offset(offset);
+        }
         // Stable sliders keep the drawable's view of tracking too, for the follow circle.
         let lost_tracking = self.sliders[s].begin_update(time, false);
         if self.sliders[s].is_stable() {
@@ -1417,7 +1482,13 @@ impl Rules for OsuRules {
             }
             match o.kind {
                 Kind::Slider(s) => self.sliders[s].set_mouse(step.position),
-                Kind::Spinner(s) if moved => self.spinners[s].set_mouse(step.position),
+                // The tracker takes the cursor into its local space as it moves, by the
+                // drawable's transforms from the last frame.
+                Kind::Spinner(s) if moved => {
+                    let offset =
+                        o.drawn_position(self.options.object_motion, alive_time) - o.position;
+                    self.spinners[s].set_mouse(step.position - offset);
+                }
                 Kind::Spinner(_) | Kind::Circle => {}
             }
         }

@@ -112,6 +112,7 @@ fn live() -> LiveSpinner {
         time_completed: None,
         last_bonus_hit: None,
         judgement: None,
+        motion_theta: 0.0,
     }
 }
 

@@ -63,7 +63,7 @@ fn out_sine(t: f64) -> f64 {
     math::sin(t * std::f64::consts::PI * 0.5)
 }
 
-fn in_out_sine(t: f64) -> f64 {
+pub(crate) fn in_out_sine(t: f64) -> f64 {
     0.5 - 0.5 * math::cos(std::f64::consts::PI * t)
 }
 

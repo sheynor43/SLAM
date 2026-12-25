@@ -1204,7 +1204,11 @@ impl PlaySession {
         self.spm.update(&self.rules, step.time);
         self.sounds.update(step.time, &self.log, &self.rules, sink);
         for judgement in self.log.events_since(self.popups_seen) {
-            if let Some(shown) = self.popup_targets.shown(judgement) {
+            if let Some(mut shown) = self.popup_targets.shown(judgement) {
+                // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableOsuJudgement.cs (Apply)
+                // The popup takes where the judged drawable stands, which a mod's motion moves.
+                let index = judgement.object.index;
+                shown.position = shown.position + self.rules.drawn_offset(index, judgement.time);
                 self.popups.push(shown);
             }
             if let Some(error) = self.hit_error_targets.error(judgement) {

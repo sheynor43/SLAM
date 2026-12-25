@@ -6,7 +6,8 @@ use slam_formats::osr::SettingValue;
 
 use super::fun::{
     ANIMATION_STYLE_NAMES, APPROACH_SCALE, APPROACH_SCALE_DECIMALS, AnimationStyle, DEFLATE_SCALE,
-    DEFLATE_SCALE_DECIMALS, GROW_SCALE, GROW_SCALE_DECIMALS, HIDDEN_COMBO_COUNT,
+    DEFLATE_SCALE_DECIMALS, GROW_SCALE, GROW_SCALE_DECIMALS, HIDDEN_COMBO_COUNT, WIGGLE_STRENGTH,
+    WIGGLE_STRENGTH_DECIMALS,
 };
 use super::increase::{
     ACCURACY_DECIMALS, ACCURACY_MODE_NAMES, AccuracyMode, FOLLOW_DELAY, MINIMUM_ACCURACY,
@@ -326,6 +327,17 @@ const NO_SCOPE: [SettingInfo; 1] = [info(
     ),
 )];
 
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModWiggle.cs
+const WIGGLE: [SettingInfo; 1] = [info(
+    "strength",
+    number(
+        WIGGLE_STRENGTH.0,
+        WIGGLE_STRENGTH.1,
+        WIGGLE_STRENGTH.2,
+        WIGGLE_STRENGTH_DECIMALS,
+    ),
+)];
+
 // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModGrow.cs
 const GROW: [SettingInfo; 1] = [info(
     "start_scale",
@@ -413,6 +425,7 @@ impl Mod {
             Mod::AccuracyChallenge(_) => &ACCURACY_CHALLENGE,
             Mod::ApproachDifferent(_) => &APPROACH_DIFFERENT,
             Mod::NoScope { .. } => &NO_SCOPE,
+            Mod::Wiggle { .. } => &WIGGLE,
             Mod::Grow { .. } => &GROW,
             Mod::Deflate { .. } => &DEFLATE,
             _ => &[],
@@ -496,6 +509,7 @@ impl Mod {
             (Mod::NoScope { hidden_combo_count }, "hidden_combo_count") => {
                 Number(Some(f64::from(*hidden_combo_count)))
             }
+            (Mod::Wiggle { strength }, "strength") => Number(Some(*strength)),
             (Mod::Grow { start_scale } | Mod::Deflate { start_scale }, "start_scale") => {
                 Number(Some(super::float_setting(*start_scale)))
             }

@@ -4,6 +4,8 @@
 use slam_formats::osu::Vec2;
 
 use crate::judgement::HitResult;
+use crate::object_motion::{MotionTiming, ObjectMotion};
+use crate::object_tween::TweenTarget;
 use crate::objects::OBJECT_RADIUS;
 
 /// Whether a press at `position` lands on a hit circle drawn at `centre` with `scale`.
@@ -65,29 +67,67 @@ pub(super) struct ObjectState {
     pub(super) closest_press: Option<Vec2>,
     /// The tween of this circle's or slider's drawable, which moves its hit area with it.
     pub(super) tween: Option<crate::object_tween::ObjectTween>,
+    /// The timing a mod's motion of the drawable follows.
+    pub(super) timing: MotionTiming,
+    /// Whether the drawable has come alive: lazer applies its state then.
+    pub(super) applied: bool,
+    /// Transform's angle at the drawable's last state update.
+    pub(super) motion_theta: f32,
 }
 
 impl ObjectState {
+    /// Where the drawable stands at `time`: its stacked position, which `motion` moves.
+    pub(super) fn drawn_position(&self, motion: Option<ObjectMotion>, time: f64) -> Vec2 {
+        motion.map_or(self.position, |m| {
+            m.position(&self.timing, self.motion_theta, self.position, time)
+        })
+    }
+
     /// Whether `position` is in the area that takes this circle's or slider head's presses,
     /// as the drawable stood after the update to `time`: lazer tests presses against the hit
-    /// receptor's quad from the last frame's transforms, which a mod's tween of the drawable
-    /// (the slider's about its head) scales and turns.
-    pub(super) fn hit_area_contains(&self, time: f64, position: Vec2) -> bool {
-        use crate::object_tween::TweenTarget;
-        let Some(tween) = self.tween else {
+    /// receptor's quad from the last frame's transforms. A mod's motion moves the drawable (a
+    /// slider's head also inside its slider under Wiggle), a mod's tween scales and turns it
+    /// (a slider's about its head, then the head about itself).
+    pub(super) fn hit_area_contains(
+        &self,
+        motion: Option<ObjectMotion>,
+        time: f64,
+        position: Vec2,
+    ) -> bool {
+        if self.tween.is_none() && motion.is_none() {
             return hit_area_contains(self.position, self.scale, position);
-        };
+        }
         let appear = self.lifetime_start;
         let preempt = self.start_time - appear;
-        let transform = match self.kind {
-            Kind::Slider(_) => tween.head_transform(appear, preempt, time),
-            _ => tween.transform(TweenTarget::Circle, appear, preempt, time),
+        let to_local = |target: TweenTarget, local: Vec2| match self.tween {
+            None => Some(local),
+            Some(tween) => tween
+                .transform(target, appear, preempt, time)
+                .to_local([local.x, local.y])
+                .map(|[x, y]| Vec2::new(x, y)),
         };
-        let offset = position - self.position;
-        match transform.to_local([offset.x, offset.y]) {
-            Some([x, y]) => hit_area_contains(Vec2::ZERO, self.scale, Vec2::new(x, y)),
-            None => false,
+        let mut local = position - self.drawn_position(motion, time);
+        if let Kind::Slider(_) = self.kind {
+            let Some(in_slider) = to_local(TweenTarget::Slider, local) else {
+                return false;
+            };
+            local = match motion {
+                Some(m) if m.moves_nested() => {
+                    in_slider - m.nested_offset(self.start_time, self.timing.time_preempt, time)
+                }
+                _ => in_slider,
+            };
+            let Some(in_head) = to_local(TweenTarget::SliderHead, local) else {
+                return false;
+            };
+            local = in_head;
+        } else {
+            let Some(in_circle) = to_local(TweenTarget::Circle, local) else {
+                return false;
+            };
+            local = in_circle;
         }
+        hit_area_contains(Vec2::ZERO, self.scale, local)
     }
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableHitCircle.cs (HitReceptor.OnPressed, ClosestPressPosition)

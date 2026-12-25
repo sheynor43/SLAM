@@ -89,6 +89,7 @@ impl LiveCircles {
             circles: [LiveCircle {
                 index: 0,
                 judgement: None,
+                motion_theta: 0.0,
             }; MAX_LIVE_CIRCLES],
             len: 0,
             dropped: 0,
@@ -148,6 +149,8 @@ pub struct CircleMods {
     /// Grow, Deflate or Spin In: the drawables scale or spin over the preempt without
     /// approach circles. Target Practice's growth is in [`CirclePose::object_scale`].
     pub tween: Option<slam_osu::object_tween::ObjectTween>,
+    /// Transform or Wiggle: the drawables move about their positions.
+    pub motion: Option<slam_osu::object_motion::ObjectMotion>,
 }
 
 impl CircleMods {
@@ -181,6 +184,17 @@ impl CircleMods {
             synesthesia: mods.mods().iter().any(|m| matches!(m, Mod::Synesthesia)),
             tween: slam_osu::object_tween::ObjectTween::for_mods(mods)
                 .filter(|t| *t != slam_osu::object_tween::ObjectTween::TargetPractice),
+            motion: slam_osu::object_motion::ObjectMotion::for_mods(mods),
+        }
+    }
+
+    /// The timing a mod's motion of `circle`'s drawable follows.
+    pub(crate) fn circle_timing(circle: &CircleVisual) -> slam_osu::object_motion::MotionTiming {
+        slam_osu::object_motion::MotionTiming {
+            start_time: circle.start_time,
+            time_preempt: circle.time_preempt,
+            time_fade_in: circle.time_fade_in,
+            duration: None,
         }
     }
 
@@ -986,6 +1000,7 @@ mod tests {
                 approach_different: None,
                 synesthesia: false,
                 tween: None,
+                motion: None,
             },
             ok_window: OK,
             meh_window: MEH,
@@ -1180,6 +1195,7 @@ mod tests {
                 approach_different: None,
                 synesthesia: false,
                 tween: None,
+                motion: None,
             }
         );
     }

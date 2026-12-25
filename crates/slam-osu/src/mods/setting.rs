@@ -361,6 +361,52 @@ pub(crate) fn set_bindable_double(value: f64, min: f64, max: f64, decimals: u32)
     Some(crate::dotnet::clamp(result, min, max))
 }
 
+// Ported from osu-framework 2026.921.1: osu.Framework/Bindables/BindableNumber.cs (setValue)
+// Ported from osu-framework 2026.921.1: osu.Framework/Bindables/RangeConstrainedBindable.cs (setValue)
+/// [`set_bindable_double`] with a `Precision` that is no power of ten: a `float` literal
+/// such as `0.1f` widened to `double`, whose `decimal` has 15 significant digits
+/// (`0.100000001490116`). The value is rounded to a whole number of those, half to even, and
+/// that multiple is converted back. `None` where the `decimal` arithmetic would not fit in
+/// `u128` here (only far beyond lazer's bounds).
+pub(crate) fn set_bindable_double_by(
+    value: f64,
+    min: f64,
+    max: f64,
+    precision: f64,
+) -> Option<f64> {
+    let clamped = crate::dotnet::clamp(value, min, max);
+    if clamped.is_nan() {
+        return Some(crate::dotnet::clamp(0.0, min, max));
+    }
+    let (negative, mant, scale) = decimal_from_f64(clamped)?;
+    let (_, step, step_scale) = decimal_from_f64(precision)?;
+    if step == 0 {
+        return None;
+    }
+    // value / precision = (mant / 10^scale) / (step / 10^step_scale).
+    let pow = |e: i32| 10u128.checked_pow(e.max(0) as u32);
+    let num = u128::from(mant).checked_mul(pow(step_scale)?)?;
+    let den = u128::from(step).checked_mul(pow(scale)?)?;
+    let (q, r) = (num / den, num % den);
+    // Math.Round(decimal): MidpointRounding.ToEven
+    let rounded = if r * 2 > den || (r * 2 == den && q % 2 == 1) {
+        q + 1
+    } else {
+        q
+    };
+    // `rounded * precision` is the decimal `rounded * step` at scale `step_scale`.
+    let product = rounded.checked_mul(u128::from(step))?;
+    let low = product as u64;
+    let high = (product >> 64) as u64;
+    let mut magnitude = low as f64;
+    if high != 0 {
+        magnitude += high as f64 * 18_446_744_073_709_551_616.0;
+    }
+    let result = magnitude / DOUBLE_POWERS_10[step_scale as usize];
+    let result = if negative { -result } else { result };
+    Some(crate::dotnet::clamp(result, min, max))
+}
+
 // Ported from dotnet/runtime (.NET 10): src/libraries/System.Private.CoreLib/src/System/Decimal.DecCalc.cs (VarDecFromR4)
 // Written without a local copy of the runtime sources, after `decimal_from_f64`: the float
 // variant rounds to 7 significant digits through the same double multiplication.
@@ -587,6 +633,24 @@ mod tests {
         // Beyond `decimal`: lazer throws and keeps the old value.
         assert_eq!(set_bindable_double(1e300, f64::MIN, f64::MAX, 2), None);
         assert_eq!(set_bindable_double(1e27, f64::MIN, f64::MAX, 2), None);
+    }
+
+    #[test]
+    fn float_precision_rounds_to_its_decimal() {
+        let p = f64::from(0.1f32);
+        // 12 * 0.100000001490116, as lazer stores Wiggle's strength set to 1.2.
+        assert_eq!(
+            set_bindable_double_by(1.2, p, 2.0, p),
+            Some(1.200000017881392)
+        );
+        assert_eq!(
+            set_bindable_double_by(1.0, p, 2.0, p),
+            Some(1.00000001490116)
+        );
+        // Rounded to one step, then clamped back up to the minimum.
+        assert_eq!(set_bindable_double_by(0.0, p, 2.0, p), Some(p));
+        assert_eq!(set_bindable_double_by(f64::NAN, p, 2.0, p), Some(p));
+        assert_eq!(set_bindable_double_by(9.0, p, 2.0, p), Some(2.0));
     }
 
     #[test]

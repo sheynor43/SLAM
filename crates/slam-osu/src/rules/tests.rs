@@ -1,6 +1,6 @@
 use super::object::hit_area_contains;
-use crate::objects::OBJECT_RADIUS;
 use super::*;
+use crate::objects::OBJECT_RADIUS;
 
 use crate::mods::ClassicSettings;
 use slam_formats::osu::decode_str;

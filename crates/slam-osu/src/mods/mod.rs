@@ -390,6 +390,14 @@ pub enum Mod {
     },
     /// `SY`: objects take the colour of their beat division.
     Synesthesia,
+    /// `TR`: objects come in from an offset that turns from one object to the next.
+    Transform,
+    /// `WG`: objects jump about their positions until they start, sliders and spinners
+    /// until they end.
+    Wiggle {
+        /// `strength`: how far they jump, a multiple of 7 osu!pixels.
+        strength: f64,
+    },
     /// `SI`: circles spin in and sliders grow in, without approach circles.
     SpinIn,
     /// `GR`: objects grow to their size over the preempt, without approach circles.
@@ -473,6 +481,10 @@ impl Mod {
                 hidden_combo_count: fun::HIDDEN_COMBO_COUNT.0,
             },
             "SY" => Mod::Synesthesia,
+            "TR" => Mod::Transform,
+            "WG" => Mod::Wiggle {
+                strength: fun::WIGGLE_STRENGTH_INITIAL,
+            },
             "SI" => Mod::SpinIn,
             "GR" => Mod::Grow {
                 start_scale: fun::GROW_SCALE.0,
@@ -609,6 +621,7 @@ impl Mod {
             (Mod::NoScope { hidden_combo_count }, "hidden_combo_count") => {
                 fun::set_hidden_combo_count(hidden_combo_count, value)
             }
+            (Mod::Wiggle { strength }, "strength") => fun::set_wiggle_strength(strength, value),
             (Mod::Grow { start_scale }, "start_scale") => fun::set_start_scale(
                 start_scale,
                 value,
@@ -719,6 +732,9 @@ impl Mod {
                     "hidden_combo_count",
                     SettingValue::Int(i64::from(*hidden_combo_count)),
                 );
+            }
+            Mod::Wiggle { strength } if fun::wiggle_strength_changed(*strength) => {
+                push("strength", SettingValue::Float(*strength));
             }
             Mod::Grow { start_scale }
                 if fun::start_scale_changed(
@@ -836,12 +852,24 @@ impl Mod {
                 other,
                 Hidden { .. } | TargetPractice(_) | SpinIn | Grow { .. } | Deflate { .. }
             ),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTransform.cs, OsuModWiggle.cs (IncompatibleMods)
+            // Both also list Magnetised, Repel and Depth, Transform Freeze Frame too, which have
+            // no variant yet. Wiggle lists `OsuModAutoplay`, which Cinema is not.
+            Transform => matches!(other, Wiggle { .. }),
+            Wiggle { .. } => matches!(other, Autoplay | Transform),
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, OsuModAutopilot.cs (IncompatibleMods)
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, InputBlockingMod.cs, OsuModAlternate.cs, OsuModSingleTap.cs (IncompatibleMods)
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpunOut.cs (IncompatibleMods)
             Autoplay => matches!(
                 other,
-                Relax | Autopilot | Alternate | SingleTap | SpunOut | Cinema | TouchDevice
+                Relax
+                    | Autopilot
+                    | Alternate
+                    | SingleTap
+                    | SpunOut
+                    | Wiggle { .. }
+                    | Cinema
+                    | TouchDevice
             ),
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTouchDevice.cs, osu.Game.Rulesets.Osu/Mods/OsuModTouchDevice.cs (IncompatibleMods)
             // `ICreateReplayData` is Autoplay and Cinema; Bloom has no variant yet.
@@ -937,6 +965,8 @@ impl GameplayMod for Mod {
             Mod::ApproachDifferent(_) => "AD",
             Mod::NoScope { .. } => "NS",
             Mod::Synesthesia => "SY",
+            Mod::Transform => "TR",
+            Mod::Wiggle { .. } => "WG",
             Mod::SpinIn => "SI",
             Mod::Grow { .. } => "GR",
             Mod::Deflate { .. } => "DF",
@@ -1502,7 +1532,7 @@ impl ModSet {
     /// The score multiplier of the set. The V2 table first takes its combinations in its own
     /// order, each of two mods neither of which an earlier one took; the remaining mods then
     /// multiply their own multipliers. Combinations with mods SLAM does not implement
-    /// (Wiggle, Freeze Frame, ...) are left out, so the result is lazer's only for a
+    /// (Repel, Freeze Frame, ...) are left out, so the result is lazer's only for a
     /// [`supported`](Self::is_supported) set.
     pub fn score_multiplier(&self, context: &MultiplierContext<'_>) -> f64 {
         use multiplier::hidden_v2;
@@ -1526,8 +1556,9 @@ impl ModSet {
                 hidden_v2(*only_fade_approach_circles, true) * other
             };
             type Combination = (fn(&Mod) -> bool, fn(&Mod) -> bool);
-            let combinations: [Combination; 4] = [
+            let combinations: [Combination; 5] = [
                 (hidden, |m| matches!(m, Mod::Blinds)),
+                (hidden, |m| matches!(m, Mod::Wiggle { .. })),
                 (hidden, |m| matches!(m, Mod::Grow { .. })),
                 (hidden, |m| matches!(m, Mod::Deflate { .. })),
                 (
@@ -1548,7 +1579,7 @@ impl ModSet {
                 }
                 taken |= 1 << a | 1 << b;
                 result *= match n {
-                    0 | 3 => BLINDS_V2,
+                    0 | 4 => BLINDS_V2,
                     _ => with_timing(&self.mods[a], &self.mods[b]),
                 };
             }

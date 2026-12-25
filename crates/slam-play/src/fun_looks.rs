@@ -1,13 +1,17 @@
 //! How the Fun mods change the objects' looks (ADR-0300): Approach Different's approach
-//! circles and Synesthesia's colours.
+//! circles, Synesthesia's colours, the tweens of Grow, Deflate and Spin In and the motion of
+//! Transform and Wiggle.
 
+use slam_osu::Vec2;
 use slam_osu::control_points::ControlPoints;
 use slam_osu::mods::AnimationStyle;
+use slam_osu::object_motion::{MotionTiming, ObjectMotion};
 use slam_osu::object_tween::DrawableTransform;
 use slam_render::Color;
 use slam_render::sprite::Affine;
 
 use crate::circles::Easing;
+use crate::playfield::PlayfieldLayout;
 
 // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModApproachDifferent.cs (getEasing)
 /// The easing Approach Different's approach circles shrink with. Lazer throws on a style
@@ -81,6 +85,43 @@ pub(crate) fn tween_affine(transform: DrawableTransform, pivot: [f32; 2]) -> Aff
         tx: px - (a * px + c * py),
         ty: py - (b * px + d * py),
     }
+}
+
+/// Where a mod's motion (Transform, Wiggle) has moved a top-level drawable at `origin` with
+/// `timing` at game `time`, in osu!pixels. `theta` is Transform's angle at the drawable's last
+/// state update.
+pub(crate) fn motion_offset(
+    motion: Option<ObjectMotion>,
+    timing: &MotionTiming,
+    theta: f32,
+    origin: Vec2,
+    time: f64,
+) -> Vec2 {
+    match motion {
+        Some(m) => m.position(timing, theta, origin, time) - origin,
+        None => Vec2::ZERO,
+    }
+}
+
+/// Where Wiggle has moved a slider's head or tick inside its slider at game `time`.
+pub(crate) fn nested_offset(
+    motion: Option<ObjectMotion>,
+    start_time: f64,
+    time_preempt: f64,
+    time: f64,
+) -> Vec2 {
+    match motion {
+        Some(m) if m.moves_nested() => m.nested_offset(start_time, time_preempt, time),
+        _ => Vec2::ZERO,
+    }
+}
+
+/// A shift by `offset` osu!pixels, in window pixels; `None` for none.
+pub(crate) fn shift_affine(offset: Vec2, layout: &PlayfieldLayout) -> Option<Affine> {
+    (offset != Vec2::ZERO).then(|| {
+        let scale = layout.scale();
+        Affine::about([0.0, 0.0], 1.0, 0.0, [offset.x * scale, offset.y * scale])
+    })
 }
 
 #[cfg(test)]

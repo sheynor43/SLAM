@@ -132,6 +132,9 @@ pub(super) struct SliderState {
     last_pressed: Actions,
     /// The last cursor position the slider received; none before it has seen input.
     mouse: Option<Vec2>,
+    /// Where a mod's motion has moved the drawable from the slider's position at the update:
+    /// the follow area moves with it.
+    drawn_offset: Vec2,
     /// Strict Tracking is on.
     strict: bool,
     /// Stable's state, under the stable profile.
@@ -215,6 +218,7 @@ impl SliderState {
             time_to_accept_any_key_after: None,
             last_pressed: Actions::NONE,
             mouse: None,
+            drawn_offset: Vec2::ZERO,
             strict,
             stable: stable.then(|| Stable::new(object.start_time, slider)),
         }
@@ -369,6 +373,17 @@ impl SliderState {
         self.mouse = Some(position);
     }
 
+    /// Sets where a mod's motion has moved the drawable at this update. Lazer takes the
+    /// cursor into the slider's local space in the update, after the drawable's transforms.
+    pub(super) fn set_drawn_offset(&mut self, offset: Vec2) {
+        self.drawn_offset = offset;
+    }
+
+    /// The cursor `mouse` relative to the slider's drawable.
+    fn in_slider(&self, mouse: Vec2) -> Vec2 {
+        mouse - self.position - self.drawn_offset
+    }
+
     /// Judges the head and sets its lifetime: `lifetime` after its hit state time, the
     /// judgement time clamped to the end of its miss window (`JudgementResult.TimeAbsolute`).
     pub(super) fn judge_head(
@@ -479,7 +494,7 @@ impl SliderState {
         let Some(mouse) = self.mouse else {
             return;
         };
-        let mouse_position_in_slider = mouse - self.position;
+        let mouse_position_in_slider = self.in_slider(mouse);
 
         let mut all_ticks_in_range = true;
         for n in &self.nested {
@@ -620,7 +635,7 @@ impl SliderState {
         let follow_progress = ((time - self.start_time) / self.duration).clamp(0.0, 1.0);
         let follow_circle_position =
             curve_position_at(&self.path, self.span_count, follow_progress);
-        let mouse_position_in_slider = mouse - self.position;
+        let mouse_position_in_slider = self.in_slider(mouse);
         length_squared(mouse_position_in_slider - follow_circle_position) <= radius * radius
     }
 
@@ -880,7 +895,7 @@ impl SliderState {
             let place = curve_position_at(&self.path, self.span_count, progress);
             let radius = stable.follow_radius;
             let inside = self.mouse.is_some_and(|mouse| {
-                length_squared(mouse - self.position - place) < radius * radius
+                length_squared(self.in_slider(mouse) - place) < radius * radius
             });
             self.judge_nested_forcefully(index, k, time, click_held && inside, log);
         }
