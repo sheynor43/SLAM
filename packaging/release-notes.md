@@ -14,7 +14,7 @@
 - A welcome window with a quick setup and a guide. It can bring settings over from osu!stable or osu!lazer.
 
 **Play**
-- Practice (**F6** in a play): jump anywhere, repeat a part, change the speed, play with a metronome.
+- Practice (hold **Shift** in a play): jump anywhere, repeat a part, change the speed, play with a metronome.
 - Results show timing, health, performance points and every miss with a preview. Local scores keep these details too.
 - SLAM can suggest the beatmap's offset from your last play. The general offset is kept for each sound device.
 - Mod presets, combo bursts, screen scaling, playfield border, hit animations on or off, a new break display.
@@ -100,7 +100,7 @@ The quickest way is **Settings → Feedback**: it opens a form with the version 
 - Приветственное окно с быстрой настройкой и гайдом. Оно может перенести настройки из osu!stable или osu!lazer.
 
 **Игра**
-- Практика (**F6** во время игры): переход в любое место, повтор отрезка, скорость, метроном.
+- Практика (зажмите **Shift** во время игры): переход в любое место, повтор отрезка, скорость, метроном.
 - Результаты показывают тайминг, здоровье, pp и каждый промах с предпросмотром. Локальные рекорды тоже хранят эти подробности.
 - SLAM может предложить смещение карты по прошлой игре. Общее смещение запоминается для каждого звукового устройства.
 - Пресеты модов, комбо-взрывы, масштаб экрана, граница поля, выключатель анимации попаданий, новый вид перерывов.
