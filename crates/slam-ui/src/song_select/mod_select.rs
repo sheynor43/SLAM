@@ -51,8 +51,9 @@ pub const fn column_kind(column: usize) -> usize {
         0
     }
 }
-/// Most tiles of a column; the flags of a column are a `u16`.
-pub const MAX_COLUMN_MODS: usize = 16;
+/// Most tiles of a column; the flags of a column are a `u32`. Lazer's fun column has 19.
+pub const MAX_COLUMN_MODS: usize = 24;
+const _: () = assert!(MAX_COLUMN_MODS <= u32::BITS as usize);
 /// The first columns of the first page have keyboard hotkeys, as in lazer; conversion, fun
 /// and the second page do not.
 pub const HOTKEY_COLUMNS: usize = 3;
@@ -72,7 +73,7 @@ pub const PRESETS_COLUMN: usize = MAX_COLUMNS;
 pub type ModColumns = [&'static [&'static str]; MAX_COLUMNS];
 
 /// A flag per tile: bit `i` of column `c` for the tile `i` of that column.
-pub type TileFlags = [u16; MAX_COLUMNS];
+pub type TileFlags = [u32; MAX_COLUMNS];
 
 /// What the panel asks the application to do; the application then reports the new state.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -174,7 +175,7 @@ pub struct Flow {
 impl Default for Flow {
     fn default() -> Flow {
         Flow {
-            visible: [u16::MAX; MAX_COLUMNS],
+            visible: [u32::MAX; MAX_COLUMNS],
             blocked: [0; MAX_COLUMNS],
             settings: None,
             closing: None,
@@ -719,7 +720,7 @@ impl ModSelect {
         if !self.holds(column, index) {
             return;
         }
-        let bit = 1u16 << index;
+        let bit = 1u32 << index;
         if on {
             self.active[column] |= bit;
         } else {
@@ -755,7 +756,7 @@ impl ModSelect {
             return;
         }
         self.blockers[column][index] = blockers;
-        let bit = 1u16 << index;
+        let bit = 1u32 << index;
         if blockers.iter().any(|&b| b != 0) {
             self.flow.blocked[column] |= bit;
         } else {
@@ -766,7 +767,7 @@ impl ModSelect {
     /// Sets whether the tile's mod has settings (a gear).
     pub fn set_configurable(&mut self, column: usize, index: usize, on: bool) {
         if self.holds(column, index) {
-            let bit = 1u16 << index;
+            let bit = 1u32 << index;
             if on {
                 self.configurable[column] |= bit;
             } else {
@@ -1076,7 +1077,7 @@ impl ModSelect {
     fn refilter(&mut self) {
         let query = self.search.as_str().trim();
         for (column, acronyms) in self.columns.iter().enumerate() {
-            let mut visible = 0u16;
+            let mut visible = 0u32;
             for (index, acronym) in acronyms.iter().enumerate() {
                 let name = self
                     .names
@@ -1100,7 +1101,7 @@ impl ModSelect {
                 self.flow.visible[page * PAGE_COLUMNS..(page + 1) * PAGE_COLUMNS]
                     .iter()
                     .zip(&self.columns[page * PAGE_COLUMNS..])
-                    .any(|(&visible, mods)| visible & ((1u32 << mods.len()) - 1) as u16 != 0)
+                    .any(|(&visible, mods)| visible & ((1u64 << mods.len()) - 1) as u32 != 0)
             };
             let here = self.page();
             let other = 1 - here.min(1);

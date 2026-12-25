@@ -273,7 +273,7 @@ impl ModSelectLayout {
     /// content, all the mods (searched or not), the open settings and the presets.
     pub fn lift(&self, flow: &Flow) -> f32 {
         let all = Flow {
-            visible: [u16::MAX; MAX_COLUMNS],
+            visible: [u32::MAX; MAX_COLUMNS],
             ..*flow
         };
         let content = (0..MAX_COLUMNS)

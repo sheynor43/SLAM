@@ -361,7 +361,7 @@ pub struct SongSelectView {
     mod_panel: super::mod_view::ModPanelView,
     /// "Mods: HD DT" under the list, for the flags it was written for.
     mods_selected: Line,
-    mods_selected_for: Option<([u16; MAX_COLUMNS], TileDetails, u64)>,
+    mods_selected_for: Option<([u32; MAX_COLUMNS], TileDetails, u64)>,
     mod_columns: ModColumns,
     slots: Vec<RowSlot>,
     /// Widths of the ellipsis at the title and detail sizes and in the caption and note
