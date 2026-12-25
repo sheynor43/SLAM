@@ -510,7 +510,14 @@ impl ModSelect {
     /// A closed panel with nothing active. Columns longer than [`MAX_COLUMN_MODS`] are cut.
     pub fn new(columns: ModColumns) -> ModSelect {
         ModSelect {
-            columns: columns.map(|c| &c[..c.len().min(MAX_COLUMN_MODS)]),
+            columns: {
+                let columns = columns.map(|c| &c[..c.len().min(MAX_COLUMN_MODS)]);
+                debug_assert!(
+                    columns.iter().map(|c| c.len()).sum::<usize>() <= u64::BITS as usize,
+                    "a tile's blockers hold 64 tiles"
+                );
+                columns
+            },
             open: false,
             active: [0; MAX_COLUMNS],
             details: TileDetails::default(),

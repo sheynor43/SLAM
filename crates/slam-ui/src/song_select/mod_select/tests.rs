@@ -1024,3 +1024,29 @@ fn a_large_menu_scale_leaves_the_mods_names_whole() {
         assert!((large.name_width(2, true) - usual.name_width(2, true)).abs() < 0.1);
     }
 }
+
+#[test]
+fn tile_bits_count_the_tiles_of_the_earlier_columns() {
+    let a: &[&str] = &["A", "B", "C"];
+    let b: &[&str] = &["D"];
+    let long: Vec<&str> = (0..20).map(|_| "X").collect();
+    let long: &'static [&str] = Box::leak(long.into_boxed_slice());
+    let mut columns: ModColumns = [&[]; MAX_COLUMNS];
+    columns[0] = a;
+    columns[2] = b;
+    columns[3] = long;
+    assert_eq!(tile_bit(&columns, 0, 2), Some(2));
+    assert_eq!(tile_bit(&columns, 2, 0), Some(3));
+    // A tile past the 16th of its column.
+    assert_eq!(tile_bit(&columns, 3, 18), Some(22));
+    let mut panel = ModSelect::new(columns);
+    panel.set_active(3, 18, true);
+    let mut blockers = [0; MAX_COLUMNS];
+    blockers[3] = 1 << 18;
+    panel.set_blockers(0, 1, blockers);
+    let snap = panel.snapshot();
+    assert_eq!(snap.blockers[0][1], 1 << 22);
+    assert_eq!(snap.flow.blocked[0], 1 << 1);
+    // Past the 64th tile there is no bit.
+    assert_eq!(tile_bit(&columns, 9, 41), None);
+}

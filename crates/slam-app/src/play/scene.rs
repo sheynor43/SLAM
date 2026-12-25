@@ -2058,7 +2058,7 @@ impl PlayScene {
                 &mut self.cursor_shapes,
                 &self.cursor_theme,
                 textures.white,
-                slam_play::session::cursor_flash(snapshot, now_ns),
+                self.view.cursor_tint(snapshot, now_ns),
             );
         }
         device.begin_pass(Some(target), Some(clear));

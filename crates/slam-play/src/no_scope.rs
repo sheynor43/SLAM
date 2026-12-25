@@ -13,7 +13,8 @@ const TRANSITION_DURATION: f32 = 100.0;
 #[derive(Debug, Clone)]
 pub struct NoScope {
     hidden_combo_count: i32,
-    /// The spinners from [`TRANSITION_DURATION`] before their start to their end, in order.
+    /// The spinners from [`TRANSITION_DURATION`] before their start to their end, in order:
+    /// lazer sorts them by start, and the decoder keeps the objects sorted.
     spinners: Vec<(f64, f64)>,
     /// `PeriodTracker`'s `nearestIndex`.
     nearest: usize,
@@ -82,26 +83,31 @@ impl NoScope {
     /// [`TRANSITION_DURATION`] of game time. A new attempt (`restarts`) starts visible.
     /// Does not allocate.
     pub fn update(&mut self, time: f64, combo: u32, is_break_time: bool, restarts: u32) -> f32 {
-        if restarts != self.restarts {
-            self.restarts = restarts;
-            self.nearest = 0;
-            self.alpha = 1.0;
-            self.time = None;
-        }
+        self.follow_restarts(restarts);
         let elapsed = self.time.map_or(0.0, |last| time - last);
         self.time = Some(time);
         let always = is_break_time || self.in_spinner(time);
         let target = if always { 1.0 } else { self.combo_alpha(combo) };
-        // `Interpolation.Lerp` of doubles, the amount clamped in float.
-        let amount = (elapsed as f32 / TRANSITION_DURATION).clamp(0.0, 1.0);
+        // `Interpolation.Lerp` of doubles, with `Math.Clamp(double, 0, 1)`.
+        let amount = (elapsed / f64::from(TRANSITION_DURATION)).clamp(0.0, 1.0);
         let start = f64::from(self.alpha);
-        self.alpha = (start + (f64::from(target) - start) * f64::from(amount)) as f32;
+        self.alpha = (start + (f64::from(target) - start) * amount) as f32;
         self.alpha
     }
 
     /// The alpha of the last update.
     pub fn alpha(&self) -> f32 {
         self.alpha
+    }
+
+    /// Starts a new attempt visible before its first update, as lazer's new player does.
+    pub fn follow_restarts(&mut self, restarts: u32) {
+        if restarts != self.restarts {
+            self.restarts = restarts;
+            self.nearest = 0;
+            self.alpha = 1.0;
+            self.time = None;
+        }
     }
 }
 

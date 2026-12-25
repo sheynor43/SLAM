@@ -79,6 +79,7 @@ impl PlayView {
             return;
         }
         let Some(white) = textures.white else { return };
+        let first = shapes.len();
         crate::ripple::push_rings(
             shapes,
             layout,
@@ -87,6 +88,13 @@ impl PlayView {
             self.cursor.scale().scale,
             white,
         );
+        // The rings are in the cursor's container, which No Scope fades.
+        if let Some(ns) = &self.no_scope
+            && ns.alpha() != 1.0
+        {
+            let tint = [1.0, 1.0, 1.0, ns.alpha()];
+            shapes.transform_from(first, &slam_render::sprite::Affine::IDENTITY, tint);
+        }
     }
 
     /// Writes the playfield's sprites of `snapshot` drawn at engine time `now_ns` on a
@@ -246,6 +254,9 @@ impl PlayView {
         pointer: Option<Vec2>,
         textures: &FrameTextures,
     ) {
+        if let Some(ns) = &mut self.no_scope {
+            ns.follow_restarts(snapshot.restarts);
+        }
         let frame = CursorFrame {
             path: &snapshot.cursor_path,
             position: cursor_position(snapshot, layout, pointer),

@@ -762,6 +762,7 @@ impl Mod {
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModHidden.cs, OsuModApproachDifferent.cs (IncompatibleMods)
             // `IRequiresApproachCircles` is Traceable and Approach Different.
             Hidden { .. } => matches!(other, Traceable | ApproachDifferent(_)),
+            // Both also list Freeze Frame, which has no variant yet.
             ApproachDifferent(_) => matches!(other, Hidden { .. }),
             Traceable => matches!(other, Hidden { .. } | TargetPractice(_)),
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, OsuModAutopilot.cs (IncompatibleMods)
