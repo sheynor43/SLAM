@@ -166,6 +166,7 @@ fn target_practice_circles_take_presses_only_as_far_as_they_have_grown() {
             object_tween: target_practice
                 .then_some(slam_osu::object_tween::ObjectTween::TargetPractice),
             object_motion: None,
+            object_pull: None,
             ..RulesOptions::for_mods(&ModSet::default())
         };
         let mut all = vec![frame(0.0, 256.0, -500.0, NONE); 2];

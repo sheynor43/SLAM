@@ -301,7 +301,7 @@ fn clamp_circle(object: &mut OsuHitObject, working: &mut Working) -> Vec2 {
 
 /// Lazer's `RectangleF` of the room a slider has to move (`CalculatePossibleMovementBounds`):
 /// left, top, width and height, with `Right` and `Bottom` as `RectangleF` computes them.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Bounds {
     pub left: f32,
     pub top: f32,
@@ -310,11 +310,11 @@ pub(crate) struct Bounds {
 }
 
 impl Bounds {
-    fn right(&self) -> f32 {
+    pub(crate) fn right(&self) -> f32 {
         self.left + self.width
     }
 
-    fn bottom(&self) -> f32 {
+    pub(crate) fn bottom(&self) -> f32 {
         self.top + self.height
     }
 }

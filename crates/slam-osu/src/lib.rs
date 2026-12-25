@@ -20,6 +20,7 @@ mod math;
 pub mod mods;
 pub mod net_random;
 pub mod object_motion;
+pub mod object_pull;
 pub mod object_tween;
 pub mod objects;
 pub mod path;

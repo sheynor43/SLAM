@@ -373,6 +373,12 @@ impl SliderState {
         self.mouse = Some(position);
     }
 
+    /// The ball's position relative to the head at `time` (`SliderBall.UpdateProgress`).
+    pub(super) fn ball_position(&self, time: f64) -> Vec2 {
+        let progress = ((time - self.start_time) / self.duration).clamp(0.0, 1.0);
+        curve_position_at(&self.path, self.span_count, progress)
+    }
+
     /// Sets where a mod's motion has moved the drawable at this update. Lazer takes the
     /// cursor into the slider's local space in the update, after the drawable's transforms.
     pub(super) fn set_drawn_offset(&mut self, offset: Vec2) {

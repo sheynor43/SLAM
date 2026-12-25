@@ -90,6 +90,7 @@ impl LiveCircles {
                 index: 0,
                 judgement: None,
                 motion_theta: 0.0,
+                pull_offset: Vec2::ZERO,
             }; MAX_LIVE_CIRCLES],
             len: 0,
             dropped: 0,
@@ -151,6 +152,8 @@ pub struct CircleMods {
     pub tween: Option<slam_osu::object_tween::ObjectTween>,
     /// Transform or Wiggle: the drawables move about their positions.
     pub motion: Option<slam_osu::object_motion::ObjectMotion>,
+    /// Magnetised or Repel: the cursor pulls the drawables about, where the rules say.
+    pub pull: bool,
 }
 
 impl CircleMods {
@@ -185,7 +188,13 @@ impl CircleMods {
             tween: slam_osu::object_tween::ObjectTween::for_mods(mods)
                 .filter(|t| *t != slam_osu::object_tween::ObjectTween::TargetPractice),
             motion: slam_osu::object_motion::ObjectMotion::for_mods(mods),
+            pull: slam_osu::object_pull::ObjectPull::for_mods(mods).is_some(),
         }
+    }
+
+    /// Whether the follow points are hidden: the objects they join move (Magnetised, Repel).
+    pub fn hides_follow_points(&self) -> bool {
+        self.pull
     }
 
     /// The timing a mod's motion of `circle`'s drawable follows.
@@ -1007,6 +1016,7 @@ mod tests {
                 synesthesia: false,
                 tween: None,
                 motion: None,
+                pull: false,
             },
             ok_window: OK,
             meh_window: MEH,
@@ -1203,6 +1213,7 @@ mod tests {
                 synesthesia: false,
                 tween: None,
                 motion: None,
+                pull: false,
             }
         );
     }

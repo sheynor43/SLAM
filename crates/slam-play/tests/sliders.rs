@@ -124,6 +124,7 @@ fn live(
         tail,
         judgement,
         motion_theta: 0.0,
+        pull_offset: Vec2::ZERO,
     }
 }
 
@@ -576,11 +577,13 @@ fn objects_draw_in_lazer_order_with_bodies_between_sprites() {
             index: 0,
             judgement: None,
             motion_theta: 0.0,
+            pull_offset: Vec2::ZERO,
         },
         LiveCircle {
             index: 2,
             judgement: None,
             motion_theta: 0.0,
+            pull_offset: Vec2::ZERO,
         },
     ];
     let (circle_textures, slider_textures) = (circle_textures(), slider_textures());
@@ -661,6 +664,7 @@ fn shaken_scene(
         index,
         judgement,
         motion_theta: 0.0,
+        pull_offset: Vec2::ZERO,
     });
     let (circle_textures, slider_textures) = (circle_textures(), slider_textures());
     let live_sliders = snapshot(&map, live(head, None, None));
@@ -2162,11 +2166,13 @@ fn kiai_beats_flash_circles_and_slider_heads_tails_and_repeats_in_play() {
             index: 0,
             judgement: None,
             motion_theta: 0.0,
+            pull_offset: Vec2::ZERO,
         },
         LiveCircle {
             index: 2,
             judgement: None,
             motion_theta: 0.0,
+            pull_offset: Vec2::ZERO,
         },
     ];
     let (circle_textures, slider_textures) = (circle_textures(), slider_textures());
@@ -2365,6 +2371,7 @@ fn moved_scene(mods: &ModSet) -> (Vec<[f32; 2]>, Vec<BodyDraw>) {
         index,
         judgement: None,
         motion_theta: 0.0,
+        pull_offset: Vec2::ZERO,
     });
     let (circle_textures, slider_textures) = (circle_textures(), slider_textures());
     let live_sliders = snapshot(&map, live(None, None, None));

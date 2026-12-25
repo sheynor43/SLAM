@@ -823,7 +823,13 @@ pub fn prepare_with_huds(
             visuals: SpinnerVisuals::new(beatmap),
             style: SpinnerStyle::new(circle_mods, &loaded.skins),
         },
-        follow_points: slam_play::follow_points::FollowPoints::new(beatmap),
+        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs, OsuModRepel.cs (ApplyToDrawableRuleset)
+        // Magnetised and Repel hide the follow points: the objects move.
+        follow_points: if circle_mods.hides_follow_points() {
+            slam_play::follow_points::FollowPoints::default()
+        } else {
+            slam_play::follow_points::FollowPoints::new(beatmap)
+        },
         judgements: JudgementView::new(
             beatmap,
             circle_mods,

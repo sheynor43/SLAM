@@ -6,8 +6,8 @@ use slam_formats::osr::SettingValue;
 
 use super::fun::{
     ANIMATION_STYLE_NAMES, APPROACH_SCALE, APPROACH_SCALE_DECIMALS, AnimationStyle, DEFLATE_SCALE,
-    DEFLATE_SCALE_DECIMALS, GROW_SCALE, GROW_SCALE_DECIMALS, HIDDEN_COMBO_COUNT, WIGGLE_STRENGTH,
-    WIGGLE_STRENGTH_DECIMALS,
+    DEFLATE_SCALE_DECIMALS, GROW_SCALE, GROW_SCALE_DECIMALS, HIDDEN_COMBO_COUNT, PULL_STRENGTH,
+    WIGGLE_STRENGTH, WIGGLE_STRENGTH_DECIMALS,
 };
 use super::increase::{
     ACCURACY_DECIMALS, ACCURACY_MODE_NAMES, AccuracyMode, FOLLOW_DELAY, MINIMUM_ACCURACY,
@@ -338,6 +338,27 @@ const WIGGLE: [SettingInfo; 1] = [info(
     ),
 )];
 
+/// A strength of Magnetised or Repel under `key`: 0.05 steps.
+const fn pull(key: &'static str) -> [SettingInfo; 1] {
+    [info(
+        key,
+        SettingKind::Number {
+            default: Some(PULL_STRENGTH.0 as f64),
+            min: PULL_STRENGTH.1 as f64,
+            max: PULL_STRENGTH.2 as f64,
+            extended_min: None,
+            extended_max: None,
+            decimals: 2,
+            step: Some(0.05),
+            beatmap: None,
+        },
+    )]
+}
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs
+const MAGNETISED: [SettingInfo; 1] = pull("attraction_strength");
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRepel.cs
+const REPEL: [SettingInfo; 1] = pull("repulsion_strength");
+
 // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModGrow.cs
 const GROW: [SettingInfo; 1] = [info(
     "start_scale",
@@ -426,6 +447,8 @@ impl Mod {
             Mod::ApproachDifferent(_) => &APPROACH_DIFFERENT,
             Mod::NoScope { .. } => &NO_SCOPE,
             Mod::Wiggle { .. } => &WIGGLE,
+            Mod::Magnetised { .. } => &MAGNETISED,
+            Mod::Repel { .. } => &REPEL,
             Mod::Grow { .. } => &GROW,
             Mod::Deflate { .. } => &DEFLATE,
             _ => &[],
@@ -510,6 +533,15 @@ impl Mod {
                 Number(Some(f64::from(*hidden_combo_count)))
             }
             (Mod::Wiggle { strength }, "strength") => Number(Some(*strength)),
+            (
+                Mod::Magnetised {
+                    attraction_strength: s,
+                }
+                | Mod::Repel {
+                    repulsion_strength: s,
+                },
+                _,
+            ) => Number(Some(super::float_setting(*s))),
             (Mod::Grow { start_scale } | Mod::Deflate { start_scale }, "start_scale") => {
                 Number(Some(super::float_setting(*start_scale)))
             }

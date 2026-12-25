@@ -3,7 +3,8 @@
 use slam_formats::osr::SettingValue;
 
 use super::setting::{
-    set_bindable_double_by, set_bindable_float, set_bindable_int, to_enum, to_f64, to_i32,
+    set_bindable_double_by, set_bindable_float, set_bindable_float_step, set_bindable_int, to_enum,
+    to_f64, to_i32,
 };
 
 fn store<T>(slot: &mut T, new: Option<T>) -> bool {
@@ -250,4 +251,37 @@ pub(super) fn set_wiggle_strength(slot: &mut f64, value: &SettingValue) -> bool 
 /// Whether Wiggle's `strength` is off its default.
 pub(super) fn wiggle_strength_changed(strength: f64) -> bool {
     !is_default(strength, WIGGLE_STRENGTH.0, WIGGLE_STRENGTH_PRECISION)
+}
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs (AttractionStrength), OsuModRepel.cs (RepulsionStrength)
+/// `AttractionStrength` of Magnetised and `RepulsionStrength` of Repel: default, minimum,
+/// maximum.
+pub(super) const PULL_STRENGTH: (f32, f32, f32) = (0.5, 0.05, 1.0);
+/// Their `Precision = 0.05f`, whose 7-digit `decimal` is 5 × 10⁻².
+const PULL_STEP: (u64, u32) = (5, 2);
+
+/// [`super::Mod::set_setting`] for Magnetised's or Repel's strength.
+pub(super) fn set_pull_strength(slot: &mut f32, value: &SettingValue) -> bool {
+    // `Convert.ChangeType` to `float` narrows the double.
+    store(
+        slot,
+        to_f64(value).and_then(|v| {
+            set_bindable_float_step(
+                v as f32,
+                PULL_STRENGTH.1,
+                PULL_STRENGTH.2,
+                PULL_STEP.0,
+                PULL_STEP.1,
+            )
+        }),
+    )
+}
+
+/// Whether Magnetised's or Repel's strength is off its default.
+pub(super) fn pull_strength_changed(strength: f32) -> bool {
+    !is_default(
+        f64::from(strength),
+        f64::from(PULL_STRENGTH.0),
+        f64::from(0.05f32),
+    )
 }

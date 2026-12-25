@@ -398,6 +398,16 @@ pub enum Mod {
         /// `strength`: how far they jump, a multiple of 7 osu!pixels.
         strength: f64,
     },
+    /// `MG`: circles and sliders are drawn to the cursor.
+    Magnetised {
+        /// `attraction_strength`: how strong the pull is.
+        attraction_strength: f32,
+    },
+    /// `RP`: circles and sliders run from the cursor.
+    Repel {
+        /// `repulsion_strength`: how strong the push is.
+        repulsion_strength: f32,
+    },
     /// `SI`: circles spin in and sliders grow in, without approach circles.
     SpinIn,
     /// `GR`: objects grow to their size over the preempt, without approach circles.
@@ -484,6 +494,12 @@ impl Mod {
             "TR" => Mod::Transform,
             "WG" => Mod::Wiggle {
                 strength: fun::WIGGLE_STRENGTH_INITIAL,
+            },
+            "MG" => Mod::Magnetised {
+                attraction_strength: fun::PULL_STRENGTH.0,
+            },
+            "RP" => Mod::Repel {
+                repulsion_strength: fun::PULL_STRENGTH.0,
             },
             "SI" => Mod::SpinIn,
             "GR" => Mod::Grow {
@@ -622,6 +638,18 @@ impl Mod {
                 fun::set_hidden_combo_count(hidden_combo_count, value)
             }
             (Mod::Wiggle { strength }, "strength") => fun::set_wiggle_strength(strength, value),
+            (
+                Mod::Magnetised {
+                    attraction_strength: strength,
+                },
+                "attraction_strength",
+            )
+            | (
+                Mod::Repel {
+                    repulsion_strength: strength,
+                },
+                "repulsion_strength",
+            ) => fun::set_pull_strength(strength, value),
             (Mod::Grow { start_scale }, "start_scale") => fun::set_start_scale(
                 start_scale,
                 value,
@@ -735,6 +763,22 @@ impl Mod {
             }
             Mod::Wiggle { strength } if fun::wiggle_strength_changed(*strength) => {
                 push("strength", SettingValue::Float(*strength));
+            }
+            Mod::Magnetised {
+                attraction_strength,
+            } if fun::pull_strength_changed(*attraction_strength) => {
+                push(
+                    "attraction_strength",
+                    SettingValue::Float(float_setting(*attraction_strength)),
+                );
+            }
+            Mod::Repel { repulsion_strength }
+                if fun::pull_strength_changed(*repulsion_strength) =>
+            {
+                push(
+                    "repulsion_strength",
+                    SettingValue::Float(float_setting(*repulsion_strength)),
+                );
             }
             Mod::Grow { start_scale }
                 if fun::start_scale_changed(
@@ -853,10 +897,24 @@ impl Mod {
                 Hidden { .. } | TargetPractice(_) | SpinIn | Grow { .. } | Deflate { .. }
             ),
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTransform.cs, OsuModWiggle.cs (IncompatibleMods)
-            // Both also list Magnetised, Repel and Depth, Transform Freeze Frame too, which have
-            // no variant yet. Wiggle lists `OsuModAutoplay`, which Cinema is not.
-            Transform => matches!(other, Wiggle { .. }),
-            Wiggle { .. } => matches!(other, Autoplay | Transform),
+            // Both also list Depth, Transform Freeze Frame too, which have no variant yet.
+            // Wiggle lists `OsuModAutoplay`, which Cinema is not.
+            Transform => matches!(other, Wiggle { .. } | Magnetised { .. } | Repel { .. }),
+            Wiggle { .. } => matches!(
+                other,
+                Autoplay | Transform | Magnetised { .. } | Repel { .. }
+            ),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs, OsuModRepel.cs (IncompatibleMods)
+            // Both list `ModAutoplay`, Cinema among them, and Bubbles and Depth, which have no
+            // variant yet.
+            Magnetised { .. } => matches!(
+                other,
+                Autopilot | Wiggle { .. } | Transform | Autoplay | Cinema | Relax | Repel { .. }
+            ),
+            Repel { .. } => matches!(
+                other,
+                Autopilot | Wiggle { .. } | Transform | Autoplay | Cinema | Magnetised { .. }
+            ),
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, OsuModAutopilot.cs (IncompatibleMods)
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, InputBlockingMod.cs, OsuModAlternate.cs, OsuModSingleTap.cs (IncompatibleMods)
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpunOut.cs (IncompatibleMods)
@@ -868,6 +926,8 @@ impl Mod {
                     | SingleTap
                     | SpunOut
                     | Wiggle { .. }
+                    | Magnetised { .. }
+                    | Repel { .. }
                     | Cinema
                     | TouchDevice
             ),
@@ -890,7 +950,10 @@ impl Mod {
                     | SingleTap
                     | TouchDevice
             ),
-            Relax => matches!(other, Autoplay | Cinema | Autopilot | Alternate | SingleTap),
+            Relax => matches!(
+                other,
+                Autoplay | Cinema | Autopilot | Magnetised { .. } | Alternate | SingleTap
+            ),
             Random(_) => matches!(other, TargetPractice(_)),
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (IncompatibleMods)
             // `IRequiresApproachCircles` is Traceable; Depth has no variant yet.
@@ -907,7 +970,16 @@ impl Mod {
             SpunOut => matches!(other, Autoplay | Cinema | Autopilot | TargetPractice(_)),
             Alternate => matches!(other, Autoplay | Cinema | Relax | SingleTap),
             SingleTap => matches!(other, Autoplay | Cinema | Relax | Alternate),
-            Autopilot => matches!(other, Autoplay | Cinema | Relax | SpunOut | TouchDevice),
+            Autopilot => matches!(
+                other,
+                Autoplay
+                    | Cinema
+                    | Relax
+                    | SpunOut
+                    | Magnetised { .. }
+                    | Repel { .. }
+                    | TouchDevice
+            ),
             // `ModRateAdjust` lists itself.
             HalfTime(_) | Daycore { .. } | DoubleTime(_) | Nightcore { .. } => rate_adjust(other),
             Flashlight(_) => matches!(other, Blinds),
@@ -967,6 +1039,8 @@ impl GameplayMod for Mod {
             Mod::Synesthesia => "SY",
             Mod::Transform => "TR",
             Mod::Wiggle { .. } => "WG",
+            Mod::Magnetised { .. } => "MG",
+            Mod::Repel { .. } => "RP",
             Mod::SpinIn => "SI",
             Mod::Grow { .. } => "GR",
             Mod::Deflate { .. } => "DF",
@@ -1185,6 +1259,7 @@ impl GameplayMod for Mod {
                 Mod::TargetPractice(_) => 0.1,
                 Mod::SpunOut => 0.9,
                 Mod::Synesthesia => 0.8,
+                Mod::Magnetised { .. } => 0.5,
                 _ => 1.0,
             },
             MultiplierVersion::V2 => match self {
@@ -1219,6 +1294,10 @@ impl GameplayMod for Mod {
                 Mod::SpunOut => 0.95,
                 Mod::ApproachDifferent(_) => 0.7,
                 Mod::Synesthesia => 0.99,
+                // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs (Magnetised)
+                Mod::Magnetised {
+                    attraction_strength,
+                } => 0.7 - f64::from(*attraction_strength) * 0.6,
                 Mod::Deflate { start_scale } => fun::deflate_multiplier(*start_scale),
                 _ => 1.0,
             },
@@ -1556,11 +1635,12 @@ impl ModSet {
                 hidden_v2(*only_fade_approach_circles, true) * other
             };
             type Combination = (fn(&Mod) -> bool, fn(&Mod) -> bool);
-            let combinations: [Combination; 5] = [
+            let combinations: [Combination; 6] = [
                 (hidden, |m| matches!(m, Mod::Blinds)),
                 (hidden, |m| matches!(m, Mod::Wiggle { .. })),
                 (hidden, |m| matches!(m, Mod::Grow { .. })),
                 (hidden, |m| matches!(m, Mod::Deflate { .. })),
+                (hidden, |m| matches!(m, Mod::Repel { .. })),
                 (
                     |m| matches!(m, Mod::Traceable),
                     |m| matches!(m, Mod::Blinds),
@@ -1579,7 +1659,7 @@ impl ModSet {
                 }
                 taken |= 1 << a | 1 << b;
                 result *= match n {
-                    0 | 4 => BLINDS_V2,
+                    0 | 5 => BLINDS_V2,
                     _ => with_timing(&self.mods[a], &self.mods[b]),
                 };
             }

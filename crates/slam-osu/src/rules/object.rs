@@ -73,14 +73,27 @@ pub(super) struct ObjectState {
     pub(super) applied: bool,
     /// Transform's angle at the drawable's last state update.
     pub(super) motion_theta: f32,
+    /// Where Magnetised or Repel has pulled the drawable of a circle or slider; `None`
+    /// without them.
+    pub(super) pulled: Option<Vec2>,
+    /// Where Repel may move a slider and keep it in the playfield.
+    pub(super) pull_bounds: Option<crate::generation::Bounds>,
 }
 
 impl ObjectState {
     /// Where the drawable stands at `time`: its stacked position, which `motion` moves.
     pub(super) fn drawn_position(&self, motion: Option<ObjectMotion>, time: f64) -> Vec2 {
+        if let Some(pulled) = self.pulled {
+            return pulled;
+        }
         motion.map_or(self.position, |m| {
             m.position(&self.timing, self.motion_theta, self.position, time)
         })
+    }
+
+    /// Where Magnetised or Repel has pulled the drawable from its position.
+    pub(super) fn pull_offset(&self) -> Vec2 {
+        self.pulled.map_or(Vec2::ZERO, |p| p - self.position)
     }
 
     /// Whether `position` is in the area that takes this circle's or slider head's presses,
@@ -94,7 +107,7 @@ impl ObjectState {
         time: f64,
         position: Vec2,
     ) -> bool {
-        if self.tween.is_none() && motion.is_none() {
+        if self.tween.is_none() && motion.is_none() && self.pulled.is_none() {
             return hit_area_contains(self.position, self.scale, position);
         }
         let appear = self.lifetime_start;

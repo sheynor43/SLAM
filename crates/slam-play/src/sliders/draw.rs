@@ -216,8 +216,9 @@ pub fn push_objects(
                 if let Some(map) = tween_map(style, TweenTarget::Circle, circle, time, layout) {
                     batch.transform_from(first, &map, [1.0; 4]);
                 }
-                // A mod's motion moves the drawable itself.
-                let offset = circle_motion(style, circle, live.motion_theta, time);
+                // A mod's motion or pull moves the drawable itself.
+                let offset =
+                    circle_motion(style, circle, live.motion_theta, time) + live.pull_offset;
                 if let Some(shift) = shift_affine(offset, layout) {
                     batch.transform_from(first, &shift, [1.0; 4]);
                 }
@@ -270,7 +271,8 @@ pub fn push_objects(
                     batch.transform_from(first, &map, [1.0; 4]);
                     bodies.transform_from(first_body, &map, 1.0);
                 }
-                let offset = slider_motion(style, slider, live.motion_theta, time);
+                let offset =
+                    slider_motion(style, slider, live.motion_theta, time) + live.pull_offset;
                 if let Some(shift) = shift_affine(offset, layout) {
                     batch.transform_from(first, &shift, [1.0; 4]);
                     bodies.transform_from(first_body, &shift, 1.0);
@@ -459,7 +461,8 @@ pub fn push_approaches(
                 let first = batch.len();
                 let pose = circle_pose(circle, live.judgement, time, style);
                 push_approach(batch, layout, circle, &pose, 1.0, approach, hole);
-                let motion = circle_motion(style, circle, live.motion_theta, time);
+                let motion =
+                    circle_motion(style, circle, live.motion_theta, time) + live.pull_offset;
                 drop(batch, first, live.index, circle, live.judgement, motion);
             }
         } else {
@@ -472,7 +475,8 @@ pub fn push_approaches(
                 let head = &slider.head;
                 push_approach(batch, layout, head, &pose, parent, approach, hole);
                 let motion = slider_motion(style, slider, live.motion_theta, time)
-                    + head_motion(style, slider, time);
+                    + head_motion(style, slider, time)
+                    + live.pull_offset;
                 drop(batch, first, live.index, &slider.head, live.head, motion);
             }
         }

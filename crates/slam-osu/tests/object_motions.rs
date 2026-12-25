@@ -221,3 +221,58 @@ fn transform_turns_with_every_spinner_tick() {
     assert!((press - short).length() > RADIUS + 1.0, "{ticks} ticks");
     assert_eq!(play(press), (ticks, Some(true)));
 }
+
+#[test]
+fn magnetised_draws_circles_to_a_resting_cursor() {
+    // The cursor rests 100 osu!pixels right of the first circle from the start: Magnetised
+    // at full strength halves the way every 40 ms, so the circle is under the cursor long
+    // before it can be hit.
+    let map = circles();
+    let mut mg = Mod::from_acronym("MG");
+    assert!(mg.set_setting(
+        "attraction_strength",
+        &slam_formats::osr::SettingValue::Float(1.0)
+    ));
+    let mg = ModSet::new(vec![mg]).unwrap();
+    let cursor = Vec2::new(200.0, 100.0);
+    let play = |mods: &ModSet| {
+        let mut frames = vec![frame(0.0, cursor.x, cursor.y, NONE); 2];
+        frames.push(frame(850.0, cursor.x, cursor.y, LEFT));
+        frames.push(frame(851.0, cursor.x, cursor.y, NONE));
+        let mut sim = Simulator::new(&map, ReplayInput::new(frames), OsuRules::new(&map, mods));
+        sim.run();
+        sim.log()
+            .events()
+            .iter()
+            .find(|j| j.object.index == 0)
+            .map(|j| j.result.is_hit())
+    };
+    assert_eq!(play(&mg), Some(true));
+    assert_eq!(play(&ModSet::default()), Some(false));
+}
+
+#[test]
+fn repel_pushes_circles_away_from_the_cursor() {
+    // The cursor rests on the first circle's edge: Repel pushes it off before the press.
+    let map = circles();
+    let rp = mods(&["RP"]);
+    let cursor = Vec2::new(125.0, 100.0);
+    let mut frames = vec![frame(0.0, cursor.x, cursor.y, NONE); 2];
+    frames.push(frame(990.0, cursor.x, cursor.y, LEFT));
+    frames.push(frame(991.0, cursor.x, cursor.y, NONE));
+    let run = |mods: &ModSet| {
+        let mut sim = Simulator::new(
+            &map,
+            ReplayInput::new(frames.clone()),
+            OsuRules::new(&map, mods),
+        );
+        sim.run();
+        sim.log()
+            .events()
+            .iter()
+            .find(|j| j.object.index == 0)
+            .map(|j| j.result.is_hit())
+    };
+    assert_eq!(run(&ModSet::default()), Some(true));
+    assert_eq!(run(&rp), Some(false));
+}

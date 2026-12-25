@@ -1273,7 +1273,7 @@ fn grow_deflate_and_spin_in() {
     let m = Mod::from_acronym;
     assert_eq!(
         second_page_mods_for(ModType::Fun),
-        ["TR", "WG", "SI", "GR", "DF", "AD", "NS", "SY"]
+        ["TR", "WG", "SI", "GR", "DF", "AD", "NS", "MG", "RP", "SY"]
     );
     // They hide the approach circles that Traceable and Approach Different need.
     for a in ["SI", "GR", "DF"] {
@@ -1370,6 +1370,59 @@ fn transform_and_wiggle() {
     let hd_wg = ModSet::new(vec![m("WG"), m("HD")]).unwrap();
     assert_eq!(
         hd_wg.score_multiplier(&v2),
+        multiplier::hidden_v2(false, true)
+    );
+}
+
+#[test]
+fn magnetised_and_repel() {
+    let m = Mod::from_acronym;
+    assert_eq!(
+        second_page_mods_for(ModType::Fun),
+        ["TR", "WG", "SI", "GR", "DF", "AD", "NS", "MG", "RP", "SY"]
+    );
+    assert!(m("MG").conflicts_with(&m("RP")));
+    for a in ["MG", "RP"] {
+        for b in ["AP", "AT", "CN", "TR", "WG"] {
+            assert!(
+                m(a).conflicts_with(&m(b)) && m(b).conflicts_with(&m(a)),
+                "{a} {b}"
+            );
+        }
+    }
+    assert!(m("MG").conflicts_with(&m("RX")) && !m("RP").conflicts_with(&m("RX")));
+    let mut mg = m("MG");
+    assert!(mg.set_setting("attraction_strength", &SettingValue::Float(0.73)));
+    assert_eq!(
+        mg,
+        Mod::Magnetised {
+            attraction_strength: 0.75
+        }
+    );
+    assert_eq!(
+        mg.settings(),
+        [(
+            "attraction_strength".to_owned(),
+            SettingValue::Float(super::float_setting(0.75))
+        )]
+    );
+    assert!(m("RP").settings().is_empty());
+    let base = difficulty();
+    let v1 = MultiplierContext {
+        version: MultiplierVersion::V1,
+        difficulty_without_mods: &base,
+    };
+    let v2 = MultiplierContext {
+        version: MultiplierVersion::V2,
+        difficulty_without_mods: &base,
+    };
+    assert_eq!(m("MG").score_multiplier(&v1), 0.5);
+    assert_eq!(m("RP").score_multiplier(&v1), 1.0);
+    // 0.7 − 0.6 × the strength.
+    assert!((mg.score_multiplier(&v2) - (0.7 - 0.75 * 0.6)).abs() < 1e-9);
+    let hd_rp = ModSet::new(vec![m("HD"), m("RP")]).unwrap();
+    assert_eq!(
+        hd_rp.score_multiplier(&v2),
         multiplier::hidden_v2(false, true)
     );
 }

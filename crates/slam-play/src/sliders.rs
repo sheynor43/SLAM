@@ -94,6 +94,7 @@ impl LiveSliders {
                 tail: None,
                 judgement: None,
                 motion_theta: 0.0,
+                pull_offset: Vec2::ZERO,
             }; MAX_LIVE_SLIDERS],
             len: 0,
             dropped: 0,

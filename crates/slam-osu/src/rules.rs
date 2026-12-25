@@ -19,6 +19,7 @@ use crate::hit_windows::{HitWindows, MISS_WINDOW};
 use crate::judgement::{HitResult, Judgement, JudgementLog, ObjectRef};
 use crate::mods::{Mod, ModSet};
 use crate::object_motion::{MotionTiming, ObjectMotion, transform_turn};
+use crate::object_pull::ObjectPull;
 use crate::objects::OsuHitObjectKind;
 use crate::profile::RulesProfile;
 use crate::replay::{ActionEvent, Actions, Rules, StepInput};
@@ -156,6 +157,9 @@ pub struct RulesOptions {
     /// Transform or Wiggle: the drawables of objects move about their positions, and with them
     /// the areas that take presses, follow sliders and turn spinners.
     pub object_motion: Option<ObjectMotion>,
+    /// Magnetised or Repel: the cursor pulls the drawables of circles and sliders about, and
+    /// with them the areas that take presses and follow sliders.
+    pub object_pull: Option<ObjectPull>,
     /// Spun Out: spinners turn by themselves and take no input.
     pub spun_out: bool,
 }
@@ -178,6 +182,7 @@ impl RulesOptions {
             }),
             object_tween: crate::object_tween::ObjectTween::for_mods(mods),
             object_motion: ObjectMotion::for_mods(mods),
+            object_pull: ObjectPull::for_mods(mods),
             spun_out: mods.mods().iter().any(|m| matches!(m, Mod::SpunOut)),
         }
     }
@@ -216,6 +221,7 @@ impl RulesOptions {
             input_block: None,
             object_tween: None,
             object_motion: None,
+            object_pull: None,
             spun_out: false,
         }
     }
@@ -263,6 +269,9 @@ pub struct LiveSlider {
     /// Transform's angle at the drawable's last state update: see
     /// [`ObjectMotion::position`](crate::object_motion::ObjectMotion::position).
     pub motion_theta: f32,
+    /// Where Magnetised or Repel has pulled the drawable from its position, as of the last
+    /// update; zero without them.
+    pub pull_offset: Vec2,
 }
 
 /// A hit circle alive at the last update of [`OsuRules`].
@@ -275,6 +284,9 @@ pub struct LiveCircle {
     /// Transform's angle at the drawable's last state update: see
     /// [`ObjectMotion::position`](crate::object_motion::ObjectMotion::position).
     pub motion_theta: f32,
+    /// Where Magnetised or Repel has pulled the drawable from its position, as of the last
+    /// update; zero without them.
+    pub pull_offset: Vec2,
 }
 
 /// How a hit circle (or a slider, or one of its nested objects) was judged, as its drawable
@@ -464,6 +476,16 @@ impl OsuRules {
                     timing: MotionTiming::of(o),
                     applied: false,
                     motion_theta: 0.0,
+                    pulled: options
+                        .object_pull
+                        .filter(|_| matches!(kind, Kind::Circle | Kind::Slider(_)))
+                        .map(|_| o.stacked_position()),
+                    pull_bounds: match (options.object_pull, kind) {
+                        (Some(ObjectPull::Repel { .. }), Kind::Slider(_)) => {
+                            Some(crate::generation::movement_bounds(o))
+                        }
+                        _ => None,
+                    },
                 }
             })
             .collect();
@@ -663,6 +685,7 @@ impl OsuRules {
                             result,
                         }),
                         motion_theta: o.motion_theta,
+                        pull_offset: o.pull_offset(),
                     })
                 }
                 _ => None,
@@ -711,6 +734,7 @@ impl OsuRules {
                         result,
                     }),
                     motion_theta: o.motion_theta,
+                    pull_offset: o.pull_offset(),
                 }),
                 _ => None,
             }
@@ -763,7 +787,7 @@ impl OsuRules {
     /// lazer's judgement popups follow. Zero without one.
     pub fn drawn_offset(&self, index: u32, time: f64) -> Vec2 {
         match self.objects.get(index as usize) {
-            Some(o) if self.options.object_motion.is_some() => {
+            Some(o) if self.options.object_motion.is_some() || o.pulled.is_some() => {
                 o.drawn_position(self.options.object_motion, time) - o.position
             }
             _ => Vec2::ZERO,
@@ -966,6 +990,29 @@ impl OsuRules {
         let o = &mut self.objects[i];
         o.motion_theta = self.transform_theta;
         self.transform_theta += transform_turn(o.timing.time_fade_in);
+    }
+
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/UI/Playfield.cs (Update)
+    /// Magnetised's or Repel's update: it runs in the playfield's own update, before the
+    /// objects' lifetimes and updates, on the drawables alive at the last update, with the
+    /// cursor where this update's input put it.
+    fn pull_objects(&mut self, pull: ObjectPull, alive_time: f64, cursor: Vec2, elapsed: f64) {
+        for i in self.live_range(alive_time) {
+            let o = &self.objects[i];
+            let Some(position) = o.pulled.filter(|_| o.is_alive(alive_time)) else {
+                continue;
+            };
+            // A slider whose head is judged brings its ball, where it stood after the last
+            // update, to the destination.
+            let ball = match o.kind {
+                Kind::Slider(s) if self.sliders[s].head_judged() => {
+                    Some(self.sliders[s].ball_position(alive_time))
+                }
+                _ => None,
+            };
+            let moved = pull.step(position, cursor, ball, o.pull_bounds.as_ref(), elapsed);
+            self.objects[i].pulled = Some(moved);
+        }
     }
 
     // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTransform.cs (applyTransform)
@@ -1365,7 +1412,7 @@ impl OsuRules {
         held: Actions,
         log: &mut JudgementLog,
     ) {
-        if self.options.object_motion.is_some() {
+        if self.options.object_motion.is_some() || self.options.object_pull.is_some() {
             let o = &self.objects[i];
             let offset = o.drawn_position(self.options.object_motion, time) - o.position;
             self.sliders[s].set_drawn_offset(offset);
@@ -1527,6 +1574,9 @@ impl Rules for OsuRules {
         });
 
         let elapsed = step.time - self.time;
+        if let Some(pull) = self.options.object_pull {
+            self.pull_objects(pull, alive_time, step.position, elapsed);
+        }
         self.time = step.time;
         self.update_objects(step.time, elapsed, step.held, frame, log);
         // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/InputBlockingMod.cs (Update)

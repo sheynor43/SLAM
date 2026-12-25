@@ -1383,6 +1383,7 @@ mod tests {
             synesthesia: false,
             tween: None,
             motion: None,
+            pull: false,
         };
         let load = |dir: &std::path::Path| slam_skin::Skin::load(dir).unwrap();
         let mut chain = SkinChain::new(Some(load(&base)), load(&default));

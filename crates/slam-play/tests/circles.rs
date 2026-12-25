@@ -199,6 +199,7 @@ fn live(index: u32, judgement: Option<CircleJudgement>) -> LiveCircle {
         index,
         judgement,
         motion_theta: 0.0,
+        pull_offset: Vec2::ZERO,
     }
 }
 

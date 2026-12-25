@@ -1108,6 +1108,7 @@ fn classic_head_pressed_too_early_is_missed() {
         input_block: None,
         object_tween: None,
         object_motion: None,
+        object_pull: None,
         spun_out: false,
     };
     let j = play_from_start(&map, options, &[frame(1000.0, 0.0, 0.0, LEFT)]);
