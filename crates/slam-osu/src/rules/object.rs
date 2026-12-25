@@ -69,6 +69,8 @@ pub(super) struct ObjectState {
     pub(super) closest_press: Option<Vec2>,
     /// The tween of this circle's or slider's drawable, which moves its hit area with it.
     pub(super) tween: Option<crate::object_tween::ObjectTween>,
+    /// Depth of this circle's or slider's drawable, which moves and scales its hit area.
+    pub(super) depth: Option<crate::object_depth::ObjectDepth>,
     /// The timing a mod's motion of the drawable follows.
     pub(super) timing: MotionTiming,
     /// Whether the drawable has come alive: lazer applies its state then.
@@ -83,10 +85,27 @@ pub(super) struct ObjectState {
 }
 
 impl ObjectState {
-    /// Where the drawable stands at `time`: its stacked position, which `motion` moves.
+    /// Depth's pose of the drawable at `time`; `None` without it.
+    pub(super) fn depth_pose(&self, time: f64) -> Option<crate::object_depth::DepthPose> {
+        self.depth.map(|d| {
+            d.pose(
+                self.position,
+                self.timing.start_time,
+                self.timing.time_preempt,
+                self.timing.duration,
+                time,
+            )
+        })
+    }
+
+    /// Where the drawable stands at `time`: its stacked position, which `motion` or Depth
+    /// moves.
     pub(super) fn drawn_position(&self, motion: Option<ObjectMotion>, time: f64) -> Vec2 {
         if let Some(pulled) = self.pulled {
             return pulled;
+        }
+        if let Some(pose) = self.depth_pose(time) {
+            return pose.position;
         }
         motion.map_or(self.position, |m| {
             m.position(&self.timing, self.motion_theta, self.position, time)
@@ -109,7 +128,8 @@ impl ObjectState {
         time: f64,
         position: Vec2,
     ) -> bool {
-        if self.tween.is_none() && motion.is_none() && self.pulled.is_none() {
+        if self.tween.is_none() && motion.is_none() && self.pulled.is_none() && self.depth.is_none()
+        {
             return hit_area_contains(self.position, self.scale, position);
         }
         let appear = self.lifetime_start;
@@ -122,6 +142,10 @@ impl ObjectState {
                 .map(|[x, y]| Vec2::new(x, y)),
         };
         let mut local = position - self.drawn_position(motion, time);
+        // Depth scales the whole drawable (a slider's about its head).
+        if let Some(pose) = self.depth_pose(time) {
+            local = Vec2::new(local.x / pose.scale, local.y / pose.scale);
+        }
         if let Kind::Slider(_) = self.kind {
             let Some(in_slider) = to_local(TweenTarget::Slider, local) else {
                 return false;

@@ -374,6 +374,19 @@ const BARREL_ROLL: [SettingInfo; 2] = [
         },
     ),
 ];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs
+const DEPTH: [SettingInfo; 2] = [
+    info(
+        "max_depth",
+        number_step(
+            super::fun::MAX_DEPTH.0 as f64,
+            super::fun::MAX_DEPTH.1 as f64,
+            super::fun::MAX_DEPTH.2 as f64,
+            10.0,
+        ),
+    ),
+    toggle("show_approach_circles", true),
+];
 // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModMuted.cs
 /// The combo count's minimum is 1 under inverted muting; setting it clamps.
 const MUTED: [SettingInfo; 4] = [
@@ -478,6 +491,7 @@ impl Mod {
             Mod::Magnetised { .. } => &MAGNETISED,
             Mod::BarrelRoll { .. } => &BARREL_ROLL,
             Mod::Muted(_) => &MUTED,
+            Mod::Depth { .. } => &DEPTH,
             Mod::Repel { .. } => &REPEL,
             Mod::Grow { .. } => &GROW,
             Mod::Deflate { .. } => &DEFLATE,
@@ -564,6 +578,16 @@ impl Mod {
             }
             (Mod::Wiggle { strength }, "strength") => Number(Some(*strength)),
             (Mod::BarrelRoll { spin_speed, .. }, "spin_speed") => Number(Some(*spin_speed)),
+            (Mod::Depth { max_depth, .. }, "max_depth") => {
+                Number(Some(super::float_setting(*max_depth)))
+            }
+            (
+                Mod::Depth {
+                    show_approach_circles,
+                    ..
+                },
+                "show_approach_circles",
+            ) => Toggle(*show_approach_circles),
             (Mod::Muted(m), "inverse_muting") => Toggle(m.inverse_muting),
             (Mod::Muted(m), "enable_metronome") => Toggle(m.enable_metronome),
             (Mod::Muted(m), "mute_combo_count") => Number(Some(f64::from(m.mute_combo_count))),

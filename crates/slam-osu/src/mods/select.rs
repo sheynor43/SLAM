@@ -46,6 +46,7 @@ pub fn second_page_mods_for(ty: ModType) -> &'static [&'static str] {
         // applied by the touchscreen, Score V2 only marks stable scores.
         ModType::Fun => &[
             "TR", "WG", "SI", "GR", "DF", "BR", "AD", "MU", "NS", "MG", "RP", "FR", "BU", "SY",
+            "DP",
         ],
         ModType::DifficultyReduction | ModType::System => &[],
     }
@@ -91,7 +92,8 @@ impl Mod {
             | Grow { .. }
             | Deflate { .. }
             | Muted(_)
-            | Bubbles => ModType::Fun,
+            | Bubbles
+            | Depth { .. } => ModType::Fun,
             Other { acronym, .. } => other_mod_type(acronym),
         }
     }

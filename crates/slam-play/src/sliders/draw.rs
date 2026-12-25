@@ -217,6 +217,9 @@ pub fn push_objects(
                 if let Some(map) = tween_map(style, TweenTarget::Circle, circle, time, layout) {
                     batch.transform_from(first, &map, [1.0; 4]);
                 }
+                if let Some(map) = depth_map(style, circle, None, time, layout) {
+                    batch.transform_from(first, &map, [1.0; 4]);
+                }
                 // A mod's motion or pull moves the drawable itself.
                 let offset =
                     circle_motion(style, circle, live.motion_theta, time) + live.pull_offset;
@@ -268,6 +271,12 @@ pub fn push_objects(
                 // A mod's tween of the slider scales everything in it about its head, and a
                 // mod's motion moves it all.
                 if let Some(map) = tween_map(style, TweenTarget::Slider, &slider.head, time, layout)
+                {
+                    batch.transform_from(first, &map, [1.0; 4]);
+                    bodies.transform_from(first_body, &map, 1.0);
+                }
+                if let Some(map) =
+                    depth_map(style, &slider.head, Some(slider.duration()), time, layout)
                 {
                     batch.transform_from(first, &map, [1.0; 4]);
                     bodies.transform_from(first_body, &map, 1.0);
@@ -341,6 +350,34 @@ fn tween_map(
     Some(crate::fun_looks::tween_affine(
         transform,
         [pivot.x, pivot.y],
+    ))
+}
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (processHitObject, processSlider)
+/// Depth's move and scale of a circle, or of a slider lasting `duration` whose head is
+/// `circle`, at game `time`, in window pixels; `None` without it.
+fn depth_map(
+    style: &CircleStyle,
+    circle: &CircleVisual,
+    duration: Option<f64>,
+    time: f64,
+    layout: &PlayfieldLayout,
+) -> Option<Affine> {
+    let (depth, _) = style.mods.depth?;
+    let pose = depth.pose(
+        circle.position,
+        circle.start_time,
+        circle.time_preempt,
+        duration,
+        time,
+    );
+    let pivot = layout.to_window(circle.position);
+    let shift = (pose.position - circle.position) * layout.scale();
+    Some(Affine::about(
+        [pivot.x, pivot.y],
+        pose.scale,
+        0.0,
+        [shift.x, shift.y],
     ))
 }
 
@@ -475,10 +512,15 @@ pub fn push_approaches(
         if take_circle {
             let live = &circles[c];
             c += 1;
-            if let Some(circle) = hit_circles.visuals.get(live.index) {
+            if let Some(circle) = hit_circles.visuals.get(live.index)
+                && style.mods.shows_approach_circles()
+            {
                 let first = batch.len();
                 let pose = circle_pose(circle, live.judgement, time, style);
                 push_approach(batch, layout, circle, &pose, 1.0, approach, hole);
+                if let Some(map) = depth_map(style, circle, None, time, layout) {
+                    batch.transform_from(first, &map, [1.0; 4]);
+                }
                 let motion =
                     circle_motion(style, circle, live.motion_theta, time) + live.pull_offset;
                 drop(batch, first, live.index, circle, live.judgement, motion);
@@ -486,12 +528,17 @@ pub fn push_approaches(
         } else {
             let live = &sliders[s];
             s += 1;
-            if let Some(slider) = visuals.get(live.index) {
+            if let Some(slider) = visuals.get(live.index)
+                && style.mods.shows_approach_circles()
+            {
                 let first = batch.len();
                 let pose = circle_pose(&slider.head, live.head, time, style);
                 let parent = slider_alpha(slider, live, time);
                 let head = &slider.head;
                 push_approach(batch, layout, head, &pose, parent, approach, hole);
+                if let Some(map) = depth_map(style, head, Some(slider.duration()), time, layout) {
+                    batch.transform_from(first, &map, [1.0; 4]);
+                }
                 let motion = slider_motion(style, slider, live.motion_theta, time)
                     + head_motion(style, slider, time)
                     + live.pull_offset;

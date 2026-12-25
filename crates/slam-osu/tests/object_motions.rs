@@ -368,3 +368,17 @@ fn freeze_frame_lengthens_a_slider_head_tail_and_first_three_repeats_but_not_tic
     }
     assert_eq!((repeats, ticks), (5, 6));
 }
+
+#[test]
+fn depth_moves_and_scales_the_hit_area_with_the_drawable() {
+    // AR 0: at 900 ms the first circle is 5.6 units deep, 0.973 of its size and drawn
+    // towards the playfield's centre, at about (104.2, 102.5).
+    let map = circles();
+    let dp = mods(&["DP"]);
+    let left = Vec2::new(100.0 - 31.0, 100.0);
+    // 31 osu!pixels left of its position: inside the circle, outside the far smaller one.
+    assert!(hits(&map, &ModSet::default(), &[(900.0, left)])[0]);
+    assert!(!hits(&map, &dp, &[(900.0, left)])[0]);
+    let drawn = Vec2::new(104.2 + 25.0, 102.5);
+    assert!(hits(&map, &dp, &[(900.0, drawn)])[0]);
+}

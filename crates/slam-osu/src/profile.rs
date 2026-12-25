@@ -39,9 +39,9 @@ impl RulesProfile {
     /// Stable's rules have no use for the mods that change lazer's judgement: Classic, and
     /// Strict Tracking and Accuracy Challenge; Spun Out's stable spinners are not modelled,
     /// and stable's sliders and spinners do not follow the drawables that Transform,
-    /// Wiggle, Magnetised and Repel move (ADR-0300).
+    /// Wiggle, Magnetised, Repel and Depth move (ADR-0300).
     pub fn offers_mod(self, acronym: &str) -> bool {
-        const LAZER_ONLY: [&str; 8] = ["CL", "ST", "AC", "SO", "TR", "WG", "MG", "RP"];
+        const LAZER_ONLY: [&str; 9] = ["CL", "ST", "AC", "SO", "TR", "WG", "MG", "RP", "DP"];
         match self {
             RulesProfile::Lazer => true,
             RulesProfile::Stable => !LAZER_ONLY.iter().any(|a| a.eq_ignore_ascii_case(acronym)),

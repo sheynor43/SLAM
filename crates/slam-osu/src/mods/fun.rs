@@ -370,3 +370,25 @@ pub fn barrel_roll_sin_cos(degrees: f32) -> (f32, f32) {
     let radians = degrees.to_radians();
     (crate::math::sinf(radians), crate::math::cosf(radians))
 }
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (MaxDepth)
+/// `MaxDepth` of Depth: default, minimum, maximum.
+pub(super) const MAX_DEPTH: (f32, f32, f32) = (100.0, 50.0, 200.0);
+/// Its `Precision = 10`.
+const MAX_DEPTH_STEP: (u64, u32) = (10, 0);
+
+/// [`super::Mod::set_setting`] for Depth's `max_depth`.
+pub(super) fn set_max_depth(slot: &mut f32, value: &SettingValue) -> bool {
+    store(
+        slot,
+        to_f64(value).and_then(|v| {
+            set_bindable_float_step(
+                v as f32,
+                MAX_DEPTH.1,
+                MAX_DEPTH.2,
+                MAX_DEPTH_STEP.0,
+                MAX_DEPTH_STEP.1,
+            )
+        }),
+    )
+}

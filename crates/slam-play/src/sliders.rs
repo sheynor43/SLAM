@@ -253,6 +253,13 @@ pub struct SliderVisuals {
     paths: Vec<SliderPath>,
 }
 
+impl SliderVisual {
+    /// How long the slider lasts, ms (`IHasDuration.Duration`).
+    pub fn duration(&self) -> f64 {
+        self.end_time - self.head.start_time
+    }
+}
+
 impl SliderVisuals {
     /// The sliders of `beatmap` (with its mods applied), coloured from `beatmap_skin` (the
     /// beatmap's own [`Skin::load_beatmap`], if any) and `skins`, as [`crate::circles`]

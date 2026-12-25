@@ -160,6 +160,8 @@ pub struct CircleMods {
     /// Barrel Roll's `spin_speed` and `direction`: the playfield turns, circle pieces and the
     /// cursor turn back.
     pub barrel_roll: Option<(f64, i32)>,
+    /// Depth, and whether approach circles show under it.
+    pub depth: Option<(slam_osu::object_depth::ObjectDepth, bool)>,
 }
 
 impl CircleMods {
@@ -196,6 +198,18 @@ impl CircleMods {
             motion: slam_osu::object_motion::ObjectMotion::for_mods(mods),
             pull: slam_osu::object_pull::ObjectPull::for_mods(mods).is_some(),
             freeze_frame: mods.mods().iter().any(|m| matches!(m, Mod::FreezeFrame)),
+            depth: mods.mods().iter().find_map(|m| match m {
+                Mod::Depth {
+                    max_depth,
+                    show_approach_circles,
+                } => Some((
+                    slam_osu::object_depth::ObjectDepth {
+                        max_depth: *max_depth,
+                    },
+                    *show_approach_circles,
+                )),
+                _ => None,
+            }),
             barrel_roll: mods.mods().iter().find_map(|m| match m {
                 Mod::BarrelRoll {
                     spin_speed,
@@ -225,8 +239,14 @@ impl CircleMods {
     }
 
     /// Whether the follow points are hidden: the objects they join move (Magnetised, Repel).
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (ApplyToDrawableRuleset)
     pub fn hides_follow_points(&self) -> bool {
-        self.pull
+        self.pull || self.depth.is_some()
+    }
+
+    /// Whether approach circles are drawn: Depth may hide them.
+    pub fn shows_approach_circles(&self) -> bool {
+        self.depth.is_none_or(|(_, show)| show)
     }
 
     /// The timing a mod's motion of `circle`'s drawable follows.
@@ -1057,6 +1077,7 @@ mod tests {
                 pull: false,
                 freeze_frame: false,
                 barrel_roll: None,
+                depth: None,
             },
             ok_window: OK,
             meh_window: MEH,
@@ -1257,6 +1278,7 @@ mod tests {
                 pull: false,
                 freeze_frame: false,
                 barrel_roll: None,
+                depth: None,
             }
         );
     }

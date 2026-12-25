@@ -1274,7 +1274,8 @@ fn grow_deflate_and_spin_in() {
     assert_eq!(
         second_page_mods_for(ModType::Fun),
         [
-            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "MU", "NS", "MG", "RP", "FR", "BU", "SY"
+            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "MU", "NS", "MG", "RP", "FR", "BU", "SY",
+            "DP"
         ]
     );
     // They hide the approach circles that Traceable and Approach Different need.
@@ -1382,7 +1383,8 @@ fn magnetised_and_repel() {
     assert_eq!(
         second_page_mods_for(ModType::Fun),
         [
-            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "MU", "NS", "MG", "RP", "FR", "BU", "SY"
+            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "MU", "NS", "MG", "RP", "FR", "BU", "SY",
+            "DP"
         ]
     );
     assert!(m("MG").conflicts_with(&m("RP")));
@@ -1506,4 +1508,46 @@ fn bubbles() {
         difficulty_without_mods: &base,
     };
     assert_eq!(m("BU").score_multiplier(&v2), 1.0);
+}
+
+#[test]
+fn depth() {
+    let m = Mod::from_acronym;
+    for b in [
+        "AT", "MG", "RP", "FR", "HD", "TC", "TP", "SI", "GR", "DF", "TR", "WG",
+    ] {
+        assert!(
+            m("DP").conflicts_with(&m(b)) && m(b).conflicts_with(&m("DP")),
+            "{b}"
+        );
+    }
+    assert!(!m("DP").conflicts_with(&m("CN")));
+    let mut dp = m("DP");
+    assert!(dp.set_setting("max_depth", &SettingValue::Float(134.0)));
+    assert!(dp.set_setting("show_approach_circles", &SettingValue::Bool(false)));
+    assert_eq!(
+        dp,
+        Mod::Depth {
+            max_depth: 130.0,
+            show_approach_circles: false
+        }
+    );
+    assert!(dp.set_setting("max_depth", &SettingValue::Float(900.0)));
+    assert!(matches!(dp, Mod::Depth { max_depth, .. } if max_depth == 200.0));
+    assert_eq!(
+        dp.settings(),
+        [
+            ("max_depth".to_owned(), SettingValue::Float(200.0)),
+            (
+                "show_approach_circles".to_owned(),
+                SettingValue::Bool(false)
+            ),
+        ]
+    );
+    let base = difficulty();
+    let v2 = MultiplierContext {
+        version: MultiplierVersion::V2,
+        difficulty_without_mods: &base,
+    };
+    assert_eq!(m("DP").score_multiplier(&v2), 1.0);
 }

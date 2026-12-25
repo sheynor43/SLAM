@@ -1107,6 +1107,7 @@ fn classic_head_pressed_too_early_is_missed() {
         strict_tracking: false,
         input_block: None,
         object_tween: None,
+        object_depth: None,
         object_motion: None,
         object_pull: None,
         spun_out: false,

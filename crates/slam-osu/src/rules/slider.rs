@@ -135,6 +135,7 @@ pub(super) struct SliderState {
     /// Where a mod's motion has moved the drawable from the slider's position at the update:
     /// the follow area moves with it.
     drawn_offset: Vec2,
+    drawn_scale: f32,
     /// Strict Tracking is on.
     strict: bool,
     /// Stable's state, under the stable profile.
@@ -219,6 +220,7 @@ impl SliderState {
             last_pressed: Actions::NONE,
             mouse: None,
             drawn_offset: Vec2::ZERO,
+            drawn_scale: 1.0,
             strict,
             stable: stable.then(|| Stable::new(object.start_time, slider)),
         }
@@ -381,13 +383,23 @@ impl SliderState {
 
     /// Sets where a mod's motion has moved the drawable at this update. Lazer takes the
     /// cursor into the slider's local space in the update, after the drawable's transforms.
+    /// Depth's scale of the slider's drawable about its head, which the follow area and the
+    /// ticks' checks are inside.
+    pub(super) fn set_drawn_scale(&mut self, scale: f32) {
+        self.drawn_scale = scale;
+    }
+
     pub(super) fn set_drawn_offset(&mut self, offset: Vec2) {
         self.drawn_offset = offset;
     }
 
     /// The cursor `mouse` relative to the slider's drawable.
     fn in_slider(&self, mouse: Vec2) -> Vec2 {
-        mouse - self.position - self.drawn_offset
+        let local = mouse - self.position - self.drawn_offset;
+        if self.drawn_scale == 1.0 {
+            return local;
+        }
+        Vec2::new(local.x / self.drawn_scale, local.y / self.drawn_scale)
     }
 
     /// Judges the head and sets its lifetime: `lifetime` after its hit state time, the

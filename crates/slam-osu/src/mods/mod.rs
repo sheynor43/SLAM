@@ -381,6 +381,13 @@ pub enum Mod {
     Muted(MutedSettings),
     /// `BU`: judgements leave bubbles that swell with the combo; the judgements are hidden.
     Bubbles,
+    /// `DP`: circles and sliders come from far away.
+    Depth {
+        /// `max_depth`: how far away objects appear.
+        max_depth: f32,
+        /// `show_approach_circles`: whether circles keep their approach circles.
+        show_approach_circles: bool,
+    },
     /// `RD`: the objects move to random positions, keeping their spacing.
     Random(RandomSettings),
     /// `AL`: the buttons must be pressed in turn.
@@ -504,6 +511,10 @@ impl Mod {
             "TP" => Mod::TargetPractice(TargetPracticeSettings::default()),
             "MU" => Mod::Muted(MutedSettings::default()),
             "BU" => Mod::Bubbles,
+            "DP" => Mod::Depth {
+                max_depth: fun::MAX_DEPTH.0,
+                show_approach_circles: true,
+            },
             "RD" => Mod::Random(RandomSettings::default()),
             "AL" => Mod::Alternate,
             "SG" => Mod::SingleTap,
@@ -662,6 +673,16 @@ impl Mod {
             (Mod::Random(r), key) => r.set(key, value),
             (Mod::TargetPractice(t), key) => t.set(key, value),
             (Mod::Muted(m), key) => m.set(key, value),
+            (Mod::Depth { max_depth, .. }, "max_depth") => fun::set_max_depth(max_depth, value),
+            (
+                Mod::Depth {
+                    show_approach_circles,
+                    ..
+                },
+                "show_approach_circles",
+            ) => setting::to_bool(value, true)
+                .map(|v| *show_approach_circles = v)
+                .is_some(),
             (Mod::AccuracyChallenge(a), key) => a.set(key, value),
             (Mod::ApproachDifferent(a), key) => a.set(key, value),
             (Mod::NoScope { hidden_combo_count }, "hidden_combo_count") => {
@@ -788,6 +809,17 @@ impl Mod {
             Mod::Random(r) => r.push_settings(&mut push),
             Mod::TargetPractice(t) => t.push_settings(&mut push),
             Mod::Muted(m) => m.push_settings(&mut push),
+            Mod::Depth {
+                max_depth,
+                show_approach_circles,
+            } => {
+                if *max_depth != fun::MAX_DEPTH.0 {
+                    push("max_depth", SettingValue::Float(float_setting(*max_depth)));
+                }
+                if !show_approach_circles {
+                    push("show_approach_circles", SettingValue::Bool(false));
+                }
+            }
             Mod::AccuracyChallenge(a) => a.push_settings(&mut push),
             Mod::ApproachDifferent(a) => a.push_settings(&mut push),
             Mod::NoScope { hidden_combo_count }
@@ -890,7 +922,7 @@ impl Mod {
     // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs, OsuModBlinds.cs, OsuModStrictTracking.cs, OsuModClassic.cs (IncompatibleMods)
     // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs, ModPerfect.cs, ModEasyWithExtraLives.cs, ModNoFail.cs (IncompatibleMods)
     /// Whether `other` is of a type in this mod's `IncompatibleMods`. Types lazer lists that
-    /// have no variant here (Touch Device, Depth, Bubbles, ...) are left out;
+    /// have no variant here (Touch Device, Bloom, ...) are left out;
     /// [`Mod::Other`] lists nothing and is listed by nothing.
     fn lists_incompatible(&self, other: &Mod) -> bool {
         use Mod::*;
@@ -936,10 +968,10 @@ impl Mod {
                 Hidden { .. } | SpinIn | Grow { .. } | Deflate { .. } | FreezeFrame
             ),
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFreezeFrame.cs (IncompatibleMods)
-            // It also lists Depth, which has no variant yet.
+            // It also lists Depth, whose own list holds it.
             FreezeFrame => matches!(other, ApproachDifferent(_) | Transform | Hidden { .. }),
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpinIn.cs, OsuModObjectScaleTween.cs (IncompatibleMods)
-            // Both also list Depth, which has no variant yet.
+            // Both also list Depth, whose own list holds them.
             SpinIn => matches!(
                 other,
                 Traceable | ApproachDifferent(_) | Grow { .. } | Deflate { .. } | Hidden { .. }
@@ -953,7 +985,7 @@ impl Mod {
                 Hidden { .. } | TargetPractice(_) | SpinIn | Grow { .. } | Deflate { .. }
             ),
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTransform.cs, OsuModWiggle.cs (IncompatibleMods)
-            // Both also list Depth, which has no variant yet.
+            // Both also list Depth, whose own list holds them.
             // Wiggle lists `OsuModAutoplay`, which Cinema is not.
             Transform => matches!(
                 other,
@@ -964,7 +996,7 @@ impl Mod {
                 Autoplay | Transform | Magnetised { .. } | Repel { .. }
             ),
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs, OsuModRepel.cs (IncompatibleMods)
-            // Both list `ModAutoplay`, Cinema among them, and Depth, which has no variant yet.
+            // Both list `ModAutoplay`, Cinema among them, and Depth, whose own list holds them.
             Magnetised { .. } => matches!(
                 other,
                 Autopilot
@@ -985,6 +1017,26 @@ impl Mod {
                     | Cinema
                     | Magnetised { .. }
                     | Bubbles
+            ),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (IncompatibleMods)
+            // `OsuModAutoplay` (not Cinema), Magnetised, Repel, Freeze Frame, and every
+            // `ModWithVisibilityAdjustment`: Hidden, Traceable, Target Practice, Spin In, Grow,
+            // Deflate, Transform, Wiggle and Depth itself.
+            Depth { .. } => matches!(
+                other,
+                Autoplay
+                    | Magnetised { .. }
+                    | Repel { .. }
+                    | FreezeFrame
+                    | Hidden { .. }
+                    | Traceable
+                    | TargetPractice(_)
+                    | SpinIn
+                    | Grow { .. }
+                    | Deflate { .. }
+                    | Transform
+                    | Wiggle { .. }
+                    | Depth { .. }
             ),
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs, OsuModBarrelRoll.cs (IncompatibleMods)
             Bubbles => matches!(other, BarrelRoll { .. } | Magnetised { .. } | Repel { .. }),
@@ -1030,7 +1082,7 @@ impl Mod {
             ),
             Random(_) => matches!(other, TargetPractice(_)),
             // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (IncompatibleMods)
-            // `IRequiresApproachCircles` is Traceable; Depth has no variant yet.
+            // `IRequiresApproachCircles` is Traceable; Depth's own list holds it.
             TargetPractice(_) => matches!(
                 other,
                 Traceable
@@ -1105,6 +1157,7 @@ impl GameplayMod for Mod {
             Mod::TargetPractice(_) => "TP",
             Mod::Muted(_) => "MU",
             Mod::Bubbles => "BU",
+            Mod::Depth { .. } => "DP",
             Mod::Random(_) => "RD",
             Mod::Alternate => "AL",
             Mod::SingleTap => "SG",

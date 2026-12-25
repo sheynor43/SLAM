@@ -303,9 +303,8 @@ impl ModSet {
     // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs
     /// The score multiplier of the set. The V2 table first takes its combinations in its own
     /// order, each of two mods neither of which an earlier one took; the remaining mods then
-    /// multiply their own multipliers. Combinations with mods SLAM does not implement
-    /// (Depth, ...) are left out, so the result is lazer's only for a
-    /// [`supported`](Self::is_supported) set.
+    /// multiply their own multipliers. Combinations with mods SLAM does not implement are
+    /// left out, so the result is lazer's only for a [`supported`](Self::is_supported) set.
     pub fn score_multiplier(&self, context: &MultiplierContext<'_>) -> f64 {
         use multiplier::hidden_v2;
         let position = |f: fn(&Mod) -> bool| self.mods.iter().position(f);
@@ -328,12 +327,13 @@ impl ModSet {
                 hidden_v2(*only_fade_approach_circles, true) * other
             };
             type Combination = (fn(&Mod) -> bool, fn(&Mod) -> bool);
-            let combinations: [Combination; 7] = [
+            let combinations: [Combination; 8] = [
                 (hidden, |m| matches!(m, Mod::Blinds)),
                 (hidden, |m| matches!(m, Mod::Wiggle { .. })),
                 (hidden, |m| matches!(m, Mod::Grow { .. })),
                 (hidden, |m| matches!(m, Mod::Deflate { .. })),
                 (hidden, |m| matches!(m, Mod::Repel { .. })),
+                (hidden, |m| matches!(m, Mod::Depth { .. })),
                 (
                     |m| matches!(m, Mod::Traceable),
                     |m| matches!(m, Mod::Blinds),
@@ -356,9 +356,9 @@ impl ModSet {
                 }
                 taken |= 1 << a | 1 << b;
                 result *= match n {
-                    0 | 5 => BLINDS_V2,
+                    0 | 6 => BLINDS_V2,
                     // `1 + (flashlightMultiplier(flashlight) - 1) / 2`.
-                    6 => match &self.mods[a] {
+                    7 => match &self.mods[a] {
                         Mod::Flashlight(f) => 1.0 + (f.multiplier_v2() - 1.0) / 2.0,
                         _ => 1.0,
                     },

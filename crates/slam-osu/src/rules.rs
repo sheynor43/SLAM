@@ -155,6 +155,9 @@ pub struct RulesOptions {
     /// Target Practice, Grow, Deflate or Spin In: the drawables of circles and sliders scale
     /// or spin over the preempt, and so does the area that takes their presses.
     pub object_tween: Option<crate::object_tween::ObjectTween>,
+    /// Depth: the drawables of circles and sliders come from far away, moving and scaling the
+    /// areas that take presses and follow sliders.
+    pub object_depth: Option<crate::object_depth::ObjectDepth>,
     /// Transform or Wiggle: the drawables of objects move about their positions, and with them
     /// the areas that take presses, follow sliders and turn spinners.
     pub object_motion: Option<ObjectMotion>,
@@ -182,6 +185,7 @@ impl RulesOptions {
                 _ => None,
             }),
             object_tween: crate::object_tween::ObjectTween::for_mods(mods),
+            object_depth: crate::object_depth::ObjectDepth::for_mods(mods),
             object_motion: ObjectMotion::for_mods(mods),
             object_pull: ObjectPull::for_mods(mods),
             spun_out: mods.mods().iter().any(|m| matches!(m, Mod::SpunOut)),
@@ -221,6 +225,7 @@ impl RulesOptions {
             strict_tracking: false,
             input_block: None,
             object_tween: None,
+            object_depth: None,
             object_motion: None,
             object_pull: None,
             spun_out: false,
@@ -474,6 +479,11 @@ impl OsuRules {
                                     && *t != crate::object_tween::ObjectTween::TargetPractice
                         })
                         .filter(|_| !std::ptr::eq(o, &beatmap.hit_objects[0])),
+                    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (Update)
+                    // Every alive circle and slider, the first object too.
+                    depth: options
+                        .object_depth
+                        .filter(|_| matches!(kind, Kind::Circle | Kind::Slider(_))),
                     timing: MotionTiming::of(o),
                     applied: false,
                     motion_theta: 0.0,
@@ -792,7 +802,11 @@ impl OsuRules {
     /// lazer's judgement popups follow. Zero without one.
     pub fn drawn_offset(&self, index: u32, time: f64) -> Vec2 {
         match self.objects.get(index as usize) {
-            Some(o) if self.options.object_motion.is_some() || o.pulled.is_some() => {
+            Some(o)
+                if self.options.object_motion.is_some()
+                    || o.pulled.is_some()
+                    || o.depth.is_some() =>
+            {
                 o.drawn_position(self.options.object_motion, time) - o.position
             }
             _ => Vec2::ZERO,
@@ -1239,10 +1253,17 @@ impl OsuRules {
         held: Actions,
         log: &mut JudgementLog,
     ) {
-        if self.options.object_motion.is_some() || self.options.object_pull.is_some() {
+        if self.options.object_motion.is_some()
+            || self.options.object_pull.is_some()
+            || self.options.object_depth.is_some()
+        {
             let o = &self.objects[i];
             let offset = o.drawn_position(self.options.object_motion, time) - o.position;
             self.sliders[s].set_drawn_offset(offset);
+            // Depth scales the slider about its head, the follow area with it.
+            if let Some(pose) = o.depth_pose(time) {
+                self.sliders[s].set_drawn_scale(pose.scale);
+            }
         }
         // Stable sliders keep the drawable's view of tracking too, for the follow circle.
         let lost_tracking = self.sliders[s].begin_update(time, false);
