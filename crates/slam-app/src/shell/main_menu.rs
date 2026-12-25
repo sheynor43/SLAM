@@ -28,6 +28,7 @@ impl ShellState {
                 self.feedback_request = Some(match link {
                     MenuLink::Site => crate::feedback::Kind::Website,
                     MenuLink::Github => crate::feedback::Kind::Github,
+                    MenuLink::Support => crate::feedback::Kind::Support,
                 });
                 Navigated::Stay
             }

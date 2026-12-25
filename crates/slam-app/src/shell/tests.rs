@@ -4596,3 +4596,25 @@ fn the_practice_key_and_setting_reach_the_running_play() {
     seek(&mut fixture);
     assert!(practising(&fixture));
 }
+
+/// The play's last picture fills every slot while it leaves, also once the screen it uncovers
+/// is on top and the play no longer ticks: an older slot would flash its earlier frame.
+#[test]
+fn the_last_play_fills_the_snapshot_until_it_is_gone() {
+    let mut fixture = host("last-play", false);
+    let mut last = PlaySnapshot {
+        state: PlayState::Exited,
+        ..PlaySnapshot::default()
+    };
+    last.menu.practising = true;
+    *fixture.host.last_play = last;
+    fixture.host.last_until_ns = 1_000;
+    let mut slot = PlaySnapshot::default();
+    fixture.host.keep_last_play(999, &mut slot);
+    assert_eq!(slot.state, PlayState::Exited);
+    assert!(slot.menu.practising);
+    // Gone: the slot is left as it is.
+    let mut slot = PlaySnapshot::default();
+    fixture.host.keep_last_play(1_000, &mut slot);
+    assert_ne!(slot.state, PlayState::Exited);
+}

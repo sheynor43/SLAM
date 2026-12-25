@@ -12,16 +12,19 @@ use slam_text::Icon;
 use crate::anim::{Towards, ease_in_out_cubic, ease_out_cubic, progress};
 use crate::menu::Rect;
 use crate::theme::{Animations, Theme};
+use crate::widgets::{HoldConfirm, HoldInput, HoldLayout};
 
 mod compose;
+mod parts;
 mod scenes;
 mod view;
 
 pub use compose::WelcomeContent;
+pub use parts::{Action, Frame, PathField, PathState, Progress, Stage, Status, Tone};
 pub use scenes::Scene;
 pub use view::{MAX_WELCOME_GLYPHS, MAX_WELCOME_SHAPES, Pictures, WelcomeView};
 
-/// The steps of the window.
+/// The steps of the welcome window.
 pub const STEPS: usize = 9;
 /// The controls whose motion a page has.
 pub const MAX_CONTROLS: usize = 48;
@@ -47,6 +50,8 @@ pub enum Badge {
     None,
     Good(String),
     Quiet(String),
+    /// Something new to be had.
+    New(String),
 }
 
 /// One of several to choose from.
@@ -153,13 +158,38 @@ pub enum Block {
     },
     /// The features, and which one's picture and words are shown.
     Features(Vec<Feature>, usize),
+    /// Choices under one another, each with its mark at the left and its badge at the right.
+    Options(Vec<Choice>),
+    Path(PathField),
+    Status(Status),
+    /// A card that warns, or says what is wrong.
+    Message {
+        tone: Tone,
+        title: String,
+        note: String,
+    },
+    /// A button of its own, under what it is about.
+    Button(Id, String),
+    /// A quiet paragraph.
+    Note(String),
+    Progress(Progress),
+    /// The end: the logo over a title and lines.
+    Finale {
+        title: String,
+        lines: Vec<String>,
+    },
 }
 
 /// A page and the texts around it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Page {
     pub step: usize,
-    pub steps: [String; STEPS],
+    pub steps: Vec<String>,
+    pub frame: Frame,
+    /// Whether the window has its cross.
+    pub closable: bool,
+    /// What the main button is.
+    pub action: Action,
     /// Under the window's name, and at the bottom of the rail.
     pub subtitle: String,
     pub again: String,
@@ -193,6 +223,8 @@ pub enum Hit {
 pub enum WelcomeEvent {
     /// The cross, Escape or "Skip".
     Close,
+    /// The installer's button at the left, where "Skip" is.
+    Aside,
     /// The main button: on with what the page offers.
     Next,
     /// The button beside it: back where the player was.
@@ -234,6 +266,8 @@ pub struct WelcomeFrame {
     pub controls: [f32; MAX_CONTROLS],
     /// Where the rail's plate is, in steps.
     pub rail: f32,
+    /// How full the main button's hold is.
+    pub hold: f32,
     pub camera: Camera,
     /// What gives way to another in its place: which, how far, and which way it goes.
     pub swap: Option<(Swapped, f32, f32)>,
@@ -254,6 +288,7 @@ impl Default for WelcomeFrame {
             blocks: [1.0; MAX_BLOCKS],
             controls: [0.0; MAX_CONTROLS],
             rail: 0.0,
+            hold: 0.0,
             camera: WHOLE,
             swap: None,
             hover: None,
@@ -331,6 +366,8 @@ pub struct Welcome {
     /// The track of the slider held, as it was when taken: the window may grow under the
     /// pointer with the scale the slider sets.
     grip: Option<Rect>,
+    /// The hold of a dangerous main button, timed by the theme the window was opened with.
+    hold: Option<HoldConfirm>,
 }
 
 impl Default for Welcome {
@@ -353,6 +390,7 @@ impl Default for Welcome {
             light: [Towards::default(); 2],
             pressed: None,
             grip: None,
+            hold: None,
         }
     }
 }
@@ -398,6 +436,7 @@ impl Welcome {
         self.hover = None;
         self.hovered = None;
         self.pressed = None;
+        self.hold = Some(HoldConfirm::new(theme));
         self.show(content, now_ns);
         self.aim(true, now_ns, theme);
     }
@@ -406,7 +445,50 @@ impl Welcome {
         if self.open {
             self.aim(false, now_ns, theme);
             self.pressed = None;
+            self.drop_hold(now_ns);
         }
+    }
+
+    fn drop_hold(&mut self, now_ns: u64) {
+        if let Some(hold) = &mut self.hold {
+            hold.cancel(now_ns);
+        }
+    }
+
+    /// The main button's place, when it is one to hold.
+    fn held_button(&self) -> Option<HoldLayout> {
+        let content = self.content.as_ref().filter(|_| self.open)?;
+        if content.action != Action::Hold {
+            return None;
+        }
+        Some(HoldLayout {
+            bounds: content.area_of(Hit::Next)?,
+            scale: content.unit,
+        })
+    }
+
+    /// Gives `input` to the main button's hold.
+    fn hold_input(&mut self, input: HoldInput, now_ns: u64) -> Option<WelcomeEvent> {
+        let layout = self.held_button()?;
+        let done = self.hold.as_mut()?.input(input, &layout, now_ns);
+        done.map(|_| WelcomeEvent::Next)
+    }
+
+    /// The confirming key went down or up: it holds a button that is to be held.
+    pub fn hold_key(&mut self, down: bool, now_ns: u64) -> Option<WelcomeEvent> {
+        let input = if down {
+            HoldInput::KeyDown
+        } else {
+            HoldInput::KeyUp
+        };
+        self.hold_input(input, now_ns)
+    }
+
+    /// Advances the clock of a hold: [`WelcomeEvent::Next`] once, when it is full.
+    pub fn update(&mut self, now_ns: u64) -> Option<WelcomeEvent> {
+        self.held_button()?;
+        self.hold.as_mut()?.update(now_ns)?;
+        Some(WelcomeEvent::Next)
     }
 
     /// Whether the pointer holds a slider.
@@ -449,7 +531,13 @@ impl Welcome {
         let turned = self
             .content
             .as_ref()
-            .is_none_or(|before| before.step() != content.step());
+            .is_none_or(|before| before.step() != content.step() || before.steps != content.steps);
+        if turned || content.action != Action::Hold {
+            // Nothing of a hold goes over to another page's button.
+            if let Some(hold) = &mut self.hold {
+                hold.cancel(now_ns);
+            }
+        }
         for (i, control) in self.controls.iter_mut().enumerate() {
             let value = content.control(i);
             if turned {
@@ -541,6 +629,10 @@ impl Welcome {
             self.light[0].aim(1.0, now_ns, ns(LIGHT_MS), ease_out_cubic);
             self.light[1].aim(0.0, now_ns, ns(LIGHT_MS), ease_out_cubic);
         }
+        let moved = HoldInput::PointerMove { x: at[0], y: at[1] };
+        if let Some(event) = self.hold_input(moved, now_ns) {
+            return Some(event);
+        }
         let Some(Hit::Slider(id)) = self.pressed else {
             return None;
         };
@@ -556,6 +648,12 @@ impl Welcome {
     pub fn press(&mut self, at: [f32; 2], now_ns: u64) -> Option<WelcomeEvent> {
         self.pointer(at, now_ns);
         self.pressed = self.hover;
+        if self.pressed == Some(Hit::Next) {
+            let input = HoldInput::PointerPress { x: at[0], y: at[1] };
+            if let Some(event) = self.hold_input(input, now_ns) {
+                return Some(event);
+            }
+        }
         let Some(Hit::Slider(id)) = self.pressed else {
             return None;
         };
@@ -568,9 +666,13 @@ impl Welcome {
         })
     }
 
-    /// The left button goes up at `at`: what was pressed there is asked for.
-    pub fn release(&mut self, at: [f32; 2]) -> Option<WelcomeEvent> {
+    /// The left button goes up at `at`: what was pressed there is asked for. A button to be
+    /// held asks only if it had filled by `now_ns`.
+    pub fn release(&mut self, at: [f32; 2], now_ns: u64) -> Option<WelcomeEvent> {
         let pressed = self.pressed.take()?;
+        if pressed == Hit::Next && self.held_button().is_some() {
+            return self.hold_input(HoldInput::PointerRelease, now_ns);
+        }
         let content = self.content.as_ref().filter(|_| self.open)?;
         if let Hit::Slider(id) = pressed {
             let to = along(&self.grip.take()?, at[0]);
@@ -580,6 +682,7 @@ impl Welcome {
             return None;
         }
         Some(match pressed {
+            Hit::Skip if content.frame == Frame::Installer => WelcomeEvent::Aside,
             Hit::Close | Hit::Skip => WelcomeEvent::Close,
             Hit::Back => WelcomeEvent::Back,
             Hit::Next => WelcomeEvent::Next,
@@ -626,6 +729,7 @@ impl Welcome {
                 if full { ns(TURN_MS) } else { 0 },
                 ease_in_out_cubic,
             ),
+            hold: self.hold.map_or(0.0, |hold| hold.progress(now_ns)),
             camera: self.camera.map(|part| {
                 let length = if full { ns(CAMERA_MS) } else { 0 };
                 part.at(now_ns, length, ease_in_out_cubic)

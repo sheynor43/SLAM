@@ -7,7 +7,7 @@ use slam_render::sprite::SpriteBatch;
 use slam_text::GlyphCache;
 
 use super::compose::{Ink, Piece, WelcomeContent};
-use super::{Camera, Hit, Scene, Swapped, WHOLE, WelcomeFrame};
+use super::{Camera, Frame, Hit, Scene, Swapped, WHOLE, WelcomeFrame};
 use crate::menu::Rect;
 use crate::menu::view::{LogoArt, push_whole};
 use crate::text::{push_icon, push_text};
@@ -83,14 +83,22 @@ impl WelcomeView {
             width: content.screen[0],
             height: content.screen[1],
         };
+        // The installer's window is the program's own: nothing to dim, nothing rises.
+        let own = content.frame == Frame::Installer;
         let black = Color::rgb(0.0, 0.0, 0.0);
-        fill(shapes, white, &screen, faded(black, DIM * open));
+        if !own {
+            fill(shapes, white, &screen, faded(black, DIM * open));
+        }
         let unit = content.unit;
         let moved = |px: f32| if full { px * unit } else { 0.0 };
-        let rise = moved(WINDOW_RISE) * (1.0 - open);
+        let rise = if own {
+            0.0
+        } else {
+            moved(WINDOW_RISE) * (1.0 - open)
+        };
         let still = Place {
             shift: [0.0, rise],
-            alpha: open,
+            alpha: if own { 1.0 } else { open },
         };
         let window = Rect {
             y: content.window.y + rise,
@@ -106,7 +114,9 @@ impl WelcomeView {
                 self.theme.bg[0],
             )
         };
-        push_shadow(shapes, &shape, &self.theme, 1.6 * unit, open);
+        if !own {
+            push_shadow(shapes, &shape, &self.theme, 1.6 * unit, open);
+        }
 
         let way = if frame.forward { 1.0 } else { -1.0 };
         let mut pens = Pens {
@@ -196,6 +206,11 @@ impl WelcomeView {
             Ink::GoodWash => faded(theme.success, 0.14),
             Ink::QuietWash => faded(theme.notice_detail, 0.14),
             Ink::Clear => Color::TRANSPARENT,
+            Ink::ErrorText => theme.error.mix(theme.text, 0.3),
+            Ink::ErrorWash => faded(theme.error, 0.16),
+            Ink::ErrorFaint => faded(theme.error, 0.10),
+            Ink::Warning => theme.warning,
+            Ink::Line => faded(theme.text, 0.05),
             Ink::Sky => theme.bg[1].mix(theme.primary, 0.34),
         }
     }
@@ -551,6 +566,50 @@ impl Pens<'_> {
                 let rect = moved(rect, shift);
                 let side = rect.width * 1.15;
                 push_cross(self.shapes, self.white, rect.centre(), side, ink(colour));
+            }
+            Piece::Outline {
+                rect,
+                radius,
+                width,
+                ink: colour,
+            } => self.outline(&moved(rect, shift), radius, width, ink(colour)),
+            Piece::Fill { rect, control } => {
+                let to = self.control(content, control, live).clamp(0.0, 1.0);
+                let rect = moved(rect, shift);
+                let done = Rect {
+                    width: rect.width * to,
+                    ..rect
+                };
+                self.plate(&done, rect.height / 2.0, ink(Ink::Primary));
+            }
+            Piece::Hold { rect, radius } => {
+                let held = if live { self.frame.hold } else { 0.0 };
+                if held > 0.0 {
+                    let rect = moved(rect, shift);
+                    let from = self.shapes.len();
+                    self.plate(&rect, radius, faded(theme.error, 0.35 * alpha));
+                    self.shapes
+                        .clip_x_from(from, rect.x, rect.x + rect.width * held);
+                }
+            }
+            Piece::Glow {
+                centre: [x, y],
+                size,
+                blur,
+            } => {
+                if theme.effects {
+                    self.shapes.push_shape(&Shape {
+                        radius: size / 2.0,
+                        glow: blur,
+                        ..Shape::new(
+                            self.white.texture,
+                            self.white.uv,
+                            [x + shift[0] - size / 2.0, y + shift[1] - size / 2.0],
+                            [size, size],
+                            faded(theme.primary, 0.55 * alpha),
+                        )
+                    });
+                }
             }
             Piece::Logo { at, size } => {
                 let at = [at[0] + shift[0], at[1] + shift[1]];

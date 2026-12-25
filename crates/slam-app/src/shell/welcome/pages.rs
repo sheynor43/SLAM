@@ -5,7 +5,8 @@ use slam_text::Icon;
 use slam_ui::i18n::{BUILTIN_LANGUAGES, FluentArgs, Localizer};
 use slam_ui::theme::{Animations, ColourScheme};
 use slam_ui::welcome::{
-    Badge, Block, Choice, Fact, Feature, Id, Mark, Page, STEPS, Scene, Setting, Swatch, Value,
+    Action, Badge, Block, Choice, Fact, Feature, Frame, Id, Mark, Page, STEPS, Scene, Setting,
+    Swatch, Value,
 };
 
 use super::super::keybinds;
@@ -125,7 +126,12 @@ impl ShellState {
             && step == IMPORT_STEP;
         Page {
             step,
-            steps: NAMES.map(|name| words.of(&format!("welcome-step-{name}"))),
+            steps: NAMES
+                .map(|name| words.of(&format!("welcome-step-{name}")))
+                .into(),
+            frame: Frame::Welcome,
+            closable: true,
+            action: Action::Primary,
             subtitle: words.of("welcome-subtitle"),
             again: words.of("welcome-again"),
             title: words.of(&format!("welcome-title-{}", NAMES[step])),

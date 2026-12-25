@@ -74,6 +74,9 @@ pub enum SliderError {
 pub struct SliderRenderer<D: Device> {
     prepass: D::Pipeline,
     composite: D::Pipeline,
+    /// Zeroes the prepass target over one body's rectangle; `None` where the whole target
+    /// is cleared instead ([`Device::WHOLE_CLEAR_IS_CHEAP`]).
+    clear: Option<D::Pipeline>,
     indices: D::Buffer,
     quad: D::Buffer,
     uniforms: Vec<D::Buffer>,
@@ -94,10 +97,25 @@ impl<D: Device> SliderRenderer<D> {
     /// show dozens at once, so size it for the most a map can show (a uniform buffer
     /// of 640 bytes each, two per draw).
     pub fn new(device: &mut D, per_frame: usize) -> Result<Self, DeviceError> {
+        Self::with_clear(device, per_frame, !D::WHOLE_CLEAR_IS_CHEAP)
+    }
+
+    /// [`SliderRenderer::new`], clearing each body's own rectangle or the whole target.
+    pub(super) fn with_clear(
+        device: &mut D,
+        per_frame: usize,
+        own_rectangle: bool,
+    ) -> Result<Self, DeviceError> {
         let per_frame = per_frame.max(1);
-        let mut pipelines = Vec::with_capacity(2);
+        let mut pipelines = Vec::with_capacity(3);
         let mut buffers = Vec::with_capacity(2 + per_frame * 2);
-        if let Err(e) = Self::create(device, per_frame * 2, &mut pipelines, &mut buffers) {
+        if let Err(e) = Self::create(
+            device,
+            per_frame * 2,
+            own_rectangle,
+            &mut pipelines,
+            &mut buffers,
+        ) {
             pipelines
                 .into_iter()
                 .for_each(|p| device.destroy_pipeline(p));
@@ -106,8 +124,9 @@ impl<D: Device> SliderRenderer<D> {
         }
         let mut pipelines = pipelines.into_iter();
         let (Some(prepass), Some(composite)) = (pipelines.next(), pipelines.next()) else {
-            unreachable!("both pipelines were created")
+            unreachable!("both pipelines were created first")
         };
+        let clear = pipelines.next();
         let mut buffers = buffers.into_iter();
         let (Some(indices), Some(quad)) = (buffers.next(), buffers.next()) else {
             unreachable!("index and quad buffers were created first")
@@ -115,6 +134,7 @@ impl<D: Device> SliderRenderer<D> {
         Ok(Self {
             prepass,
             composite,
+            clear,
             indices,
             quad,
             uniforms: buffers.collect(),
@@ -136,6 +156,7 @@ impl<D: Device> SliderRenderer<D> {
     fn create(
         device: &mut D,
         ring: usize,
+        own_rectangle: bool,
         pipelines: &mut Vec<D::Pipeline>,
         buffers: &mut Vec<D::Buffer>,
     ) -> Result<(), DeviceError> {
@@ -149,6 +170,13 @@ impl<D: Device> SliderRenderer<D> {
             layout: CORNER_LAYOUT,
             blend: Blend::Alpha,
         })?);
+        if own_rectangle {
+            pipelines.push(device.create_pipeline(&PipelineDesc {
+                shader: &shaders::SLIDER_CLEAR,
+                layout: CORNER_LAYOUT,
+                blend: Blend::Replace,
+            })?);
+        }
         let indices = quad_indices(MAX_QUADS_PER_DRAW);
         buffers.push(device.create_buffer(
             &BufferDesc {
@@ -269,17 +297,35 @@ impl<D: Device> SliderRenderer<D> {
         let bounds = buffer.bounds.inflate(body.radius);
         let s = &mut self.scratch;
         s.projection = body.projection.0;
-        s.path = [body.radius, body.range.0, body.range.1, 0.0];
+        // w: how far the clear reaches past the composite's rectangle, two device pixels: on
+        // GL the two draw to targets of opposite orientation and may round an edge row
+        // apart, and the composite must never read a row the clear left.
+        s.path = [
+            body.radius,
+            body.range.0,
+            body.range.1,
+            clear_margin(&body.projection.0, *target_size),
+        ];
         s.bounds = [bounds.min[0], bounds.min[1], bounds.max[0], bounds.max[1]];
         s.tint = body.tint;
         s.gradient = [body.gradient.width() as f32, 0.0, 0.0, 0.0];
         s.texels = body.gradient.texels;
         device.replace_buffer(uniforms, s.bytes())?;
 
-        device.begin_pass(Some(target), Some(Color::TRANSPARENT));
+        // The composite reads no pixel but the body's rectangle: where a whole-target clear
+        // for every body costs (about 5 % of the frame rate on Direct3D 11), only that is
+        // cleared.
+        let whole = self.clear.is_none().then_some(Color::TRANSPARENT);
+        device.begin_pass(Some(target), whole);
+        device.set_index_buffer(&self.indices, IndexFormat::U16)?;
+        if let Some(clear) = &self.clear {
+            device.set_pipeline(clear);
+            device.set_uniform_buffer(0, uniforms)?;
+            device.set_vertex_buffer(&self.quad, 0)?;
+            device.draw_indexed(0..6)?;
+        }
         device.set_pipeline(&self.prepass);
         device.set_uniform_buffer(0, uniforms)?;
-        device.set_index_buffer(&self.indices, IndexFormat::U16)?;
         let stride = size_of::<SliderVertex>() as u64;
         let mut first = 0;
         while first < buffer.segments {
@@ -311,6 +357,9 @@ impl<D: Device> SliderRenderer<D> {
     pub fn destroy(self, device: &mut D) {
         device.destroy_pipeline(self.prepass);
         device.destroy_pipeline(self.composite);
+        if let Some(clear) = self.clear {
+            device.destroy_pipeline(clear);
+        }
         device.destroy_buffer(self.indices);
         device.destroy_buffer(self.quad);
         self.uniforms
@@ -319,5 +368,19 @@ impl<D: Device> SliderRenderer<D> {
         if let Some((target, _)) = self.target {
             device.destroy_render_target(target);
         }
+    }
+}
+
+/// Path units in two pixels of a `size` target under `projection` (column-major, path to
+/// clip space), along the path axis drawn smallest; zero for a degenerate projection.
+pub(super) fn clear_margin(projection: &[f32; 16], size: Extent) -> f32 {
+    let half = [size.width as f32 * 0.5, size.height as f32 * 0.5];
+    // Pixels of the target per path unit along a path axis: its clip-space column.
+    let per_unit = |c: usize| (projection[c] * half[0]).hypot(projection[c + 1] * half[1]);
+    let pixels = per_unit(0).min(per_unit(4));
+    if pixels.is_finite() && pixels > 0.0 {
+        2.0 / pixels
+    } else {
+        0.0
     }
 }

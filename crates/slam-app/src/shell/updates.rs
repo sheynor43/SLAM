@@ -13,6 +13,9 @@ use crate::update::{Channel, Command, Event, Failure, State, Updater};
 pub const TOAST_AVAILABLE: u8 = 9;
 pub const TOAST_READY: u8 = 10;
 
+/// How long after a check the next one comes by itself (ADR-0284).
+const CHECK_EVERY_NS: u64 = 6 * 60 * 60 * 1_000_000_000;
+
 /// What a poll found out.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Polled {
@@ -64,10 +67,12 @@ pub fn badge_index(state: &State) -> usize {
 pub struct UpdatesSection {
     updater: Option<Updater>,
     state: State,
-    /// The start-up check was sent.
-    started: bool,
-    /// The check in flight is the start-up one: a version it finds is told by a toast.
+    /// When the last check of its own was sent; the first is at the start.
+    checked_ns: Option<u64>,
+    /// The check in flight is not the player's: a version it finds is told by a toast.
     toast_on_found: bool,
+    /// The version a toast has told of: once a run is enough.
+    told: Option<String>,
 }
 
 impl UpdatesSection {
@@ -80,18 +85,29 @@ impl UpdatesSection {
         UpdatesSection {
             updater,
             state,
-            started: false,
+            checked_ns: None,
             toast_on_found: false,
+            told: None,
         }
     }
 
-    /// Sends the start-up check once, unless the player turned it off.
-    pub fn start(&mut self, enabled: bool, channel: Channel) {
-        if self.started {
+    /// Sends a check at the start and every few hours after it, unless the player turned
+    /// them off. One that falls due while `playing` waits for the end of the map.
+    pub fn tick(&mut self, enabled: bool, channel: Channel, now_ns: u64, playing: bool) {
+        let due = match self.checked_ns {
+            None => true,
+            Some(at) => !playing && now_ns.saturating_sub(at) >= CHECK_EVERY_NS,
+        };
+        // A download under way or done is not asked about again.
+        let busy = matches!(
+            self.state,
+            State::Checking | State::Downloading(_) | State::Ready { .. }
+        );
+        if !enabled || !due || busy {
             return;
         }
-        self.started = true;
-        if enabled && crate::update::available() {
+        self.checked_ns = Some(now_ns);
+        if crate::update::available() {
             self.toast_on_found = true;
             self.send(Command::Check {
                 channel,
@@ -110,7 +126,9 @@ impl UpdatesSection {
     }
 
     /// The player said "Update".
-    pub fn download(&self) {
+    pub fn download(&mut self) {
+        // A check that falls due before the thread answers must not go after it.
+        self.checked_ns = self.checked_ns.map(|_| u64::MAX);
         self.send(Command::Download);
     }
 
@@ -139,7 +157,7 @@ impl UpdatesSection {
 
     /// What a click on the update toast does: starts the download of an available version,
     /// installs a downloaded one. Returns whether only the release page can be offered.
-    pub fn answer_toast(&self, variant: u8) -> bool {
+    pub fn answer_toast(&mut self, variant: u8) -> bool {
         match (variant, &self.state) {
             (TOAST_AVAILABLE, State::Available(a)) if a.installable => self.download(),
             (TOAST_AVAILABLE, State::Available(_)) => return true,
@@ -164,8 +182,11 @@ impl UpdatesSection {
                 Event::State(state) => {
                     polled.changed = true;
                     match &state {
-                        State::Available(_) if std::mem::take(&mut self.toast_on_found) => {
-                            polled.toast = Some(TOAST_AVAILABLE);
+                        State::Available(found) if std::mem::take(&mut self.toast_on_found) => {
+                            if self.told.as_ref() != Some(&found.version) {
+                                self.told = Some(found.version.clone());
+                                polled.toast = Some(TOAST_AVAILABLE);
+                            }
                         }
                         State::Ready { .. } => polled.toast = Some(TOAST_READY),
                         State::UpToDate | State::Idle | State::Failed(_) => {
@@ -244,8 +265,9 @@ mod tests {
         UpdatesSection {
             updater: None,
             state,
-            started: false,
+            checked_ns: None,
             toast_on_found: false,
+            told: None,
         }
     }
 
@@ -339,6 +361,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn checks_come_every_few_hours_but_not_during_a_map() {
+        let mut s = section(State::Idle);
+        let mut sent = |now_ns, enabled, playing| {
+            let before = s.checked_ns;
+            s.tick(enabled, Channel::Prerelease, now_ns, playing);
+            s.checked_ns != before
+        };
+        assert!(!sent(1, false, false));
+        assert!(sent(2, true, false));
+        assert!(!sent(3, true, false));
+        let due = 2 + CHECK_EVERY_NS;
+        assert!(!sent(due - 1, true, false));
+        assert!(!sent(due, true, true));
+        assert!(sent(due + 5, true, false));
+        assert!(!sent(due + 6, true, false));
+        let mut ready = section(State::Ready {
+            version: "1".into(),
+        });
+        ready.tick(true, Channel::Prerelease, 1, false);
+        assert_eq!(ready.checked_ns, None);
     }
 
     #[test]

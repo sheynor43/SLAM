@@ -125,6 +125,12 @@ jobs:
     name: clippy, test (Windows)
     runs-on: windows-latest
     timeout-minutes: 60
+    env:
+      # As the release builds it (ADR-0293).
+      RUSTFLAGS: -D warnings -C target-feature=+crt-static
+      # SDL is built by CMake, which asks for the DLL runtime whatever Rust links: cl adds
+      # this after its own options, and the last one wins.
+      _CL_: /MT
     steps:
       - uses: actions/checkout@v7
       # SDL3 is built from source (sdl3-sys build-from-source-static) with the MSVC

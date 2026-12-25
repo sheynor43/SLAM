@@ -1040,8 +1040,13 @@ impl PlaySession {
             let busy = self.metronome.is_open();
             practice.follow(self.pointer, size, playing, standing, busy, now_ns);
         }
+        // Once exited, the menu keeps the look it left with: the bar closes outside the play,
+        // and the menu would show the progress and the key hints of a play without practice
+        // for the frames of its way out. The metronome below still follows the bar.
         let bar = self.practice.as_ref().is_some_and(|p| p.state().open);
-        self.menu.set_practising(bar);
+        if self.phase != Phase::Exited {
+            self.menu.set_practising(bar);
+        }
         let moving = self.phase == Phase::Playing && !seeking && !seek_sent;
         // A click sent now is heard one output latency later.
         let lead_ms = output.map_or(0.0, |o| o.latency_ns as f64 / 1e6) * self.speed.rate;

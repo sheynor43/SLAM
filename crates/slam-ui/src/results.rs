@@ -22,6 +22,7 @@ pub(crate) mod pen;
 pub use pen::audit;
 mod placement;
 pub mod preview;
+pub mod rank_drop;
 pub mod stable;
 pub mod view;
 

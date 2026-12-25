@@ -145,6 +145,27 @@ pub fn write_songs(path: &Path, songs: &Path) -> Result<(), String> {
     file::save(path, &on_disk.settings).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
+/// Hands the game what was answered in the installer (ADR-0284): the language and the version
+/// of the documents accepted, keeping everything else on disk.
+pub fn write_setup_answers(path: &Path, language: &str, legal: u32) -> Result<(), String> {
+    let _file = FILE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut on_disk = file::load(path);
+    if on_disk.status == LoadStatus::Broken {
+        return Err(format!(
+            "{} is not valid TOML, not overwriting it",
+            path.display()
+        ));
+    }
+    let general = &mut on_disk.settings.general;
+    general.language = Some(language.to_owned());
+    general.legal_accepted = general.legal_accepted.max(legal);
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)
+            .map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
+    }
+    file::save(path, &on_disk.settings).map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
 #[cfg(test)]
 mod file_tests {
     use super::*;

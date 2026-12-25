@@ -25,14 +25,39 @@ permissions:
   contents: read
 
 jobs:
+  # The PipeWire backend is a plugin next to the binary (ADR-0205). Its bindings need the
+  # headers of PipeWire 1.0, which the older system the game is built on does not have; the
+  # plugin itself needs no newer glibc than the game.
+  pipewire:
+    name: PipeWire plugin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install build dependencies
+        timeout-minutes: 10
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpipewire-0.3-dev libclang-dev
+      - name: Install toolchain
+        run: rustup toolchain install
+      - name: Build
+        run: cargo build --release -p slam-audio-pw --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pipewire-plugin
+          path: target/release/libslam_audio_pw.so
+          if-no-files-found: error
+
   linux:
     name: AppImage
-    runs-on: ubuntu-24.04
+    needs: pipewire
+    # The oldest glibc the game starts on is the one it is built with (ADR-0284).
+    runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      # The same packages as in CI: SDL3 video drivers, D-Bus for the portal folder picker,
-      # PipeWire and libclang for its bindings.
+      # The same packages as in CI: SDL3 video drivers, D-Bus for the portal folder picker.
       - name: Install build dependencies
         timeout-minutes: 10
         run: |
@@ -42,12 +67,15 @@ jobs:
             libxi-dev libxss-dev libxtst-dev libxkbcommon-dev \
             libwayland-dev wayland-protocols libdecor-0-dev \
             libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev \
-            libdbus-1-dev libpipewire-0.3-dev libclang-dev
+            libdbus-1-dev
       - name: Install toolchain
         run: rustup toolchain install
-      # The PipeWire backend is a plugin next to the binary (ADR-0205).
       - name: Build
-        run: cargo build --release -p slam-app -p slam-audio-pw --locked
+        run: cargo build --release -p slam-app --locked
+      - uses: actions/download-artifact@v8
+        with:
+          name: pipewire-plugin
+          path: plugin
       - name: Fetch appimagetool
         run: |
           curl -fsSL -o appimagetool "$APPIMAGETOOL_URL"
@@ -64,12 +92,21 @@ jobs:
           app=SLAM.AppDir
           mkdir -p "$app/usr/bin" "$app/usr/share/doc/slam" "$app/usr/share/mime/packages"
           cp target/release/slam "$app/usr/bin/slam"
-          cp target/release/libslam_audio_pw.so "$app/usr/bin/"
+          cp plugin/libslam_audio_pw.so "$app/usr/bin/"
           # The game must start without libpipewire: only the plugin may link it.
           if readelf -d "$app/usr/bin/slam" | grep -q 'libpipewire'; then
             echo "slam links libpipewire directly" >&2
             exit 1
           fi
+          # Nor may either need a newer glibc than the oldest system the game is for has.
+          for file in "$app/usr/bin/slam" "$app/usr/bin/libslam_audio_pw.so"; do
+            needs=$(objdump -T "$file" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -n 1)
+            echo "$file needs glibc $needs"
+            if [ "$(printf '%s\n' "$needs" 2.35 | sort -V | tail -n 1)" != 2.35 ]; then
+              echo "$file does not start on Ubuntu 22.04" >&2
+              exit 1
+            fi
+          done
           cp packaging/linux/slam.desktop "$app/slam.desktop"
           cp packaging/linux/slam-mime.xml "$app/usr/share/mime/packages/slam.xml"
           cp packaging/linux/AppRun "$app/AppRun"
@@ -79,7 +116,11 @@ jobs:
           cp LICENSE THIRD_PARTY_NOTICES "$app/usr/share/doc/slam/"
           cp packaging/release-notes.md "$app/usr/share/doc/slam/README.md"
           ./scripts/release-check.sh "$app"
-          ./appimagetool --runtime-file runtime --no-appstream "$app" "SLAM-${GITHUB_REF_NAME//\//-}-x86_64.AppImage"
+          ./appimagetool --runtime-file runtime --no-appstream "$app" SLAM-x86_64.AppImage
+          # The installer is the game under another name (ADR-0284). The name with the version
+          # is what the releases up to 0.1.5-alpha look for when they update themselves.
+          cp SLAM-x86_64.AppImage SLAM-Setup-x86_64.AppImage
+          cp SLAM-x86_64.AppImage "SLAM-${GITHUB_REF_NAME//\//-}-x86_64.AppImage"
       - uses: actions/upload-artifact@v7
         with:
           name: linux
@@ -90,6 +131,12 @@ jobs:
     name: Portable zip
     runs-on: windows-latest
     timeout-minutes: 60
+    env:
+      # The C runtime inside slam.exe: no VC++ Redistributable to install (ADR-0293).
+      RUSTFLAGS: -D warnings -C target-feature=+crt-static
+      # SDL is built by CMake, which asks for the DLL runtime whatever Rust links: cl adds
+      # this after its own options, and the last one wins.
+      _CL_: /MT
     steps:
       - uses: actions/checkout@v7
       - name: Install toolchain
@@ -99,7 +146,7 @@ jobs:
       - name: Pack
         shell: bash
         run: |
-          dir="SLAM-${GITHUB_REF_NAME//\//-}-windows-x64"
+          dir="SLAM"
           mkdir "$dir"
           cp target/release/slam.exe "$dir/"
           # Symbols for the panic backtraces in logs/slam.log (ADR-0143).
@@ -107,11 +154,17 @@ jobs:
           cp LICENSE THIRD_PARTY_NOTICES "$dir/"
           cp packaging/release-notes.md "$dir/README.md"
           ./scripts/release-check.sh "$dir"
-          7z a -tzip "$dir.zip" "$dir"
+          7z a -tzip SLAM-windows-x64.zip "$dir"
+          # The name the releases up to 0.1.5-alpha look for when they update themselves.
+          cp SLAM-windows-x64.zip "SLAM-${GITHUB_REF_NAME//\//-}-windows-x64.zip"
+          # The installer is the game under its own name (ADR-0284).
+          cp target/release/slam.exe SLAM-Setup.exe
       - uses: actions/upload-artifact@v7
         with:
           name: windows
-          path: SLAM-*.zip
+          path: |
+            SLAM-*.zip
+            SLAM-Setup.exe
           if-no-files-found: error
 
   publish:
@@ -146,13 +199,13 @@ jobs:
             exit 0
           fi
           cargo build --release --locked --manifest-path tools/sign-release/Cargo.toml
-          tools/sign-release/target/release/sign-release sign SLAM-*.AppImage SLAM-*.zip
+          tools/sign-release/target/release/sign-release sign SLAM-*.AppImage SLAM-*.zip SLAM-Setup.exe
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           shopt -s nullglob
-          files=(SLAM-*.AppImage SLAM-*.zip SLAM-*.sig)
+          files=(SLAM-*.AppImage SLAM-*.zip SLAM-Setup.exe SLAM-*.sig)
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --prerelease --title "SLAM $GITHUB_REF_NAME" --notes-file packaging/release-notes.md \
             "${files[@]}"

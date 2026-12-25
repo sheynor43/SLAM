@@ -524,3 +524,51 @@ fn the_entrance_runs_on_the_frame_time() {
     // The cards have come in.
     assert!(later.0 > first.0 + 100, "{first:?} -> {later:?}");
 }
+
+/// The rank's fall and everything the blow sets going (ADR-0297), at the highest rank, which
+/// draws the most.
+#[test]
+fn the_ranks_landing_does_not_allocate() {
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(LIMITS)).unwrap();
+    let mut view = ResultsView::new(registry, Theme::default(), &labels());
+    let mut shapes = ShapeBatch::with_capacity(4096);
+    let mut text = SpriteBatch::with_capacity(8192);
+    let mut screen = Results::new(ResultsData {
+        rank: Rank::X,
+        accuracy: 1.0,
+        ..data(1)
+    });
+    let start = 5_000_000_000;
+    screen.start(start);
+    screen.set_detail(Arc::new(detail()), start);
+    let snapshot = screen.snapshot();
+    let (mut most, mut last) = (0, 0);
+    let mut frame = |ms: u64| {
+        shapes.clear();
+        text.clear();
+        view.push(
+            &mut shapes,
+            &mut text,
+            &mut glyphs,
+            1920.0,
+            1080.0,
+            &snapshot,
+            Pose::SHOWN,
+            white(),
+            start + ms * 1_000_000,
+        );
+        last = shapes.len();
+        most = most.max(last);
+    };
+    for ms in (0..4_000).step_by(20) {
+        frame(ms);
+    }
+    assert_no_alloc(|| {
+        for ms in (1_300..4_000).step_by(20) {
+            frame(ms);
+        }
+    });
+    // Against the screen at rest: little beside what the shell has room for.
+    assert!(most - last < 64, "{most} shapes, {last} at rest");
+}

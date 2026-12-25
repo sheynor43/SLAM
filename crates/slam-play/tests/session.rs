@@ -3364,6 +3364,29 @@ fn the_menu_stays_in_the_last_snapshot_after_quitting_from_it() {
     assert!(d.snapshot.menu.alpha.value_at(d.now + 5_000 * MS) > 0.9);
 }
 
+/// Quit from the pause of a practice, the menu goes out as a practice's: the bar shuts outside
+/// the play, but the menu does not take on the progress and key hints of a play without it.
+#[test]
+fn the_menu_quit_from_a_practice_stays_the_practices() {
+    let map = beatmap();
+    let mut d = practising(&map, 2_000.0);
+    d.tap(ESCAPE);
+    assert_eq!(d.state(), PlayState::Paused);
+    d.run(400);
+    assert!(d.snapshot.menu.practising);
+    // Up from Continue wraps round to Quit.
+    d.tap(82);
+    d.tap(40);
+    assert_eq!(d.state(), PlayState::Exited);
+    for _ in 0..50 {
+        d.tick(&[]);
+        assert!(
+            d.snapshot.menu.practising,
+            "the menu keeps its look on its way out"
+        );
+    }
+}
+
 /// A practice of `map` from `at`, its seek done.
 fn practising(map: &Beatmap, at: f64) -> Driver {
     practising_with(map, at, RulesProfile::Lazer)

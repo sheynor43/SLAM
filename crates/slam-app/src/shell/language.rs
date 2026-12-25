@@ -260,6 +260,7 @@ pub fn interface_views(
                 text("menu-links-github"),
                 shown_address(crate::feedback::REPO_URL),
             ),
+            (text("menu-links-support"), text("menu-links-support-note")),
         ],
         exit_hold: text("menu-exit-hold"),
         exit_release: text("menu-exit-release"),

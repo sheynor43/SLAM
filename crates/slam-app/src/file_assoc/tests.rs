@@ -289,3 +289,91 @@ mod linux {
         assert_eq!(xdg::data_home_from(env(&[])), None);
     }
 }
+
+fn state(default: Option<&str>, progids: &[&str]) -> ExtState {
+    ExtState {
+        default: default.map(str::to_owned),
+        values: default.map(|_| String::new()).into_iter().collect(),
+        subkeys: vec!["OpenWithProgids".to_owned()],
+        progids: progids.iter().map(|s| (*s).to_owned()).collect(),
+        progid_subkeys: Vec::new(),
+        readable: true,
+    }
+}
+
+#[test]
+fn nothing_is_deleted_whole_when_the_key_is_not_known_to_be_ours() {
+    let only_values = |plan: Vec<RemoveStep>| {
+        assert!(plan.iter().all(|s| matches!(s, RemoveStep::Value { .. })));
+    };
+    // A default of another type reads as none, but it is there.
+    let s = state(None, &["SLAM.slamhud"]);
+    let s = ExtState {
+        values: vec![String::new()],
+        ..s
+    };
+    only_values(removal_plan("SLAM.slamhud", "slamhud", true, &s));
+    // A key that could not be read whole.
+    let s = ExtState {
+        readable: false,
+        ..state(None, &["SLAM.slamhud"])
+    };
+    only_values(removal_plan("SLAM.slamhud", "slamhud", true, &s));
+    // A subkey of OpenWithProgids.
+    let s = ExtState {
+        progid_subkeys: vec!["x".to_owned()],
+        ..state(None, &["SLAM.slamhud"])
+    };
+    only_values(removal_plan("SLAM.slamhud", "slamhud", true, &s));
+    // Our ProgID in another case is still ours.
+    let s = state(Some("slam.SlamHud"), &["slam.slamhud"]);
+    assert!(matches!(
+        removal_plan("SLAM.slamhud", "slamhud", true, &s)[..],
+        [RemoveStep::Tree { .. }]
+    ));
+}
+
+#[test]
+fn our_own_extension_goes_whole_when_nothing_else_is_in_it() {
+    let tree = vec![RemoveStep::Tree {
+        key: ".slamhud".to_owned(),
+    }];
+    for default in [None, Some(""), Some("SLAM.slamhud")] {
+        let s = state(default, &["SLAM.slamhud"]);
+        assert_eq!(removal_plan("SLAM.slamhud", "slamhud", true, &s), tree);
+    }
+}
+
+#[test]
+fn our_own_extension_stays_when_someone_else_uses_it() {
+    let value = RemoveStep::Value {
+        key: ".slamhud\\OpenWithProgids".to_owned(),
+        name: Some("SLAM.slamhud".to_owned()),
+    };
+    let s = state(Some("Other.hud"), &["SLAM.slamhud"]);
+    assert_eq!(
+        removal_plan("SLAM.slamhud", "slamhud", true, &s),
+        vec![value.clone()]
+    );
+    let s = state(None, &["SLAM.slamhud", "Other.hud"]);
+    assert_eq!(
+        removal_plan("SLAM.slamhud", "slamhud", true, &s),
+        vec![value.clone()]
+    );
+    let mut s = state(None, &["SLAM.slamhud"]);
+    s.subkeys.push("Other".to_owned());
+    assert_eq!(
+        removal_plan("SLAM.slamhud", "slamhud", true, &s),
+        vec![value]
+    );
+}
+
+#[test]
+fn shared_extensions_only_lose_our_values() {
+    let s = state(Some("SLAM.osz"), &["SLAM.osz"]);
+    let plan = removal_plan("SLAM.osz", "osz", false, &s);
+    assert_eq!(plan.len(), 2);
+    assert!(plan.iter().all(|s| matches!(s, RemoveStep::Value { .. })));
+    let s = state(Some("osu.osz"), &["SLAM.osz"]);
+    assert_eq!(removal_plan("SLAM.osz", "osz", false, &s).len(), 1);
+}

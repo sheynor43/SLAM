@@ -124,7 +124,11 @@ enum MenuPreview {
     Idle,
     Open,
     Pressed,
-    HeldExit { elapsed_ms: u64 },
+    HeldExit {
+        elapsed_ms: u64,
+    },
+    /// The logo alone, the pointer on the tile of links turned to its last one.
+    LastLink,
 }
 
 /// What one preview shows.
@@ -179,6 +183,8 @@ enum Scene {
     },
     /// The welcome window over the main menu (ADR-0269).
     Welcome(crate::shell::WelcomePreview),
+    /// The installer's window in one of its states (ADR-0284), for 920x580.
+    Installer(usize),
     /// The window of a skin change with the default skin's circle, `at_ms` after a press
     /// that stepped `step` from another skin.
     SkinOsd {
@@ -196,6 +202,17 @@ impl Scene {
 
 /// The names of the PNGs and what they show, in the order they are drawn.
 const SCENES: &[(&str, Scene)] = &[
+    (super::installer::NAMES[0], Scene::Installer(0)),
+    (super::installer::NAMES[1], Scene::Installer(1)),
+    (super::installer::NAMES[2], Scene::Installer(2)),
+    (super::installer::NAMES[3], Scene::Installer(3)),
+    (super::installer::NAMES[4], Scene::Installer(4)),
+    (super::installer::NAMES[5], Scene::Installer(5)),
+    (super::installer::NAMES[6], Scene::Installer(6)),
+    (super::installer::NAMES[7], Scene::Installer(7)),
+    (super::installer::NAMES[8], Scene::Installer(8)),
+    (super::installer::NAMES[9], Scene::Installer(9)),
+    (super::installer::NAMES[10], Scene::Installer(10)),
     (
         "welcome-1",
         Scene::Welcome(crate::shell::WelcomePreview {
@@ -331,6 +348,13 @@ const SCENES: &[(&str, Scene)] = &[
         Scene::Menu {
             style: MenuStyle::Slam,
             state: MenuPreview::Open,
+        },
+    ),
+    (
+        "menu-support",
+        Scene::Menu {
+            style: MenuStyle::Slam,
+            state: MenuPreview::LastLink,
         },
     ),
     (
@@ -819,7 +843,7 @@ impl State {
         let (context, room, centred) = match scene {
             Scene::Menu { style, state } => {
                 let context = match state {
-                    MenuPreview::Idle => HintContext::MenuClosed {
+                    MenuPreview::Idle | MenuPreview::LastLink => HintContext::MenuClosed {
                         hold: style == MenuStyle::Slam,
                     },
                     MenuPreview::Open | MenuPreview::Pressed => HintContext::MenuOpen,
@@ -1102,6 +1126,31 @@ impl State {
                         white,
                     );
                 }
+            }
+            Scene::Installer(index) => {
+                let page = super::installer::page(index, &self.language);
+                let theme = self.views.theme;
+                let content = Arc::new(slam_ui::welcome::WelcomeContent::new(
+                    &page,
+                    Arc::clone(&self.fonts),
+                    &theme,
+                    width,
+                    height,
+                ));
+                let mut window = slam_ui::welcome::Welcome::default();
+                window.open(Arc::clone(&content), 0, &theme);
+                slam_ui::welcome::WelcomeView::new(theme).push(
+                    &mut self.shapes,
+                    &mut self.text,
+                    &mut self.glyphs,
+                    &window.frame(NOW_NS, &theme),
+                    &content,
+                    None,
+                    None,
+                    gpu.logo.as_ref(),
+                    &|_, _| None,
+                    white,
+                );
             }
             Scene::Notifications {
                 empty,
@@ -1816,7 +1865,7 @@ fn sample_menu(
     let spectrum: [f32; slam_audio::SPECTRUM_BINS] =
         std::array::from_fn(|i| 0.45 / (1.0 + i as f32 / 8.0));
     const MS: u64 = 1_000_000;
-    let open = !matches!(state, MenuPreview::Idle);
+    let open = !matches!(state, MenuPreview::Idle | MenuPreview::LastLink);
     if open {
         menu.input(MenuInput::Up, &layout, 0);
         menu.input(MenuInput::Down, &layout, 0);
@@ -1834,6 +1883,11 @@ fn sample_menu(
         } else if matches!(state, MenuPreview::Pressed) && ms == 1890 {
             let [x, y] = menu.snapshot(&layout, ms * MS).buttons[0].rect.centre();
             menu.input(MenuInput::PointerPress { x, y }, &layout, ms * MS);
+        } else if matches!(state, MenuPreview::LastLink) && ms == 1000 {
+            let [x, y] = layout.links.centre();
+            menu.input(MenuInput::PointerMove { x, y }, &layout, ms * MS);
+            // Back from the first: the last.
+            menu.input(MenuInput::Wheel { notches: -1.0 }, &layout, ms * MS);
         } else if open && ms == 1500 {
             let snapshot = menu.snapshot(&layout, ms * MS);
             let [x, y] = snapshot.buttons[0].rect.centre();

@@ -1,7 +1,6 @@
 //! The render backend, chosen once at start (ADR-0024, ADR-0080, ADR-0104, ADR-0105):
-//! OpenGL 3.3 by default, on Windows with Direct3D 11 when OpenGL cannot start; on
-//! Windows Direct3D 11 when asked for, from the settings with OpenGL 3.3 when its
-//! device or swapchain cannot be made. Scenes are generic over [`Backend`], so
+//! OpenGL 3.3, and on Windows Direct3D 11 (ADR-0294); there each of the two stands in for
+//! the other when that one cannot start. Scenes are generic over [`Backend`], so
 //! a frame runs one backend's code without a `match` or dynamic dispatch.
 
 use std::time::{Duration, Instant};
@@ -14,8 +13,8 @@ use slam_render::{Device, DeviceError, Extent, Limits};
 /// Which backend to use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Renderer {
-    /// The platform default: OpenGL 3.3 (ADR-0104), on Windows with the Direct3D 11
-    /// fallback (the settings, ADR-0105).
+    /// The platform's: on Windows Direct3D 11, with OpenGL when it cannot start (ADR-0294);
+    /// elsewhere OpenGL 3.3.
     #[default]
     Auto,
     /// OpenGL 3.3 without the fallback (the command line).
@@ -23,9 +22,9 @@ pub enum Renderer {
     /// Direct3D 11 without the fallback (the command line): failing to make it is an
     /// error.
     D3d11,
-    /// Direct3D 11 with the OpenGL fallback (the settings, ADR-0104); OpenGL where there
-    /// is no Direct3D 11.
-    PreferD3d11,
+    /// OpenGL 3.3, on Windows with Direct3D 11 when it cannot start (the settings,
+    /// ADR-0105).
+    PreferOpenGl,
 }
 
 impl Renderer {
@@ -315,9 +314,9 @@ pub trait WithBackend {
 }
 
 /// Opens a window with `window` and its surface for the backend `renderer` picks, and
-/// runs `then` with them. On Windows, with [`Renderer::Auto`] a failure to start OpenGL
-/// is logged and its window closed before Direct3D 11's opens; with
-/// [`Renderer::PreferD3d11`] the other way round.
+/// runs `then` with them. On Windows, with [`Renderer::Auto`] a failure to start Direct3D 11
+/// is logged and its window closed before OpenGL's opens; with
+/// [`Renderer::PreferOpenGl`] the other way round.
 pub fn run<W: WithBackend>(
     renderer: Renderer,
     priority: PriorityRequest,
@@ -357,7 +356,7 @@ enum Chosen<D, G> {
 }
 
 /// Opens the backend `renderer` asks for. `has_d3d11`: the platform has Direct3D 11,
-/// which [`Renderer::Auto`] falls back to and [`Renderer::PreferD3d11`] tries first.
+/// which [`Renderer::Auto`] tries first and [`Renderer::PreferOpenGl`] falls back to.
 fn choose<D, G>(
     renderer: Renderer,
     has_d3d11: bool,
@@ -367,15 +366,15 @@ fn choose<D, G>(
     match renderer {
         Renderer::OpenGl => opengl().map(Chosen::OpenGl),
         Renderer::D3d11 => d3d11().map(Chosen::D3d11),
-        Renderer::Auto | Renderer::PreferD3d11 if !has_d3d11 => opengl().map(Chosen::OpenGl),
-        Renderer::Auto => match opengl() {
+        Renderer::Auto | Renderer::PreferOpenGl if !has_d3d11 => opengl().map(Chosen::OpenGl),
+        Renderer::PreferOpenGl => match opengl() {
             Ok(opengl) => Ok(Chosen::OpenGl(opengl)),
             Err(e) => {
                 tracing::warn!("{e}; falling back to Direct3D 11");
                 d3d11().map(Chosen::D3d11)
             }
         },
-        Renderer::PreferD3d11 => match d3d11() {
+        Renderer::Auto => match d3d11() {
             Ok(d3d11) => Ok(Chosen::D3d11(d3d11)),
             Err(e) => {
                 tracing::warn!("{e}; falling back to OpenGL 3.3");
@@ -403,11 +402,11 @@ mod tests {
     }
 
     #[test]
-    fn auto_opens_opengl() {
+    fn prefer_opengl_opens_opengl() {
         for has_d3d11 in [true, false] {
             let (d, g) = (Cell::new(0), Cell::new(0));
             assert_eq!(
-                choose(Renderer::Auto, has_d3d11, ok(&d), ok(&g)),
+                choose(Renderer::PreferOpenGl, has_d3d11, ok(&d), ok(&g)),
                 Ok(Chosen::OpenGl(1))
             );
             assert_eq!(d.get(), 0);
@@ -415,57 +414,57 @@ mod tests {
     }
 
     #[test]
-    fn auto_falls_back_to_d3d11_when_opengl_fails() {
+    fn prefer_opengl_falls_back_to_d3d11_when_opengl_fails() {
         let d = Cell::new(0);
         assert_eq!(
-            choose(Renderer::Auto, true, ok(&d), failing),
+            choose(Renderer::PreferOpenGl, true, ok(&d), failing),
             Ok(Chosen::D3d11(1))
         );
     }
 
     #[test]
-    fn auto_reports_the_d3d11_failure_when_both_fail() {
+    fn prefer_opengl_reports_the_d3d11_failure_when_both_fail() {
         let d3d11 = || -> Result<u32, String> { Err("no swapchain".into()) };
         assert_eq!(
-            choose(Renderer::Auto, true, d3d11, failing),
+            choose(Renderer::PreferOpenGl, true, d3d11, failing),
             Err::<Chosen<u32, u32>, _>("no swapchain".into())
         );
     }
 
     #[test]
-    fn auto_without_d3d11_reports_the_opengl_failure() {
+    fn prefer_opengl_without_d3d11_reports_the_opengl_failure() {
         let d = Cell::new(0);
         assert_eq!(
-            choose(Renderer::Auto, false, ok(&d), failing),
+            choose(Renderer::PreferOpenGl, false, ok(&d), failing),
             Err::<Chosen<u32, u32>, _>("no context".into())
         );
         assert_eq!(d.get(), 0);
     }
 
     #[test]
-    fn prefer_d3d11_opens_d3d11() {
+    fn auto_opens_d3d11_where_there_is_one() {
         let (d, g) = (Cell::new(0), Cell::new(0));
         assert_eq!(
-            choose(Renderer::PreferD3d11, true, ok(&d), ok(&g)),
+            choose(Renderer::Auto, true, ok(&d), ok(&g)),
             Ok(Chosen::D3d11(1))
         );
         assert_eq!(g.get(), 0);
     }
 
     #[test]
-    fn prefer_d3d11_falls_back_to_opengl_when_d3d11_fails() {
+    fn auto_falls_back_to_opengl_when_d3d11_fails() {
         let g = Cell::new(0);
         assert_eq!(
-            choose(Renderer::PreferD3d11, true, failing, ok(&g)),
+            choose(Renderer::Auto, true, failing, ok(&g)),
             Ok(Chosen::OpenGl(1))
         );
     }
 
     #[test]
-    fn prefer_d3d11_uses_opengl_without_d3d11() {
+    fn auto_uses_opengl_without_d3d11() {
         let (d, g) = (Cell::new(0), Cell::new(0));
         assert_eq!(
-            choose(Renderer::PreferD3d11, false, ok(&d), ok(&g)),
+            choose(Renderer::Auto, false, ok(&d), ok(&g)),
             Ok(Chosen::OpenGl(1))
         );
         assert_eq!(d.get(), 0);

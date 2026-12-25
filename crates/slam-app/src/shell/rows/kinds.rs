@@ -99,9 +99,11 @@ impl Rows {
             Row::Sounds => RowKind::NavTo {
                 page: slam_ui::settings_screen::SOUNDS_SECTION,
             },
-            Row::FeedbackHome | Row::FeedbackBug | Row::FeedbackFeature | Row::Documents => {
-                RowKind::Tile
-            }
+            Row::FeedbackHome
+            | Row::FeedbackBug
+            | Row::FeedbackFeature
+            | Row::Documents
+            | Row::Support => RowKind::Tile,
             // The main action of the updates group.
             Row::UpdatesStatus | Row::UpdatesInstall | Row::UpdatesRestart => RowKind::Primary,
             Row::QuickSetup

@@ -253,6 +253,11 @@ impl KeyHintsView {
         self.laid = Some((context, Arc::clone(settings_key), scale));
     }
 
+    /// The line is not drawn this frame: when it comes back, it fades in again.
+    pub fn hide(&mut self) {
+        self.shown = None;
+    }
+
     /// Draws the line of `frame` in `room`, `centred` in it or from its left edge, on a
     /// window `height` pixels high. It fades in when the line changes. Nothing with the
     /// hints off.
@@ -362,6 +367,20 @@ mod tests {
         assert_eq!(fewer, 2);
         assert!(narrow < width);
         assert_eq!(place(&widths, 1.0, 10.0, &mut out), (0, 0.0));
+    }
+
+    #[test]
+    fn a_line_hidden_for_a_while_fades_in_again() {
+        let labels = HintLabel::ALL.map(|l| l.key().to_owned());
+        let mut view = KeyHintsView::new(
+            Arc::new(slam_text::FontRegistry::with_builtin()),
+            Theme::default(),
+            &labels,
+        );
+        view.shown = Some(HintContext::SongSelect);
+        view.hide();
+        // The same line again is a change: its fade starts anew.
+        assert_eq!(view.shown, None);
     }
 
     #[test]

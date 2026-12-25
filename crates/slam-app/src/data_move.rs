@@ -92,6 +92,9 @@ fn stays(name: &std::ffi::OsStr) -> bool {
         || name == "slam.toml.tmp"
         || name == crate::settings::dirs::PORTABLE_MARKER
         || MARKERS.iter().any(|marker| name == *marker)
+        // The installed game and the list of where it is (ADR-0284): shortcuts name them.
+        || name == crate::setup::APP_FOLDER
+        || name == crate::setup::INSTALLS
 }
 
 /// Everything in `root` that moves, a folder before what is in it.
@@ -448,7 +451,22 @@ fn finish_in(usual: &Dirs) -> Option<Report> {
         return None;
     };
     // Stopped after the switch, only the old files are left to delete.
-    let switched = read_pointer(usual).as_deref() == Some(&*pending.to);
+    let pointed = read_pointer(usual);
+    let switched = if is_usual(usual, &pending.to) {
+        // Only a pointer truly gone says so: an unreadable one is not.
+        let gone = pointed.is_none()
+            && fs::symlink_metadata(usual.config.join(POINTER))
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound);
+        // An earlier version wrote a pointer naming the usual folder itself: also done, and
+        // the stale pointer goes.
+        let names_it = pointed.as_deref().is_some_and(|p| is_usual(usual, p));
+        if names_it {
+            let _ = fs::remove_file(usual.config.join(POINTER));
+        }
+        gone || names_it
+    } else {
+        pointed.as_deref() == Some(&*pending.to)
+    };
     let report = if !switched && !pending.to.is_dir() {
         Report::Gone(pending.to.clone())
     } else if let Err(e) = if switched {
@@ -471,6 +489,12 @@ fn finish_in(usual: &Dirs) -> Option<Report> {
     };
     let _ = fs::remove_file(&file);
     Some(report)
+}
+
+/// Whether `folder` is the usual data folder itself.
+fn is_usual(usual: &Dirs, folder: &Path) -> bool {
+    let whole = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    whole(folder) == whole(&usual.data)
 }
 
 /// Copies what changed since the game copied the data, takes out what it deleted since, and
@@ -500,7 +524,15 @@ fn switch(usual: &Dirs, pending: &mut Pending) -> io::Result<()> {
     settle(to, made)?;
     let pointer = usual.config.join(POINTER);
     let before = fs::read(&pointer).ok();
-    write(&pointer, format!("{}\n", to.display()).as_bytes())?;
+    if is_usual(usual, to) {
+        // Back in the usual folder: no pointer is the way to say so.
+        match fs::remove_file(&pointer) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    } else {
+        write(&pointer, format!("{}\n", to.display()).as_bytes())?;
+    }
     if cfg!(unix)
         && let Err(e) = fs::File::open(&usual.config).and_then(|dir| dir.sync_all())
     {

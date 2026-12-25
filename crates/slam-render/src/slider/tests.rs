@@ -241,10 +241,11 @@ mod renderer {
         }
     }
 
-    #[test]
-    fn draws_the_prepass_then_the_composite() {
+    /// What draws one body, with its own rectangle cleared or the whole target, and how many
+    /// times the whole target was.
+    fn passes(own_rectangle: bool) -> (Vec<Call>, u32) {
         let mut d = Fake::default();
-        let mut r = SliderRenderer::new(&mut d, 2).unwrap();
+        let mut r = SliderRenderer::with_clear(&mut d, 2, own_rectangle).unwrap();
         let buffer = r
             .upload(&mut d, &mesh(&[[0.0, 0.0], [10.0, 0.0]]))
             .unwrap()
@@ -259,25 +260,37 @@ mod renderer {
         ));
         r.begin_frame(&mut d, Extent::new(100, 100)).unwrap();
         d.log.clear();
+        (d.target_passes, d.whole_clears) = (0, 0);
         r.draw(&mut d, &buffer, &draw(&p, &g), None).unwrap();
-        let draws: Vec<_> = d
+        assert_eq!(d.target_passes, 1);
+        let whole_clears = d.whole_clears;
+        let draws = d
             .draws()
             .into_iter()
             .filter(|c| matches!(c, Call::Pipeline(_) | Call::DrawIndexed(_)))
             .collect();
-        assert_eq!(
-            draws,
-            [
-                Call::Pipeline(Blend::Max),
-                Call::DrawIndexed(6),
-                Call::Pipeline(Blend::Alpha),
-                Call::DrawIndexed(6),
-            ]
-        );
         r.release(&mut d, buffer);
         r.destroy(&mut d);
         assert!(d.live_buffers.is_empty());
         assert!(d.live_pipelines.is_empty());
+        (draws, whole_clears)
+    }
+
+    #[test]
+    fn draws_the_prepass_then_the_composite() {
+        let body = [
+            Call::Pipeline(Blend::Max),
+            Call::DrawIndexed(6),
+            Call::Pipeline(Blend::Alpha),
+            Call::DrawIndexed(6),
+        ];
+        assert_eq!(passes(false), (body.to_vec(), 1));
+        // Zeroes over the body's rectangle first, instead of a whole-target clear.
+        let clear = [Call::Pipeline(Blend::Replace), Call::DrawIndexed(6)];
+        let (own, whole_clears) = passes(true);
+        assert_eq!(whole_clears, 0);
+        assert_eq!(own[..2], clear);
+        assert_eq!(own[2..], body);
     }
 
     #[test]
@@ -384,12 +397,16 @@ mod renderer {
 
     #[test]
     fn creation_failures_free_what_was_made() {
-        for n in 0..8 {
-            let mut d = Fake::failing_after(n);
-            if SliderRenderer::new(&mut d, 2).is_err() {
+        // Two pipelines, or three, two buffers and a ring of four.
+        for (own_rectangle, made) in [(false, 8), (true, 9)] {
+            for n in 0..made {
+                let mut d = Fake::failing_after(n);
+                assert!(SliderRenderer::with_clear(&mut d, 2, own_rectangle).is_err());
                 assert!(d.live_buffers.is_empty(), "after {n}");
                 assert!(d.live_pipelines.is_empty(), "after {n}");
             }
+            let mut d = Fake::failing_after(made);
+            assert!(SliderRenderer::with_clear(&mut d, 2, own_rectangle).is_ok());
         }
     }
 }
@@ -409,4 +426,23 @@ fn nan_end_point_keeps_finite_bounds() {
     );
     assert_eq!(m.length(), 1.0);
     assert_eq!(m.clipped(0.0, 1.0).count(), 1);
+}
+
+#[test]
+fn the_clear_reaches_two_target_pixels_past_the_body() {
+    use crate::hal::Extent;
+    use crate::sprite::Projection;
+    // One path unit a pixel: two units.
+    let pixels = Projection::pixels(Extent::new(100, 100));
+    let margin = super::render::clear_margin(&pixels.0, Extent::new(100, 100));
+    assert!((margin - 2.0).abs() < 1e-4, "{margin}");
+    // Shrunk to half along one axis: two pixels there are four path units.
+    let mut squeezed = pixels.0;
+    squeezed[5] *= 0.5;
+    let margin = super::render::clear_margin(&squeezed, Extent::new(100, 100));
+    assert!((margin - 4.0).abs() < 1e-4, "{margin}");
+    assert_eq!(
+        super::render::clear_margin(&[0.0; 16], Extent::new(100, 100)),
+        0.0
+    );
 }

@@ -128,7 +128,11 @@ fn page(step: usize) -> Page {
         steps: [
             "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
         ]
-        .map(String::from),
+        .map(String::from)
+        .into(),
+        frame: Frame::Welcome,
+        closable: true,
+        action: Action::Primary,
         subtitle: "Quick setup".into(),
         again: "Open again: the settings".into(),
         title: "A title".into(),
@@ -161,7 +165,7 @@ fn opened(step: usize) -> (Welcome, Arc<WelcomeContent>) {
 fn click(welcome: &mut Welcome, hit: Hit) -> Option<WelcomeEvent> {
     let at = welcome.content().unwrap().place_of(hit).unwrap();
     welcome.press(at, SECOND);
-    welcome.release(at)
+    welcome.release(at, SECOND)
 }
 
 #[test]
@@ -219,7 +223,7 @@ fn a_press_let_go_elsewhere_does_nothing() {
     let (mut welcome, content) = opened(0);
     welcome.press(content.place_of(Hit::Control(2)).unwrap(), 0);
     let elsewhere = content.place_of(Hit::Next).unwrap();
-    assert_eq!(welcome.release(elsewhere), None);
+    assert_eq!(welcome.release(elsewhere, SECOND), None);
 }
 
 #[test]
@@ -233,7 +237,7 @@ fn a_slider_follows_the_pointer_past_its_ends() {
     let (to, done) = slid(welcome.press([x, y], 0));
     assert!((to - 0.5).abs() < 0.01 && !done);
     assert_eq!(slid(welcome.pointer([-50.0, 0.0], 1)), (0.0, false));
-    assert_eq!(slid(welcome.release([5000.0, y])), (1.0, true));
+    assert_eq!(slid(welcome.release([5000.0, y], 1)), (1.0, true));
     assert_eq!(welcome.pointer([x, y], 2), None);
 }
 
@@ -334,7 +338,7 @@ fn closed_it_takes_nothing() {
     welcome.close(SECOND, &theme);
     let at = content.place_of(Hit::Next).unwrap();
     assert_eq!(welcome.press(at, SECOND), None);
-    assert_eq!(welcome.release(at), None);
+    assert_eq!(welcome.release(at, SECOND), None);
     assert!(welcome.shows(SECOND, &theme), "it goes");
     assert!(!welcome.shows(2 * SECOND, &theme));
 }
@@ -483,3 +487,5 @@ fn only_the_words_change_from_section_to_section() {
     assert_eq!((other.blocks[1], other.blocks[2]), (1.0, 0.0));
     assert_eq!(other.swap, Some((Swapped::Words, 0.0, 1.0)));
 }
+
+mod installer;

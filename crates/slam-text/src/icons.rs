@@ -694,11 +694,13 @@ pub enum Icon {
     Title,
     /// Five-pointed star, outlined.
     Star,
+    /// A heart: support for the project.
+    Heart,
 }
 
 impl Icon {
     /// Every icon, by glyph id.
-    pub const ALL: [Icon; 69] = [
+    pub const ALL: [Icon; 70] = [
         Icon::Audio,
         Icon::Offset,
         Icon::Keys,
@@ -768,6 +770,7 @@ impl Icon {
         Icon::User,
         Icon::Title,
         Icon::Star,
+        Icon::Heart,
     ];
 
     /// The glyph id of this icon.
@@ -915,6 +918,10 @@ impl Icon {
                 }
             }
             Icon::ChevronRight => c.path("M9 6l6 6-6 6"),
+            Icon::Heart => c.path(concat!(
+                "M12 20.5C8.5 17.7 3 13.6 3 8.9C3 6.1 5.1 4 7.7 4C9.5 4 11.1 5 12 6.6",
+                "C12.9 5 14.5 4 16.3 4C18.9 4 21 6.1 21 8.9C21 13.6 15.5 17.7 12 20.5Z"
+            )),
         }
         c
     }

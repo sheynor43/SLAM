@@ -239,3 +239,126 @@ fn unlimited_and_back_restarts_schedule() {
     assert!(!w.resynced);
     assert_eq!(w.deadline_ns, before + 1_000_000);
 }
+
+#[test]
+fn an_adaptive_spin_grows_with_a_late_sleep_and_keeps_deadlines() {
+    let mut l = limiter(1000.0);
+    l.set_spin(Spin::Adaptive);
+    assert_eq!(l.spin_threshold_ns(), DEFAULT_SPIN_THRESHOLD_NS);
+    // The sleep wakes 300 us after its target: with the default spin it would be late.
+    l.timer.oversleep_ns = 300_000;
+    let first = l.wait();
+    assert_eq!(first.lateness_ns(), 100_000, "the first sleep is late once");
+    assert!(l.spin_threshold_ns() >= 300_000 + ADAPTIVE_SPIN_MARGIN_NS);
+    for _ in 0..100 {
+        assert_eq!(l.wait().lateness_ns(), 0);
+    }
+}
+
+#[test]
+fn an_adaptive_spin_fades_back_and_stays_in_its_bounds() {
+    let mut l = limiter(100.0);
+    l.set_spin(Spin::Adaptive);
+    // Coarse fake reads keep thousands of spun frames quick.
+    l.timer.read_step_ns = 10_000;
+    l.timer.oversleep_ns = ADAPTIVE_SPIN_MAX_NS - ADAPTIVE_SPIN_MARGIN_NS;
+    l.wait();
+    assert_eq!(l.spin_threshold_ns(), ADAPTIVE_SPIN_MAX_NS);
+    // On time again: over 20 s, ten time constants, the spin fades to the default.
+    l.timer.oversleep_ns = 0;
+    for _ in 0..2_000 {
+        l.wait();
+    }
+    assert_eq!(l.spin_threshold_ns(), DEFAULT_SPIN_THRESHOLD_NS);
+}
+
+#[test]
+fn a_fixed_spin_does_not_follow_the_sleep() {
+    let mut l = limiter(1000.0);
+    l.set_spin_threshold_ns(200_000);
+    l.timer.oversleep_ns = 300_000;
+    for _ in 0..10 {
+        assert_eq!(l.wait().lateness_ns(), 100_000);
+    }
+    assert_eq!(l.spin_threshold_ns(), 200_000);
+}
+
+#[test]
+fn the_spin_adapts_by_default_on_windows_only() {
+    let expected = if cfg!(windows) {
+        Spin::Adaptive
+    } else {
+        Spin::Fixed(DEFAULT_SPIN_THRESHOLD_NS)
+    };
+    assert_eq!(Spin::platform_default(), expected);
+    assert_eq!(limiter(1000.0).spin(), expected);
+}
+
+#[test]
+fn an_adaptive_spin_longer_than_the_frame_still_comes_back_to_sleeping() {
+    let mut l = limiter(500.0);
+    l.set_spin(Spin::Adaptive);
+    l.timer.read_step_ns = 1_000;
+    // One sleep 900 us late: the busy-wait becomes longer than what the frame's work
+    // (1.3 of its 2 ms) leaves, so the limiter stops sleeping and has nothing to measure.
+    l.timer.oversleep_ns = 900_000;
+    l.wait();
+    l.timer.oversleep_ns = 0;
+    assert!(l.spin_threshold_ns() > 900_000);
+    let slept = |l: &FrameLimiter<FakeTimer>| l.timer().sleeps.len();
+    let before = slept(&l);
+    for _ in 0..200 {
+        l.timer.advance(1_300_000);
+        l.wait();
+    }
+    assert_eq!(slept(&l), before, "spinning whole frames for now");
+    // It fades with time all the same: the limiter sleeps again and the spin settles.
+    for _ in 0..6_000 {
+        l.timer.advance(1_300_000);
+        l.wait();
+    }
+    assert!(slept(&l) > before + 1_000);
+    assert_eq!(l.spin_threshold_ns(), DEFAULT_SPIN_THRESHOLD_NS);
+}
+
+#[test]
+fn a_sleep_later_than_a_frame_is_not_the_timer() {
+    let mut l = limiter(100.0);
+    l.set_spin(Spin::Adaptive);
+    l.timer.read_step_ns = 10_000;
+    // The thread put aside for 50 ms, five frames.
+    l.timer.oversleep_ns = 50_000_000;
+    l.wait();
+    assert_eq!(l.spin_threshold_ns(), DEFAULT_SPIN_THRESHOLD_NS);
+}
+
+#[test]
+fn a_coarse_or_interrupted_sleep_does_not_start_a_long_spin() {
+    // A sleep with the system tick (no high-resolution timer) wakes milliseconds late,
+    // shorter than a 60 Hz frame but longer than any busy-wait could cover.
+    let mut l = limiter(60.0);
+    l.set_spin(Spin::Adaptive);
+    l.timer.read_step_ns = 10_000;
+    l.timer.oversleep_ns = 13_000_000;
+    l.wait();
+    assert_eq!(l.spin_threshold_ns(), DEFAULT_SPIN_THRESHOLD_NS);
+    // At 1000 Hz, a sleep late by more than half a frame is the thread put aside.
+    let mut l = limiter(1000.0);
+    l.set_spin(Spin::Adaptive);
+    l.timer.read_step_ns = 1_000;
+    l.timer.oversleep_ns = 600_000;
+    l.wait();
+    assert_eq!(l.spin_threshold_ns(), DEFAULT_SPIN_THRESHOLD_NS);
+}
+
+#[test]
+fn a_new_rate_forgets_the_late_wake_ups() {
+    let mut l = limiter(100.0);
+    l.set_spin(Spin::Adaptive);
+    l.timer.read_step_ns = 10_000;
+    l.timer.oversleep_ns = 1_000_000;
+    l.wait();
+    assert!(l.spin_threshold_ns() > DEFAULT_SPIN_THRESHOLD_NS);
+    l.set_mode(LimiterMode::Hz(1000.0)).unwrap();
+    assert_eq!(l.spin_threshold_ns(), DEFAULT_SPIN_THRESHOLD_NS);
+}

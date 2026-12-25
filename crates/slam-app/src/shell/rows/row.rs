@@ -313,6 +313,8 @@ pub enum Row {
     /// Whether SLAM opens osu! files by double click; registers or removes the OS
     /// associations when the panel closes (ADR-0204).
     FileAssociations,
+    /// Opens the page for donations; the last of the screen (ADR-0296).
+    Support,
     /// Whether SLAM looks for a newer version at start (ADR-0185).
     UpdatesCheck,
     /// Which releases are offered (ADR-0185).
@@ -333,7 +335,7 @@ pub enum Row {
 }
 
 impl Row {
-    pub const ALL: [Row; 200] = [
+    pub const ALL: [Row; 201] = [
         Row::QuickSetup,
         Row::OpenDataFolder,
         Row::MoveDataFolder,
@@ -526,6 +528,7 @@ impl Row {
         Row::Documents,
         Row::DiscordPresence,
         Row::FileAssociations,
+        Row::Support,
         Row::UpdatesCheck,
         Row::UpdatesChannel,
         Row::UpdatesVersion,
@@ -543,6 +546,7 @@ impl Row {
             Row::FeedbackHome => Some(Kind::Github),
             Row::FeedbackBug => Some(Kind::Bug),
             Row::FeedbackFeature => Some(Kind::Feature),
+            Row::Support => Some(Kind::Support),
             Row::UpdatesPage => Some(Kind::Releases),
             _ => None,
         }
@@ -635,6 +639,7 @@ impl Row {
             | Row::UpdatesRestart
             | Row::UpdatesPage
             | Row::FeedbackHome
+            | Row::Support
             | Row::Documents
             // The other look is not there yet (ADR-0282).
             | Row::UiStyle
@@ -780,6 +785,7 @@ impl Row {
             Row::FeedbackFeature => Icon::Mods,
             Row::FeedbackHome => Icon::Branch,
             Row::Documents => Icon::File,
+            Row::Support => Icon::Heart,
             _ => return None,
         };
         Some(ButtonIcon::Msdf(icon))
@@ -999,6 +1005,7 @@ impl Row {
                 "settings-group-links"
             }
             Row::DiscordPresence | Row::FileAssociations => "settings-group-integration",
+            Row::Support => "settings-group-support",
             Row::UpdatesCheck
             | Row::UpdatesChannel
             | Row::UpdatesVersion
@@ -1210,7 +1217,8 @@ impl Row {
             | Row::FeedbackBug
             | Row::FeedbackFeature
             | Row::DiscordPresence
-            | Row::FileAssociations => section::FEEDBACK,
+            | Row::FileAssociations
+            | Row::Support => section::FEEDBACK,
         }
     }
 
@@ -1401,6 +1409,7 @@ impl Row {
             Row::SongsFolder => "settings-library-songs-folder",
             Row::FeedbackHome => "settings-feedback-home",
             Row::Documents => "settings-feedback-documents",
+            Row::Support => "settings-feedback-support",
             Row::FeedbackBug => "settings-feedback-bug",
             Row::FeedbackFeature => "settings-feedback-feature",
             Row::DiscordPresence => "settings-feedback-discord",

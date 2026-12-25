@@ -937,10 +937,10 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             }
         }
         // The screens' layers and the settings panel's.
-        // Six a screen, the flying logo, the toolbar's two, the notification centre and the
-        // settings panel's, the welcome window.
+        // Six a screen, the key hints, the flying logo, the toolbar's two, the notification
+        // centre and the settings panel's, the welcome window.
         const DRAW_LAYERS: usize =
-            6 * MAX_LAYERS + 1 + 2 + 2 + 1 + crate::panel_layers::PANEL_LAYER_COUNT;
+            6 * MAX_LAYERS + 1 + 1 + 2 + 2 + 1 + crate::panel_layers::PANEL_LAYER_COUNT;
         let mut ends = [(0_u32, 0_u32, false); DRAW_LAYERS];
         let mut clips: [Option<ScissorRect>; DRAW_LAYERS] = [None; DRAW_LAYERS];
         let mut layers = 0;
@@ -1533,6 +1533,54 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, play);
             layers += 1;
         }
+        // The key hints of the screen go with it: aside under the notification centre and
+        // the settings panel, and under their backdrops (ADR-0290).
+        let on_songs = matches!(
+            snapshot.layers.iter().flatten().last().map(|l| &l.view),
+            Some(ScreenView::SongSelect(_))
+        );
+        // The mod select panel lies over the footer while it leaves too: the line waits.
+        let under_mods = on_songs && self.song_select.mods_panel_shown(info.wait.woke_ns);
+        if let Some((room, centred)) =
+            hint_room(snapshot, &self.theme, width, height).filter(|_| !under_mods)
+        {
+            let from = (self.shapes.len(), self.text.len());
+            // The selected mods come first on the song select's footer.
+            let room = if on_songs {
+                self.song_select.after_signs(room)
+            } else {
+                room
+            };
+            self.key_hints.push(
+                &mut self.shapes,
+                &mut self.text,
+                &mut self.glyphs,
+                &snapshot.hints,
+                room,
+                centred,
+                height,
+                info.wait.woke_ns,
+                r.white,
+            );
+            if snapshot.aside != 0.0 {
+                let map = Affine {
+                    tx: snapshot.aside * width,
+                    ..Affine::IDENTITY
+                };
+                self.shapes.transform_from(from.0, &map, [1.0; 4]);
+                // Glyphs on whole pixels, as the menu sets its own.
+                let snapped = Affine {
+                    tx: map.tx.round(),
+                    ..map
+                };
+                self.text.transform_from(from.1, &snapped, [1.0; 4]);
+            }
+            ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);
+            layers += 1;
+        } else {
+            // Not drawn now (a panel over it, a transition): it fades in when it returns.
+            self.key_hints.hide();
+        }
         // The logo flying between screens, over both (ADR-0210): it beats with the music
         // of whichever of them has a logo, the song select's first.
         if let (Some(place), Some(art)) = (snapshot.logo_flight, r.logo.as_ref()) {
@@ -1750,30 +1798,6 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 &mut self.glyphs,
                 &mut self.settings,
                 pin,
-                height,
-                info.wait.woke_ns,
-                r.white,
-            );
-        }
-        // The key hints of the screen, under the overlays.
-        if let Some((room, centred)) = hint_room(snapshot, &self.theme, width, height) {
-            // The selected mods come first on the song select's footer.
-            let on_songs = matches!(
-                snapshot.layers.iter().flatten().last().map(|l| &l.view),
-                Some(ScreenView::SongSelect(_))
-            );
-            let room = if on_songs {
-                self.song_select.after_signs(room)
-            } else {
-                room
-            };
-            self.key_hints.push(
-                &mut self.shapes,
-                &mut self.text,
-                &mut self.glyphs,
-                &snapshot.hints,
-                room,
-                centred,
                 height,
                 info.wait.woke_ns,
                 r.white,

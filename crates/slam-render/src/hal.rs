@@ -674,6 +674,11 @@ pub trait Device {
     type Pipeline;
     type RenderTarget;
 
+    /// Whether clearing the whole of a render target costs no more than drawing over the
+    /// part of it that is used: true on OpenGL, false on Direct3D 11 (ADR-0295, measured
+    /// with slider bodies).
+    const WHOLE_CLEAR_IS_CHEAP: bool = true;
+
     fn limits(&self) -> Limits;
 
     /// Creates a texture, optionally filled with `data` (see [`TextureDesc::validate`]).

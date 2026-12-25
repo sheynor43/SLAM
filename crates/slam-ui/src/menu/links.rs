@@ -1,5 +1,5 @@
-//! The tile of the project's links at the bottom left of the main menu: the site and the
-//! sources take turns in it. The pointer on it holds it and lifts it, a click opens the
+//! The tile of the project's links at the bottom left of the main menu: the site, the
+//! sources and the way to support it take turns in it. The pointer on it holds it and lifts it, a click opens the
 //! link shown, the wheel over it or a click on a dot changes it.
 //!
 //! [`Carousel`] is the update side, [`LinksSnapshot`] what the draw side shows. Neither
@@ -14,11 +14,13 @@ use crate::theme::{Theme, typography::units};
 pub enum MenuLink {
     Site,
     Github,
+    /// Where the project can be given money.
+    Support,
 }
 
 impl MenuLink {
     /// In the order they take turns.
-    pub const ALL: [MenuLink; 2] = [MenuLink::Site, MenuLink::Github];
+    pub const ALL: [MenuLink; 3] = [MenuLink::Site, MenuLink::Github, MenuLink::Support];
 }
 
 /// The tile's sizes, in the menu's points: the mockup's pixels at 1080p.

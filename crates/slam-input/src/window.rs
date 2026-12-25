@@ -29,10 +29,11 @@ use sdl3_sys::video::{
     SDL_CreateWindow, SDL_DestroyWindow, SDL_DisplayID, SDL_GetCurrentVideoDriver,
     SDL_GetDisplayForWindow, SDL_GetWindowBordersSize, SDL_GetWindowFlags, SDL_GetWindowID,
     SDL_GetWindowPosition, SDL_GetWindowSize, SDL_GetWindowSizeInPixels, SDL_HideWindow,
-    SDL_RaiseWindow, SDL_RestoreWindow, SDL_SetWindowFullscreen, SDL_ShowWindow,
-    SDL_WINDOW_FULLSCREEN, SDL_WINDOW_HIDDEN, SDL_WINDOW_HIGH_PIXEL_DENSITY,
-    SDL_WINDOW_INPUT_FOCUS, SDL_WINDOW_MAXIMIZED, SDL_WINDOW_MINIMIZED, SDL_WINDOW_MOUSE_FOCUS,
-    SDL_WINDOW_OCCLUDED, SDL_WINDOW_OPENGL, SDL_WINDOW_RESIZABLE, SDL_Window, SDL_WindowFlags,
+    SDL_RaiseWindow, SDL_RestoreWindow, SDL_SetWindowFullscreen, SDL_SetWindowMinimumSize,
+    SDL_SetWindowResizable, SDL_ShowWindow, SDL_WINDOW_FULLSCREEN, SDL_WINDOW_HIDDEN,
+    SDL_WINDOW_HIGH_PIXEL_DENSITY, SDL_WINDOW_INPUT_FOCUS, SDL_WINDOW_MAXIMIZED,
+    SDL_WINDOW_MINIMIZED, SDL_WINDOW_MOUSE_FOCUS, SDL_WINDOW_OCCLUDED, SDL_WINDOW_OPENGL,
+    SDL_WINDOW_RESIZABLE, SDL_Window, SDL_WindowFlags,
 };
 
 use crate::clipboard::{CLIPBOARD_CODE, Clipboard, Shared as ClipboardShared};
@@ -303,6 +304,41 @@ impl RaiseHandle {
             user: SDL_UserEvent {
                 r#type: self.wake_event,
                 code: RAISE_CODE,
+                ..Default::default()
+            },
+        };
+        // SAFETY: SDL is initialised while `alive` is set, and the window's drop
+        // waits for this lock before shutting SDL down. SDL_PushEvent is thread-safe.
+        unsafe { SDL_PushEvent(&mut event) }
+    }
+}
+
+/// The `code` of a wake event that lets the window be resized ([`FreeSizeHandle`]). The codes
+/// of one event: 1 raise, 2 clipboard, 3 overlay, 4 quit, 5 this.
+const FREE_SIZE_CODE: i32 = 5;
+
+/// Lets a window opened with [`InputWindow::fix_size`] be resized, from any thread.
+/// Outliving the window is harmless.
+#[derive(Clone)]
+pub struct FreeSizeHandle {
+    alive: Arc<Mutex<bool>>,
+    wake_event: u32,
+}
+
+impl FreeSizeHandle {
+    /// Queues the request. Returns whether it was queued. Takes a lock: not for hot paths.
+    pub fn request(&self) -> bool {
+        if self.wake_event == 0 {
+            return false;
+        }
+        let alive = self.alive.lock().unwrap_or_else(PoisonError::into_inner);
+        if !*alive {
+            return false;
+        }
+        let mut event = SDL_Event {
+            user: SDL_UserEvent {
+                r#type: self.wake_event,
+                code: FREE_SIZE_CODE,
                 ..Default::default()
             },
         };
@@ -754,6 +790,23 @@ impl InputWindow {
             Ok(())
         } else {
             Err(WindowError::Fullscreen(sdl_error()))
+        }
+    }
+
+    /// Keeps the window at the size it has until the handle returned says otherwise; it then
+    /// shrinks no further than `least`, in points. Tiling compositors choose when a window
+    /// appears, and show one of a fixed size floating: free it after its first frames.
+    /// Call before [`InputWindow::run`].
+    pub fn fix_size(&mut self, least: [i32; 2]) -> FreeSizeHandle {
+        // SAFETY: `window` is valid and this is the thread that initialised SDL. On failure
+        // the window can be resized from the start, which its content follows.
+        unsafe {
+            SDL_SetWindowMinimumSize(self.window, least[0], least[1]);
+            SDL_SetWindowResizable(self.window, false);
+        }
+        FreeSizeHandle {
+            alive: Arc::clone(&self.alive),
+            wake_event: self.wake_event,
         }
     }
 
@@ -1375,6 +1428,10 @@ impl InputWindow {
                         }
                         SDL_RaiseWindow(self.window);
                     }
+                } else if unsafe { event.user.code } == FREE_SIZE_CODE {
+                    // SAFETY: `self.window` is valid; this is the thread that owns it.
+                    // On failure the window keeps its size.
+                    unsafe { SDL_SetWindowResizable(self.window, true) };
                 }
                 continue;
             }

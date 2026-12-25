@@ -18,7 +18,7 @@ use super::board::{
 };
 use super::misses::{MissReason, facts};
 use super::pen::{Pen, fill_template};
-use super::{ResultsData, StatKind, write_accuracy, write_grouped};
+use super::{ResultsData, StatKind, rank_drop, write_accuracy, write_grouped};
 use crate::menu::Rect;
 use crate::menu::view::{Face, Line, Typesetter};
 use crate::settings_screen::icons::Icon;
@@ -885,6 +885,11 @@ impl BoardView {
                 pen.text.transform_from(first.1, &map, [1.0; 4]);
             }
         };
+        // The rank's blow nudges the panels; the bar at the window's edge stays (ADR-0297).
+        let nudge = entrance
+            .rank
+            .shake(data.rank, theme.animations)
+            .map(|d| d * s);
         // The left column slides in and out on its own (ADR-0249).
         let left = results_part(stage, ResultsPart::Left, Card::COUNT);
         if left.opacity > 0.0 {
@@ -892,7 +897,12 @@ impl BoardView {
             pen.alpha = opacity * left.opacity;
             pen.panel(&layout.left, pane, 18.0);
             self.push_left(&mut pen, layout, data, detail, entrance);
-            shift(&mut pen, first, left.dx * window[0], left.dy * window[1]);
+            shift(
+                &mut pen,
+                first,
+                left.dx * window[0] + nudge[0],
+                left.dy * window[1] + nudge[1],
+            );
         }
         // The cards rise one after another, and leave the other way round.
         for (i, card) in Card::ALL.into_iter().enumerate() {
@@ -910,8 +920,8 @@ impl BoardView {
             shift(
                 &mut pen,
                 first,
-                away.dx * window[0],
-                lift + away.dy * window[1],
+                away.dx * window[0] + nudge[0],
+                lift + away.dy * window[1] + nudge[1],
             );
         }
         let bar = results_part(stage, ResultsPart::Bar, Card::COUNT);
@@ -946,6 +956,20 @@ impl BoardView {
         // Stars, difficulty, mods; the mapper at the right.
         let row_h = 28.0 * s;
         let mid = y + row_h / 2.0;
+        // The ring under it: its rays shine from behind everything here.
+        let ring = 210.0 * s;
+        let centre = [x0 + ring / 2.0, y + row_h + 18.0 * s + ring / 2.0];
+        let stroke = 14.0 * s;
+        let shown = data.accuracy * f64::from(entrance.fill);
+        let gauge = rank_drop::Ring {
+            centre,
+            radius: ring / 2.0 - stroke / 2.0,
+            stroke,
+            accuracy: shown as f32,
+            fill: entrance.fill,
+            colour: board::ring_colour(shown, entrance.fill, data.rank, &t),
+        };
+        rank_drop::push_rays(pen, &gauge, data.rank, &entrance.rank);
         let mut x = x0;
         if let Some(stars) = self.star_value {
             // The song select's pill, in the theme's reference units.
@@ -1013,58 +1037,7 @@ impl BoardView {
             pen.right(&self.mapped, x1, mid, dim);
         }
         y += row_h + 18.0 * s;
-        // The ring with the rank, the score at its right.
-        let ring = 210.0 * s;
-        let centre = [x0 + ring / 2.0, y + ring / 2.0];
-        let stroke = 14.0 * s;
-        let radius = ring / 2.0 - stroke / 2.0;
-        pen.ring(centre, ring / 2.0, stroke, faded(t.bg[3], 0.9));
-        for tick in board::RANK_TICKS {
-            let turn = tick as f32;
-            let angle = std::f32::consts::TAU * turn;
-            let (sin, cos) = angle.sin_cos();
-            let inner = radius + stroke * 0.7;
-            let outer = radius + stroke * 1.15;
-            pen.segment(
-                [centre[0] + inner * sin, centre[1] - inner * cos],
-                [centre[0] + outer * sin, centre[1] - outer * cos],
-                2.0 * s,
-                faded(t.text, 0.45),
-            );
-        }
-        let shown = data.accuracy * f64::from(entrance.fill);
-        let colour = board::ring_colour(shown, entrance.fill, data.rank, &t);
-        if shown > 0.0 {
-            pen.glow(
-                centre,
-                radius,
-                14.0 * s,
-                faded(colour, 0.25 * entrance.fill),
-            );
-            pen.arc(centre, radius, stroke, 0.0, shown as f32, colour, true);
-        }
-        if entrance.rank > 0.0 {
-            let drop = 1.0 + 0.6 * (1.0 - crate::anim::ease_out_back(entrance.rank));
-            let letter = board::rank_colour(data.rank, &t);
-            let alpha = pen.alpha;
-            pen.alpha = alpha * entrance.rank.min(1.0);
-            let first = (pen.shapes.len(), pen.text.len());
-            pen.centred(&self.rank, centre, letter);
-            if drop != 1.0 {
-                let map = slam_render::sprite::Affine::about(centre, drop, 0.0, [0.0, 0.0]);
-                pen.shapes.transform_from(first.0, &map, [1.0; 4]);
-                pen.text.transform_from(first.1, &map, [1.0; 4]);
-            }
-            pen.alpha = alpha;
-            if entrance.flash > 0.0 {
-                pen.glow(
-                    centre,
-                    radius,
-                    40.0 * s * entrance.flash,
-                    faded(letter, 0.5 * entrance.flash),
-                );
-            }
-        }
+        // The score at the ring's right.
         let sx = x0 + ring + 24.0 * s;
         let mut sy = centre[1] - 50.0 * s;
         pen.line(&self.score, [sx, sy], t.text);
@@ -1160,6 +1133,8 @@ impl BoardView {
             pen.right(&row.value, lx + half, cy, t.text);
         }
         let _ = dimmer;
+        // Over the tiles: the blow knocks the ring about and sends its waves across them.
+        rank_drop::push(pen, &gauge, data.rank, &self.rank, &entrance.rank);
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -63,9 +63,12 @@ const _: () = assert!(slam_play::hud::MAX_HUD_SHAPES < MAX_SPRITES / 4);
 /// nearly every element requests about 260, and a full queue fails the preparation if the
 /// loader thread has not drained some yet.
 const TEXTURE_REQUEST_CAPACITY: usize = 1024;
-/// Textures of a play: atlas pages of the skin and the glyphs, and images too large for a
-/// page.
-const MAX_TEXTURES: usize = 64 + slam_play::sliders::MAX_ANIMATION_FRAMES;
+/// Textures of a play: atlas pages of the skin and the glyphs, and images of their own: too
+/// large for a page, or finding the atlas full (ADR-0291). The play's loaders hold at most
+/// `TEXTURE_REQUEST_CAPACITY` images, so even a skin that misses the atlas whole fits and
+/// the draw thread never grows the set.
+const MAX_TEXTURES: usize =
+    64 + slam_play::sliders::MAX_ANIMATION_FRAMES + TEXTURE_REQUEST_CAPACITY;
 /// Glyph sprites of one frame: the HUD's numbers and the skip button.
 const MAX_GLYPH_SPRITES: usize = 256;
 /// Gameplay menu and the FPS counter's backing.
@@ -723,6 +726,7 @@ pub fn prepare_with_huds(
 ) -> Result<(Prepared, HudMaker), String> {
     let config = TextureLoaderConfig {
         request_capacity: TEXTURE_REQUEST_CAPACITY,
+        max_textures: TEXTURE_REQUEST_CAPACITY as u32,
         ..TextureLoaderConfig::new(limits)
     };
     let mut loaded = load(map, settings, rating)?;

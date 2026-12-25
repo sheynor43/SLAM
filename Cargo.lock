@@ -2061,6 +2061,7 @@ dependencies = [
  "tracing-subscriber",
  "trash",
  "ureq",
+ "windows",
  "windows-sys 0.61.2",
  "zip",
  "zune-jpeg",

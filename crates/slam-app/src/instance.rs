@@ -119,6 +119,25 @@ pub fn try_forward_in(runtime_dir: &Path, data_dir: &Path, paths: &[PathBuf]) ->
     platform::send(runtime_dir, &channel_name(data_dir), &message).is_ok()
 }
 
+/// What a launch with `paths` to open does first: hands them to the instance running on
+/// `data_dir` and gives `None`, or, when none took them, opens the log with `open_log` and
+/// gives what it made. The log only opens after: opening it moves the logs one run older,
+/// and a few files opened at once would push the running game's own log out.
+pub fn forward_or_open_log<T>(
+    runtime_dir: &Path,
+    data_dir: Option<&Path>,
+    paths: &[PathBuf],
+    open_log: impl FnOnce() -> T,
+) -> Option<T> {
+    if !paths.is_empty()
+        && let Some(data_dir) = data_dir
+        && try_forward_in(runtime_dir, data_dir, paths)
+    {
+        return None;
+    }
+    Some(open_log())
+}
+
 /// Whether an instance is running on `data_dir`: it is sent nothing.
 pub fn is_running(data_dir: &Path) -> bool {
     platform::send(&runtime_dir(), &channel_name(data_dir), &[]).is_ok()

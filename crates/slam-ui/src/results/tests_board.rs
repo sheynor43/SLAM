@@ -74,7 +74,7 @@ fn the_entrance_follows_the_storyboard_and_a_press_skips_it() {
     let at = |ms: u64| Entrance::at(0, ms * MS, false, false, &theme);
     let start = at(0);
     assert_eq!(start.fill, 0.0);
-    assert_eq!(start.rank, 0.0);
+    assert_eq!(start.rank.fall, 0.0);
     assert!(start.cards.iter().all(|c| *c == 0.0));
     // Cards rise one after another.
     let mid = at(300);
@@ -82,14 +82,17 @@ fn the_entrance_follows_the_storyboard_and_a_press_skips_it() {
     // The ring fills before the letter drops.
     let filling = at(900);
     assert!(filling.fill > 0.0 && filling.fill < 1.0);
-    assert_eq!(filling.rank, 0.0);
+    assert_eq!(filling.rank.fall, 0.0);
     let done = at(5_000);
     assert!(done.done());
-    assert_eq!(done.flash, 0.0);
-    assert_eq!(Entrance::at(0, 1, true, false, &theme), Entrance::DONE);
+    // The blow, then what it set going.
+    let blow = at(1_671);
+    assert!(blow.rank.landed() && blow.rank.after < 0.01 && !blow.done());
+    let skipped = Entrance::at(0, 0, true, false, &theme);
+    assert_eq!(skipped, Entrance::DONE);
     // A saved score opened from the list: the rank in place at once, the cards still rise.
     let viewed = Entrance::at(0, 1, false, true, &theme);
-    assert_eq!((viewed.fill, viewed.rank, viewed.flash), (1.0, 1.0, 0.0));
+    assert_eq!((viewed.fill, viewed.rank.after), (1.0, 1.0));
     assert!(viewed.cards.iter().all(|c| *c < 1.0));
 }
 

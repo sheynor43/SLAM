@@ -1091,6 +1091,7 @@ impl MenuView {
             let icon = match link {
                 MenuLink::Site => Icon::Globe,
                 MenuLink::Github => Icon::Github,
+                MenuLink::Support => Icon::Heart,
             };
             crate::text::push_icon(
                 text,
@@ -1206,6 +1207,7 @@ mod tests {
             links: [
                 ("SLAM website".into(), "sheynor-slam.pages.dev".into()),
                 ("SLAM on GitHub".into(), "github.com/sheynor43/SLAM".into()),
+                ("Support SLAM".into(), "A voluntary donation".into()),
             ],
             exit_hold: "Hold Esc to exit".into(),
             exit_release: "Release to stay".into(),

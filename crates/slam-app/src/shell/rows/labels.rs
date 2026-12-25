@@ -327,6 +327,7 @@ impl Rows {
                     Row::SongsFolder => text("settings-library-songs-folder-none"),
                     Row::FeedbackHome => text("settings-feedback-home-button"),
                     Row::Documents => text("settings-feedback-documents-button"),
+                    Row::Support => text("settings-feedback-support-button"),
                     Row::FeedbackBug => text("settings-feedback-bug-button"),
                     Row::FeedbackFeature => text("settings-feedback-feature-button"),
                     // Its text is the updater's status, which the screen is given.
@@ -387,7 +388,11 @@ impl Rows {
                 // A tile's title is what its button said.
                 let label = if matches!(
                     row,
-                    Row::FeedbackHome | Row::FeedbackBug | Row::FeedbackFeature | Row::Documents
+                    Row::FeedbackHome
+                        | Row::FeedbackBug
+                        | Row::FeedbackFeature
+                        | Row::Documents
+                        | Row::Support
                 ) {
                     button.clone()
                 } else if *row == Row::UpdatesVersion {
@@ -400,6 +405,7 @@ impl Rows {
                 let subtitle = match row {
                     Row::FeedbackHome => text("settings-feedback-home-subtitle"),
                     Row::Documents => text("settings-feedback-documents-subtitle"),
+                    Row::Support => text("settings-feedback-support-subtitle"),
                     Row::FeedbackBug => text("settings-feedback-bug-subtitle"),
                     Row::FeedbackFeature => text("settings-feedback-feature-subtitle"),
                     Row::SkinActions => text("settings-skin-delete-caption"),

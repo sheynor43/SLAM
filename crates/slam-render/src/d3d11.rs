@@ -232,9 +232,13 @@ pub struct D3d11Device<S: D3d11Surface> {
     /// The part of the window drawn into ([`Device::set_surface_area`]).
     area: Option<ScissorRect>,
     state: State,
+    /// Shaders already compiled, by HLSL source and entry points: `D3DCompile` takes tens of
+    /// milliseconds a shader, and a sprite renderer makes a pipeline per blend mode, so
+    /// compiling each time froze the start of every play for over a second.
+    compiled: Vec<CompiledShader>,
 }
 
-// SAFETY: the COM interfaces are `Send`; the raw pointers in `State` only identify bound
+// SAFETY: the COM interfaces, the cached `ID3DBlob`s among them, are `Send`; the raw pointers in `State` only identify bound
 // objects for comparison and are never dereferenced. `Send` lets a scene that owns a
 // device slot go to the draw thread; the device itself is made, used and dropped on one
 // thread (it is single-threaded), and `&mut self` rules out use from two at once.
@@ -261,6 +265,11 @@ impl<S: D3d11Surface> Drop for D3d11Device<S> {
 }
 
 impl<S: D3d11Surface> D3d11Device<S> {
+    /// The bytecode of `shader`, compiled once for the device's life.
+    fn bytecode(&mut self, shader: &Shader<'_>) -> Result<Bytecode, DeviceError> {
+        cached_bytecode(&mut self.compiled, shader, compile_shader)
+    }
+
     /// Creates the device on `adapter` and the surface from it with `surface`.
     pub fn new(
         adapter: D3d11Adapter,
@@ -274,17 +283,24 @@ impl<S: D3d11Surface> D3d11Device<S> {
         // Without the shader compiler no pipeline can be made: fail now, so that the
         // caller can fall back to OpenGL before a window surface exists.
         d3d_compile()?;
-        // One thread makes, uses and drops the device.
-        let single = D3D11_CREATE_DEVICE_SINGLETHREADED;
+        // One thread makes, uses and drops the device. On a real GPU the driver keeps no
+        // threads of its own either: measured on AMD only (RX 6700 XT), a play went from 4266
+        // to 4460 FPS and from 0.41 to 0.31 ms between present and the screen (PresentMon).
+        // Firefox sets it too (https://bugzilla.mozilla.org/show_bug.cgi?id=1092260). WARP,
+        // the tests' device, keeps its threads.
+        let mut flags = D3D11_CREATE_DEVICE_SINGLETHREADED;
+        if adapter == D3d11Adapter::Hardware {
+            flags |= D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+        }
         let (device, context) = match debug {
-            D3d11Debug::On => match create_device(driver, single | D3D11_CREATE_DEVICE_DEBUG) {
+            D3d11Debug::On => match create_device(driver, flags | D3D11_CREATE_DEVICE_DEBUG) {
                 Err(e) if e.code() == DXGI_ERROR_SDK_COMPONENT_MISSING => {
                     tracing::warn!("D3D11 debug layer unavailable: install Graphics Tools");
-                    create_device(driver, single)
+                    create_device(driver, flags)
                 }
                 result => result,
             },
-            D3d11Debug::Off => create_device(driver, single),
+            D3d11Debug::Off => create_device(driver, flags),
         }
         .map_err(|e| DeviceError::Unsupported(format!("D3D11 device ({adapter:?}): {e}")))?;
         let info_queue = device.cast::<ID3D11InfoQueue>().ok();
@@ -348,6 +364,7 @@ impl<S: D3d11Surface> D3d11Device<S> {
             surface,
             limits,
             area: None,
+            compiled: Vec::new(),
             state: State {
                 target: Bound::Nothing,
                 target_texture: None,
@@ -794,6 +811,7 @@ fn blob_bytes(blob: &ID3DBlob) -> &[u8] {
 }
 
 /// Compiled DXBC of both stages of a [`Shader`].
+#[derive(Clone)]
 pub struct Bytecode {
     vertex: ID3DBlob,
     pixel: ID3DBlob,
@@ -848,6 +866,46 @@ fn d3d_compile() -> Result<D3dCompileFn, DeviceError> {
         })
         .clone()
         .map_err(DeviceError::Unsupported)
+}
+
+/// A shader compiled by a device: what `D3DCompile` was given, and what it made.
+struct CompiledShader {
+    name: String,
+    source: String,
+    vertex_entry: String,
+    fragment_entry: String,
+    code: Bytecode,
+}
+
+impl CompiledShader {
+    /// Whether this is `shader` compiled: the same source and entry points.
+    fn is(&self, shader: &Shader<'_>) -> bool {
+        self.name == shader.name
+            && self.source == shader.hlsl.source
+            && self.vertex_entry == shader.hlsl.vertex_entry
+            && self.fragment_entry == shader.hlsl.fragment_entry
+    }
+}
+
+/// The bytecode of `shader` from `cache`, compiled with `compile` and kept there the first
+/// time it is asked for. Errors are not kept: a shader that failed compiles again.
+fn cached_bytecode(
+    cache: &mut Vec<CompiledShader>,
+    shader: &Shader<'_>,
+    compile: impl FnOnce(&Shader<'_>) -> Result<Bytecode, DeviceError>,
+) -> Result<Bytecode, DeviceError> {
+    if let Some(found) = cache.iter().find(|c| c.is(shader)) {
+        return Ok(found.code.clone());
+    }
+    let code = compile(shader)?;
+    cache.push(CompiledShader {
+        name: shader.name.to_owned(),
+        source: shader.hlsl.source.to_owned(),
+        vertex_entry: shader.hlsl.vertex_entry.to_owned(),
+        fragment_entry: shader.hlsl.fragment_entry.to_owned(),
+        code: code.clone(),
+    });
+    Ok(code)
 }
 
 /// Compiles the shader's HLSL to Shader Model 5.0 with `D3DCompile`
@@ -911,6 +969,8 @@ impl<S: D3d11Surface> crate::hal::Device for D3d11Device<S> {
     type Buffer = D3d11Buffer;
     type Pipeline = D3d11Pipeline;
     type RenderTarget = D3d11RenderTarget;
+
+    const WHOLE_CLEAR_IS_CHEAP: bool = false;
 
     fn limits(&self) -> Limits {
         self.limits
@@ -1124,7 +1184,7 @@ impl<S: D3d11Surface> crate::hal::Device for D3d11Device<S> {
 
     fn create_pipeline(&mut self, desc: &PipelineDesc<'_>) -> Result<D3d11Pipeline, DeviceError> {
         desc.validate(&self.limits)?;
-        let bytecode = compile_shader(desc.shader)?;
+        let bytecode = self.bytecode(desc.shader)?;
         let name = desc.shader.name;
         let mut elements = [D3D11_INPUT_ELEMENT_DESC::default(); MAX_VERTEX_ATTRIBUTES];
         for (element, a) in elements.iter_mut().zip(desc.layout.attributes) {
@@ -1556,5 +1616,65 @@ impl D3d11Surface for OffscreenSurface {
 
     fn present(&mut self) -> Result<(), String> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shader_is_compiled_once_and_then_taken_from_the_cache() {
+        let mut cache = Vec::new();
+        let mut compiled = Vec::new();
+        let mut get = |cache: &mut Vec<_>, shader: &Shader<'_>| {
+            cached_bytecode(cache, shader, |s| {
+                compiled.push(s.name.to_owned());
+                compile_shader(s)
+            })
+            .unwrap()
+        };
+        // A sprite renderer asks for its shader once per blend mode.
+        let first = get(&mut cache, &crate::shaders::SPRITE);
+        for _ in 0..6 {
+            let again = get(&mut cache, &crate::shaders::SPRITE);
+            assert_eq!(again.vertex(), first.vertex());
+            assert_eq!(again.pixel(), first.pixel());
+        }
+        get(&mut cache, &crate::shaders::MSDF);
+        get(&mut cache, &crate::shaders::MSDF);
+        assert_eq!(compiled, ["sprite", "msdf"]);
+    }
+
+    #[test]
+    fn other_entry_points_compile_again_and_errors_are_not_kept() {
+        let mut cache = Vec::new();
+        let mut compiles = 0;
+        let sprite = crate::shaders::SPRITE;
+        let broken = Shader {
+            hlsl: crate::hal::HlslShader {
+                vertex_entry: "missing_entry",
+                ..sprite.hlsl
+            },
+            ..sprite
+        };
+        let mut get = |cache: &mut Vec<_>, shader: &Shader<'_>| {
+            cached_bytecode(cache, shader, |s| {
+                compiles += 1;
+                compile_shader(s)
+            })
+        };
+        assert!(get(&mut cache, &sprite).is_ok());
+        assert!(
+            get(&mut cache, &broken).is_err(),
+            "not the sprite's bytecode"
+        );
+        assert!(get(&mut cache, &broken).is_err());
+        assert!(get(&mut cache, &sprite).is_ok());
+        assert_eq!(
+            compiles, 3,
+            "the failures compile each time, the sprite once"
+        );
+        assert_eq!(cache.len(), 1);
     }
 }

@@ -44,6 +44,8 @@ struct Variant {
     old: bool,
     /// Into the entrance, ms; `None` at rest.
     entrance_ms: Option<u64>,
+    /// Another rank than the sample's.
+    rank: Option<Rank>,
     /// The note under the dimmed replay button.
     notice: bool,
     /// The browser's preview drawn by the gameplay renderer from an Autoplay of a test
@@ -60,13 +62,14 @@ const fn variant(name: &'static str, language: &'static str) -> Variant {
         browser: None,
         old: false,
         entrance_ms: None,
+        rank: None,
         notice: false,
         preview: None,
         zoom: 1.0,
     }
 }
 
-const VARIANTS: [Variant; 9] = [
+const VARIANTS: [Variant; 15] = [
     variant("results", "en"),
     variant("results-ru", "ru"),
     Variant {
@@ -100,6 +103,36 @@ const VARIANTS: [Variant; 9] = [
         zoom: 2.5,
         ..variant("misses-zoom", "en")
     },
+    Variant {
+        entrance_ms: Some(1580),
+        rank: Some(Rank::S),
+        ..variant("rank-s-1-fall", "ru")
+    },
+    Variant {
+        entrance_ms: Some(1690),
+        rank: Some(Rank::S),
+        ..variant("rank-s-2-blow", "ru")
+    },
+    Variant {
+        entrance_ms: Some(1800),
+        rank: Some(Rank::S),
+        ..variant("rank-s-3-wave", "ru")
+    },
+    Variant {
+        entrance_ms: Some(2510),
+        rank: Some(Rank::S),
+        ..variant("rank-s-4-shine", "ru")
+    },
+    Variant {
+        entrance_ms: Some(4000),
+        rank: Some(Rank::X),
+        ..variant("rank-x-rest", "ru")
+    },
+    Variant {
+        entrance_ms: Some(1690),
+        rank: Some(Rank::D),
+        ..variant("rank-d-blow", "ru")
+    },
 ];
 
 /// The results screen B in its variants, each a frame `size` big: on Mesa's llvmpipe unless
@@ -118,7 +151,7 @@ pub fn render_results(
         }
         let mut gpu = Gpu::new(device)?;
         let mut frames = Vec::new();
-        for variant in &VARIANTS {
+        for variant in VARIANTS.iter().filter(|v| super::settings::wanted(v.name)) {
             match shoot(device, &mut gpu, extent, variant) {
                 Ok(frame) => frames.push((variant.name.to_owned(), frame)),
                 Err(e) => {
@@ -499,7 +532,16 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
         preview = Some(shot);
         source = Some((span, at));
     }
-    let mut snapshot = Results::new(data(variant.language))
+    let mut data = data(variant.language);
+    if let Some(rank) = variant.rank {
+        data.rank = rank;
+        data.accuracy = match rank {
+            Rank::X => 1.0,
+            Rank::S => 0.9720,
+            _ => 0.62,
+        };
+    }
+    let mut snapshot = Results::new(data)
         .snapshot()
         .settled(Some(Arc::new(detail)));
     let mut now_ns = 10_000_000_000;
