@@ -435,7 +435,11 @@ fn components(b: &mut Build<'_>, snapshot: &Snapshot, [x, mut y, w]: [f32; 3]) -
                 b.button(r, Id::Component(i as u8), t.bg[2], 10.0);
                 let well = rect(r.x, r.y, 100.0 * s, h);
                 b.fill(well, t.bg[0], 10.0);
-                if snapshot.components & (1 << i) != 0 {
+                // Only the HUD's components have pictures, all in the mask's first 64.
+                let pictured = 1u64
+                    .checked_shl(i as u32)
+                    .is_some_and(|bit| snapshot.components & bit != 0);
+                if pictured {
                     let [pw, ph] = COMPONENT.map(|side| side * s);
                     let at = rect(well.x, well.y + (h - ph) / 2.0, pw, ph);
                     b.push(at, Id::None, Paint::Component(i as u8));
