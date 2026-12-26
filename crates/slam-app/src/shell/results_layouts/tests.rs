@@ -168,6 +168,19 @@ fn a_gif_dropped_on_the_results_editor_comes_in_and_gets_its_box() {
 #[test]
 fn a_copy_of_like_stable_is_edited_with_stable_s_components_and_moves_retry() {
     let (mut s, root) = shell("stable");
+    // Its row's picture is of stable's components.
+    pump(&mut s, |s| s.results_layouts.pictures().is_some());
+    let pictures = s.results_layouts.pictures().unwrap();
+    assert!(
+        pictures.rows[0]
+            .as_deref()
+            .is_some_and(slam_ui::results::legacy::is_stable_section)
+    );
+    assert!(
+        !pictures.rows[2]
+            .as_deref()
+            .is_some_and(slam_ui::results::legacy::is_stable_section)
+    );
     let _ = s.results_layouts_event(ScreenEvent::Edit(0));
     pump(&mut s, |s| matches!(s.stack.top(), AppScreen::HudEditor(_)));
     let count = slam_ui::results::legacy::LEGACY_COUNT;
