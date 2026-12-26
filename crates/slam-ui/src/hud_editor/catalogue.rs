@@ -1018,7 +1018,7 @@ const WEDGE: [Setting; 2] = [
 const BLACK_BOX: [Setting; 2] = [
     setting("text_spin", "hud-editor-setting-spin", Control::Flag(false)),
     setting(
-        "box_alpha",
+        "opacity",
         "hud-editor-opacity",
         Control::Number {
             min: 0.0,

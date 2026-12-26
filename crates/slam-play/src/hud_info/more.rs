@@ -400,7 +400,7 @@ impl More {
                     },
                     pivot: 0.0,
                 },
-                // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/Components/BigBlackBox.cs
+                // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Skinning/Components/BigBlackBox.cs
                 (_, _, _, Some("BigBlackBox")) => {
                     runs.push(Run::label(
                         Face::Torus,
@@ -410,7 +410,8 @@ impl More {
                         "Big Black Box",
                     ));
                     More::BlackBox {
-                        alpha: number(e, "box_alpha", 1.0).clamp(0.0, 1.0),
+                        // `box_alpha` before 2026.1215.0, renamed as layouts are read.
+                        alpha: number(e, "opacity", 1.0).clamp(0.0, 1.0),
                         spin: flag(e, "text_spin", false),
                         time: 0.0,
                     }

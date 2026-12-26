@@ -335,6 +335,23 @@ fn migrate(value: Value, version: u32) -> Value {
     value
 }
 
+/// The settings of lazer components renamed since a layout could have been written, brought
+/// to their current names: `BigBlackBox`'s `box_alpha` is `opacity` since osu!lazer
+/// 2026.1215.0 (ADR-0301). A setting already under its new name wins.
+pub fn rename_old_settings(element: &mut LayoutElement) {
+    let ComponentKind::Unknown(name) = &element.component else {
+        return;
+    };
+    if name.rsplit('.').next() == Some("BigBlackBox")
+        && let Some(alpha) = element.properties.remove("box_alpha")
+    {
+        element
+            .properties
+            .entry("opacity".to_owned())
+            .or_insert(alpha);
+    }
+}
+
 /// Parses and validates a layout.
 pub fn from_json(text: &str) -> Result<HudLayout, LayoutError> {
     let value: Value = serde_json::from_str(text)?;
@@ -347,7 +364,15 @@ pub fn from_json(text: &str) -> Result<HudLayout, LayoutError> {
         return Err(LayoutError::UnsupportedVersion(version));
     }
     let value = migrate(value, version);
-    let layout: HudLayout = serde_json::from_value(value)?;
+    let mut layout: HudLayout = serde_json::from_value(value)?;
+    for element in layout
+        .gameplay
+        .iter_mut()
+        .chain(&mut layout.pause)
+        .chain(&mut layout.results)
+    {
+        rename_old_settings(element);
+    }
     let sections = [&layout.gameplay, &layout.pause, &layout.results];
     for element in sections.into_iter().flatten() {
         if let Some(sprite) = &element.sprite
