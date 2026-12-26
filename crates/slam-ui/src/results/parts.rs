@@ -9,6 +9,7 @@
 
 use slam_render::sprite::Affine;
 
+use super::argon::{self, ArgonPanel, PANEL_COUNT};
 use super::board::{
     BarButton, Card, FOOTER_BUTTON, FOOTER_GAP, FOOTER_HEIGHT, FOOTER_PAD, FOOTER_WIDTHS,
     MISS_ROWS, toolbar_band,
@@ -42,8 +43,11 @@ pub enum Part {
     Pp,
     Details,
     Card(Card),
-    /// The bar of buttons along the bottom: as wide as the window.
+    /// The bar of buttons along the bottom: as wide as the window. lazer's Argon footer
+    /// places it too (ADR-0306).
     Footer,
+    /// One of lazer's Argon panels, in SLAM's look (ADR-0306).
+    Argon(ArgonPanel),
 }
 
 /// Top padding, a title line, the artist, the gap and the stars' row, in mockup pixels; a
@@ -62,6 +66,7 @@ const DETAILS_HEIGHT: f32 = 128.0;
 const LEFT_WIDTH: f32 = 600.0;
 
 impl Part {
+    /// SLAM's own parts: screen B's.
     pub const ALL: [Part; 13] = [
         Part::Panel,
         Part::Beatmap,
@@ -78,8 +83,23 @@ impl Part {
         Part::Footer,
     ];
 
+    /// lazer's Argon panels.
+    pub const ARGON: [Part; PANEL_COUNT] = [
+        Part::Argon(ArgonPanel::Rank),
+        Part::Argon(ArgonPanel::Beatmap),
+        Part::Argon(ArgonPanel::Player),
+        Part::Argon(ArgonPanel::Score),
+        Part::Argon(ArgonPanel::Statistics),
+    ];
+
     /// The part an element of `kind` places, if it is one.
     pub fn of(kind: &ComponentKind) -> Option<Part> {
+        if let Some(panel) = argon::panel_of(kind) {
+            return Some(Part::Argon(panel));
+        }
+        if argon::is_footer(kind) {
+            return Some(Part::Footer);
+        }
         Some(match kind {
             ComponentKind::ResultsCard => Part::Panel,
             ComponentKind::ResultsBeatmap => Part::Beatmap,
@@ -114,6 +134,7 @@ impl Part {
             Part::Card(Card::Misses) => ComponentKind::ResultsMisses,
             Part::Card(Card::Local) => ComponentKind::ResultsLocal,
             Part::Footer => ComponentKind::ResultsFooter,
+            Part::Argon(panel) => ComponentKind::Unknown(panel.class().to_owned()),
         }
     }
 
@@ -130,6 +151,10 @@ impl Part {
             Part::Details => [LEFT_WIDTH, DETAILS_HEIGHT],
             Part::Card(card) => [side, card_height(card)],
             Part::Footer => [1920.0, FOOTER_HEIGHT],
+            // lazer's pixels are 1080 / 768 of a mockup pixel.
+            Part::Argon(panel) => panel
+                .lazer_size()
+                .map(|l| l * argon::UNITS_PER_LAZER * MOCKUP_PER_UNIT),
         }
     }
 
@@ -139,9 +164,15 @@ impl Part {
     }
 
     /// Whether it draws a card under itself unless told not to: all but the footer, which
-    /// is a bar. The plain card is nothing but its card.
+    /// is a bar, and lazer's panels, which draw their own. The plain card is nothing but its
+    /// card.
     fn carded(self) -> bool {
-        self != Part::Footer
+        !matches!(self, Part::Footer | Part::Argon(_))
+    }
+
+    /// Whether its element says its size: lazer's panels keep theirs (ADR-0306).
+    fn sized(self) -> bool {
+        !matches!(self, Part::Argon(_))
     }
 }
 
@@ -266,8 +297,10 @@ impl Placement {
                 .and_then(serde_json::Value::as_f64)
                 .map(|v| v as f32)
         };
+        let part = Part::of(&e.component)?;
+        let sized = part.sized() && !argon::is_footer(&e.component);
         Some(Placement {
-            part: Part::of(&e.component)?,
+            part,
             anchor: e.anchor,
             origin: e.origin,
             position: e.position,
@@ -275,7 +308,11 @@ impl Placement {
             rotation: e.rotation,
             alpha: e.alpha,
             visible: e.visible,
-            size: [number(WIDTH_PROPERTY), number(HEIGHT_PROPERTY)],
+            size: if sized {
+                [number(WIDTH_PROPERTY), number(HEIGHT_PROPERTY)]
+            } else {
+                [None; 2]
+            },
             card: e
                 .properties
                 .get(CARD_PROPERTY)
@@ -701,7 +738,11 @@ pub fn new_element(part: Part) -> LayoutElement {
         rotation: 0.0,
         alpha: 1.0,
         visible: true,
-        size: [Some(own[0]), Some(own[1])],
+        size: if part.sized() {
+            [Some(own[0]), Some(own[1])]
+        } else {
+            [None; 2]
+        },
         card: None,
     };
     if part == Part::Footer {

@@ -25,19 +25,27 @@ pub enum Group {
     Player,
     /// The parts of SLAM's results screen (ADR-0301).
     Results,
+    /// lazer's Argon panels of the results screen, in SLAM's look (ADR-0306).
+    Argon,
 }
 
 impl Group {
     /// The HUD's groups.
     pub const ALL: [Group; 4] = [Group::Counters, Group::Scales, Group::Shapes, Group::Player];
     /// Every group.
-    pub const EVERY: [Group; 5] = [
+    pub const EVERY: [Group; 6] = [
         Group::Counters,
         Group::Scales,
         Group::Shapes,
         Group::Player,
         Group::Results,
+        Group::Argon,
     ];
+
+    /// Whether its components are the results screen's.
+    pub fn on_results(self) -> bool {
+        matches!(self, Group::Results | Group::Argon)
+    }
 
     pub(crate) fn key(self) -> &'static str {
         match self {
@@ -46,6 +54,7 @@ impl Group {
             Group::Shapes => "hud-editor-group-shapes",
             Group::Player => "hud-editor-group-player",
             Group::Results => "hud-editor-group-results",
+            Group::Argon => "hud-editor-group-argon",
         }
     }
 }
@@ -99,7 +108,7 @@ macro_rules! component {
 
 /// Every component that can be added, in the list's order. A kind with styles has its plain
 /// one before the styled.
-pub const CATALOGUE: [Component; 57] = [
+pub const CATALOGUE: [Component; 63] = [
     component!(
         Is::Kind("score"),
         Counters,
@@ -493,6 +502,48 @@ pub const CATALOGUE: [Component; 57] = [
         "results-footer",
         Sample::Box
     ),
+    component!(
+        Is::Class("osu.Game.Screens.RankingV2.Argon.ArgonScoreRankDisplay"),
+        Argon,
+        "argon-rank",
+        "argon-rank",
+        Sample::Text("S")
+    ),
+    component!(
+        Is::Class("osu.Game.Screens.RankingV2.Argon.ArgonBeatmapInfoPanel"),
+        Argon,
+        "argon-beatmap",
+        "argon-beatmap",
+        Sample::Text("Cat Loving")
+    ),
+    component!(
+        Is::Class("osu.Game.Screens.RankingV2.Argon.ArgonPlayerInfoPanel"),
+        Argon,
+        "argon-player",
+        "argon-player",
+        Sample::Text("peppy")
+    ),
+    component!(
+        Is::Class("osu.Game.Screens.RankingV2.Argon.ArgonTotalScorePanel"),
+        Argon,
+        "argon-score",
+        "argon-score",
+        Sample::Text("861,958")
+    ),
+    component!(
+        Is::Class("osu.Game.Screens.RankingV2.Argon.ArgonScoreStatisticsGrid"),
+        Argon,
+        "argon-statistics",
+        "argon-statistics",
+        Sample::Text("95.14%")
+    ),
+    component!(
+        Is::Class("osu.Game.Screens.RankingV2.Argon.ArgonResultsFooter"),
+        Argon,
+        "argon-footer",
+        "argon-footer",
+        Sample::Box
+    ),
 ];
 
 fn style(e: &LayoutElement) -> &str {
@@ -549,9 +600,16 @@ impl Component {
             Is::Class(c) => (ComponentKind::Unknown(c.to_owned()), None),
         };
         let mut element = LayoutElement::new(kind, Anchor::TopCentre, [0.0, 0.0]);
-        // A part of the results screen says its own size, so the editor shows it.
+        // A part of the results screen says its own size, so the editor shows it; lazer's
+        // Argon components keep their type and lazer's sizes (ADR-0306).
         if let Some(part) = crate::results::parts::Part::of(&element.component) {
+            let lazer = matches!(element.component, ComponentKind::Unknown(_));
+            let kind = element.component.clone();
             element = crate::results::parts::new_element(part);
+            if lazer {
+                element.component = kind;
+                element.properties.clear();
+            }
         }
         if let Some(style) = style {
             element.properties.insert(STYLE.to_owned(), style.into());
@@ -585,7 +643,7 @@ pub fn palette() -> Vec<Vec<(usize, LayoutElement)>> {
     let mut counters = COUNTERS;
     for (i, component) in CATALOGUE.iter().enumerate() {
         use ComponentKind as K;
-        if component.group == Group::Results {
+        if component.group.on_results() {
             continue;
         }
         let mut element = component.element();

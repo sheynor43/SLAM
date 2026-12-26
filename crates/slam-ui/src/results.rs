@@ -13,6 +13,7 @@ use crate::menu::Rect;
 use crate::theme::Theme;
 use placement::{BlockMap, place_rect, union};
 
+pub mod argon;
 pub mod board;
 pub mod board_view;
 pub mod choice;

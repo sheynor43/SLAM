@@ -128,8 +128,10 @@ pub fn render_results_layouts(
         for language in ["ru", "en"] {
             for (name, which) in [
                 ("layouts", Which::Screen),
-                ("editor", Which::Editor),
-                ("own-screen", Which::Results),
+                ("editor", Which::Editor(false)),
+                ("own-screen", Which::Results(false)),
+                ("argon-editor", Which::Editor(true)),
+                ("argon-screen", Which::Results(true)),
             ] {
                 let name = format!("{name}-{language}");
                 if !super::settings::wanted(&name) {
@@ -152,8 +154,9 @@ pub fn render_results_layouts(
 #[derive(Clone, Copy)]
 enum Which {
     Screen,
-    Editor,
-    Results,
+    /// With lazer's Argon panels (ADR-0306) or the own section.
+    Editor(bool),
+    Results(bool),
 }
 
 enum Drawing {
@@ -212,6 +215,7 @@ fn shoot(
     let slam: Arc<[LayoutElement]> = builtin_section(1920.0, 1080.0, &theme).into();
     let own: Arc<[LayoutElement]> = own_section(&theme).into();
     let sticker = own.len() - 1;
+    let argon: Arc<[LayoutElement]> = slam_ui::results::argon::builtin_argon_section().into();
     let mut drawing = match which {
         Which::Screen => {
             let row = |name: String, note: &str, badge, builtin| LayoutRow {
@@ -261,7 +265,8 @@ fn shoot(
                 selected: 3,
             }
         }
-        Which::Editor => {
+        Which::Editor(lazer) => {
+            let own = if lazer { Arc::clone(&argon) } else { own };
             let labels = EditorLabels::from_localizer(&localizer);
             let mut measure = EditorMeasure::new(Arc::clone(&registry), &theme, &labels);
             let mut screen = EditorScreen::new(
@@ -296,7 +301,12 @@ fn shoot(
                         origin: part.map.apply(pivot),
                     },
                 );
-                if part.part == Part::Accuracy {
+                let picked = if lazer {
+                    Part::Argon(slam_ui::results::argon::ArgonPanel::Statistics)
+                } else {
+                    Part::Accuracy
+                };
+                if part.part == picked {
                     accuracy = Some(part.map.apply([part.size[0] / 2.0, part.size[1] / 2.0]));
                 }
             }
@@ -341,9 +351,9 @@ fn shoot(
                 board: own,
             }
         }
-        Which::Results => {
+        Which::Results(lazer) => {
             let mut view = views.results;
-            view.set_section(Some(&own));
+            view.set_section(Some(if lazer { &argon } else { &own }));
             let sample = super::results::sample();
             let snapshot = Results::new(sample.data)
                 .snapshot()

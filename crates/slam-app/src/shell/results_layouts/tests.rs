@@ -262,13 +262,23 @@ fn like_lazer_shows_the_skin_s_own_screen_only() {
     let mut parts = slam.clone();
     parts.pop();
     assert!(shows_own_screen(&parts));
-    // lazer's Argon panels alone are not drawn yet.
+    // lazer's Argon panels are drawn too (ADR-0306), alone as well.
+    assert!(shows_own_screen(
+        &slam_ui::results::argon::builtin_argon_section()
+    ));
     let argon = vec![LayoutElement::new(
         ComponentKind::Unknown("osu.Game.Screens.RankingV2.Argon.ArgonScoreRankDisplay".into()),
         Anchor::Centre,
         [0.0, 0.0],
     )];
-    assert!(!shows_own_screen(&argon));
+    assert!(shows_own_screen(&argon));
+    // A type SLAM does not draw is still not a screen.
+    let unknown = vec![LayoutElement::new(
+        ComponentKind::Unknown("osu.Game.Screens.RankingV2.Argon.SomethingNew".into()),
+        Anchor::Centre,
+        [0.0, 0.0],
+    )];
+    assert!(!shows_own_screen(&unknown));
 }
 
 #[test]
