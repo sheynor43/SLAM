@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use slam_formats::lazer_hud::{self, LazerAnchor, LazerDrawable, LazerHudLayout, LazerSection};
 use slam_ui::hud_layout::{
-    Anchor, Builtin, ComponentKind, HudLayout, LAYOUT_VERSION, LayoutElement, argon_defaults,
+    self, Anchor, Builtin, ComponentKind, HudLayout, LAYOUT_VERSION, LayoutElement, argon_defaults,
 };
 
 use slam_ui::hud_editor::document::FIXED_ANCHOR;
@@ -254,6 +254,18 @@ fn drawable(e: &LayoutElement) -> Option<LazerDrawable> {
     ] {
         settings.remove(ours);
     }
+    if opacity_is_alpha(type_name.rsplit('.').next().unwrap_or(type_name))
+        // An f32 as lazer prints it: the shortest digits that read back the same.
+        && let Some(n) = e
+            .alpha
+            .clamp(0.0, 1.0)
+            .to_string()
+            .parse::<f64>()
+            .ok()
+            .and_then(serde_json::Number::from_f64)
+    {
+        settings.insert(OPACITY.to_owned(), Value::Number(n));
+    }
     let mut d = LazerDrawable {
         section,
         index,
@@ -359,6 +371,17 @@ fn margin_offset(d: &LazerDrawable) -> [f32; 2] {
     [x * cos - y * sin, x * sin + y * cos]
 }
 
+/// lazer's `Opacity` setting that fades the whole drawable (ADR-0301), kept by SLAM as the
+/// element's `alpha`: an image and a box. `BigBlackBox`'s fades only its box and stays a
+/// setting.
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Skinning/SkinnableSprite.cs, osu.Game/Skinning/Components/BoxElement.cs
+const OPACITY: &str = "opacity";
+
+/// Whether lazer's `class` (its short name) keeps the element's alpha as [`OPACITY`].
+fn opacity_is_alpha(class: &str) -> bool {
+    matches!(class, "SkinnableSprite" | "BoxElement")
+}
+
 fn element(d: &LazerDrawable) -> LayoutElement {
     let (kind, style, base) = component(d.short_name()).unwrap_or_else(|| {
         // At every preparation of a play: not a warning.
@@ -375,6 +398,12 @@ fn element(d: &LazerDrawable) -> LayoutElement {
     e.scale = d.scale.map(|s| s / base);
     e.rotation = d.rotation;
     e.properties = d.settings.clone();
+    if opacity_is_alpha(d.short_name())
+        && let Some(opacity) = e.properties.remove(OPACITY)
+    {
+        e.alpha = opacity.as_f64().map_or(1.0, |a| (a as f32).clamp(0.0, 1.0));
+    }
+    hud_layout::rename_old_settings(&mut e);
     // Kept as lazer wrote them: pixels, or a fraction of the parent for a component of
     // relative size (`use_relative_size`), which only the component can tell (ADR-0198).
     for (key, size) in [(LAZER_WIDTH, d.width), (LAZER_HEIGHT, d.height)] {

@@ -1,0 +1,131 @@
+{
+  "Version": 1,
+  "DrawableInfo": {
+    "global": [
+      {
+        "Type": "osu.Game.Screens.RankingV2.Argon.ArgonScoreRankDisplay, osu.Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "Position": {
+          "x": 0.0,
+          "y": -25.0
+        },
+        "Rotation": 0.0,
+        "Scale": {
+          "x": 1.0,
+          "y": 1.0
+        },
+        "Width": 640.0,
+        "Height": 640.0,
+        "Anchor": 34,
+        "Origin": 34,
+        "UsesFixedAnchor": true,
+        "Settings": {
+          "group_number": 2
+        },
+        "Children": []
+      },
+      {
+        "Type": "osu.Game.Screens.RankingV2.Argon.ArgonBeatmapInfoPanel, osu.Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "Position": {
+          "x": -7.0,
+          "y": -7.0
+        },
+        "Rotation": 0.0,
+        "Scale": {
+          "x": 1.0,
+          "y": 1.0
+        },
+        "Width": 560.0,
+        "Height": 150.0,
+        "Anchor": 9,
+        "Origin": 9,
+        "UsesFixedAnchor": false,
+        "Settings": {
+          "group_number": 0
+        },
+        "Children": []
+      },
+      {
+        "Type": "osu.Game.Screens.RankingV2.Argon.ArgonPlayerInfoPanel, osu.Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "Position": {
+          "x": -39.2,
+          "y": 154.0
+        },
+        "Rotation": 0.0,
+        "Scale": {
+          "x": 1.0,
+          "y": 1.0
+        },
+        "Width": 560.0,
+        "Height": 60.0,
+        "Anchor": 9,
+        "Origin": 9,
+        "UsesFixedAnchor": false,
+        "Settings": {
+          "group_number": 1
+        },
+        "Children": []
+      },
+      {
+        "Type": "osu.Game.Screens.RankingV2.Argon.ArgonTotalScorePanel, osu.Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "Position": {
+          "x": -53.600002,
+          "y": 226.0
+        },
+        "Rotation": 0.0,
+        "Scale": {
+          "x": 1.0,
+          "y": 1.0
+        },
+        "Width": 728.0,
+        "Height": 115.0,
+        "Anchor": 9,
+        "Origin": 9,
+        "UsesFixedAnchor": false,
+        "Settings": {
+          "group_number": 2
+        },
+        "Children": []
+      },
+      {
+        "Type": "osu.Game.Screens.RankingV2.Argon.ArgonScoreStatisticsGrid, osu.Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "Position": {
+          "x": 21.118164,
+          "y": -129.19824
+        },
+        "Rotation": 0.0,
+        "Scale": {
+          "x": 1.0,
+          "y": 1.0
+        },
+        "Width": 600.0,
+        "Height": null,
+        "Anchor": 12,
+        "Origin": 12,
+        "UsesFixedAnchor": false,
+        "Settings": {
+          "group_number": 3
+        },
+        "Children": []
+      },
+      {
+        "Type": "osu.Game.Screens.RankingV2.Argon.ArgonResultsFooter, osu.Game, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null",
+        "Position": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "Rotation": 0.0,
+        "Scale": {
+          "x": 1.0,
+          "y": 1.0
+        },
+        "Width": 1.0,
+        "Height": 75.0,
+        "Anchor": 20,
+        "Origin": 20,
+        "UsesFixedAnchor": true,
+        "Settings": {},
+        "Children": []
+      }
+    ]
+  }
+}
