@@ -52,8 +52,14 @@ static class Stacking
 
         public bool FloatPositions => Version >= 128;
 
-        // Coordinates as the decoder reads them: truncated to int before format version 128.
-        public float Coordinate(string s) => FloatPositions ? float.Parse(s, inv) : (int)float.Parse(s, inv);
+        // Coordinates as the decoder reads them: held to 0..512, then truncated to int before
+        // format version 128. The clamp is osu!lazer 2026.1223.1-lazer
+        // osu.Game/Rulesets/Objects/Legacy/ConvertHitObjectParser.cs lines 57-62 (Parse).
+        public float Coordinate(string s)
+        {
+            float v = Math.Clamp(float.Parse(s, inv), 0, 512);
+            return FloatPositions ? v : (int)v;
+        }
 
         public string Coordinate(float f) => FloatPositions ? S(f) : I((int)f);
 
@@ -357,7 +363,7 @@ static class Stacking
 
     public static string Generate()
     {
-        sb.Append("# Generated from osu!lazer 2026.1005.0-lazer OsuBeatmapProcessor.cs (ApplyStacking), OsuHitObject.cs, Slider.cs, Spinner.cs, HitObject.cs and the slider path sources, osu-framework 2026.921.1 Vector2Extensions.cs, on osuTK 1.0.211, .NET ").Append(Environment.Version).Append('\n');
+        sb.Append("# Generated from osu!lazer 2026.1005.0-lazer OsuBeatmapProcessor.cs (ApplyStacking), OsuHitObject.cs, Slider.cs, Spinner.cs, HitObject.cs and the slider path sources, object positions as osu!lazer 2026.1223.1-lazer ConvertHitObjectParser.cs (Parse), osu-framework 2026.921.1 Vector2Extensions.cs, on osuTK 1.0.211, .NET ").Append(Environment.Version).Append('\n');
         sb.Append("# case <name>\n# map <format version> <StackLeniency> <ApproachRate> <CircleSize> <SliderMultiplier> <beat length>\n# timing <inherited timing point line>\n# object <.osu hit object line> <stack height> <stacked position x, y bits> <stacked end position x, y bits>\n");
         handpicked();
         random(400);

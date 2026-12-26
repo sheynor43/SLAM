@@ -83,11 +83,26 @@ impl HitObjectParser {
         })
     }
 
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Objects/Legacy/ConvertHitObjectParser.cs (Parse)
+    /// An object's position: each coordinate held to 0–512 before the legacy truncation, as
+    /// stable and lazer read it. Slider points are not held.
+    fn read_position(&self, x: &str, y: &str) -> Result<Vec2, WarningKind> {
+        let limit = MAX_COORDINATE_VALUE as f32;
+        let x = num(parsing::parse_float(x, limit, false))?.clamp(0.0, 512.0);
+        let y = num(parsing::parse_float(y, limit, false))?.clamp(0.0, 512.0);
+        Ok(if self.format_version >= FIRST_LAZER_VERSION {
+            Vec2::new(x, y)
+        } else {
+            // `(int)` truncation of the legacy format.
+            Vec2::new((x as i32) as f32, (y as i32) as f32)
+        })
+    }
+
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Objects/Legacy/ConvertHitObjectParser.cs
     pub(super) fn parse(&mut self, text: &str) -> Result<HitObject, WarningKind> {
         let split: Vec<&str> = text.split(',').collect();
 
-        let pos = self.read_vec(field(&split, 0)?, field(&split, 1)?)?;
+        let pos = self.read_position(field(&split, 0)?, field(&split, 1)?)?;
         let start_time = num(parsing::double(field(&split, 2)?))? + self.offset;
 
         let mut ty = num(parsing::int(field(&split, 3)?))?;

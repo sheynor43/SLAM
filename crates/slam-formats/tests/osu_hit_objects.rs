@@ -739,9 +739,10 @@ fn old_format_hold_without_end_field() {
 }
 
 #[test]
-fn old_format_negative_fraction_truncates_toward_zero() {
+fn old_format_negative_coordinates_are_held_before_the_truncation() {
+    // Before lazer 2026.1215.0 these truncated toward zero to (0, -5).
     let v = objects_v(14, &["-0.7,-5.9,0,1,0"]);
-    assert_eq!(v[0].position, Vec2::new(0.0, -5.0));
+    assert_eq!(v[0].position, Vec2::new(0.0, 0.0));
 }
 
 #[test]
@@ -759,4 +760,30 @@ fn slider_edge_sets_count_mismatch() {
     assert_eq!(s.node_samples[0][0].bank, SampleBank::Drum);
     assert_eq!(s.node_samples[1][0].bank, SampleBank::Soft);
     assert_eq!(s.node_samples[3][0].bank, SampleBank::Soft);
+}
+
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Objects/Legacy/ConvertHitObjectParser.cs (Parse)
+#[test]
+fn object_positions_are_held_to_the_playfield_but_slider_points_are_not() {
+    let v = objects_v(
+        14,
+        &[
+            "-20,600,1000,1,0",
+            "512.9,-0.5,2000,1,0",
+            "-10,250.7,3000,2,0,L|-40:700,1,100",
+        ],
+    );
+    assert_eq!(v[0].position, Vec2::new(0.0, 512.0));
+    // Held first, then truncated.
+    assert_eq!(v[1].position, Vec2::new(512.0, 0.0));
+    assert_eq!(v[2].position, Vec2::new(0.0, 250.0));
+    // The slider's point keeps where it was written, relative to the held position.
+    assert_eq!(
+        slider(&v[2]).control_points[1].position,
+        Vec2::new(-40.0, 450.0)
+    );
+    // The lazer format keeps fractions, held the same way.
+    let v = objects_v(128, &["-3.5,511.25,1000,1,0", "600.5,512.5,2000,1,0"]);
+    assert_eq!(v[0].position, Vec2::new(0.0, 511.25));
+    assert_eq!(v[1].position, Vec2::new(512.0, 512.0));
 }
