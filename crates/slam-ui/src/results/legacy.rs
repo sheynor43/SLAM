@@ -138,9 +138,12 @@ impl Legacy {
     }
 }
 
+/// The element's type name: an unknown component's own, and lazer's mod display for SLAM's
+/// (lazer's layouts read into it, ADR-0198).
 fn class(e: &LayoutElement) -> Option<&str> {
     match &e.component {
         ComponentKind::Unknown(name) => Some(name.as_str()),
+        ComponentKind::ModDisplay => Some(MOD_DISPLAY),
         _ => None,
     }
 }
@@ -196,11 +199,11 @@ pub fn components(section: &[LayoutElement]) -> impl Iterator<Item = Option<Lega
 
 /// An element of the built-in layout.
 fn element(legacy: Legacy, anchor: Anchor, origin: Anchor, position: [f32; 2]) -> LayoutElement {
-    let mut e = LayoutElement::new(
-        ComponentKind::Unknown(legacy.class().to_owned()),
-        anchor,
-        position,
-    );
+    let kind = match legacy {
+        Legacy::Mods => ComponentKind::ModDisplay,
+        _ => ComponentKind::Unknown(legacy.class().to_owned()),
+    };
+    let mut e = LayoutElement::new(kind, anchor, position);
     e.origin = origin;
     e
 }
