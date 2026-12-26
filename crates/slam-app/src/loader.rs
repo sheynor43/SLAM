@@ -913,9 +913,9 @@ mod tests {
         let hr = ModSet::new(vec![Mod::from_acronym("HR")]).unwrap();
         for (id, auto, mods, scale) in [
             (1, false, hr.clone(), 1.5),
-            // 1.5 × (1 − 0.7 × (1 + 6.5 − 5) / 5).
-            (2, true, hr, 0.975),
-            (3, true, ModSet::default(), 1.5 * 0.86),
+            // 1.5 × 1.8 × (1 − 0.7 × (6.5 − 5) / 5) / 2.
+            (2, true, hr, 1.0665),
+            (3, true, ModSet::default(), 1.5 * 0.9),
         ] {
             let options = PlayOptions {
                 cursor_size: 1.5,
