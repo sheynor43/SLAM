@@ -129,12 +129,12 @@ pub enum KeyAnimation {
 const STABLE_SCALE_DURATION: f64 = 160.0;
 const STABLE_PRESSED_SCALE: f32 = 0.8;
 const STABLE_COLOUR_DURATION: f64 = 100.0;
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Skinning/LegacyKeyCounter.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Skinning/LegacyKeyCounter.cs
 const LAZER_DURATION: f64 = 160.0;
 const LAZER_PRESSED_SCALE: f32 = 0.8;
 /// The keys' frame, the longest side of the default skin's key.
 pub const KEY_SIZE: f32 = 46.0;
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Skinning/LegacyKeyCounterDisplay.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Skinning/LegacyKeyCounterDisplay.cs
 const KEYS_TOP: f32 = 7.35;
 const KEY_SPACING: f32 = 1.2;
 const BACKGROUND_SCALE_X: f32 = 1.05;

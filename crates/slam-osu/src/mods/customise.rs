@@ -237,8 +237,8 @@ const SUDDEN_DEATH: [SettingInfo; 2] = [
 ];
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModPerfect.cs
 const PERFECT: [SettingInfo; 1] = [toggle("restart", true)];
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs
 /// The osu! class declares all three: the follow delay first, then the overridden size
 /// settings.
 const FLASHLIGHT: [SettingInfo; 3] = [
@@ -262,7 +262,7 @@ const FLASHLIGHT: [SettingInfo; 3] = [
     ),
     toggle("combo_based_size", true),
 ];
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRandom.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRandom.cs
 // The seed is lazer's number box; the panel has no box yet, so only a score block sets it.
 const RANDOM: [SettingInfo; 1] = [info(
     "angle_sharpness",
@@ -273,11 +273,11 @@ const RANDOM: [SettingInfo; 1] = [info(
         ANGLE_SHARPNESS_DECIMALS,
     ),
 )];
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs
 // The seed has no box in the panel yet, as Random's.
 const TARGET_PRACTICE: [SettingInfo; 1] = [toggle("metronome", true)];
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFailCondition.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModFailCondition.cs
 const ACCURACY_CHALLENGE: [SettingInfo; 3] = [
     info(
         "minimum_accuracy",
@@ -298,7 +298,7 @@ const ACCURACY_CHALLENGE: [SettingInfo; 3] = [
     toggle("restart", false),
 ];
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModApproachDifferent.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModApproachDifferent.cs
 const APPROACH_DIFFERENT: [SettingInfo; 2] = [
     info(
         "scale",
@@ -317,7 +317,7 @@ const APPROACH_DIFFERENT: [SettingInfo; 2] = [
         },
     ),
 ];
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModNoScope.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModNoScope.cs
 const NO_SCOPE: [SettingInfo; 1] = [info(
     "hidden_combo_count",
     number(
@@ -328,7 +328,7 @@ const NO_SCOPE: [SettingInfo; 1] = [info(
     ),
 )];
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModWiggle.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModWiggle.cs
 const WIGGLE: [SettingInfo; 1] = [info(
     "strength",
     number(
@@ -355,7 +355,7 @@ const fn pull(key: &'static str) -> [SettingInfo; 1] {
         },
     )]
 }
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs
 const BARREL_ROLL: [SettingInfo; 2] = [
     info(
         "spin_speed",
@@ -374,7 +374,7 @@ const BARREL_ROLL: [SettingInfo; 2] = [
         },
     ),
 ];
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs
 const BLOOM: [SettingInfo; 2] = [
     info(
         "max_size_combo_count",
@@ -395,7 +395,7 @@ const BLOOM: [SettingInfo; 2] = [
         ),
     ),
 ];
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs
 const DEPTH: [SettingInfo; 2] = [
     info(
         "max_depth",
@@ -408,7 +408,7 @@ const DEPTH: [SettingInfo; 2] = [
     ),
     toggle("show_approach_circles", true),
 ];
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModMuted.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModMuted.cs
 /// The combo count's minimum is 1 under inverted muting; setting it clamps.
 const MUTED: [SettingInfo; 4] = [
     toggle("inverse_muting", false),
@@ -416,18 +416,18 @@ const MUTED: [SettingInfo; 4] = [
     info("mute_combo_count", number(100.0, 0.0, 500.0, 0)),
     toggle("affects_hit_sounds", true),
 ];
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs, ModWindUp.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs, ModWindUp.cs
 /// A rate that passes the other moves it a step beyond; setting it does.
 const WIND_UP: [SettingInfo; 3] = time_ramp(
     super::time_ramp::WIND_UP_INITIAL,
     super::time_ramp::WIND_UP_FINAL,
 );
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs, ModWindDown.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs, ModWindDown.cs
 const WIND_DOWN: [SettingInfo; 3] = time_ramp(
     super::time_ramp::WIND_DOWN_INITIAL,
     super::time_ramp::WIND_DOWN_FINAL,
 );
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs
 const ADAPTIVE_SPEED: [SettingInfo; 2] = [
     info(
         "initial_rate",
@@ -449,12 +449,12 @@ const fn time_ramp(initial: (f64, f64, f64), last: (f64, f64, f64)) -> [SettingI
     ]
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs
 const MAGNETISED: [SettingInfo; 1] = pull("attraction_strength");
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRepel.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRepel.cs
 const REPEL: [SettingInfo; 1] = pull("repulsion_strength");
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModGrow.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModGrow.cs
 const GROW: [SettingInfo; 1] = [info(
     "start_scale",
     number(
@@ -464,7 +464,7 @@ const GROW: [SettingInfo; 1] = [info(
         GROW_SCALE_DECIMALS,
     ),
 )];
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDeflate.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDeflate.cs
 const DEFLATE: [SettingInfo; 1] = [info(
     "start_scale",
     number(

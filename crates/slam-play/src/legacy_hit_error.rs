@@ -308,7 +308,7 @@ impl LegacyHitErrorView {
             let colour = colour_for(tick.result);
             rect(
                 tick.position * meter_width,
-                // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Screens/Play/HUD/HitErrorMeters/LegacyBarHitErrorMeter.cs (OnNewJudgement)
+                // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Screens/Play/HUD/HitErrorMeters/LegacyBarHitErrorMeter.cs (OnNewJudgement)
                 [TICK_WIDTH / scale_x, METER_HEIGHT],
                 Color {
                     a: colour.a * alpha,

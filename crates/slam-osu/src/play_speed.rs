@@ -53,7 +53,7 @@ impl PlaySpeed {
         self.rate
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/RateAdjustModHelper.cs (ApplyToTrack)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/RateAdjustModHelper.cs (ApplyToTrack)
     /// The track's change now: with the pitch, all of it a frequency change; without, a tempo
     /// change.
     pub fn change(&self) -> RateChange {
@@ -74,7 +74,7 @@ impl PlaySpeed {
         };
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs, ModAdaptiveSpeed.cs (Update)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs, ModAdaptiveSpeed.cs (Update)
     /// The speed at gameplay `time`, `elapsed` ms of gameplay time after the last update.
     pub fn update(&mut self, time: f64, elapsed: f64) -> f64 {
         self.rate = match &mut self.varying {

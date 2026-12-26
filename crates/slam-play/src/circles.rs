@@ -23,7 +23,7 @@ use slam_osu::hit_windows::HitWindows;
 use slam_osu::judgement::HitResult;
 use slam_osu::mods::{HIDDEN_FADE_OUT_MULTIPLIER, UNDIM_DURATION};
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyNormalVisibilityState)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyNormalVisibilityState)
 /// The grey Target Practice gives circles until a beat before them (`OsuColour.Gray(0.5f)`).
 const TARGET_PRACTICE_GREY: f32 = 0.5;
 use slam_osu::objects::{ComboInfo, OsuHitObjectKind};
@@ -220,7 +220,7 @@ impl CircleMods {
         }
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFreezeFrame.cs (ApplyToDrawableHitObject)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFreezeFrame.cs (ApplyToDrawableHitObject)
     /// The approach circle's starting scale for a circle with `time_preempt`: 4, or under
     /// Freeze Frame 4 times its preempt over the beatmap's own.
     pub(crate) fn approach_start(&self, time_preempt: f64, original_preempt: f64) -> f32 {
@@ -239,7 +239,7 @@ impl CircleMods {
     }
 
     /// Whether the follow points are hidden: the objects they join move (Magnetised, Repel).
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (ApplyToDrawableRuleset)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (ApplyToDrawableRuleset)
     pub fn hides_follow_points(&self) -> bool {
         self.pull || self.depth.is_some()
     }
@@ -406,7 +406,7 @@ impl CircleVisuals {
                     increased_visibility: increase_first && first == Some(i),
                     first_object: settings.increase_first_object_visibility && i == 0,
                     approach_start: mods.approach_start(o.defaults.time_preempt, original_preempt),
-                    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyNormalVisibilityState)
+                    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyNormalVisibilityState)
                     undim_time: o.start_time
                         - beatmap
                             .control_points
@@ -581,7 +581,7 @@ pub fn circle_pose(
 
     // Custom state: Target Practice grows the circle from half its size over the preempt,
     // greys it until its undim and hides the approach circle; the first object is spared.
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyNormalVisibilityState)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyNormalVisibilityState)
     if style.mods.target_practice && !circle.first_object {
         object_scale.add(appear, 0.0, 0.5, Easing::None);
         object_scale.add(appear, preempt, 1.0, Easing::None);
@@ -592,7 +592,7 @@ pub fn circle_pose(
 
     // Custom state: Approach Different restarts the approach circle's scale from its own
     // size with its own easing.
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModApproachDifferent.cs (ApplyToDrawableHitObject)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModApproachDifferent.cs (ApplyToDrawableHitObject)
     if let Some((scale, style)) = style.mods.approach_different {
         approach_scale = Track::new(Kind::Scale);
         approach_scale.add(appear, 0.0, scale, Easing::None);
@@ -606,8 +606,8 @@ pub fn circle_pose(
 
     // Custom state: Grow, Deflate and Spin In hide the approach circle from the start of the
     // preempt; the first object is spared. Their scale and spin are on the whole drawable.
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModObjectScaleTween.cs (applyCustomState)
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpinIn.cs (applyZoomState)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModObjectScaleTween.cs (applyCustomState)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpinIn.cs (applyZoomState)
     if style.mods.tween.is_some() && !circle.first_object {
         approach_alpha.fade_out(appear, 0.0);
     }

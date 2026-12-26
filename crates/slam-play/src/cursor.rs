@@ -345,7 +345,7 @@ impl CursorScale {
 
 /// The automatic cursor scale for a beatmap's circle size: 1.8 times the circles' scale,
 /// about 1 at CS 4, larger for larger circles (smaller CS).
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/UI/Cursor/OsuCursor.cs (GetScaleForCircleSize)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/UI/Cursor/OsuCursor.cs (GetScaleForCircleSize)
 pub fn scale_for_circle_size(circle_size: f32) -> f32 {
     1.8 * slam_osu::difficulty::scale_from_circle_size(circle_size, false)
 }
@@ -750,7 +750,7 @@ impl CursorView {
         !self.trail_hidden
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/UI/Cursor/OsuCursor.cs (ModScaleAdjust, CalculateCursorScale)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/UI/Cursor/OsuCursor.cs (ModScaleAdjust, CalculateCursorScale)
     /// Multiplies the cursor's scale by a mod's `ModScaleAdjust` (Bloom's): the cursor, its
     /// trail and its ripples grow with it.
     pub fn set_mod_scale(&mut self, adjust: f32) {

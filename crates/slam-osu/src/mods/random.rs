@@ -10,7 +10,7 @@ use slam_formats::osr::SettingValue;
 
 use super::setting::{set_bindable_float, to_f64, to_i32};
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRandom.cs (AngleSharpness)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRandom.cs (AngleSharpness)
 /// `angle_sharpness`: default, minimum and maximum.
 pub(super) const ANGLE_SHARPNESS: (f32, f32, f32) = (7.0, 1.0, 10.0);
 /// Its precision, 0.1, in decimal places.
@@ -79,7 +79,7 @@ impl RandomSettings {
         }
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRandom.cs (ApplyToBeatmap)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRandom.cs (ApplyToBeatmap)
     /// Moves the objects of `beatmap`, picking a seed first if there is none.
     pub(super) fn apply(&mut self, beatmap: &mut Beatmap) {
         let seed = *self.seed.get_or_insert_with(fresh_seed);

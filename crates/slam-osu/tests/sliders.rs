@@ -1492,7 +1492,7 @@ fn strict_tracking_keeps_a_fully_tracked_slider() {
     assert_all_max(&j);
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModStrictTracking.cs (ApplyToDrawableHitObject, StrictTrackingTailJudgement)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModStrictTracking.cs (ApplyToDrawableHitObject, StrictTrackingTailJudgement)
 /// Lazer's own slider forgives a cursor that comes back; Strict Tracking misses the tail the
 /// moment tracking is lost, as a large tick miss that breaks the combo.
 #[test]
@@ -1523,7 +1523,7 @@ fn strict_tracking_misses_the_tail_when_tracking_is_lost() {
     assert_eq!(result(&j, 0, Part::Head), Great);
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu.Tests/Mods/TestSceneOsuModStrictTracking.cs (TestSliderInput)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu.Tests/Mods/TestSceneOsuModStrictTracking.cs (TestSliderInput)
 /// Losing tracking before the slider starts does not count.
 #[test]
 fn strict_tracking_ignores_tracking_lost_before_the_start() {

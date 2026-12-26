@@ -61,7 +61,7 @@ impl AttemptTrace {
         broke_combo: bool,
         playable: (f64, f64),
     ) {
-        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Scoring/HealthProcessor.cs (ApplyResultInternal)
+        // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Scoring/HealthProcessor.cs (ApplyResultInternal)
         self.life_bar.push(judgement.time, health);
         if let Some(offset) = offset {
             // At most one hit event per circle or slider head, as in HitEvents.

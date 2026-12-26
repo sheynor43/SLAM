@@ -6191,7 +6191,7 @@ fn bubbles_hide_the_popups_and_leave_a_bubble_for_each_judgement() {
     assert!(bubbles.len() > 1);
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs (ApplyToRate, Update)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs (ApplyToRate, Update)
 #[test]
 fn wind_up_raises_the_tempo_in_steps_to_its_final_rate_at_three_quarters() {
     let map = beatmap();
@@ -6258,7 +6258,7 @@ fn wind_down_with_its_pitch_slows_the_track_frequency_and_a_restart_brings_it_ba
     assert_eq!(last_frequency, Some(1.0));
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (rate_change_on_miss)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (rate_change_on_miss)
 #[test]
 fn adaptive_speed_slows_down_as_objects_are_missed() {
     let map = beatmap();

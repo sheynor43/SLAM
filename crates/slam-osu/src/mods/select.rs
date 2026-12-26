@@ -34,7 +34,7 @@ pub fn mods_for(ty: ModType) -> &'static [&'static str] {
     }
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/OsuRuleset.cs (GetModsFor)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/OsuRuleset.cs (GetModsFor)
 /// The acronyms of a mod type on the second page of the mod panel (ADR-0300): the rest of
 /// lazer's osu!standard mods, in lazer's order. Mods SLAM does not implement yet are left out.
 pub fn second_page_mods_for(ty: ModType) -> &'static [&'static str] {

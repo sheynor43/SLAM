@@ -6,11 +6,11 @@ use slam_formats::osu::Vec2;
 
 use crate::mods::{Mod, ModSet};
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (camera_position)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (camera_position)
 /// The camera: over the playfield's centre, 200 units before it.
 const CAMERA: (f32, f32, f32) = (512.0 * 0.5, 384.0 * 0.5, -200.0);
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (scaleForDepth, depthForScale)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (scaleForDepth, depthForScale)
 fn scale_for_depth(depth: f32) -> f32 {
     -CAMERA.2 / (depth - CAMERA.2).max(1.0)
 }
@@ -46,7 +46,7 @@ impl ObjectDepth {
         })
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (processHitObject, processSlider)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (processHitObject, processSlider)
     /// The pose at `time` of a circle (`duration` `None`) or a slider lasting `duration`,
     /// that starts at `start_time` after `preempt` and stands at `stacked` at no depth.
     pub fn pose(
@@ -92,7 +92,7 @@ impl ObjectDepth {
             }
         };
         let scale = scale_for_depth(z);
-        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (toPlayfieldPosition)
+        // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (toPlayfieldPosition)
         let position = Vec2::new(
             (stacked.x - CAMERA.0) * scale + CAMERA.0,
             (stacked.y - CAMERA.1) * scale + CAMERA.1,

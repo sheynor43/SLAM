@@ -11,7 +11,7 @@ use crate::net_random::NetRandom;
 use crate::object_tween::in_out_sine;
 use crate::objects::{OsuHitObject, OsuHitObjectKind};
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModWiggle.cs (wiggle_duration)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModWiggle.cs (wiggle_duration)
 /// How long one jump of Wiggle takes, in ms.
 const WIGGLE_DURATION: i32 = 100;
 
@@ -59,7 +59,7 @@ impl MotionTiming {
     }
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTransform.cs (applyTransform)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTransform.cs (applyTransform)
 /// How far Transform's angle turns at a state update of an object with `time_fade_in`, in
 /// radians. Lazer turns it at every state update of a top-level object's drawable: when it
 /// comes alive and when it is judged.
@@ -114,7 +114,7 @@ impl ObjectMotion {
     }
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTransform.cs (applyTransform)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTransform.cs (applyTransform)
 // Ported from osu-framework 2026.921.1: osu.Framework/Utils/Interpolation.cs (ValueAt)
 // Ported from osu-framework 2026.921.1: osu.Framework/Graphics/Transforms/TransformCustom.cs (valueAt)
 /// The drawable moves to the offset at 1 ms before its preempt and back over the preempt and
@@ -140,7 +140,7 @@ fn transform_position(timing: &MotionTiming, theta: f32, origin: Vec2, time: f64
     from + (origin - from) * t
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModWiggle.cs (drawableOnApplyCustomUpdateState, wiggle)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModWiggle.cs (drawableOnApplyCustomUpdateState, wiggle)
 // Ported from osu-framework 2026.921.1: osu.Framework/Utils/Interpolation.cs (ValueAt)
 /// A jump every 100 ms from the start of the preempt, as many as fit in the preempt
 /// (truncated to whole milliseconds first), then for a slider or spinner as many from the

@@ -1580,8 +1580,8 @@ fn bloom() {
     );
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs, ModWindUp.cs, ModWindDown.cs, ModAdaptiveSpeed.cs, ModRateAdjust.cs (IncompatibleMods)
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV1.cs, OsuScoreMultiplierCalculatorV2.cs (Fun)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs, ModWindUp.cs, ModWindDown.cs, ModAdaptiveSpeed.cs, ModRateAdjust.cs (IncompatibleMods)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV1.cs, OsuScoreMultiplierCalculatorV2.cs (Fun)
 #[test]
 fn wind_up_wind_down_and_adaptive_speed() {
     let m = Mod::from_acronym;

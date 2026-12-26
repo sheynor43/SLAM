@@ -247,7 +247,7 @@ impl ModSet {
         self.gameplay_rate_of(GameplayMod::rate)
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs (ModTimeRamp, ApplyToTrack)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs (ModTimeRamp, ApplyToTrack)
     /// The track's speed change in the song select's preview: Wind Up and Wind Down play
     /// their final rate there (lazer applies the ramp at infinity for the preview).
     pub fn preview_rate(&self) -> RateChange {
@@ -314,7 +314,7 @@ impl ModSet {
             .any(|m| m.fail_condition(judgement, target))
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (ApplyToScoreProcessor)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (ApplyToScoreProcessor)
     /// Whether a mod fails the play at the score processor's accuracy and maximum accuracy
     /// (Accuracy Challenge); check after each judgement the score processor applies.
     pub fn fails_on_accuracy(&self, accuracy: f64, maximum_accuracy: f64) -> bool {
@@ -330,8 +330,8 @@ impl ModSet {
         self.mods.iter().any(GameplayMod::restart_on_fail)
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Scoring/ScoreMultiplierCalculator.cs (CalculateFor)
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Scoring/ScoreMultiplierCalculator.cs (CalculateFor)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs
     /// The score multiplier of the set. The V2 table first takes its combinations in its own
     /// order, each of two mods neither of which an earlier one took; the remaining mods then
     /// multiply their own multipliers. Combinations with mods SLAM does not implement are

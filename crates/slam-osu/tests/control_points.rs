@@ -229,7 +229,7 @@ fn binary_search_duplicate_scenarios() {
     }
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Beatmaps/ControlPoints/ControlPointInfo.cs (GetClosestBeatDivisor)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Beatmaps/ControlPoints/ControlPointInfo.cs (GetClosestBeatDivisor)
 #[test]
 fn closest_beat_divisor_prefers_the_smallest_of_equal_snaps() {
     let mut cpi = ControlPoints::new();

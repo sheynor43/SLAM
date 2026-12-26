@@ -59,7 +59,7 @@ pub(crate) fn double_time_v2(speed_change: f64) -> f64 {
     (value - 1.0) * 0.46 + 1.0 - penalty
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs (timeRampMultiplier)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs (timeRampMultiplier)
 pub(crate) fn time_ramp_v2(initial_rate: f64, final_rate: f64) -> f64 {
     let min_speed = dotnet::min(initial_rate, final_rate);
     let max_speed = dotnet::max(initial_rate, final_rate);

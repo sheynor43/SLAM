@@ -44,7 +44,7 @@ impl PlaySession {
         }
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModMuted.cs (ApplyToDrawableRuleset)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModMuted.cs (ApplyToDrawableRuleset)
     /// Plays the sounds of a step at game `time`: Muted turns the ruleset's samples down with
     /// the track, the ones that start and the slider loops that play.
     pub(super) fn update_sounds(&mut self, time: f64, sink: &mut impl VoiceSink) {

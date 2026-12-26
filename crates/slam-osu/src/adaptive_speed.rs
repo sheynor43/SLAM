@@ -11,7 +11,7 @@ use crate::judgement::{Judgement, ObjectRef};
 use crate::mods::AdaptiveSpeedSettings;
 use crate::objects::{NestedKind, OsuHitObjectKind};
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (constants)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (constants)
 /// The slowest speed it reaches (`min_allowable_rate`).
 pub const MIN_ALLOWABLE_RATE: f64 = 0.4;
 /// The fastest speed it reaches (`max_allowable_rate`).
@@ -51,7 +51,7 @@ pub struct AdaptiveSpeed {
 }
 
 impl AdaptiveSpeed {
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (ApplyToBeatmap, getAllApplicableHitObjects)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (ApplyToBeatmap, getAllApplicableHitObjects)
     /// Adaptive Speed with `settings` over `beatmap`'s objects. Allocates.
     pub fn new(settings: &AdaptiveSpeedSettings, beatmap: &Beatmap) -> AdaptiveSpeed {
         // The objects with hit windows: circles and slider heads (sliders, their ticks,
@@ -110,7 +110,7 @@ impl AdaptiveSpeed {
         speed
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (ApplyToTrack)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (ApplyToTrack)
     /// Back to the start of a play: the initial rate everywhere.
     pub fn restart(&mut self) {
         let initial = self
@@ -126,7 +126,7 @@ impl AdaptiveSpeed {
         self.speed_change
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (Update)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (Update)
     /// Eases the speed towards its target over `elapsed` ms of gameplay time; returns it.
     pub fn update(&mut self, elapsed: f64) -> f64 {
         if elapsed > 0.0 {
@@ -141,7 +141,7 @@ impl AdaptiveSpeed {
         self.speed_change
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (ApplyToDrawableHitObject, shouldProcessResult, getRelativeRateChange)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (ApplyToDrawableHitObject, shouldProcessResult, getRelativeRateChange)
     /// Takes `judgement` into the recent rates if it is a circle's or a slider head's, counts
     /// towards the accuracy and has an object before it. Judgements are not reverted: a
     /// rewind starts the play over ([`restart`](Self::restart)).
@@ -188,7 +188,7 @@ impl AdaptiveSpeed {
         (applicable && !own.is_nan()).then_some(own)
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (updateTargetRate)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (updateTargetRate)
     fn update_target_rate(&mut self) {
         // How consistently the player hits early or late: 0 when half the recent rates rise
         // and half fall, the count less one when all go the same way.

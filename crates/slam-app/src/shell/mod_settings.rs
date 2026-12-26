@@ -113,7 +113,7 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-approach-decelerate-3",
 ];
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (MinimumAccuracySlider)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (MinimumAccuracySlider)
 /// Whether the setting `key` shows as a percentage, as lazer's `SettingsPercentageSlider`:
 /// Accuracy Challenge's minimum accuracy.
 pub(super) fn is_percent(key: &str) -> bool {

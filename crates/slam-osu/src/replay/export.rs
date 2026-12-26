@@ -70,7 +70,7 @@ pub fn legacy_buttons(actions: Actions) -> i32 {
 /// The replay hash is left out (lazer hashes a culture-formatted date; it is not checked on
 /// import).
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Scoring/Legacy/LegacyScoreEncoder.cs (Encode)
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Scoring/Legacy/LegacyScoreEncoder.cs (getHpGraphFormatted)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Scoring/Legacy/LegacyScoreEncoder.cs (getHpGraphFormatted)
 pub fn replay_of_play(
     frames: &[InputFrame],
     score: &PlayScore<'_>,

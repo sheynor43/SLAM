@@ -192,7 +192,7 @@ impl HitErrorMeter {
         textures: &MeterTextures,
     ) {
         match self {
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Screens/Play/HUD/HitErrorMeters/LegacyBarHitErrorMeter.cs (OnNewJudgement)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Screens/Play/HUD/HitErrorMeters/LegacyBarHitErrorMeter.cs (OnNewJudgement)
             // A tick is 3 wide after the element's own scale (`3 / Math.Abs(Scale.X)`).
             HitErrorMeter::Legacy(view) => {
                 let scale_x = map.a.hypot(map.b).max(1e-3);

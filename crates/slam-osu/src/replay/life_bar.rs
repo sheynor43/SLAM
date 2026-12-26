@@ -26,7 +26,7 @@ impl LifeBar {
         }
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Scoring/Legacy/LegacyScoreEncoder.cs (getHpGraphFormatted)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Scoring/Legacy/LegacyScoreEncoder.cs (getHpGraphFormatted)
     /// Takes the `health` (0..=1) after a judgement at gameplay `time`.
     pub fn push(&mut self, time: f64, health: f64) {
         let gap = match self.written.last() {
@@ -62,7 +62,7 @@ impl LifeBar {
         points
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Scoring/Legacy/LegacyScoreEncoder.cs (getHpGraphFormatted)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Scoring/Legacy/LegacyScoreEncoder.cs (getHpGraphFormatted)
     /// The life bar as a replay writes it: `time|health,` for each point, both rounded to two
     /// decimals. Empty without points. Allocates.
     pub fn format(&self) -> String {
@@ -84,7 +84,7 @@ fn invariant(value: f64) -> String {
     format!("{value}")
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Scoring/Legacy/LegacyScoreDecoder.cs (readHealthGraph)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Scoring/Legacy/LegacyScoreDecoder.cs (readHealthGraph)
 /// The points of a replay's life bar, as lazer reads them: blank entries skipped, each
 /// number read as a `decimal` and narrowed to `float`. `None` where lazer throws.
 pub fn parse(text: &str) -> Option<Vec<(f32, f32)>> {
