@@ -14,9 +14,34 @@ use slam_ui::screen::Nav;
 use super::{AppScreen, ShellState, rows};
 use std::path::{Path, PathBuf};
 
+use crate::hud_layouts::sprites::SkinRef;
 use crate::hud_layouts::worker::{LayoutsLink, Reply, Request};
 use crate::hud_layouts::{LayoutEntry, LayoutId, LayoutStore, Section, results_builtin};
 use crate::results_images::{ResultsImagesLink, SectionImages, image_file};
+
+/// The id of "Like lazer".
+fn like_lazer() -> LayoutId {
+    LayoutId::parse(ResultsChoice::Skin.id()).expect("a built-in id")
+}
+
+/// Whether `id` is "Like lazer" (or the old setting's choice, which shows it).
+fn is_like_lazer(id: &LayoutId) -> bool {
+    matches!(
+        ResultsChoice::from_id(id.as_str()),
+        Some(ResultsChoice::Skin | ResultsChoice::FromStyle)
+    )
+}
+
+/// Whether the skin's results `section` is a screen of its own: neither one of the
+/// built-in ones nor without anything SLAM draws (lazer's Argon panels alone, for now).
+fn shows_own_screen(section: &[LayoutElement]) -> bool {
+    let stable = slam_ui::results::legacy::is_stable_section(section);
+    let parts = section
+        .iter()
+        .any(|e| slam_ui::results::parts::Part::of(&e.component).is_some());
+    let builtin = |choice| results_builtin(choice).results == section;
+    (stable || parts) && !builtin(ResultsChoice::Stable) && !builtin(ResultsChoice::Slam)
+}
 
 /// A section shown and the folder of its sprites, if it has its own.
 type ShownSection = (Option<Arc<[LayoutElement]>>, Option<PathBuf>);
@@ -46,9 +71,15 @@ pub struct ResultsSide {
     /// The sections read so far, by layout.
     known: HashMap<LayoutId, Arc<[LayoutElement]>>,
     asked: HashSet<LayoutId>,
-    /// The built-in sections: SLAM's (which "Like lazer" shows for now) and stable's
-    /// components (ADR-0303).
+    /// The built-in sections: SLAM's and stable's components (ADR-0303).
     builtin: [Option<Arc<[LayoutElement]>>; 2],
+    /// The skin folder "Like lazer" is read from (ADR-0301), as the menu's skin: `None`
+    /// inside for the default skin, `None` before the first.
+    skin_of: Option<Option<Arc<Path>>>,
+    /// Whether the "Like lazer" read is a screen of the skin's own, not a built-in one.
+    like_lazer_own: bool,
+    /// Its id, made once.
+    like_lazer_id: Option<LayoutId>,
     pictures: Option<Arc<ResultsPictures>>,
     /// What [`Self::pictures`] was made of: the selected row and the reads.
     pictures_of: Option<(usize, u64)>,
@@ -105,19 +136,74 @@ impl ResultsSide {
 
     /// The section of `entry`, if known; asks for it otherwise.
     fn section_of(&mut self, entry: &LayoutId) -> Option<Arc<[LayoutElement]>> {
-        if entry.is_builtin() {
+        if entry.is_builtin() && !is_like_lazer(entry) {
             return Some(self.builtin(entry));
         }
         if let Some(known) = self.known.get(entry) {
             return Some(Arc::clone(known));
         }
         if self.asked.insert(entry.clone()) {
+            let skin = match (is_like_lazer(entry), &self.skin_of) {
+                (true, Some(Some(dir))) => SkinRef {
+                    dir: Some(dir.to_path_buf()),
+                    profile: None,
+                },
+                _ => Default::default(),
+            };
             self.send(Request::Open {
                 id: entry.clone(),
-                skin: Default::default(),
+                skin,
             });
         }
         None
+    }
+
+    /// The section of "Like lazer" of the skin followed, if read; asks for it otherwise.
+    /// Makes nothing once it has its id.
+    fn like_lazer_section(&mut self) -> Option<Arc<[LayoutElement]>> {
+        let id = self.like_lazer_id.get_or_insert_with(like_lazer);
+        if let Some(known) = self.known.get(id) {
+            return Some(Arc::clone(known));
+        }
+        if self.asked.contains(id) {
+            return None;
+        }
+        let id = id.clone();
+        self.section_of(&id)
+    }
+
+    /// Follows the skin "Like lazer" is read from: another one forgets what was read.
+    fn follow_skin(&mut self, skin: Option<&Arc<Path>>) {
+        let same = match (&self.skin_of, skin) {
+            (Some(Some(a)), Some(b)) => Arc::ptr_eq(a, b),
+            (Some(None), None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        let first = self.skin_of.is_none();
+        self.skin_of = Some(skin.cloned());
+        if first {
+            return;
+        }
+        self.known.retain(|id, _| !is_like_lazer(id));
+        self.asked.retain(|id| !is_like_lazer(id));
+        self.like_lazer_own = false;
+        self.reads += 1;
+    }
+
+    /// Takes a section read from the disk; "Like lazer" only of the skin followed now.
+    fn learn_of(&mut self, id: LayoutId, skin: &SkinRef, elements: Vec<LayoutElement>) {
+        let followed = self.skin_of.as_ref().map(|s| s.as_deref());
+        if is_like_lazer(&id) && followed != Some(skin.dir.as_deref()) {
+            self.asked.remove(&id);
+            return;
+        }
+        if is_like_lazer(&id) {
+            self.like_lazer_own = shows_own_screen(&elements);
+        }
+        self.learn(id, elements);
     }
 
     /// Takes a section read from the disk.
@@ -413,7 +499,7 @@ impl ShellState {
                         self.editor.opening_results = false;
                         self.open_editor(id, skin, *layout, Section::Results, now_ns);
                     } else {
-                        self.results_layouts.learn(id, layout.results);
+                        self.results_layouts.learn_of(id, &skin, layout.results);
                     }
                 }
                 Reply::NotOpened => {
@@ -566,13 +652,25 @@ impl ShellState {
 
     /// Keeps the section of the player's own layout in use for the results screen.
     fn follow_results_active(&mut self) {
+        let skin = self.menu_skin().cloned();
+        self.results_layouts.follow_skin(skin.as_ref());
         let settings = self.live_settings();
+        let choice = settings.results.choice();
         let own = settings
             .results
             .is_own()
             .then(|| LayoutId::parse(&settings.results.layout))
             .flatten();
-        let active = own.and_then(|id| self.results_layouts.section_of(&id));
+        let active = match own {
+            Some(id) => self.results_layouts.section_of(&id),
+            // "Like lazer" shows the skin's `Results.json` (ADR-0301); its base's defaults
+            // are the built-in screens, which follow the skin themselves.
+            None if matches!(choice, ResultsChoice::Skin | ResultsChoice::FromStyle) => self
+                .results_layouts
+                .like_lazer_section()
+                .filter(|_| self.results_layouts.like_lazer_own),
+            None => None,
+        };
         let same = match (&self.results_layouts.active, &active) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,

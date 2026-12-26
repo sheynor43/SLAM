@@ -359,6 +359,18 @@ impl LayoutStore {
     pub fn load(&self, id: &LayoutId) -> Result<HudLayout> {
         if self.section == Section::Results {
             return match ResultsChoice::from_id(id.as_str()) {
+                // "Like lazer": the skin's own `Results.json`, its base's defaults
+                // without one (ADR-0301).
+                Some(choice @ (ResultsChoice::Skin | ResultsChoice::FromStyle))
+                    if id.is_builtin() =>
+                {
+                    let mut layout = results_builtin(choice);
+                    let skin = self.skin.as_deref();
+                    layout.results = skin
+                        .and_then(lazer::results_of_skin)
+                        .unwrap_or_else(|| lazer::results_defaults(skin));
+                    Ok(layout)
+                }
                 Some(choice) if id.is_builtin() => Ok(results_builtin(choice)),
                 _ => self.read_user(id),
             };

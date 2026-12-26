@@ -267,10 +267,19 @@ impl ShellState {
         }
         let results = section == Section::Results;
         let source = match Builtin::from_id(id.as_str()) {
-            // A built-in results layout goes into a new one (ADR-0301).
-            _ if results => match id.is_builtin() {
-                true => Source::Stable,
-                false => Source::Own,
+            // "Like lazer" goes into the skin's `Results.json` or a new layout, another
+            // built-in results layout into a new one (ADR-0301).
+            _ if results => match ResultsChoice::from_id(id.as_str()) {
+                Some(ResultsChoice::Skin | ResultsChoice::FromStyle) if id.is_builtin() => {
+                    Source::Skin {
+                        name: match skin.dir {
+                            Some(_) => folder_name(&skin),
+                            None => self.default_skin_title(),
+                        },
+                    }
+                }
+                _ if id.is_builtin() => Source::Stable,
+                _ => Source::Own,
             },
             None => Source::Own,
             Some(Builtin::Stable) => Source::Stable,
@@ -736,12 +745,8 @@ impl ShellState {
         };
         let elements = screen.document().elements().to_vec();
         let known = screen.document().places_known();
-        // A skin's results layout is not written yet (ADR-0301).
+        // A results layout goes into the skin's `Results.json` (ADR-0301).
         let skin = matches!(to, SaveTo::Skin | SaveTo::NewSkin(_));
-        if skin && self.editor.section == Section::Results {
-            self.editor_refused(SaveProblem::Failed);
-            return;
-        }
         if !known && skin {
             self.editor_refused(SaveProblem::NotDrawn);
             return;

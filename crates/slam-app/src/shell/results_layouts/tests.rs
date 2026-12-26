@@ -57,10 +57,14 @@ fn the_screen_lists_the_results_layouts_under_its_own_title() {
     assert!(screen.results());
     // SLAM, the default, is the active one; its picture is the parts of screen B.
     assert_eq!(screen.selected(), 2);
-    pump(&mut s, |s| s.results_layouts.pictures().is_some());
+    // "Like lazer" is read from the skin, after the others.
+    pump(&mut s, |s| {
+        s.results_layouts
+            .pictures()
+            .is_some_and(|p| p.rows.iter().all(Option::is_some))
+    });
     let pictures = s.results_layouts.pictures().unwrap();
     assert_eq!(pictures.selected.as_ref().map(|p| p.len()), Some(13));
-    assert!(pictures.rows.iter().all(Option::is_some));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -169,7 +173,11 @@ fn a_gif_dropped_on_the_results_editor_comes_in_and_gets_its_box() {
 fn a_copy_of_like_stable_is_edited_with_stable_s_components_and_moves_retry() {
     let (mut s, root) = shell("stable");
     // Its row's picture is of stable's components.
-    pump(&mut s, |s| s.results_layouts.pictures().is_some());
+    pump(&mut s, |s| {
+        s.results_layouts
+            .pictures()
+            .is_some_and(|p| p.rows.iter().all(Option::is_some))
+    });
     let pictures = s.results_layouts.pictures().unwrap();
     assert!(
         pictures.rows[0]
@@ -237,4 +245,28 @@ fn a_copy_of_like_stable_is_edited_with_stable_s_components_and_moves_retry() {
     s.lay_out_results();
     assert_eq!(s.results_layout.buttons[0].width, 0.0);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn like_lazer_shows_the_skin_s_own_screen_only() {
+    use slam_ui::hud_layout::{Anchor, ComponentKind, LayoutElement};
+    let stable = results_builtin(ResultsChoice::Stable).results;
+    let slam = results_builtin(ResultsChoice::Slam).results;
+    // The built-in screens follow the skin themselves.
+    assert!(!shows_own_screen(&stable));
+    assert!(!shows_own_screen(&slam));
+    // A skin's own places are its screen.
+    let mut moved = stable.clone();
+    moved[3].position[0] -= 10.0;
+    assert!(shows_own_screen(&moved));
+    let mut parts = slam.clone();
+    parts.pop();
+    assert!(shows_own_screen(&parts));
+    // lazer's Argon panels alone are not drawn yet.
+    let argon = vec![LayoutElement::new(
+        ComponentKind::Unknown("osu.Game.Screens.RankingV2.Argon.ArgonScoreRankDisplay".into()),
+        Anchor::Centre,
+        [0.0, 0.0],
+    )];
+    assert!(!shows_own_screen(&argon));
 }

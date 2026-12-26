@@ -31,7 +31,12 @@ pub use slam_play::hud_info::{LAZER_HEIGHT, LAZER_WIDTH};
 
 /// The layout file of the skin in `skin_dir`, matched without regard to case.
 pub fn find_file(skin_dir: &Path) -> Option<PathBuf> {
-    let exact = skin_dir.join(lazer_hud::FILE_NAME);
+    find_named(skin_dir, lazer_hud::FILE_NAME)
+}
+
+/// The file `name` of the skin in `skin_dir`, matched without regard to case.
+fn find_named(skin_dir: &Path, name: &str) -> Option<PathBuf> {
+    let exact = skin_dir.join(name);
     if exact.is_file() {
         return Some(exact);
     }
@@ -41,7 +46,7 @@ pub fn find_file(skin_dir: &Path) -> Option<PathBuf> {
         .find(|e| {
             e.file_name()
                 .to_str()
-                .is_some_and(|n| n.eq_ignore_ascii_case(lazer_hud::FILE_NAME))
+                .is_some_and(|n| n.eq_ignore_ascii_case(name))
                 && e.path().is_file()
         })
         .map(|e| e.path())
@@ -297,7 +302,18 @@ pub fn save(
     elements: &[LayoutElement],
     backup: bool,
 ) -> Result<Vec<LayoutElement>, PackageError> {
-    let path = find_file(skin_dir).unwrap_or_else(|| skin_dir.join(lazer_hud::FILE_NAME));
+    save_target(skin_dir, elements, backup, lazer_hud::LazerTarget::MainHud)
+}
+
+/// [`save`] into the file of `target`: the results screen's `Results.json` too (ADR-0301).
+pub fn save_target(
+    skin_dir: &Path,
+    elements: &[LayoutElement],
+    backup: bool,
+    target: lazer_hud::LazerTarget,
+) -> Result<Vec<LayoutElement>, PackageError> {
+    let name = target.file_name();
+    let path = find_named(skin_dir, name).unwrap_or_else(|| skin_dir.join(name));
     let original = match path.is_file() {
         true => Some(read_text(&path)?),
         false => None,
@@ -305,8 +321,9 @@ pub fn save(
     let made: Vec<Option<LazerDrawable>> = elements.iter().map(drawable).collect();
     let drawables: Vec<LazerDrawable> = made.iter().flatten().cloned().collect();
     let lazer = |e: lazer_hud::LazerHudError| PackageError::Lazer(e.to_string());
-    let text = lazer_hud::write(original.as_deref(), &drawables).map_err(lazer)?;
-    let places = lazer_hud::written_places(original.as_deref(), &drawables).map_err(lazer)?;
+    let text = lazer_hud::write_target(original.as_deref(), &drawables, target).map_err(lazer)?;
+    let places =
+        lazer_hud::written_places_target(original.as_deref(), &drawables, target).map_err(lazer)?;
     let io = |path: &Path| {
         let path = path.to_path_buf();
         move |source| PackageError::Io { path, source }
@@ -568,6 +585,40 @@ pub fn of_skin(skin_dir: &Path) -> Option<HudLayout> {
             tracing::warn!(path = %path.display(), "the skin's lazer HUD layout: {e}");
             None
         }
+    }
+}
+
+/// The results screen of the skin in `skin_dir` (ADR-0301): the `global` section of its
+/// `Results.json`, read as the HUD's file is. `None` when it has none, it does not read
+/// (logged) or it leaves the section out.
+pub fn results_of_skin(skin_dir: &Path) -> Option<Vec<LayoutElement>> {
+    let path = find_named(skin_dir, lazer_hud::RESULTS_FILE_NAME)?;
+    let lazer = read_text(&path)
+        .and_then(|text| {
+            lazer_hud::parse_target(&text, lazer_hud::LazerTarget::Results)
+                .map_err(|e| PackageError::Lazer(e.to_string()))
+        })
+        .inspect_err(|e| tracing::warn!(path = %path.display(), "the skin's results layout: {e}"))
+        .ok()?;
+    for warning in &lazer.warnings {
+        tracing::warn!(path = %path.display(), "lazer results layout: {warning}");
+    }
+    lazer
+        .has_global
+        .then(|| lazer.drawables.iter().map(element).collect())
+}
+
+/// The results screen of the skin in `skin_dir` without a `Results.json`: what its base
+/// places (ADR-0301). A Legacy skin gets stable's components (ADR-0303); lazer's own
+/// skins get SLAM's parts until their Argon panels are drawn.
+pub fn results_defaults(skin_dir: Option<&Path>) -> Vec<LayoutElement> {
+    match skin_dir.map_or(SkinBase::Legacy, SkinBase::of) {
+        SkinBase::Legacy => slam_ui::results::legacy::builtin_stable_section(false),
+        SkinBase::Argon | SkinBase::Triangles => slam_ui::results::parts::builtin_section(
+            1920.0,
+            1080.0,
+            &slam_ui::theme::Theme::default(),
+        ),
     }
 }
 
