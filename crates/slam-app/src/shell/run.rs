@@ -617,7 +617,7 @@ pub(super) fn run_with<B: render::Backend>(
                 let picked = picked.clone();
                 picker.open_file(
                     None,
-                    c"slamhud",
+                    c"slamhud;slamresults",
                     Box::new(move |pick| match pick {
                         slam_input::FolderPick::Chosen(path) => {
                             let _ = picked.send(path);
@@ -701,6 +701,7 @@ pub(super) fn run_with<B: render::Backend>(
                 importer,
                 replays: Dirs::detect().map(|dirs| dirs.replays()),
                 hud_layouts: Dirs::detect().map(|dirs| dirs.hud_layouts()),
+                results_layouts: Dirs::detect().map(|dirs| dirs.results_layouts()),
             });
         }
         Err(e) => tracing::warn!("import: cannot start the thread: {e}"),

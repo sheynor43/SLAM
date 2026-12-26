@@ -1301,6 +1301,7 @@ import-beatmap-imported = Карта импортирована
 import-skin-imported = Скин импортирован
 import-replay-imported = Реплей импортирован
 import-hud-layout-imported = Раскладка HUD импортирована
+import-results-layout-imported = Раскладка экрана результатов импортирована
 import-failed = Не удалось импортировать
 import-unsupported = Файл не поддерживается
 

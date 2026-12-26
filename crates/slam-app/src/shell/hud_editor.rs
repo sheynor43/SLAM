@@ -903,6 +903,9 @@ impl ShellState {
             };
             let images = self.results_layouts.editor_images.as_ref();
             let image_boxes = elements.iter().enumerate().filter_map(|(index, e)| {
+                if legacy::is_title(e) {
+                    return None;
+                }
                 let image = slam_ui::results::images::PlacedImage::of(index, 0, e)?;
                 let size = images?
                     .iter()

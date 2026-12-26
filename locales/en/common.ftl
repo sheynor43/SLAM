@@ -1289,6 +1289,7 @@ import-beatmap-imported = Beatmap imported
 import-skin-imported = Skin imported
 import-replay-imported = Replay imported
 import-hud-layout-imported = HUD layout imported
+import-results-layout-imported = Results layout imported
 import-failed = Import failed
 import-unsupported = Unsupported file
 

@@ -298,6 +298,7 @@ impl ShellState {
                 songs: self.settings.paths.songs.clone(),
                 replays: imports.replays.clone(),
                 hud_layouts: imports.hud_layouts.clone(),
+                results_layouts: imports.results_layouts.clone(),
             };
             if imports
                 .importer
@@ -308,6 +309,7 @@ impl ShellState {
         }
         let mut rescan = false;
         let mut layouts = false;
+        let mut results_layouts = false;
         let mut imported_skin = None;
         while let Some(report) = self
             .imports
@@ -320,6 +322,7 @@ impl ShellState {
                 Ok(crate::import::Kind::Beatmap | crate::import::Kind::Skin)
             );
             layouts |= matches!(report.result, Ok(crate::import::Kind::HudLayout));
+            results_layouts |= matches!(report.result, Ok(crate::import::Kind::ResultsLayout));
             if matches!(report.result, Ok(crate::import::Kind::Skin))
                 && let Some(name) = report.skin
             {
@@ -347,6 +350,10 @@ impl ShellState {
         // The new layout shows in the settings and on the layouts screen (ADR-0197).
         if layouts {
             self.layouts_link
+                .send(crate::hud_layouts::worker::Request::List);
+        }
+        if results_layouts {
+            self.results_layouts
                 .send(crate::hud_layouts::worker::Request::List);
         }
     }
