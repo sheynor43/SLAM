@@ -230,8 +230,10 @@ pub enum Row {
     PauseMenuStyle,
     /// How the skip button looks (ADR-0160).
     SkipButton,
-    /// Which look the results screen takes (ADR-0163).
-    ResultsStyle,
+    /// Which layout the results screen takes (ADR-0301).
+    ResultsLayout,
+    /// Opens the results layouts screen (ADR-0301).
+    ResultsLayouts,
     /// Whether the top bar stays over the results screen (ADR-0249).
     ResultsToolbar,
     UpdateHz,
@@ -335,7 +337,7 @@ pub enum Row {
 }
 
 impl Row {
-    pub const ALL: [Row; 201] = [
+    pub const ALL: [Row; 202] = [
         Row::QuickSetup,
         Row::OpenDataFolder,
         Row::MoveDataFolder,
@@ -478,7 +480,8 @@ impl Row {
         Row::MenuBackground,
         Row::PauseMenuStyle,
         Row::SkipButton,
-        Row::ResultsStyle,
+        Row::ResultsLayout,
+        Row::ResultsLayouts,
         Row::ResultsToolbar,
         Row::UpdateHz,
         Row::DrawHz,
@@ -742,7 +745,7 @@ impl Row {
             Row::AutoCursorSize => Some("settings-gameplay-auto-cursor-size-hint"),
             Row::SkipButton => Some("settings-gameplay-skip-button-hint"),
             Row::PauseMenuStyle => Some("settings-gameplay-pause-menu-style-hint"),
-            Row::ResultsStyle => Some("settings-general-results-style-hint"),
+            Row::ResultsLayout => Some("settings-general-results-layout-hint"),
             Row::ResultsToolbar => Some("settings-general-results-toolbar-hint"),
             Row::SkinProfile => Some("settings-skin-profile-hint"),
             Row::SkinHotkeysScope => Some("settings-skin-hotkeys-scope-hint"),
@@ -780,7 +783,7 @@ impl Row {
             }
             Row::Sounds => Icon::Audio,
             Row::SkinBuilder => Icon::Skin,
-            Row::HudLayouts => Icon::Layout,
+            Row::HudLayouts | Row::ResultsLayouts => Icon::Layout,
             Row::FeedbackBug => Icon::Bug,
             Row::FeedbackFeature => Icon::Mods,
             Row::FeedbackHome => Icon::Branch,
@@ -813,6 +816,7 @@ impl Row {
                 | Row::SkinProfile
                 | Row::ToolbarStyle
                 | Row::HudLayout
+                | Row::ResultsLayout
                 | Row::Device
                 | Row::Language
                 // Names too long for a segment of the panel, in at least one language.
@@ -963,7 +967,8 @@ impl Row {
             | Row::MenuBackground
             | Row::PauseMenuStyle
             | Row::SkipButton
-            | Row::ResultsStyle
+            | Row::ResultsLayout
+            | Row::ResultsLayouts
             | Row::ResultsToolbar => "settings-group-elements",
             Row::UpdateHz | Row::DrawHz | Row::MenuDrawHz => "settings-group-rates",
             Row::ShowFps | Row::FpsCorner | Row::FpsScreens | Row::FpsMode => {
@@ -1129,7 +1134,8 @@ impl Row {
             | Row::MenuCursorSize
             | Row::MenuCursorRipple
             | Row::PauseMenuStyle
-            | Row::ResultsStyle
+            | Row::ResultsLayout
+            | Row::ResultsLayouts
             | Row::ResultsToolbar
             | Row::PauseMenuScale
             | Row::SongSelectDim
@@ -1385,7 +1391,8 @@ impl Row {
             Row::Rules => "settings-gameplay-rules",
             Row::PauseMenuStyle => "settings-gameplay-pause-menu-style",
             Row::SkipButton => "settings-gameplay-skip-button",
-            Row::ResultsStyle => "settings-general-results-style",
+            Row::ResultsLayout => "settings-general-results-layout",
+            Row::ResultsLayouts => "settings-general-results-layouts",
             Row::ResultsToolbar => "settings-general-results-toolbar",
             Row::UiStyle => "settings-general-ui-style",
             Row::MenuStyle => "settings-general-menu-style",

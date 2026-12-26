@@ -109,10 +109,7 @@ impl Rows {
                         .iter()
                         .map(|format| text(screenshot_format_key(*format)))
                         .collect(),
-                    Row::ResultsStyle => ResultsStyle::ALL
-                        .iter()
-                        .map(|style| text(results_style_key(*style)))
-                        .collect(),
+                    Row::ResultsLayout => results_layout_options(localizer, &self.results_layouts),
                     Row::ResultsToolbar => ResultsToolbar::ALL
                         .iter()
                         .map(|mode| text(results_toolbar_key(*mode)))
@@ -337,6 +334,7 @@ impl Rows {
                     Row::UpdatesPage => text("settings-updates-page-button"),
                     Row::SkinBuilder => text("settings-skin-builder-button"),
                     Row::HudLayouts => text("settings-skin-hud-layouts-button"),
+                    Row::ResultsLayouts => text("settings-general-results-layouts-button"),
                     _ => String::new(),
                 };
                 // Lazer shows the stereo separation at zero as "Disabled".

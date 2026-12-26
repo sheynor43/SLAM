@@ -276,16 +276,9 @@ fn from_table(mut table: Table) -> Loaded {
         general.remove("transitions"),
         Some(Value::String(name)) if name == "none"
     );
+    // Retired (ADR-0301): read once into `results.layout` below.
     let mut results_style: Option<String> = None;
     cx.opt(&mut general, "general", "results_style", &mut results_style);
-    if let Some(name) = results_style {
-        match crate::settings::ResultsStyle::from_name(&name) {
-            Some(style) => settings.general.results_style = style,
-            None => cx.warn(format!(
-                "general.results_style: unknown value \"{name}\", using the default"
-            )),
-        }
-    }
     let mut results_toolbar: Option<String> = None;
     cx.opt(
         &mut general,
@@ -1456,6 +1449,33 @@ fn from_table(mut table: Table) -> Loaded {
         |_| Ok(()),
     );
     cx.unknown(&hud, "hud");
+
+    // The results layout (ADR-0301). Without one, the retired `general.results_style`
+    // says what the screen showed: `slam` is SLAM's, `skin` the skin's look, which the
+    // first skin that is loaded settles.
+    let mut results = cx.section(&mut table, "results");
+    let mut layout: Option<String> = None;
+    cx.opt(&mut results, "results", "layout", &mut layout);
+    use slam_ui::results::choice::ResultsChoice;
+    match (layout, results_style.as_deref()) {
+        (Some(id), _)
+            if ResultsChoice::from_id(&id).is_some()
+                || crate::hud_layouts::LayoutId::parse(&id).is_some_and(|l| !l.is_builtin()) =>
+        {
+            settings.results.layout = id
+        }
+        (Some(id), _) => cx.warn(format!(
+            "results.layout: unknown layout \"{id}\", using the default"
+        )),
+        (None, Some("skin")) => {
+            settings.results.layout = ResultsChoice::FromStyle.id().to_owned();
+        }
+        (None, Some("slam") | None) => {}
+        (None, Some(name)) => cx.warn(format!(
+            "general.results_style: unknown value \"{name}\", using the default"
+        )),
+    }
+    cx.unknown(&results, "results");
 
     let mut song_select = cx.section(&mut table, "song_select");
     cx.float(

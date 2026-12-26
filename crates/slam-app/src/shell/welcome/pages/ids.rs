@@ -139,7 +139,7 @@ pub(in crate::shell::welcome) fn list_row(id: Id) -> Option<Row> {
         DEVICE => Row::Device,
         MENU_STYLE => Row::MenuStyle,
         PAUSE_STYLE => Row::PauseMenuStyle,
-        RESULTS_STYLE => Row::ResultsStyle,
+        RESULTS_STYLE => Row::ResultsLayout,
         _ => return None,
     })
 }

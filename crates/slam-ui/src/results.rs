@@ -15,9 +15,14 @@ use placement::{BlockMap, place_rect, union};
 
 pub mod board;
 pub mod board_view;
+pub mod choice;
+pub mod images;
+pub mod legacy;
 pub mod misses;
 pub mod misses_view;
+pub mod parts;
 pub(crate) mod pen;
+pub mod picture;
 #[doc(hidden)]
 pub use pen::audit;
 mod placement;
@@ -1183,7 +1188,7 @@ impl Results {
                 }
                 let count = self.misses().len().min(board::MISS_ROWS);
                 let row = board.miss_row_at(x, y, count);
-                let browse = !self.misses().is_empty() && board.browse.contains(x, y);
+                let browse = !self.misses().is_empty() && board.browse_at(x, y);
                 if row.is_some() || browse {
                     self.browser = Some(misses::MissBrowser::open(row.unwrap_or(0), now_ns));
                 }

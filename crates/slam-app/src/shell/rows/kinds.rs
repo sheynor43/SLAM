@@ -113,7 +113,8 @@ impl Rows {
             | Row::SongsFolder
             | Row::UpdatesPage
             | Row::SkinBuilder
-            | Row::HudLayouts => RowKind::Button,
+            | Row::HudLayouts
+            | Row::ResultsLayouts => RowKind::Button,
             Row::UpdatesCheck => RowKind::Toggle {
                 value: s.updates.check,
             },
@@ -425,12 +426,10 @@ impl Rows {
                 step: 5.0,
                 value: (s.general.toolbar_fade_length * 100.0).round(),
             },
-            Row::ResultsStyle => choice(
-                ResultsStyle::ALL.len(),
-                ResultsStyle::ALL
-                    .iter()
-                    .position(|p| *p == s.general.results_style),
-            ),
+            Row::ResultsLayout => {
+                let (options, selected) = self.results_layout_choice(s);
+                choice(options, Some(selected))
+            }
             Row::ResultsToolbar => choice(
                 ResultsToolbar::ALL.len(),
                 ResultsToolbar::ALL

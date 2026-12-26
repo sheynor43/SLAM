@@ -182,6 +182,7 @@ fn attached_elements_are_saved_to_a_skin_where_they_are() {
     let start = EditorStart {
         title: String::new(),
         source: Source::Stable,
+        kind: Default::default(),
         elements: Builtin::Stable.layout().gameplay,
         game_scale: 1.0,
     };
@@ -261,7 +262,13 @@ fn only_the_layout_of_the_skin_asked_for_last_opens() {
         dir: Some(root.join("Skins/Cool")),
         profile: None,
     };
-    s.open_editor(id, cool, Builtin::Stable.layout(), 0);
+    s.open_editor(
+        id,
+        cool,
+        Builtin::Stable.layout(),
+        crate::hud_layouts::Section::Hud,
+        0,
+    );
     assert!(matches!(s.stack.top(), AppScreen::HudLayouts(_)));
     // The skin is switched again before the answer: the name is still the opened one's.
     s.layouts.shown_skin = Some(Some("Cool".into()));

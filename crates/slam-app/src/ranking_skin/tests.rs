@@ -243,14 +243,18 @@ fn letting_go_releases_the_images_after_the_draw_thread_moved_on() {
 }
 
 #[test]
-fn the_slam_results_style_turns_the_stable_look_off_even_with_a_panel() {
+fn the_slam_results_layout_turns_the_stable_look_off_even_with_a_panel() {
+    use slam_ui::results::choice::ResultsChoice;
     let mut skin = RankingSkin {
         loaded: true,
         present: true,
+        choice: ResultsChoice::Stable,
         ..RankingSkin::default()
     };
     assert!(skin.stable());
-    skin.style = crate::settings::ResultsStyle::Slam;
+    skin.choice = ResultsChoice::FromStyle;
+    assert!(skin.stable());
+    skin.choice = ResultsChoice::Slam;
     assert!(!skin.stable());
     assert!(RankingView::new(None, None).resolve(&skin).is_none());
 }

@@ -1,9 +1,12 @@
-//! osu!lazer skin HUD layout (`MainHUDComponents.json`) parsing.
+//! osu!lazer skin layout parsing: the HUD (`MainHUDComponents.json`) and the results screen
+//! (`Results.json`, ADR-0301).
 //!
 //! After the layout reading of lazer's `Skin` (`parseLayoutInfo`): the file is a JSON array
 //! of drawable objects (version 0) or an object with a `Version` and a `DrawableInfo` map from
-//! ruleset short name (and `global`) to such an array (version 1). Only the `global` and `osu`
-//! sections are kept (osu!standard only): the sections of other rulesets are dropped.
+//! ruleset short name (and `global`) to such an array (version 1). Of the HUD only the
+//! `global` and `osu` sections are kept (osu!standard only): the sections of other rulesets
+//! are dropped. The results screen asks for its components without a ruleset, so only its
+//! `global` section is read ([`LazerTarget`]).
 //!
 //! Type names are normalised the way lazer does before instantiating anything: the assembly
 //! part is cut off and a few classes that moved between namespaces are renamed, so a skin
@@ -27,8 +30,10 @@ use std::fmt;
 
 use serde_json::{Map, Value};
 
-/// Name of the layout file inside a skin.
+/// Name of the HUD layout file inside a skin.
 pub const FILE_NAME: &str = "MainHUDComponents.json";
+/// Name of the results screen layout file inside a skin (ADR-0301).
+pub const RESULTS_FILE_NAME: &str = "Results.json";
 /// Layout version this parser reads; newer files are read as this version.
 pub const LATEST_VERSION: u32 = 1;
 
@@ -148,7 +153,45 @@ impl LazerSection {
     }
 }
 
-/// One entry of a layout section: a positioned HUD component.
+/// Which of lazer's skinnable screens a layout file is for (`GlobalSkinnableContainers`).
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Skinning/GlobalSkinnableContainers.cs
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LazerTarget {
+    /// The HUD during play (`MainHUDComponents`): the `global` and `osu` sections.
+    #[default]
+    MainHud,
+    /// The results screen (`Results`): only the `global` section, as
+    /// `SoloResultsScreenV2` looks its components up without a ruleset.
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Screens/RankingV2/SoloResultsScreenV2.cs (SkinnableResultsContainer)
+    Results,
+}
+
+impl LazerTarget {
+    /// The name of its file in a skin.
+    pub fn file_name(self) -> &'static str {
+        match self {
+            Self::MainHud => FILE_NAME,
+            Self::Results => RESULTS_FILE_NAME,
+        }
+    }
+
+    /// The sections of its file that are read and written, in drawing order.
+    pub fn sections(self) -> &'static [LazerSection] {
+        match self {
+            Self::MainHud => &[LazerSection::Global, LazerSection::Osu],
+            Self::Results => &[LazerSection::Global],
+        }
+    }
+
+    /// Whether lazer moves the combo counters of a version 0 file out of `global` (only the
+    /// HUD's migration does).
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Skinning/Skin.cs (applyMigration)
+    fn moves_combos(self) -> bool {
+        self == Self::MainHud
+    }
+}
+
+/// One entry of a layout section: a positioned component.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LazerDrawable {
     /// The section it is in.
@@ -240,7 +283,7 @@ impl fmt::Display for LazerHudWarning {
     }
 }
 
-/// A parsed `MainHUDComponents.json`.
+/// A parsed layout file (`MainHUDComponents.json` or `Results.json`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct LazerHudLayout {
     /// The version the file was written with (0 for the bare array or a missing `Version`).
@@ -272,6 +315,12 @@ pub enum LazerHudError {
 
 /// Parses the text of a `MainHUDComponents.json`.
 pub fn parse(text: &str) -> Result<LazerHudLayout, LazerHudError> {
+    parse_target(text, LazerTarget::MainHud)
+}
+
+/// Parses the text of a layout file for `target`: for [`LazerTarget::Results`] only the
+/// `global` section, and `has_osu` stays false.
+pub fn parse_target(text: &str, target: LazerTarget) -> Result<LazerHudLayout, LazerHudError> {
     // A BOM may precede the JSON, as written by some editors.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let renamed;
@@ -296,7 +345,7 @@ pub fn parse(text: &str) -> Result<LazerHudLayout, LazerHudError> {
         layout.warnings.push(LazerHudWarning::NewerVersion(version));
     }
 
-    for kind in [LazerSection::Global, LazerSection::Osu] {
+    for &kind in target.sections() {
         let section = kind.key();
         let elements: &[Value] = match root {
             // A version 0 array is the global section; there is no other.
@@ -314,7 +363,7 @@ pub fn parse(text: &str) -> Result<LazerHudLayout, LazerHudError> {
         };
         if section == "global" {
             layout.has_global = true;
-            layout.has_osu = version == 0;
+            layout.has_osu = version == 0 && target.moves_combos();
         } else {
             layout.has_osu = true;
         }
@@ -371,6 +420,16 @@ fn split_root(root: &Value) -> Result<(u32, Root<'_>), LazerHudError> {
 /// When `original` is not a layout file.
 // The shape is osu!lazer's 2026.1005.0-lazer: osu.Game/Skinning/{SkinLayoutInfo,SerialisedDrawableInfo}.cs
 pub fn write(original: Option<&str>, drawables: &[LazerDrawable]) -> Result<String, LazerHudError> {
+    write_target(original, drawables, LazerTarget::MainHud)
+}
+
+/// [`write`] for the file of `target`: of a results layout only the `global` section is
+/// written, and nothing is moved between sections.
+pub fn write_target(
+    original: Option<&str>,
+    drawables: &[LazerDrawable],
+    target: LazerTarget,
+) -> Result<String, LazerHudError> {
     let root: Value = match original {
         Some(text) => serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(text))?,
         None => Value::Object(Map::new()),
@@ -392,7 +451,7 @@ pub fn write(original: Option<&str>, drawables: &[LazerDrawable]) -> Result<Stri
     // Lazer moves the combo counters out of the `global` section as it reads version 0, and
     // not again once the file says 1.
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/Skin.cs (applyMigration)
-    let moved = old_version == 0 && old_sections.contains_key("global");
+    let moved = target.moves_combos() && old_version == 0 && old_sections.contains_key("global");
     let moves = |d: &LazerDrawable| moved && is_combo(d.short_name());
     if moved {
         let combos: Vec<Value> = old_sections
@@ -420,7 +479,7 @@ pub fn write(original: Option<&str>, drawables: &[LazerDrawable]) -> Result<Stri
             }
         }
     }
-    for kind in [LazerSection::Global, LazerSection::Osu] {
+    for &kind in target.sections() {
         let entries = drawables
             .iter()
             .filter(|d| match moves(d) {
@@ -453,8 +512,19 @@ pub fn written_places(
     original: Option<&str>,
     drawables: &[LazerDrawable],
 ) -> Result<Vec<(LazerSection, usize)>, LazerHudError> {
-    let old = original.map(parse).transpose()?;
-    let moved = old.is_some_and(|old| old.version == 0 && old.has_global);
+    written_places_target(original, drawables, LazerTarget::MainHud)
+}
+
+/// [`written_places`] for the file of `target`.
+pub fn written_places_target(
+    original: Option<&str>,
+    drawables: &[LazerDrawable],
+    target: LazerTarget,
+) -> Result<Vec<(LazerSection, usize)>, LazerHudError> {
+    let old = original
+        .map(|text| parse_target(text, target))
+        .transpose()?;
+    let moved = target.moves_combos() && old.is_some_and(|old| old.version == 0 && old.has_global);
     let mut next = [0; 2];
     Ok(drawables
         .iter()
@@ -636,5 +706,7 @@ fn read_anchor(
     })
 }
 
+#[cfg(test)]
+mod results_tests;
 #[cfg(test)]
 mod tests;

@@ -283,6 +283,8 @@ pub(super) fn run_with<B: render::Backend>(
         builder: builder_view,
         hud_layouts: hud_layouts_view,
         hud_editor: hud_editor_view,
+        results_picture,
+        stable_picture,
         ..
     } = language::interface_views(&registry, theme, &localizer, state.rows(), &settings);
     // Its first showing would otherwise lay out and grow its lines in a frame (ADR-0145).
@@ -477,6 +479,28 @@ pub(super) fn run_with<B: render::Backend>(
         }
         None => None,
     };
+    // The results layouts' thread (ADR-0301), as the HUD's.
+    let results_layout_views = match Dirs::detect() {
+        Some(dirs) => {
+            let (registry, localizer) = (Arc::clone(&registry), Arc::clone(&localizer));
+            let dropdown: crate::hud_layouts::worker::LayoutDropdown = Box::new(move |own| {
+                let options = rows::results_layout_options(&localizer, own);
+                DropdownView::new(Arc::clone(&registry), theme, &options)
+            });
+            let store = crate::hud_layouts::LayoutStore::results_in_data_dir(&dirs);
+            match crate::hud_layouts::worker::LayoutsLink::spawn(store.clone(), dropdown) {
+                Ok((link, views)) => {
+                    state = state.with_results_layouts(link, store);
+                    Some(views)
+                }
+                Err(e) => {
+                    tracing::warn!("results layouts: cannot start the thread: {e}");
+                    None
+                }
+            }
+        }
+        None => None,
+    };
     // The skin builder's thread (ADR-0193); it ends once the update side drops its link.
     let mut builder_thread = None;
     let mut builder_shown = None;
@@ -517,6 +541,22 @@ pub(super) fn run_with<B: render::Backend>(
             None
         }
     };
+    // The results layouts' own images (ADR-0302); it ends once the update side drops its link.
+    let mut results_images_thread = None;
+    let mut results_images_shown = None;
+    let results_images_uploads =
+        match crate::results_images::spawn(&TextureLoaderConfig::new(limits)) {
+            Ok((link, uploads, shown, thread)) => {
+                state = state.with_results_images(link);
+                results_images_thread = Some(thread);
+                results_images_shown = Some(shown);
+                Some(uploads)
+            }
+            Err(e) => {
+                tracing::warn!("results images: cannot start the loader: {e}");
+                None
+            }
+        };
     // The settings panel's skin preview images; it ends once the update side drops its link.
     let mut preview_thread = None;
     let mut preview_shown = None;
@@ -577,7 +617,7 @@ pub(super) fn run_with<B: render::Backend>(
                 let picked = picked.clone();
                 picker.open_file(
                     None,
-                    c"slamhud",
+                    c"slamhud;slamresults",
                     Box::new(move |pick| match pick {
                         slam_input::FolderPick::Chosen(path) => {
                             let _ = picked.send(path);
@@ -637,7 +677,7 @@ pub(super) fn run_with<B: render::Backend>(
                     let chosen = chosen.clone();
                     picker.open_file(
                         None,
-                        c"png;jpg;jpeg",
+                        c"png;jpg;jpeg;gif",
                         Box::new(move |pick| match pick {
                             slam_input::FolderPick::Chosen(path) => {
                                 let _ = chosen.send(path);
@@ -661,6 +701,7 @@ pub(super) fn run_with<B: render::Backend>(
                 importer,
                 replays: Dirs::detect().map(|dirs| dirs.replays()),
                 hud_layouts: Dirs::detect().map(|dirs| dirs.hud_layouts()),
+                results_layouts: Dirs::detect().map(|dirs| dirs.results_layouts()),
             });
         }
         Err(e) => tracing::warn!("import: cannot start the thread: {e}"),
@@ -1002,8 +1043,16 @@ pub(super) fn run_with<B: render::Backend>(
         builder: builder_view,
         hud_layouts: hud_layouts_view,
         hud_editor: hud_editor_view,
+        results_picture,
+        stable_picture,
+        results_sample: None,
+        results_images: crate::results_images::ResultsImagesView::new(
+            results_images_uploads,
+            results_images_shown,
+        ),
         hud_pictures,
         layout_views,
+        results_layout_views,
         builder_textures: crate::skin_builder::BuilderTextures::new(builder_uploads, builder_shown),
         profile_views,
         languages: language_views,
@@ -1154,6 +1203,9 @@ pub(super) fn run_with<B: render::Backend>(
         let _ = thread.join();
     }
     if let Some(thread) = ranking_thread {
+        let _ = thread.join();
+    }
+    if let Some(thread) = results_images_thread {
         let _ = thread.join();
     }
     if let Some(thread) = preview_thread {

@@ -61,7 +61,7 @@ fn rows() -> Arc<[LayoutRow]> {
 fn layout_of(width: f32, height: f32, theme: &Theme, rows: &[LayoutRow]) -> ScreenLayout {
     let registry = Arc::new(FontRegistry::with_builtin());
     let mut measure = HudMeasure::new(registry, theme, &labels("ru"));
-    ScreenLayout::new(width, height, theme, &mut measure, rows)
+    ScreenLayout::new(width, height, theme, &mut measure, rows, false)
 }
 
 fn layout() -> ScreenLayout {
@@ -388,6 +388,7 @@ fn texts_stay_in_their_places_at_every_size_and_scale() {
                         1.0,
                         crate::screen::Stage::Rest,
                         white(),
+                        None,
                         u64::MAX / 2,
                     );
                     assert!(overlay.is_none());
@@ -408,7 +409,7 @@ fn layout_in(
     theme: &Theme,
 ) -> ScreenLayout {
     let mut measure = HudMeasure::new(Arc::clone(registry), theme, labels);
-    ScreenLayout::new(w, h, theme, &mut measure, &rows())
+    ScreenLayout::new(w, h, theme, &mut measure, &rows(), false)
 }
 
 fn check_places(layout: &ScreenLayout, w: f32, h: f32, at: &str, failures: &mut Vec<String>) {
@@ -514,6 +515,7 @@ fn the_open_list_is_a_layer_of_its_own() {
         1.0,
         crate::screen::Stage::Rest,
         white(),
+        None,
         10_000 * MS,
     );
     let (shapes_at, text_at) = overlay.expect("an overlay");

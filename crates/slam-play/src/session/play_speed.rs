@@ -1,4 +1,4 @@
-//! Wind Up, Wind Down and Adaptive Speed in the session (ADR-0301): the clock, the track,
+//! Wind Up, Wind Down and Adaptive Speed in the session (ADR-0306): the clock, the track,
 //! the rules, the hit events, the sounds and the replay recorder follow the speed as it
 //! changes, with the practice's speed on top.
 

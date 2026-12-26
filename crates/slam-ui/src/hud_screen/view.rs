@@ -24,6 +24,7 @@ use crate::menu::Rect;
 use crate::menu::view::Line;
 use crate::results::board::text;
 use crate::results::pen::Pen;
+use crate::results::picture::Painter;
 use crate::screen::Stage;
 use crate::settings_screen::icons::Icon;
 use crate::skin_builder::NAME_MAX_BYTES;
@@ -33,6 +34,7 @@ use crate::typing::{TypeFeedback, push_caret};
 /// What the screen was last laid out for.
 struct Key {
     rows: Arc<[LayoutRow]>,
+    results: bool,
     skins: Arc<[Box<str>]>,
     size: [u32; 2],
 }
@@ -103,10 +105,9 @@ impl HudScreenView {
 
     fn lay_out(&mut self, frame: &HudFrame, width: f32, height: f32) {
         let size = [width.to_bits(), height.to_bits()];
-        let fresh = self
-            .key
-            .as_ref()
-            .is_none_or(|k| k.size != size || !Arc::ptr_eq(&k.rows, &frame.rows));
+        let fresh = self.key.as_ref().is_none_or(|k| {
+            k.size != size || !Arc::ptr_eq(&k.rows, &frame.rows) || k.results != frame.results
+        });
         let skins = fresh
             || self
                 .key
@@ -119,6 +120,7 @@ impl HudScreenView {
                 &self.theme,
                 &mut self.measure,
                 &frame.rows,
+                frame.results,
             ));
         }
         if skins {
@@ -138,6 +140,7 @@ impl HudScreenView {
             }
             self.key = Some(Key {
                 rows: Arc::clone(&frame.rows),
+                results: frame.results,
                 skins: Arc::clone(&frame.skins),
                 size,
             });
@@ -158,6 +161,7 @@ impl HudScreenView {
         opacity: f32,
         stage: Stage,
         white: AtlasRegion,
+        picture: Option<&mut Painter<'_>>,
         now_ns: u64,
     ) -> Option<(usize, usize)> {
         if opacity <= 0.0 || width <= 0.0 || height <= 0.0 {
@@ -186,6 +190,7 @@ impl HudScreenView {
             now_ns,
             opacity,
             stage,
+            painter: std::cell::RefCell::new(picture),
         };
         draw.part(&mut pen, LayoutsPart::Header, Draw::header);
         draw.part(&mut pen, LayoutsPart::List, Draw::list);
@@ -211,13 +216,15 @@ impl HudScreenView {
 }
 
 /// One frame's drawing.
-struct Draw<'a> {
+struct Draw<'a, 'p> {
     view: &'a HudScreenView,
     layout: &'a ScreenLayout,
     frame: &'a HudFrame,
     now_ns: u64,
     opacity: f32,
     stage: Stage,
+    /// Draws the pictures in place of the textures (the results layouts, ADR-0301).
+    painter: std::cell::RefCell<Option<&'a mut Painter<'p>>>,
 }
 
 fn expand(r: Rect, by: f32) -> Rect {
@@ -229,7 +236,7 @@ fn expand(r: Rect, by: f32) -> Rect {
     }
 }
 
-impl Draw<'_> {
+impl Draw<'_, '_> {
     /// Draws a part of the screen with `draw`, where the storyboard has it at `stage`.
     fn part(&self, pen: &mut Pen<'_>, part: LayoutsPart, draw: impl FnOnce(&Self, &mut Pen<'_>)) {
         let pose = layouts_part(self.stage, part);
@@ -433,7 +440,16 @@ impl Draw<'_> {
             height: th,
         };
         pen.rect(&picture, t.bg[1], 9.0);
-        if i < THUMB_TEXTURES as usize && frame.thumbs & (1 << i) != 0 {
+        if let Some(paint) = self.painter.borrow_mut().as_mut() {
+            paint(
+                pen.shapes,
+                pen.text,
+                pen.glyphs,
+                picture,
+                pen.alpha,
+                Some(i),
+            );
+        } else if i < THUMB_TEXTURES as usize && frame.thumbs & (1 << i) != 0 {
             pen.image(&picture, thumb_texture(i), UvRect::FULL, Color::WHITE, 9.0);
         }
 
@@ -655,7 +671,12 @@ impl Draw<'_> {
         match frame.picture {
             Picture::Ready => {
                 pen.alpha = alpha * shown;
-                pen.image(&picture, PREVIEW_TEXTURE, UvRect::FULL, Color::WHITE, 0.0);
+                match self.painter.borrow_mut().as_mut() {
+                    Some(paint) => {
+                        paint(pen.shapes, pen.text, pen.glyphs, picture, pen.alpha, None)
+                    }
+                    None => pen.image(&picture, PREVIEW_TEXTURE, UvRect::FULL, Color::WHITE, 0.0),
+                }
             }
             Picture::None => {
                 if let Some(hint) = &texts.no_map {
@@ -668,7 +689,12 @@ impl Draw<'_> {
         pen.alpha = alpha;
 
         let dim = faded(t.text, 0.68);
-        if let Some(label) = &texts.skin_label {
+        // Without skins to choose, the list is not offered (the results layouts).
+        if let Some(label) = texts
+            .skin_label
+            .as_ref()
+            .filter(|_| !frame.skins.is_empty())
+        {
             pen.left(label, layout.skin_label[0], layout.skin_label[1], dim);
         }
         let mut skin = layout.skin;

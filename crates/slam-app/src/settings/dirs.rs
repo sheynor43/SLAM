@@ -178,6 +178,11 @@ impl Dirs {
         self.data.join("hud-layouts")
     }
 
+    /// Where the player's own results layouts are kept (ADR-0301).
+    pub fn results_layouts(&self) -> PathBuf {
+        self.data.join("results-layouts")
+    }
+
     /// Where skin profiles are kept (ADR-0192).
     pub fn skin_profiles(&self) -> PathBuf {
         self.data.join("skin-profiles")

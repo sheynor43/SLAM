@@ -23,6 +23,8 @@ pub enum Kind {
     Replay,
     /// `.slamhud`: a HUD layout (ADR-0197).
     HudLayout,
+    /// `.slamresults`: a results layout (ADR-0305).
+    ResultsLayout,
 }
 
 /// The kind of file `path` is, `None` for an extension that is not imported.
@@ -33,6 +35,7 @@ pub fn classify(path: &Path) -> Option<Kind> {
         "osk" => Some(Kind::Skin),
         "osr" => Some(Kind::Replay),
         crate::hud_layouts::package::EXTENSION => Some(Kind::HudLayout),
+        crate::hud_layouts::package::RESULTS_EXTENSION => Some(Kind::ResultsLayout),
         _ => None,
     }
 }
@@ -94,6 +97,8 @@ pub struct Targets {
     pub replays: Option<PathBuf>,
     /// The HUD layouts folder.
     pub hud_layouts: Option<PathBuf>,
+    /// The results layouts folder (ADR-0305).
+    pub results_layouts: Option<PathBuf>,
 }
 
 /// The outcome of one dropped file.
@@ -154,6 +159,21 @@ pub fn import_named(path: &Path, targets: &Targets) -> Result<(Kind, Option<Stri
                 .import(path, &image_ok)
                 .map_err(ImportError::HudLayout)?;
             // A layout file is kept: it is made to be shared, not a download.
+            return Ok((kind, None));
+        }
+        Kind::ResultsLayout => {
+            let root = targets
+                .results_layouts
+                .as_deref()
+                .ok_or(ImportError::NoFolder)?;
+            let store = crate::hud_layouts::LayoutStore::results(root.to_path_buf());
+            // Its images may move (ADR-0302).
+            let image_ok = |bytes: &[u8]| {
+                slam_render::animation::decode_animation(bytes, Default::default()).is_ok()
+            };
+            store
+                .import(path, &image_ok)
+                .map_err(ImportError::HudLayout)?;
             return Ok((kind, None));
         }
     }
@@ -424,6 +444,8 @@ pub fn toast_keys() -> &'static [(&'static str, Option<&'static str>)] {
         ("data-move-done", None),
         ("data-move-failed", None),
         ("data-move-missing", None),
+        // `TOAST_RESULTS_LAYOUT_IMPORTED` (ADR-0305).
+        ("import-results-layout-imported", None),
     ]
 }
 
@@ -468,6 +490,8 @@ pub const TOAST_DATA_MOVING: u8 = 28;
 pub const TOAST_DATA_MOVED: u8 = 29;
 pub const TOAST_DATA_FAILED: u8 = 30;
 pub const TOAST_DATA_MISSING: u8 = 31;
+/// The toast of an imported results layout (ADR-0305).
+pub const TOAST_RESULTS_LAYOUT_IMPORTED: u8 = 32;
 /// The toast of a failed import.
 pub const TOAST_IMPORT_FAILED: u8 = 4;
 
@@ -478,6 +502,7 @@ pub fn variant(result: &Result<Kind, ImportError>) -> u8 {
         Ok(Kind::Skin) => 2,
         Ok(Kind::Replay) => 3,
         Ok(Kind::HudLayout) => TOAST_LAYOUT_IMPORTED,
+        Ok(Kind::ResultsLayout) => TOAST_RESULTS_LAYOUT_IMPORTED,
         Err(ImportError::Unsupported) => 5,
         Err(_) => TOAST_IMPORT_FAILED,
     }
@@ -574,6 +599,8 @@ pub struct Imports {
     pub replays: Option<PathBuf>,
     /// The HUD layouts folder, found once at start.
     pub hud_layouts: Option<PathBuf>,
+    /// The results layouts folder, found once at start (ADR-0305).
+    pub results_layouts: Option<PathBuf>,
 }
 
 #[cfg(test)]
@@ -657,6 +684,7 @@ pub(crate) mod tests {
             songs: Some(root.join("osu").join("Songs")),
             replays: Some(root.join("replays")),
             hud_layouts: Some(root.join("hud-layouts")),
+            results_layouts: Some(root.join("results-layouts")),
         }
     }
 
@@ -947,12 +975,15 @@ pub(crate) mod tests {
 
     #[test]
     fn every_variant_has_toast_keys() {
-        assert_eq!(toast_keys().len(), 32);
+        assert_eq!(toast_keys().len(), 33);
         assert_eq!(usize::from(TOAST_SKIN), 14);
         assert_eq!(usize::from(TOAST_ASSOC_FAILED), 18);
         assert_eq!(usize::from(TOAST_SKIN_FAILED), 24);
         assert_eq!(usize::from(TOAST_PRESET_SKIN), 25);
-        assert_eq!(usize::from(TOAST_DATA_MISSING), toast_keys().len() - 1);
+        assert_eq!(
+            usize::from(TOAST_RESULTS_LAYOUT_IMPORTED),
+            toast_keys().len() - 1
+        );
         assert_eq!(usize::from(TOAST_SCREENSHOT_UNSUPPORTED), 21);
         assert_eq!(
             toast_keys()[usize::from(TOAST_SKIN_EXPORTED)].0,

@@ -93,6 +93,32 @@ pub enum ComponentKind {
     ResultsButtons,
     /// The key hint above the buttons.
     ResultsHint,
+    /// A part of SLAM's results screen (ADR-0301): a plain card other parts stand on.
+    ResultsCard,
+    /// The beatmap: title, artist, stars, difficulty, mods, mapper.
+    ResultsBeatmap,
+    /// The accuracy ring with the rank, the score, who played and the personal best.
+    ResultsAccuracy,
+    /// The accuracy, combo and pp tiles.
+    ResultsTiles,
+    /// The pp breakdown.
+    ResultsPp,
+    /// The details of the play.
+    ResultsDetails,
+    /// The judgements' ring and the max combo.
+    ResultsJudgements,
+    /// The timing distribution.
+    ResultsTiming,
+    /// The hit error over time.
+    ResultsHitError,
+    /// The health graph.
+    ResultsHealth,
+    /// The first misses and the button to all of them.
+    ResultsMisses,
+    /// The local scores of the beatmap.
+    ResultsLocal,
+    /// The bar of buttons along the bottom.
+    ResultsFooter,
     /// A kind this build does not know.
     Unknown(String),
 }
@@ -125,8 +151,26 @@ impl ComponentKind {
             Self::ResultsGraph => "results_graph",
             Self::ResultsButtons => "results_buttons",
             Self::ResultsHint => "results_hint",
+            Self::ResultsCard => "results_card",
+            Self::ResultsBeatmap => "results_beatmap",
+            Self::ResultsAccuracy => "results_accuracy",
+            Self::ResultsTiles => "results_tiles",
+            Self::ResultsPp => "results_pp",
+            Self::ResultsDetails => "results_details",
+            Self::ResultsJudgements => "results_judgements",
+            Self::ResultsTiming => "results_timing",
+            Self::ResultsHitError => "results_hit_error",
+            Self::ResultsHealth => "results_health",
+            Self::ResultsMisses => "results_misses",
+            Self::ResultsLocal => "results_local",
+            Self::ResultsFooter => "results_footer",
             Self::Unknown(s) => s,
         }
+    }
+
+    /// The kind called `name` in the JSON file.
+    pub fn named(name: &str) -> Self {
+        Self::from_name(name)
     }
 
     fn from_name(name: &str) -> Self {
@@ -155,6 +199,19 @@ impl ComponentKind {
             "results_graph" => Self::ResultsGraph,
             "results_buttons" => Self::ResultsButtons,
             "results_hint" => Self::ResultsHint,
+            "results_card" => Self::ResultsCard,
+            "results_beatmap" => Self::ResultsBeatmap,
+            "results_accuracy" => Self::ResultsAccuracy,
+            "results_tiles" => Self::ResultsTiles,
+            "results_pp" => Self::ResultsPp,
+            "results_details" => Self::ResultsDetails,
+            "results_judgements" => Self::ResultsJudgements,
+            "results_timing" => Self::ResultsTiming,
+            "results_hit_error" => Self::ResultsHitError,
+            "results_health" => Self::ResultsHealth,
+            "results_misses" => Self::ResultsMisses,
+            "results_local" => Self::ResultsLocal,
+            "results_footer" => Self::ResultsFooter,
             other => Self::Unknown(other.to_owned()),
         }
     }
@@ -335,6 +392,23 @@ fn migrate(value: Value, version: u32) -> Value {
     value
 }
 
+/// The settings of lazer components renamed since a layout could have been written, brought
+/// to their current names: `BigBlackBox`'s `box_alpha` is `opacity` since osu!lazer
+/// 2026.1215.0 (ADR-0301). A setting already under its new name wins.
+pub fn rename_old_settings(element: &mut LayoutElement) {
+    let ComponentKind::Unknown(name) = &element.component else {
+        return;
+    };
+    if name.rsplit('.').next() == Some("BigBlackBox")
+        && let Some(alpha) = element.properties.remove("box_alpha")
+    {
+        element
+            .properties
+            .entry("opacity".to_owned())
+            .or_insert(alpha);
+    }
+}
+
 /// Parses and validates a layout.
 pub fn from_json(text: &str) -> Result<HudLayout, LayoutError> {
     let value: Value = serde_json::from_str(text)?;
@@ -347,7 +421,15 @@ pub fn from_json(text: &str) -> Result<HudLayout, LayoutError> {
         return Err(LayoutError::UnsupportedVersion(version));
     }
     let value = migrate(value, version);
-    let layout: HudLayout = serde_json::from_value(value)?;
+    let mut layout: HudLayout = serde_json::from_value(value)?;
+    for element in layout
+        .gameplay
+        .iter_mut()
+        .chain(&mut layout.pause)
+        .chain(&mut layout.results)
+    {
+        rename_old_settings(element);
+    }
     let sections = [&layout.gameplay, &layout.pause, &layout.results];
     for element in sections.into_iter().flatten() {
         if let Some(sprite) = &element.sprite

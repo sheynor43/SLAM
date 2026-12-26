@@ -315,6 +315,8 @@ pub struct HudFrame {
     pub(crate) picture: Picture,
     pub(crate) picture_since: u64,
     pub(crate) thumbs: u64,
+    /// The screen lists the results layouts (ADR-0301): their title, caption and notes.
+    pub(crate) results: bool,
 }
 
 impl HudFrame {
@@ -358,6 +360,7 @@ impl HudScreen {
                 picture: Picture::Loading,
                 picture_since: now_ns,
                 thumbs: 0,
+                results: false,
             },
             pointer: [-1.0; 2],
             last_press: None,
@@ -401,6 +404,16 @@ impl HudScreen {
         f.drop.highlight = f.skin;
         f.drop.open &= !skins.is_empty();
         f.skins = skins;
+    }
+
+    /// Makes the screen the results layouts' (ADR-0301): their title, caption and notes.
+    pub fn set_results(&mut self, results: bool) {
+        self.frame.results = results;
+    }
+
+    /// Whether the screen lists the results layouts.
+    pub fn results(&self) -> bool {
+        self.frame.results
     }
 
     pub fn set_picture(&mut self, picture: Picture, now_ns: u64) {

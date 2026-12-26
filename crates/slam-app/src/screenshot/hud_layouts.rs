@@ -153,7 +153,7 @@ fn shoot(
 
     let labels = HudScreenLabels::from_localizer(&localizer);
     let mut measure = HudMeasure::new(Arc::clone(&registry), &theme, &labels);
-    let layout = ScreenLayout::new(width, height, &theme, &mut measure, &rows);
+    let layout = ScreenLayout::new(width, height, &theme, &mut measure, &rows, false);
     let mut screen = HudScreen::new(0);
     let count = rows.len();
     screen.set_rows(rows, Some(1), 1);
@@ -243,6 +243,7 @@ impl State {
             1.0,
             slam_ui::screen::Stage::Rest,
             gpu.white,
+            None,
             NOW_NS,
         );
         let layer = |(shapes, text): (usize, usize)| crate::panel_layers::PanelLayer {

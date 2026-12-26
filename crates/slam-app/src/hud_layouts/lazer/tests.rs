@@ -470,3 +470,49 @@ fn the_aim_meter_goes_to_the_rulesets_section_of_a_file() {
     let read = lazer_hud::parse(&text).unwrap();
     assert_eq!(read.drawables[0].settings["position_display_style"], 1);
 }
+
+#[test]
+fn lazers_opacity_of_images_and_boxes_is_the_elements_alpha() {
+    let sprite = drawable(
+        r#"{"Type": "osu.Game.Skinning.SkinnableSprite, osu.Game",
+            "Settings": {"sprite_name": "ranking-title", "opacity": 0.25}}"#,
+    );
+    assert_eq!(sprite.alpha, 0.25);
+    assert!(!sprite.properties.contains_key("opacity"));
+    assert_eq!(sprite.properties["sprite_name"], "ranking-title");
+    let boxed = drawable(
+        r#"{"Type": "osu.Game.Skinning.Components.BoxElement, osu.Game",
+            "Settings": {"opacity": 7}}"#,
+    );
+    assert_eq!(boxed.alpha, 1.0);
+    // Without the setting, as lazer before 2026.1215.0 wrote it, the element is opaque.
+    let old = drawable(r#"{"Type": "osu.Game.Skinning.Components.BoxElement, osu.Game"}"#);
+    assert_eq!(old.alpha, 1.0);
+    // The big black box fades only its box: a setting, under its new name.
+    let big = drawable(
+        r#"{"Type": "osu.Game.Skinning.Components.BigBlackBox, osu.Game",
+            "Settings": {"box_alpha": 0.5}}"#,
+    );
+    assert_eq!(big.alpha, 1.0);
+    assert_eq!(big.properties["opacity"], 0.5);
+    assert!(!big.properties.contains_key("box_alpha"));
+}
+
+#[test]
+fn an_images_alpha_is_saved_as_lazers_opacity() {
+    let text = r#"{"Version": 1, "DrawableInfo": {"global": [
+        {"Type": "osu.Game.Skinning.SkinnableSprite, osu.Game",
+         "Settings": {"sprite_name": "x", "opacity": 1.0}},
+        {"Type": "osu.Game.Skinning.Components.BoxElement, osu.Game", "Settings": {}}
+    ], "osu": []}}"#;
+    let [saved, read] = there_and_back(text, |elements| {
+        for e in elements.iter_mut() {
+            e.alpha = 0.8;
+        }
+    });
+    for (a, b) in saved.iter().zip(&read).take(2) {
+        assert_eq!(a.alpha, 0.8);
+        assert_eq!(b.alpha, 0.8);
+        assert!(!b.properties.contains_key("opacity"));
+    }
+}

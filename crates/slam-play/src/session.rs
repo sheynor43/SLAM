@@ -355,7 +355,7 @@ pub struct PlaySession {
     /// frequency, set once the clock takes commands.
     speed: Speed,
     speed_set: bool,
-    /// Wind Up's, Wind Down's or Adaptive Speed's speed over the play (ADR-0301), and the
+    /// Wind Up's, Wind Down's or Adaptive Speed's speed over the play (ADR-0306), and the
     /// gameplay time it was last updated at.
     play_speed: Option<(slam_osu::play_speed::PlaySpeed, f64)>,
     /// The practice's speed (ADR-0262), times the mods' speed.

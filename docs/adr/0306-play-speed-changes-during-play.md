@@ -1,4 +1,4 @@
-# ADR-0301: Скорость, которая меняется во время игры: Wind Up, Wind Down, Adaptive Speed
+# ADR-0306: Скорость, которая меняется во время игры: Wind Up, Wind Down, Adaptive Speed
 
 - Статус: Принято
 - Дата: 2026-12-26

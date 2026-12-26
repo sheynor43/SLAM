@@ -44,8 +44,6 @@ pub enum Request {
         dir: PathBuf,
         skin: String,
     },
-    /// Reads the results section of layout `id` (ADR-0199).
-    Results(LayoutId),
     /// Reads layout `id` for the editor.
     Open {
         id: LayoutId,
@@ -168,11 +166,6 @@ pub enum Reply {
     /// What [`Request::Describe`] asked: the number of elements of the skin's own layout,
     /// `None` when it has none.
     SkinLayout(Option<usize>),
-    /// The results section of layout `id`; stable's when it cannot be read (ADR-0199).
-    Results {
-        id: LayoutId,
-        section: Vec<LayoutElement>,
-    },
     /// Layout `id` for the editor.
     Opened {
         id: LayoutId,
@@ -356,14 +349,19 @@ pub fn handle(store: &LayoutStore, request: Request) -> Reply {
                 }
             };
         }
-        Request::Results(id) => {
-            let section = super::migrate::resolve(Some(store), id.as_str()).results;
-            return Reply::Results { id, section };
-        }
     };
     Reply::Listed {
         entries: store.list(),
         select,
+    }
+}
+
+/// The lazer file a skin takes the store's section in: the HUD's or the results screen's
+/// (ADR-0301).
+fn lazer_target(store: &LayoutStore) -> slam_formats::lazer_hud::LazerTarget {
+    match store.section() {
+        super::Section::Hud => slam_formats::lazer_hud::LazerTarget::MainHud,
+        super::Section::Results => slam_formats::lazer_hud::LazerTarget::Results,
     }
 }
 
@@ -374,13 +372,15 @@ fn save(store: &LayoutStore, to: Save) -> Result<Saved, StoreError> {
     };
     match to {
         Save::Layout { id, elements } => {
+            let section = store.section();
             let mut layout = store.load(&id)?;
-            layout.gameplay = elements;
+            *section.elements_mut(&mut layout) = elements;
             store.save(&id, &layout)?;
+            let elements = section.elements(&layout).clone();
             Ok(Saved::Layout {
                 id,
                 name: layout.name,
-                elements: layout.gameplay,
+                elements,
             })
         }
         Save::NewLayout {
@@ -394,10 +394,11 @@ fn save(store: &LayoutStore, to: Save) -> Result<Saved, StoreError> {
                 return Err(StoreError::NameTaken);
             }
             let store = store.with_sprites_of(skin);
+            let section = store.section();
             let mut layout = store.load(&from)?;
-            layout.gameplay = elements;
+            *section.elements_mut(&mut layout) = elements;
             let id = store.create(layout, &from, &name, &folders)?;
-            let elements = store.load(&id)?.gameplay;
+            let elements = section.elements(&store.load(&id)?).clone();
             Ok(Saved::Layout { id, name, elements })
         }
         Save::Skin {
@@ -406,7 +407,9 @@ fn save(store: &LayoutStore, to: Save) -> Result<Saved, StoreError> {
             mut elements,
         } => {
             let written = store.images_to_skin(&id, &mut elements, &dir)?;
-            let saved = super::lazer::save(&dir, &elements, true).map_err(skin_error);
+            let target = lazer_target(store);
+            let saved =
+                super::lazer::save_target(&dir, &elements, true, target).map_err(skin_error);
             let elements = saved.inspect_err(|_| {
                 // Nothing names the images just put there.
                 for file in written {
@@ -440,7 +443,10 @@ fn save(store: &LayoutStore, to: Save) -> Result<Saved, StoreError> {
                 )?;
             let saved = store
                 .images_to_skin(&id, &mut elements, &copy)
-                .and_then(|_| super::lazer::save(&copy, &elements, false).map_err(skin_error));
+                .and_then(|_| {
+                    super::lazer::save_target(&copy, &elements, false, lazer_target(store))
+                        .map_err(skin_error)
+                });
             let elements = saved.inspect_err(|_| {
                 let _ = std::fs::remove_dir_all(&copy);
             })?;
@@ -523,8 +529,12 @@ impl LayoutsLink {
             old: old_rx,
             built: None,
         };
+        let name = match store.section() {
+            super::Section::Hud => "slam-hud-layouts",
+            super::Section::Results => "slam-results-layouts",
+        };
         std::thread::Builder::new()
-            .name("slam-hud-layouts".into())
+            .name(name.into())
             .spawn(move || {
                 store.clear_staged();
                 while let Ok(request) = request_rx.recv() {

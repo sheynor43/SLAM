@@ -19,6 +19,7 @@ use crate::menu::Rect;
 use crate::menu::view::{Face, Line};
 use crate::results::board::text;
 use crate::results::pen::Pen;
+use crate::results::picture::Painter;
 use crate::screen::Stage;
 use crate::theme::{Animations, Theme, faded};
 
@@ -146,6 +147,7 @@ impl EditorView {
         stage: Stage,
         from: Option<Rect>,
         white: AtlasRegion,
+        picture: Option<&mut Painter<'_>>,
         now_ns: u64,
     ) -> Option<(usize, usize)> {
         if opacity <= 0.0 || width <= 0.0 || height <= 0.0 {
@@ -172,6 +174,7 @@ impl EditorView {
             stage,
         };
         let s = layout.s;
+        let draw_picture = picture;
 
         pen.alpha = opacity * editor_part(stage, EditorPart::Backdrop).opacity;
         pen.rect(&rect(0.0, 0.0, width, height), theme.bg[0], 0.0);
@@ -194,7 +197,11 @@ impl EditorView {
                 Theme::ns(theme.results_window_ms),
             ));
             pen.alpha *= shown;
-            pen.image(&picture, PREVIEW_TEXTURE, UvRect::FULL, Color::WHITE, 0.0);
+            let alpha = pen.alpha;
+            match draw_picture {
+                Some(draw) => draw(pen.shapes, pen.text, pen.glyphs, picture, alpha, None),
+                None => pen.image(&picture, PREVIEW_TEXTURE, UvRect::FULL, Color::WHITE, 0.0),
+            }
         }
 
         // The boxes over it.
@@ -404,6 +411,9 @@ impl Draw<'_> {
         let t = *pen.theme;
         let s = pen.s;
         let layout = self.layout;
+        if self.frame.content.kind != super::EditorKind::Hud {
+            return;
+        }
         let pose = editor_part(self.stage, EditorPart::Middle);
         pen.alpha = self.opacity * pose.opacity;
         let (offset, ..) = layout.motion(Layer::Under, self.frame, self.now_ns);

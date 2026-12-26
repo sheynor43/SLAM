@@ -209,6 +209,9 @@ pub(crate) const KEYS: &[&str] = &[
     "hud-editor-setting-marker",
     "hud-editor-setting-time",
     "hud-editor-setting-corner",
+    "hud-editor-setting-card",
+    "hud-editor-setting-width",
+    "hud-editor-setting-height",
 ];
 
 /// The texts of the screen; build them again when the language changes.
@@ -227,7 +230,7 @@ impl EditorLabels {
             .iter()
             .copied()
             .chain(components)
-            .chain(Group::ALL.map(Group::key))
+            .chain(Group::EVERY.map(Group::key))
             .map(|key| {
                 // The plate's name is filled in as the screen is laid out.
                 let mut args = FluentArgs::new();

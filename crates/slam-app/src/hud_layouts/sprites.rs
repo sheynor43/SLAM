@@ -88,6 +88,12 @@ pub(super) fn image_folder(sprites: &Path) -> Result<(String, PathBuf)> {
 const SKIN_IMAGES: &str = "slam-hud";
 
 /// Whether a file of this name is an image lazer and SLAM look for.
+/// Whether `name` is a GIF's, which only the results screen draws (ADR-0302).
+pub fn is_gif_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.len() > 4 && lower.ends_with(".gif")
+}
+
 pub(super) fn is_image_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     [".png", ".jpg", ".jpeg"]

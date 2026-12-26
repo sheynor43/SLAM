@@ -2456,23 +2456,55 @@ fn hold_to_confirm_defaults_to_lazers_200_ms_and_stays_in_range() {
 }
 
 #[test]
-fn the_results_style_setting_defaults_reads_and_writes_by_name() {
+fn the_results_layout_defaults_reads_and_writes_by_id() {
+    use slam_ui::results::choice::ResultsChoice;
+    assert_eq!(Settings::default().results.layout, "builtin:slam");
+    let loaded = file::from_toml_str("[results]\nlayout = \"builtin:stable\"\n");
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    assert_eq!(loaded.settings.results.choice(), ResultsChoice::Stable);
+    let mut settings = Settings::default();
+    settings.results.layout = "builtin:skin".into();
+    let text = file::to_toml_string(&settings).unwrap();
+    assert!(
+        text.contains("[results]\nlayout = \"builtin:skin\""),
+        "{text}"
+    );
+    assert!(!text.contains("results_style"), "{text}");
+    let back = file::from_toml_str(&text);
+    assert_eq!(back.settings.results, settings.results);
+}
+
+#[test]
+fn an_own_results_layout_reads_back_and_shows_as_slam() {
+    use slam_ui::results::choice::ResultsChoice;
+    let loaded = file::from_toml_str("[results]\nlayout = \"my-screen\"\n");
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    assert_eq!(loaded.settings.results.layout, "my-screen");
+    assert!(loaded.settings.results.is_own());
+    // Made of SLAM's parts, it never takes the skin's look.
+    assert_eq!(loaded.settings.results.choice(), ResultsChoice::Slam);
+    assert!(!Settings::default().results.is_own());
+}
+
+#[test]
+fn the_retired_results_style_says_which_layout_once() {
+    let layout = |text: &str| file::from_toml_str(text).settings.results.layout;
+    // SLAM's look stays SLAM's; the skin's look is settled by the first skin loaded.
     assert_eq!(
-        Settings::default().general.results_style,
-        crate::settings::ResultsStyle::Skin
+        layout("[general]\nresults_style = \"slam\"\n"),
+        "builtin:slam"
+    );
+    assert_eq!(
+        layout("[general]\nresults_style = \"skin\"\n"),
+        "builtin:from-style"
+    );
+    // A layout written already wins over the old key.
+    assert_eq!(
+        layout("[general]\nresults_style = \"skin\"\n[results]\nlayout = \"builtin:slam\"\n"),
+        "builtin:slam"
     );
     let loaded = file::from_toml_str("[general]\nresults_style = \"slam\"\n");
     assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
-    assert_eq!(
-        loaded.settings.general.results_style,
-        crate::settings::ResultsStyle::Slam
-    );
-    let mut settings = Settings::default();
-    settings.general.results_style = crate::settings::ResultsStyle::Slam;
-    let text = file::to_toml_string(&settings).unwrap();
-    assert!(text.contains("results_style = \"slam\""), "{text}");
-    let back = file::from_toml_str(&text);
-    assert_eq!(back.settings.general, settings.general);
 }
 
 #[test]
@@ -2537,21 +2569,23 @@ fn obsolete_last_played_key_is_ignored() {
 }
 
 #[test]
-fn a_bad_results_style_falls_back_with_a_warning() {
-    let loaded = file::from_toml_str("[general]\nresults_style = \"fancy\"\n");
-    assert_eq!(loaded.status, LoadStatus::Recovered);
-    assert_eq!(
-        loaded.settings.general.results_style,
-        crate::settings::ResultsStyle::Skin
-    );
-    assert!(
-        loaded
-            .warnings
-            .iter()
-            .any(|w| w.starts_with("general.results_style")),
-        "{:?}",
-        loaded.warnings
-    );
+fn a_bad_results_layout_or_style_falls_back_with_a_warning() {
+    for (text, key) in [
+        (
+            "[general]\nresults_style = \"fancy\"\n",
+            "general.results_style",
+        ),
+        ("[results]\nlayout = \"builtin:fancy\"\n", "results.layout"),
+    ] {
+        let loaded = file::from_toml_str(text);
+        assert_eq!(loaded.status, LoadStatus::Recovered);
+        assert_eq!(loaded.settings.results.layout, "builtin:slam");
+        assert!(
+            loaded.warnings.iter().any(|w| w.starts_with(key)),
+            "{:?}",
+            loaded.warnings
+        );
+    }
 }
 
 #[test]

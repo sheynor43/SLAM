@@ -171,6 +171,14 @@ fn noise(i: u32) -> f64 {
     x - x.floor()
 }
 
+/// The play the results layouts' pictures show (ADR-0301).
+pub fn sample() -> slam_ui::results::picture::Sample {
+    slam_ui::results::picture::Sample {
+        data: data("en"),
+        detail: detail(false),
+    }
+}
+
 fn data(language: &str) -> ResultsData {
     let mut stats = [ResultsStat::default(); StatKind::COUNT];
     for (kind, value) in [

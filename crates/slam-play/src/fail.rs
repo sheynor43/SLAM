@@ -119,7 +119,7 @@ pub fn mod_track_speed(mods: &slam_osu::mods::ModSet) -> (f64, f64) {
 }
 
 /// [`mod_track_speed`] for the song select's preview, where Wind Up and Wind Down play their
-/// final rate (ADR-0301).
+/// final rate (ADR-0306).
 pub fn preview_track_speed(mods: &slam_osu::mods::ModSet) -> (f64, f64) {
     let change = mods.preview_rate();
     (change.rate / change.frequency, change.frequency)

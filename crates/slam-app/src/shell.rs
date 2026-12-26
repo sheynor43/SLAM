@@ -125,6 +125,7 @@ pub(crate) mod player_loader;
 pub mod queue;
 mod reskin;
 pub(crate) mod results;
+mod results_layouts;
 pub(crate) mod rows;
 mod run;
 mod scale_motion;
@@ -289,6 +290,10 @@ pub struct ShellState {
     layouts: hud_layouts::LayoutsSide,
     /// The layout editor's (ADR-0252).
     editor: hud_editor::EditorSide,
+    /// The results layouts' thread, list and pictures (ADR-0301).
+    results_layouts: Box<results_layouts::ResultsSide>,
+    /// The settings' results layouts button was pressed: the screen opens after the input.
+    results_layouts_request: bool,
     /// The settings panel comes back when the screen its button opened closes.
     back_to_settings: bool,
     /// The settings' HUD layouts button was pressed: the screen opens after the input.
@@ -641,6 +646,8 @@ impl ShellState {
             layouts_store: None,
             layouts: hud_layouts::LayoutsSide::default(),
             editor: hud_editor::EditorSide::default(),
+            results_layouts: Box::default(),
+            results_layouts_request: false,
             back_to_settings: false,
             layouts_request: false,
             builder_seq: 0,
@@ -805,8 +812,6 @@ impl ShellState {
             first_track_known: false,
             intro_events: IntroEvents::default(),
         };
-        // The default layout's results section, so that the first ticks do not read it.
-        state.follow_results_section();
         state.song_select.mods_mut().set_theme(&state.theme);
         state.sync_mod_tiles();
         state.name_hint_key();
