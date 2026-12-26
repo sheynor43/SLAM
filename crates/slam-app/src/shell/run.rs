@@ -7,7 +7,7 @@ pub const USAGE: &str = "usage: slam-app [--songs DIR] [FILE...]\n\
                          without a command, opens the window with the main menu; --songs is \
                          the folder of beatmap sets (as stable's Songs) and overrides \
                          paths.songs of slam.toml; each FILE (.osz, .olz, .osk, .osr, \
-                         .slamhud) is imported as if dropped on the window";
+                         .slamhud, .slamresults) is imported as if dropped on the window";
 
 /// How long the draw thread waits for the glyphs before the first frame.
 pub(super) const GLYPH_WARM_TIMEOUT: Duration = Duration::from_secs(1);
