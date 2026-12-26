@@ -291,7 +291,7 @@ pub struct ShellState {
     /// The layout editor's (ADR-0252).
     editor: hud_editor::EditorSide,
     /// The results layouts' thread, list and pictures (ADR-0301).
-    results_layouts: results_layouts::ResultsSide,
+    results_layouts: Box<results_layouts::ResultsSide>,
     /// The settings' results layouts button was pressed: the screen opens after the input.
     results_layouts_request: bool,
     /// The settings panel comes back when the screen its button opened closes.
@@ -646,7 +646,7 @@ impl ShellState {
             layouts_store: None,
             layouts: hud_layouts::LayoutsSide::default(),
             editor: hud_editor::EditorSide::default(),
-            results_layouts: results_layouts::ResultsSide::default(),
+            results_layouts: Box::default(),
             results_layouts_request: false,
             back_to_settings: false,
             layouts_request: false,

@@ -1789,8 +1789,25 @@ fn the_skin_keys_do_nothing_with_one_skin() {
     assert!(!snap.toast.visible);
 }
 
+/// Runs a test on a thread with a large stack: the shell and its snapshot take a few
+/// hundred kilobytes each, and a debug build's copies of them overflow the test thread's
+/// stack on Windows.
+fn on_big_stack(test: fn()) {
+    let thread = std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(test)
+        .expect("test thread");
+    if let Err(panic) = thread.join() {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 #[test]
 fn the_window_of_a_skin_change_names_the_skin_and_follows_its_setting() {
+    on_big_stack(the_window_of_a_skin_change_names_the_skin_and_follows_its_setting_body);
+}
+
+fn the_window_of_a_skin_change_names_the_skin_and_follows_its_setting_body() {
     let (mut s, mut snap) = with_skins(&["A", "B"]);
     s.localizer = Some(Arc::new(slam_ui::i18n::Localizer::builtin().unwrap()));
     skin_key(&mut s, &mut snap, KEY_RIGHT, LATER);
