@@ -262,7 +262,7 @@ fn like_lazer_shows_the_skin_s_own_screen_only() {
     let mut parts = slam.clone();
     parts.pop();
     assert!(shows_own_screen(&parts));
-    // lazer's Argon panels are drawn too (ADR-0306), alone as well.
+    // lazer's Argon panels are drawn too (ADR-0307), alone as well.
     assert!(shows_own_screen(
         &slam_ui::results::argon::builtin_argon_section()
     ));

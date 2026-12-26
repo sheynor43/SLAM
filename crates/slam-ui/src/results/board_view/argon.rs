@@ -1,4 +1,4 @@
-//! lazer's Argon panels in SLAM's look (ADR-0306): the rank in its graded rings, the
+//! lazer's Argon panels in SLAM's look (ADR-0307): the rank in its graded rings, the
 //! beatmap, the player, the total score and the statistics grid. Each draws in its own
 //! pixels, its box's top-left corner at (0, 0), measured in lazer's pixels of a screen 768
 //! high. The panels lean as lazer's do, in the theme's fills and colours.

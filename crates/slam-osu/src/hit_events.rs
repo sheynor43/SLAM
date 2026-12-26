@@ -195,6 +195,12 @@ impl HitEvents {
         }
     }
 
+    /// Sets the gameplay rate of the judgements from now on: Wind Up, Wind Down and Adaptive
+    /// Speed change it during the play (lazer's `HitEvent.GameplayRate`).
+    pub fn set_rate(&mut self, rate: f64) {
+        self.rate = rate;
+    }
+
     /// Forgets the play's judgements, keeping the memory.
     pub fn restart(&mut self) {
         self.offsets.clear();

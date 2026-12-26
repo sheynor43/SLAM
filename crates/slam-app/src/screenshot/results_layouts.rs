@@ -154,7 +154,7 @@ pub fn render_results_layouts(
 #[derive(Clone, Copy)]
 enum Which {
     Screen,
-    /// With lazer's Argon panels (ADR-0306) or the own section.
+    /// With lazer's Argon panels (ADR-0307) or the own section.
     Editor(bool),
     Results(bool),
 }

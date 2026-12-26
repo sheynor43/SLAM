@@ -42,8 +42,8 @@ impl ObjectPull {
         })
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs (Update, easeTo)
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRepel.cs (Update, easeTo)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs (Update, easeTo)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRepel.cs (Update, easeTo)
     /// Where a drawable at `position` moves in an update `elapsed` ms long with the cursor at
     /// `cursor`. `ball` is the ball's position in a slider whose head is judged: the slider
     /// moves so that its ball heads for the destination. `bounds` are where Repel may move a
@@ -88,7 +88,7 @@ fn lerp(start: f64, end: f64, amount: f64) -> f64 {
 
 // Ported from osu-framework 2026.921.1: osu.Framework/Utils/Interpolation.cs (DampContinuously, Damp)
 /// `current` towards `target`, half the way every `half_time` ms, over `elapsed` ms.
-fn damp_continuously(current: f64, target: f64, half_time: f64, elapsed: f64) -> f64 {
+pub(crate) fn damp_continuously(current: f64, target: f64, half_time: f64, elapsed: f64) -> f64 {
     let exponent = elapsed / half_time;
     lerp(current, target, 1.0 - math::pow(0.5, exponent))
 }

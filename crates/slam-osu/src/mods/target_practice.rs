@@ -12,7 +12,7 @@ use crate::net_random::NetRandom;
 use crate::objects::{ComboInfo, ObjectDefaults, OsuHitObject, OsuHitObjectKind, PLAYFIELD_SIZE};
 use crate::samples::{HitSample, SampleName};
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs
 /// The jump distance of the circles of the last combo (`max_base_distance`).
 const MAX_BASE_DISTANCE: f32 = 333.0;
 /// The longest jump after the multipliers (`distance_cap`).
@@ -72,7 +72,7 @@ impl TargetPracticeSettings {
         }
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyToBeatmap)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyToBeatmap)
     /// Replaces the objects of `beatmap` with circles on its beats, picking a seed first if
     /// there is none.
     pub(super) fn apply(&mut self, beatmap: &mut Beatmap) {
@@ -207,8 +207,14 @@ fn samples_at(original: &[OsuHitObject], time: f64) -> Option<Vec<HitSample>> {
         node_index(o, time - o.start_time).is_some()
     })?;
     Some(match &object.kind {
+        // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (getSamplesAtTime)
+        // The node is held to the last one: a node at the very end can count one too many.
         OsuHitObjectKind::Slider(slider) => node_index(object, time - object.start_time)
-            .and_then(|i| slider.node_samples.get(i))
+            .and_then(|i| {
+                slider
+                    .node_samples
+                    .get(i.min(slider.node_samples.len().saturating_sub(1)))
+            })
             .cloned()
             .unwrap_or_else(|| object.samples.clone()),
         _ => object.samples.clone(),
@@ -373,5 +379,28 @@ fn place_circles(circles: &mut [OsuHitObject], random: &mut NetRandom, kiai: boo
             direction +=
                 distance / DISTANCE_CAP * (next_single(1.0) * two_pi - std::f32::consts::PI);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_node_past_the_last_takes_the_last_nodes_samples() {
+        let text = "osu file format v14\n\n[Difficulty]\nCircleSize:4\nApproachRate:9\n\
+                    SliderMultiplier:1\n\n[TimingPoints]\n0,500,4,2,0,100,1,0\n\n\
+                    [HitObjects]\n100,100,1000,6,0,L|300:100,2,200,2|8|4\n";
+        let file = slam_formats::osu::decode_str(text).unwrap().beatmap;
+        let map = Beatmap::from_file_with_mods::<super::super::Mod>(file, &mut []).unwrap();
+        let mut objects = map.hit_objects.clone();
+        let OsuHitObjectKind::Slider(slider) = &mut objects[0].kind else {
+            unreachable!()
+        };
+        // Three nodes, but samples for two of them.
+        let last = slider.node_samples[1].clone();
+        slider.node_samples.truncate(2);
+        let end = objects[0].end_time();
+        assert_eq!(samples_at(&objects, end), Some(last));
     }
 }

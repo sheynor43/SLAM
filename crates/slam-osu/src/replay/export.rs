@@ -28,6 +28,8 @@ pub struct PlayScore<'a> {
     pub total_score_without_mods: i64,
     /// The rank.
     pub rank: ScoreRank,
+    /// The health graph to keep, if the play kept one.
+    pub life_bar: Option<&'a super::LifeBar>,
 }
 
 /// What a replay records besides the play.
@@ -66,8 +68,9 @@ pub fn legacy_buttons(actions: Actions) -> i32 {
 /// The `.osr` replay of a play recorded as `frames`.
 ///
 /// The replay hash is left out (lazer hashes a culture-formatted date; it is not checked on
-/// import), as is the life bar graph, which lazer writes empty.
+/// import).
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Scoring/Legacy/LegacyScoreEncoder.cs (Encode)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Scoring/Legacy/LegacyScoreEncoder.cs (getHpGraphFormatted)
 pub fn replay_of_play(
     frames: &[InputFrame],
     score: &PlayScore<'_>,
@@ -118,7 +121,12 @@ pub fn replay_of_play(
         max_combo: score.statistics.max_combo as u16,
         perfect: score.statistics.max_combo == maximum_combo,
         mods: score.mods.to_legacy(),
-        life_bar: Some(String::new()),
+        life_bar: Some(
+            score
+                .life_bar
+                .map(super::LifeBar::format)
+                .unwrap_or_default(),
+        ),
         date_ticks: info.date_ticks,
         frames: FrameData::Frames(frames_from_timeline(&timeline, info.beatmap_format_version)),
         // The end marker `-12345|0|0|0`.
@@ -200,9 +208,21 @@ mod tests {
             total_score: 1000,
             total_score_without_mods: 1000,
             rank: ScoreRank::C,
+            life_bar: None,
         };
         let replay = replay_of_play(&[], &score, &info());
         assert!(!replay.perfect);
+        // Without a health graph the life bar is empty; with one, it is written.
+        assert_eq!(replay.life_bar.as_deref(), Some(""));
+        let mut bar = crate::replay::LifeBar::with_capacity(5000.0);
+        bar.push(500.0, 1.0);
+        bar.push(900.0, 0.5);
+        let with_bar = PlayScore {
+            life_bar: Some(&bar),
+            ..score
+        };
+        let replay = replay_of_play(&[], &with_bar, &info());
+        assert_eq!(replay.life_bar.as_deref(), Some("500|1,900|0.5,"));
         let perfect = statistics(&[(HitResult::Great, 3)], 3);
         let score = PlayScore {
             statistics: &perfect,
@@ -232,6 +252,7 @@ mod tests {
             total_score: 543_210,
             total_score_without_mods: 456_789,
             rank: ScoreRank::SH,
+            life_bar: None,
         };
         let frames = [
             InputFrame {

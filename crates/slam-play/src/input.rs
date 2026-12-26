@@ -262,7 +262,7 @@ impl LiveInput {
         }
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (Update)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (Update)
     /// Turns the playfield by Barrel Roll's `degrees` (`None` without it). The cursor keeps its
     /// window position, so on the turning playfield its osu!pixel position moves, as lazer's
     /// local-space position does each frame.

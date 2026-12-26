@@ -185,7 +185,7 @@ impl PlaySession {
                 }
             }
         }
-        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/MetronomeBeat.cs (OnNewBeat)
+        // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/MetronomeBeat.cs (OnNewBeat)
         // Target Practice's beat, from a bar before the first object; the practice has its own.
         let practising = self.practising();
         // Muted turns its beat up as the music fades. With Target Practice's on too, lazer
@@ -216,13 +216,8 @@ impl PlaySession {
     /// Plays at `speed` times the mods' rate, the pitch kept; the clock takes it on its next
     /// command.
     pub(super) fn set_practice_speed(&mut self, speed: f64) {
-        let own = Speed::of(&self.initial.mods);
-        self.speed = Speed {
-            rate: own.rate * speed,
-            tempo: own.tempo * speed,
-            ..own
-        };
-        self.speed_set = false;
+        self.practice_speed = speed;
+        self.refresh_speed(false);
     }
 
     /// Starts the attempt over at `wanted`, within the beatmap: the rules count the objects before it as gone,
@@ -248,7 +243,7 @@ impl PlaySession {
 pub(super) fn target_beat(beatmap: &Beatmap, mods: &ModSet) -> Option<(Metronome, f64)> {
     let on = mods.mods().iter().any(|m| match m {
         slam_osu::Mod::TargetPractice(t) => t.metronome,
-        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModMuted.cs (ApplyToDrawableRuleset)
+        // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModMuted.cs (ApplyToDrawableRuleset)
         // Muted's beat is the same `MetronomeBeat`, its volume Muted's own.
         slam_osu::Mod::Muted(m) => m.enable_metronome,
         _ => false,

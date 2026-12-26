@@ -34,7 +34,7 @@ fn is_like_lazer(id: &LayoutId) -> bool {
 
 /// Whether the skin's results `section` is a screen of its own: neither one of the
 /// built-in ones nor without anything SLAM draws. lazer's Argon panels are drawn
-/// (ADR-0306).
+/// (ADR-0307).
 fn shows_own_screen(section: &[LayoutElement]) -> bool {
     let stable = slam_ui::results::legacy::is_stable_section(section);
     let parts = section

@@ -3,7 +3,7 @@
 
 use slam_osu::{Beatmap, Mod, ModSet};
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModNoScope.cs (MIN_ALPHA, TRANSITION_DURATION)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModNoScope.cs (MIN_ALPHA, TRANSITION_DURATION)
 /// Slightly above the alpha below which a drawable is not present.
 const MIN_ALPHA: f32 = 0.0002;
 /// How long a change of the cursor's alpha takes, in ms of game time.
@@ -28,7 +28,7 @@ pub struct NoScope {
 
 impl NoScope {
     /// No Scope of `mods` on `beatmap`, if they have it. Allocates the spinner periods.
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModNoScope.cs (ApplyToBeatmap)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModNoScope.cs (ApplyToBeatmap)
     pub fn new(beatmap: &Beatmap, mods: &ModSet) -> Option<NoScope> {
         let hidden_combo_count = mods.mods().iter().find_map(|m| match m {
             Mod::NoScope { hidden_combo_count } => Some(*hidden_combo_count),
@@ -50,7 +50,7 @@ impl NoScope {
         })
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModNoScope.cs (ApplyToScoreProcessor)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModNoScope.cs (ApplyToScoreProcessor)
     /// `ComboBasedAlpha`: how visible the cursor is at `combo`. Without a combo to hide at it
     /// keeps its initial 0: the cursor is always hidden.
     fn combo_alpha(&self, combo: u32) -> f32 {
@@ -60,7 +60,7 @@ impl NoScope {
         MIN_ALPHA.max(1.0 - combo as f32 / self.hidden_combo_count as f32)
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Utils/PeriodTracker.cs (IsInAny)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Utils/PeriodTracker.cs (IsInAny)
     fn in_spinner(&mut self, time: f64) -> bool {
         let Some(last) = self.spinners.len().checked_sub(1) else {
             return false;
@@ -78,7 +78,7 @@ impl NoScope {
         time >= start && time <= end
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModNoScope.cs (Update)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModNoScope.cs (Update)
     /// The cursor's alpha at game `time` with `combo`: it moves towards its target over
     /// [`TRANSITION_DURATION`] of game time. A new attempt (`restarts`) starts visible.
     /// Does not allocate.

@@ -446,6 +446,12 @@ impl GameplaySounds {
         }
     }
 
+    /// Sets the gameplay rate the fades are timed by from now on: Wind Up, Wind Down and
+    /// Adaptive Speed change it during the play.
+    pub fn set_rate(&mut self, rate: f64) {
+        self.settings.rate = rate;
+    }
+
     /// Plays `sample` on failing ([`hitsounds::effect`](crate::hitsounds::effect) of
     /// `failsound`); no sound without one.
     pub fn with_fail_sound(mut self, sample: Option<Arc<Sample>>) -> Self {
@@ -649,7 +655,7 @@ impl GameplaySounds {
         self.previous_time = time;
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModMuted.cs (ApplyToDrawableRuleset)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModMuted.cs (ApplyToDrawableRuleset)
     /// Sets the sliding samples already playing to `adjust` times their gain: Muted's volume
     /// adjustment reaches the ruleset's samples while they play. The spinning sample takes it
     /// at its next fade.

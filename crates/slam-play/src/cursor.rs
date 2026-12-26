@@ -312,9 +312,6 @@ const FADE_CLOCK_RESET_THRESHOLD: f32 = 1_000_000.0;
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Skinning/Legacy/LegacyCursorTrail.cs (FadeExponent)
 const FADE_EXPONENT: f32 = 1.0;
 
-// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Beatmaps/BeatmapDifficulty.cs (DEFAULT_DIFFICULTY)
-const DEFAULT_DIFFICULTY: f32 = 5.0;
-
 /// The cursor's size (ADR-0086): the player's setting and the scale the cursor is drawn with.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CursorScale {
@@ -346,11 +343,11 @@ impl CursorScale {
     }
 }
 
-/// The automatic cursor scale for a beatmap's circle size: 1 at CS 4, larger for larger
-/// circles (smaller CS).
-// Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/UI/Cursor/OsuCursor.cs (GetScaleForCircleSize)
+/// The automatic cursor scale for a beatmap's circle size: 1.8 times the circles' scale,
+/// about 1 at CS 4, larger for larger circles (smaller CS).
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/UI/Cursor/OsuCursor.cs (GetScaleForCircleSize)
 pub fn scale_for_circle_size(circle_size: f32) -> f32 {
-    1.0 - 0.7 * (1.0 + circle_size - DEFAULT_DIFFICULTY) / DEFAULT_DIFFICULTY
+    1.8 * slam_osu::difficulty::scale_from_circle_size(circle_size, false)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -753,7 +750,7 @@ impl CursorView {
         !self.trail_hidden
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/UI/Cursor/OsuCursor.cs (ModScaleAdjust, CalculateCursorScale)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/UI/Cursor/OsuCursor.cs (ModScaleAdjust, CalculateCursorScale)
     /// Multiplies the cursor's scale by a mod's `ModScaleAdjust` (Bloom's): the cursor, its
     /// trail and its ripples grow with it.
     pub fn set_mod_scale(&mut self, adjust: f32) {
@@ -1089,10 +1086,11 @@ mod tests {
 
     #[test]
     fn the_automatic_size_follows_lazers_formula() {
-        assert_eq!(scale_for_circle_size(4.0), 1.0);
-        assert!((scale_for_circle_size(5.0) - 0.86).abs() < 1e-6);
-        assert!((scale_for_circle_size(0.0) - 1.56).abs() < 1e-6);
-        assert!((scale_for_circle_size(10.0) - 0.16).abs() < 1e-6);
+        // 1.8 × (1 − 0.7 × (CS − 5) / 5) / 2.
+        assert!((scale_for_circle_size(4.0) - 1.026).abs() < 1e-6);
+        assert!((scale_for_circle_size(5.0) - 0.9).abs() < 1e-6);
+        assert!((scale_for_circle_size(0.0) - 1.53).abs() < 1e-6);
+        assert!((scale_for_circle_size(10.0) - 0.27).abs() < 1e-6);
         // Off, the circle size does not count.
         assert_eq!(
             CursorScale::new(1.5, false, 10.0),

@@ -60,7 +60,7 @@ pub struct BubbleLooks {
 }
 
 impl BubbleSource {
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToDrawableRuleset, getPosition)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToDrawableRuleset, getPosition)
     /// The bubbles of `beatmap`, with its mods applied; `None` without objects.
     pub fn new(beatmap: &Beatmap) -> Option<BubbleSource> {
         let first = beatmap.hit_objects.first()?;
@@ -107,7 +107,7 @@ impl BubbleSource {
             position,
             object: index,
             hit: judgement.result.is_hit(),
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToScoreProcessor)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToScoreProcessor)
             max_size: 1.75f32.min((1.25 + 0.005 * f64::from(combo)) as f32),
         })
     }
@@ -157,7 +157,7 @@ struct Pose {
     border: Option<(f32, Color)>,
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (BubbleDrawable.PrepareForUse)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (BubbleDrawable.PrepareForUse)
 fn pose(bubble: &Bubble, looks: &BubbleLooks, accent: Color, age: f64) -> Option<Pose> {
     let duration = looks.duration;
     if !(0.0..duration).contains(&age) {

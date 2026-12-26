@@ -83,6 +83,8 @@ enum Panel {
     Menu,
     /// Open on the second page (ADR-0300), with Flashlight and Hidden on.
     SecondPage,
+    /// Open on the second page with Wind Up on and its settings under its tile (ADR-0306).
+    WindUp,
 }
 
 /// What the filter row shows.
@@ -129,7 +131,7 @@ const fn entering(name: &'static str, ms: f32) -> Variant {
     )
 }
 
-const VARIANTS: [Variant; 34] = [
+const VARIANTS: [Variant; 35] = [
     // Next to `docs/design/mockups/songselect.png` pixel for pixel.
     Variant {
         name: "mockup-scale",
@@ -364,6 +366,13 @@ const VARIANTS: [Variant; 34] = [
         hints: true,
         language: "ru",
         panel: Panel::SecondPage,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "mods-panel-wind-up-ru",
+        hints: true,
+        language: "ru",
+        panel: Panel::WindUp,
         ..staged("", Stage::Rest)
     },
     Variant {
@@ -821,6 +830,7 @@ fn open_mod_panel(
     let on: &[&str] = match panel {
         Panel::Settings => &["HD", "DT"],
         Panel::SecondPage => &["HD", "FL"],
+        Panel::WindUp => &["HD", "WU"],
         _ => &["HD", "HR"],
     };
     let selected = ModSet::new(on.iter().map(|a| slam_osu::Mod::from_acronym(a)).collect())
@@ -887,6 +897,19 @@ fn open_mod_panel(
         }
         Panel::SecondPage => {
             screen.input(SongSelectInput::PageDown, &layout);
+        }
+        Panel::WindUp => {
+            screen.input(SongSelectInput::PageDown, &layout);
+            let mut rows = crate::shell::mod_settings::SettingRows::default();
+            rows.build(&selected, Some("WU"), &SliderBounds::default(), None);
+            let wu = columns
+                .iter()
+                .enumerate()
+                .find_map(|(c, a)| a.iter().position(|m| *m == "WU").map(|i| (c, i)))
+                .expect("Wind Up has a tile");
+            let mods = screen.mods_mut();
+            mods.set_setting_rows(rows.rows());
+            mods.open_settings(wu.0, wu.1);
         }
         Panel::Save => {
             let flow = *screen.mods().flow();

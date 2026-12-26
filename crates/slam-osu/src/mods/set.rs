@@ -244,9 +244,40 @@ impl ModSet {
     /// product of the track's frequency adjustments times the product of its tempo adjustments.
     /// It equals [`ModSet::rate`] but for rounding, which this reproduces.
     pub fn true_gameplay_rate(&self) -> f64 {
+        self.gameplay_rate_of(GameplayMod::rate)
+    }
+
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs (ModTimeRamp, ApplyToTrack)
+    /// The track's speed change in the song select's preview: Wind Up and Wind Down play
+    /// their final rate there (lazer applies the ramp at infinity for the preview).
+    pub fn preview_rate(&self) -> RateChange {
+        let mut rate = RateChange {
+            rate: 1.0,
+            frequency: 1.0,
+        };
+        let changes = self.mods.iter().filter_map(|m| match m {
+            Mod::WindUp(r) | Mod::WindDown(r) => Some(r.change_at(r.final_rate)),
+            _ => m.rate(),
+        });
+        for change in changes {
+            rate.rate *= change.rate;
+            rate.frequency *= change.frequency;
+        }
+        rate
+    }
+
+    /// The mod whose speed changes during the play, if the set has one: Wind Up, Wind Down
+    /// or Adaptive Speed, which exclude each other.
+    pub fn varying_speed(&self) -> Option<&Mod> {
+        self.mods
+            .iter()
+            .find(|m| matches!(m, Mod::WindUp(_) | Mod::WindDown(_) | Mod::AdaptiveSpeed(_)))
+    }
+
+    fn gameplay_rate_of(&self, rate: impl Fn(&Mod) -> Option<RateChange>) -> f64 {
         let mut frequency = 1.0;
         let mut tempo = 1.0;
-        for change in self.mods.iter().filter_map(GameplayMod::rate) {
+        for change in self.mods.iter().filter_map(rate) {
             frequency *= change.frequency;
             // Each mod's tempo adjustment is the speed over its frequency adjustment: the speed
             // for Double Time without pitch, 1 with it, the speed over the default for
@@ -283,7 +314,7 @@ impl ModSet {
             .any(|m| m.fail_condition(judgement, target))
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (ApplyToScoreProcessor)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (ApplyToScoreProcessor)
     /// Whether a mod fails the play at the score processor's accuracy and maximum accuracy
     /// (Accuracy Challenge); check after each judgement the score processor applies.
     pub fn fails_on_accuracy(&self, accuracy: f64, maximum_accuracy: f64) -> bool {
@@ -299,8 +330,8 @@ impl ModSet {
         self.mods.iter().any(GameplayMod::restart_on_fail)
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Scoring/ScoreMultiplierCalculator.cs (CalculateFor)
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Scoring/ScoreMultiplierCalculator.cs (CalculateFor)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs
     /// The score multiplier of the set. The V2 table first takes its combinations in its own
     /// order, each of two mods neither of which an earlier one took; the remaining mods then
     /// multiply their own multipliers. Combinations with mods SLAM does not implement are

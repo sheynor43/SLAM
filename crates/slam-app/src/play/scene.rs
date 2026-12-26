@@ -823,7 +823,7 @@ pub fn prepare_with_huds(
             visuals: SpinnerVisuals::new(beatmap),
             style: SpinnerStyle::new(circle_mods, &loaded.skins),
         },
-        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs, OsuModRepel.cs (ApplyToDrawableRuleset)
+        // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs, OsuModRepel.cs (ApplyToDrawableRuleset)
         // Magnetised and Repel hide the follow points: the objects move.
         follow_points: if circle_mods.hides_follow_points() {
             slam_play::follow_points::FollowPoints::default()
@@ -927,7 +927,7 @@ pub fn prepare_with_huds(
         hud,
         background,
         default_background,
-        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModCinema.cs (ApplyToPlayer)
+        // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModCinema.cs (ApplyToPlayer)
         // Cinema ignores the player's dim.
         background_view: BackgroundView::new(BackgroundSettings {
             dim_level: if cinema { 0.0 } else { settings.dim },

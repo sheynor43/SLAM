@@ -177,7 +177,7 @@ impl SliderState {
                     NestedKind::Tail { .. } if classic => (Role::Tail, HitResult::SmallTickHit),
                     NestedKind::Tail { .. } => (Role::Tail, HitResult::SliderTailHit),
                 };
-                // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModStrictTracking.cs (StrictTrackingTailJudgement)
+                // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModStrictTracking.cs (StrictTrackingTailJudgement)
                 let min_result = match role {
                     Role::Tail if strict => HitResult::LargeTickMiss,
                     _ => max_result.min_result(),
@@ -308,7 +308,7 @@ impl SliderState {
         if self.tracking && !self.drawable_tracking && !judged {
             self.press_time = Some(time);
         }
-        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModStrictTracking.cs (ApplyToDrawableHitObject)
+        // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModStrictTracking.cs (ApplyToDrawableHitObject)
         // The drawable's `Tracking` turning off, past the start, before the slider is judged.
         let lost = self.strict
             && self.drawable_tracking
@@ -319,7 +319,7 @@ impl SliderState {
         lost
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModStrictTracking.cs (ApplyToDrawableHitObject)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModStrictTracking.cs (ApplyToDrawableHitObject)
     /// Strict Tracking: the slider lost tracking, so its tail is missed forcefully if it is
     /// not judged yet.
     pub(super) fn strict_tracking_lost(&mut self, index: usize, time: f64, log: &mut JudgementLog) {

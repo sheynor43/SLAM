@@ -34,7 +34,7 @@ pub fn mods_for(ty: ModType) -> &'static [&'static str] {
     }
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/OsuRuleset.cs (GetModsFor)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/OsuRuleset.cs (GetModsFor)
 /// The acronyms of a mod type on the second page of the mod panel (ADR-0300): the rest of
 /// lazer's osu!standard mods, in lazer's order. Mods SLAM does not implement yet are left out.
 pub fn second_page_mods_for(ty: ModType) -> &'static [&'static str] {
@@ -45,8 +45,8 @@ pub fn second_page_mods_for(ty: ModType) -> &'static [&'static str] {
         // Lazer offers no system mod for selection (`ModSelectOverlay`): Touch Device is
         // applied by the touchscreen, Score V2 only marks stable scores.
         ModType::Fun => &[
-            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "MU", "NS", "MG", "RP", "FR", "BU", "SY",
-            "DP", "BM",
+            "TR", "WG", "SI", "GR", "DF", "WU", "WD", "BR", "AD", "MU", "NS", "MG", "RP", "AS",
+            "FR", "BU", "SY", "DP", "BM",
         ],
         ModType::DifficultyReduction | ModType::System => &[],
     }
@@ -94,7 +94,10 @@ impl Mod {
             | Muted(_)
             | Bubbles
             | Depth { .. }
-            | Bloom { .. } => ModType::Fun,
+            | Bloom { .. }
+            | WindUp(_)
+            | WindDown(_)
+            | AdaptiveSpeed(_) => ModType::Fun,
             Other { acronym, .. } => other_mod_type(acronym),
         }
     }

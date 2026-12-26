@@ -223,7 +223,7 @@ impl Pen<'_> {
 
     /// A rounded rectangle leaning by `shear` (the top's shift right per pixel of height)
     /// about its middle line, with the panel's soft shadow when `shadow`: lazer's sheared
-    /// panels (ADR-0306). `radius` in reference units.
+    /// panels (ADR-0307). `radius` in reference units.
     pub fn slant(&mut self, r: &Rect, colour: Color, radius: f32, shear: f32, shadow: bool) {
         if r.width <= 0.0 || r.height <= 0.0 {
             return;

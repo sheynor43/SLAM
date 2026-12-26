@@ -479,7 +479,7 @@ impl OsuRules {
                                     && *t != crate::object_tween::ObjectTween::TargetPractice
                         })
                         .filter(|_| !std::ptr::eq(o, &beatmap.hit_objects[0])),
-                    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (Update)
+                    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (Update)
                     // Every alive circle and slider, the first object too.
                     depth: options
                         .object_depth
@@ -1015,8 +1015,8 @@ impl OsuRules {
         self.update_state(i);
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTransform.cs (applyTransform)
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Objects/Drawables/DrawableHitObject.cs (UpdateState)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTransform.cs (applyTransform)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Objects/Drawables/DrawableHitObject.cs (UpdateState)
     /// A state update of object `i`'s drawable, when it comes alive and when it is judged:
     /// Transform takes the angle for its offset, then turns it.
     fn update_state(&mut self, i: usize) {
@@ -1025,7 +1025,7 @@ impl OsuRules {
         self.transform_theta += transform_turn(o.timing.time_fade_in);
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/UI/Playfield.cs (Update)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/UI/Playfield.cs (Update)
     /// Magnetised's or Repel's update: it runs in the playfield's own update, before the
     /// objects' lifetimes and updates, on the drawables alive at the last update, with the
     /// cursor where this update's input put it.
@@ -1048,8 +1048,8 @@ impl OsuRules {
         }
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTransform.cs (applyTransform)
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Objects/Drawables/DrawableHitObject.cs (Apply, onApplyCustomUpdateState)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTransform.cs (applyTransform)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Objects/Drawables/DrawableHitObject.cs (Apply, onApplyCustomUpdateState)
     /// `ticks` judgements of spinner `i`'s ticks. Transform skips the nested drawables of
     /// sliders only: a spinner tick's state update turns its angle too, once through the
     /// tick's own handler and once more as its spinner passes the update on. The turns when
@@ -1309,6 +1309,13 @@ impl OsuRules {
 }
 
 impl Rules for OsuRules {
+    fn set_rate(&mut self, rate: f64) {
+        self.options.rate = rate;
+        for spinner in &mut self.spinners {
+            spinner.set_rate(rate);
+        }
+    }
+
     fn max_judgements(&self) -> usize {
         let circles = self
             .objects
@@ -1338,7 +1345,7 @@ impl Rules for OsuRules {
                 if event.action == Actions::LEFT || event.action == Actions::RIGHT {
                     self.last_pressed = Some(event.action);
                 }
-                // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/InputBlockingMod.cs (InputInterceptor)
+                // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/InputBlockingMod.cs (InputInterceptor)
                 // A blocked press still counts as held, as the key binding container's
                 // pressed actions do, but no object receives it.
                 let accepted = self
@@ -1399,7 +1406,7 @@ impl Rules for OsuRules {
         }
         self.time = step.time;
         self.update_objects(step.time, elapsed, step.held, frame, log);
-        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/InputBlockingMod.cs (Update)
+        // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/InputBlockingMod.cs (Update)
         if let Some(block) = &mut self.input_block {
             block.update(step.time);
         }

@@ -20,6 +20,7 @@ mod select;
 mod set;
 mod setting;
 mod target_practice;
+mod time_ramp;
 
 use slam_formats::osr::{ApiMod, OsrError, Replay, ScoreInfo, SettingValue};
 use slam_formats::osu as osu_file;
@@ -45,6 +46,9 @@ pub use set::ModSet;
 #[cfg(test)]
 use set::legacy;
 pub use target_practice::{TargetPracticeSettings, UNDIM_DURATION};
+pub use time_ramp::{
+    AdaptiveSpeedSettings, FINAL_RATE_PROGRESS, RampKind, TimeRamp, TimeRampSettings,
+};
 
 /// Lazer's `LegacyScoreEncoder.FIRST_LAZER_VERSION`: replays of older versions come from
 /// stable and are played with Classic.
@@ -456,6 +460,12 @@ pub enum Mod {
         /// `start_scale`: the size they start at.
         start_scale: f32,
     },
+    /// `WU`: the speed rises over the play.
+    WindUp(TimeRampSettings),
+    /// `WD`: the speed falls over the play.
+    WindDown(TimeRampSettings),
+    /// `AS`: the speed follows how early or late the objects are hit.
+    AdaptiveSpeed(AdaptiveSpeedSettings),
     /// Any other acronym: kept with its raw settings, has no effect. A set with such a mod
     /// is not [`supported`](ModSet::is_supported).
     Other {
@@ -559,6 +569,9 @@ impl Mod {
             "DF" => Mod::Deflate {
                 start_scale: fun::DEFLATE_SCALE.0,
             },
+            "WU" => Mod::WindUp(TimeRampSettings::new(RampKind::Up)),
+            "WD" => Mod::WindDown(TimeRampSettings::new(RampKind::Down)),
+            "AS" => Mod::AdaptiveSpeed(AdaptiveSpeedSettings::default()),
             _ => Mod::Other {
                 acronym: acronym.to_owned(),
                 settings: Vec::new(),
@@ -684,6 +697,8 @@ impl Mod {
             (Mod::Random(r), key) => r.set(key, value),
             (Mod::TargetPractice(t), key) => t.set(key, value),
             (Mod::Muted(m), key) => m.set(key, value),
+            (Mod::WindUp(r) | Mod::WindDown(r), key) => r.set(key, value),
+            (Mod::AdaptiveSpeed(a), key) => a.set(key, value),
             (
                 Mod::Bloom {
                     max_size_combo_count,
@@ -833,6 +848,8 @@ impl Mod {
             Mod::Random(r) => r.push_settings(&mut push),
             Mod::TargetPractice(t) => t.push_settings(&mut push),
             Mod::Muted(m) => m.push_settings(&mut push),
+            Mod::WindUp(r) | Mod::WindDown(r) => r.push_settings(&mut push),
+            Mod::AdaptiveSpeed(a) => a.push_settings(&mut push),
             Mod::Bloom {
                 max_size_combo_count,
                 max_cursor_size,
@@ -960,8 +977,8 @@ impl Mod {
     }
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/*.cs, osu.Game/Rulesets/Mods/*.cs (IncompatibleMods)
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs, OsuModBlinds.cs, OsuModStrictTracking.cs, OsuModClassic.cs (IncompatibleMods)
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs, ModPerfect.cs, ModEasyWithExtraLives.cs, ModNoFail.cs (IncompatibleMods)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs, OsuModBlinds.cs, OsuModStrictTracking.cs, OsuModClassic.cs (IncompatibleMods)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs, ModPerfect.cs, ModEasyWithExtraLives.cs, ModNoFail.cs (IncompatibleMods)
     /// Whether `other` is of a type in this mod's `IncompatibleMods`. Types lazer lists that
     /// have no variant here (Touch Device, Bloom, ...) are left out;
     /// [`Mod::Other`] lists nothing and is listed by nothing.
@@ -995,7 +1012,7 @@ impl Mod {
             DifficultyAdjust(_) => matches!(other, Easy { .. } | HardRock | TargetPractice(_)),
             Mirror { .. } => matches!(other, HardRock),
             // `IRequiresApproachCircles` (Traceable) and `IHidesApproachCircles` (Hidden).
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModHidden.cs, OsuModApproachDifferent.cs (IncompatibleMods)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModHidden.cs, OsuModApproachDifferent.cs (IncompatibleMods)
             // `IRequiresApproachCircles` is Traceable and Approach Different.
             Hidden { .. } => {
                 matches!(
@@ -1008,10 +1025,10 @@ impl Mod {
                 other,
                 Hidden { .. } | SpinIn | Grow { .. } | Deflate { .. } | FreezeFrame
             ),
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFreezeFrame.cs (IncompatibleMods)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFreezeFrame.cs (IncompatibleMods)
             // It also lists Depth, whose own list holds it.
             FreezeFrame => matches!(other, ApproachDifferent(_) | Transform | Hidden { .. }),
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpinIn.cs, OsuModObjectScaleTween.cs (IncompatibleMods)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpinIn.cs, OsuModObjectScaleTween.cs (IncompatibleMods)
             // Both also list Depth, whose own list holds them.
             SpinIn => matches!(
                 other,
@@ -1025,7 +1042,7 @@ impl Mod {
                 other,
                 Hidden { .. } | TargetPractice(_) | SpinIn | Grow { .. } | Deflate { .. }
             ),
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTransform.cs, OsuModWiggle.cs (IncompatibleMods)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTransform.cs, OsuModWiggle.cs (IncompatibleMods)
             // Both also list Depth, whose own list holds them.
             // Wiggle lists `OsuModAutoplay`, which Cinema is not.
             Transform => matches!(
@@ -1036,7 +1053,7 @@ impl Mod {
                 other,
                 Autoplay | Transform | Magnetised { .. } | Repel { .. }
             ),
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs, OsuModRepel.cs (IncompatibleMods)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs, OsuModRepel.cs (IncompatibleMods)
             // Both list `ModAutoplay`, Cinema among them, and Depth, whose own list holds them.
             Magnetised { .. } => matches!(
                 other,
@@ -1059,7 +1076,7 @@ impl Mod {
                     | Magnetised { .. }
                     | Bubbles
             ),
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (IncompatibleMods)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (IncompatibleMods)
             // `OsuModAutoplay` (not Cinema), Magnetised, Repel, Freeze Frame, and every
             // `ModWithVisibilityAdjustment`: Hidden, Traceable, Target Practice, Spin In, Grow,
             // Deflate, Transform, Wiggle and Depth itself.
@@ -1079,12 +1096,12 @@ impl Mod {
                     | Wiggle { .. }
                     | Depth { .. }
             ),
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs, OsuModBarrelRoll.cs (IncompatibleMods)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs, OsuModBarrelRoll.cs (IncompatibleMods)
             Bubbles => matches!(other, BarrelRoll { .. } | Magnetised { .. } | Repel { .. }),
             BarrelRoll { .. } => matches!(other, Bubbles),
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, OsuModAutopilot.cs (IncompatibleMods)
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, InputBlockingMod.cs, OsuModAlternate.cs, OsuModSingleTap.cs (IncompatibleMods)
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpunOut.cs (IncompatibleMods)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModAutoplay.cs, OsuModRelax.cs, InputBlockingMod.cs, OsuModAlternate.cs, OsuModSingleTap.cs (IncompatibleMods)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpunOut.cs (IncompatibleMods)
             Autoplay => matches!(
                 other,
                 Relax
@@ -1098,10 +1115,10 @@ impl Mod {
                     | Cinema
                     | TouchDevice
             ),
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTouchDevice.cs, osu.Game.Rulesets.Osu/Mods/OsuModTouchDevice.cs (IncompatibleMods)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModTouchDevice.cs, osu.Game.Rulesets.Osu/Mods/OsuModTouchDevice.cs (IncompatibleMods)
             // `ICreateReplayData` is Autoplay and Cinema; Bloom has no variant yet.
             TouchDevice => matches!(other, Autoplay | Cinema | Autopilot),
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModCinema.cs, osu.Game.Rulesets.Osu/Mods/OsuModCinema.cs (IncompatibleMods)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModCinema.cs, osu.Game.Rulesets.Osu/Mods/OsuModCinema.cs (IncompatibleMods)
             // Cinema is an Autoplay: what lists `ModAutoplay` excludes it too.
             Cinema => matches!(
                 other,
@@ -1122,7 +1139,7 @@ impl Mod {
                 Autoplay | Cinema | Autopilot | Magnetised { .. } | Alternate | SingleTap
             ),
             Random(_) => matches!(other, TargetPractice(_)),
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (IncompatibleMods)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (IncompatibleMods)
             // `IRequiresApproachCircles` is Traceable; Depth's own list holds it.
             TargetPractice(_) => matches!(
                 other,
@@ -1148,12 +1165,24 @@ impl Mod {
                     | TouchDevice
             ),
             // `ModRateAdjust` lists itself.
-            HalfTime(_) | Daycore { .. } | DoubleTime(_) | Nightcore { .. } => rate_adjust(other),
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModRateAdjust.cs (IncompatibleMods)
+            HalfTime(_) | Daycore { .. } | DoubleTime(_) | Nightcore { .. } => {
+                rate_adjust(other) || matches!(other, WindUp(_) | WindDown(_) | AdaptiveSpeed(_))
+            }
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs, ModWindUp.cs, ModWindDown.cs (IncompatibleMods)
+            WindUp(_) | WindDown(_) => {
+                rate_adjust(other) || matches!(other, WindUp(_) | WindDown(_) | AdaptiveSpeed(_))
+            }
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (IncompatibleMods)
+            // `ModAutoplay` is Autoplay and Cinema.
+            AdaptiveSpeed(_) => {
+                rate_adjust(other) || matches!(other, WindUp(_) | WindDown(_) | Autoplay | Cinema)
+            }
             Flashlight(_) => matches!(other, Blinds),
             Blinds => matches!(other, Flashlight(_)),
             StrictTracking => matches!(other, Classic(_) | TargetPractice(_)),
             Classic(_) => matches!(other, StrictTracking),
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs, OsuModNoScope.cs (IncompatibleMods)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs, OsuModNoScope.cs (IncompatibleMods)
             Bloom { .. } => matches!(other, Flashlight(_) | NoScope { .. } | TouchDevice),
             NoScope { .. } => matches!(other, Bloom { .. }),
             // Synesthesia and Muted list nothing.
@@ -1220,13 +1249,16 @@ impl GameplayMod for Mod {
             Mod::SpinIn => "SI",
             Mod::Grow { .. } => "GR",
             Mod::Deflate { .. } => "DF",
+            Mod::WindUp(_) => "WU",
+            Mod::WindDown(_) => "WD",
+            Mod::AdaptiveSpeed(_) => "AS",
             Mod::Other { acronym, .. } => acronym,
         }
     }
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModHardRock.cs (ApplyToDifficulty)
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModHardRock.cs (ApplyToDifficulty)
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModStrictTracking.cs (ApplyToBeatmap, StrictTrackingSlider)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModStrictTracking.cs (ApplyToBeatmap, StrictTrackingSlider)
     fn apply_after_conversion(&self, objects: &mut [OsuHitObject]) {
         if let Mod::StrictTracking = self {
             // Lazer swaps each slider for a copy that does not copy `GenerateTicks`, so the
@@ -1275,7 +1307,7 @@ impl GameplayMod for Mod {
                     difficulty.approach_rate = v;
                 }
             }
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyToDifficulty)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyToDifficulty)
             // A longer preempt.
             Mod::TargetPractice(_) => difficulty.approach_rate *= 0.5,
             _ => {}
@@ -1344,6 +1376,12 @@ impl GameplayMod for Mod {
                 rate: speed_change,
                 frequency: SPEED_UP.0,
             }),
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs, ModAdaptiveSpeed.cs (ApplyToRate)
+            // The speed at the start: before the first object a ramp is at its initial rate,
+            // and Adaptive Speed's `ApplyToRate` is its initial rate. The speed during the play
+            // is the session's ([`TimeRamp`], [`crate::adaptive_speed`]).
+            Mod::WindUp(r) | Mod::WindDown(r) => Some(r.change_at(r.initial_rate)),
+            Mod::AdaptiveSpeed(a) => Some(a.change_at(a.initial_rate)),
             _ => None,
         }
     }
@@ -1352,7 +1390,7 @@ impl GameplayMod for Mod {
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModEasyWithExtraLives.cs (PerformFail)
     fn perform_fail(&mut self, health: &mut f64) -> bool {
         match self {
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModCinema.cs (PerformFail)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModCinema.cs (PerformFail)
             Mod::NoFail | Mod::Cinema => false,
             Mod::Easy {
                 retries,
@@ -1386,7 +1424,7 @@ impl GameplayMod for Mod {
                 }
                 fail_on_slider_tail && target == Target::SliderTail && !result.is_hit()
             }
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyToHealthProcessor)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModTargetPractice.cs (ApplyToHealthProcessor)
             Mod::TargetPractice(_) => result.affects_combo() && !result.is_hit(),
             Mod::Perfect { .. } => {
                 let relevant = |r: HitResult| r.affects_accuracy() || r.affects_combo();
@@ -1407,7 +1445,7 @@ impl GameplayMod for Mod {
     }
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Mods/ModHidden.cs (AdjustRank)
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs (AdjustRank)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs (AdjustRank)
     fn adjust_rank(&self, rank: ScoreRank, _accuracy: f64) -> ScoreRank {
         match (self, rank) {
             (Mod::Hidden { .. } | Mod::Flashlight(_), ScoreRank::X) => ScoreRank::XH,
@@ -1439,6 +1477,8 @@ impl GameplayMod for Mod {
                 Mod::SpunOut => 0.9,
                 Mod::Synesthesia => 0.8,
                 Mod::Magnetised { .. } => 0.5,
+                // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV1.cs (Fun)
+                Mod::WindUp(_) | Mod::WindDown(_) | Mod::AdaptiveSpeed(_) => 0.5,
                 _ => 1.0,
             },
             MultiplierVersion::V2 => match self {
@@ -1473,18 +1513,21 @@ impl GameplayMod for Mod {
                 Mod::SpunOut => 0.95,
                 Mod::ApproachDifferent(_) => 0.7,
                 Mod::Synesthesia => 0.99,
-                // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs (Magnetised)
+                // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs (Magnetised)
                 Mod::Magnetised {
                     attraction_strength,
                 } => 0.7 - f64::from(*attraction_strength) * 0.6,
                 Mod::Deflate { start_scale } => fun::deflate_multiplier(*start_scale),
+                // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs (Fun, timeRampMultiplier)
+                Mod::WindUp(r) | Mod::WindDown(r) => time_ramp_v2(r.initial_rate, r.final_rate),
+                Mod::AdaptiveSpeed(_) => 0.1,
                 _ => 1.0,
             },
         }
     }
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs
 /// `blinds_multiplier` of the V2 table: Blinds alone and with Hidden or Traceable.
 const BLINDS_V2: f64 = 1.24;
 

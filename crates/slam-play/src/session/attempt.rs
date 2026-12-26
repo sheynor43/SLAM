@@ -109,6 +109,11 @@ impl FinishedAttempt {
         &self.trace.hits
     }
 
+    /// The health graph a replay keeps of the attempt.
+    pub fn life_bar(&self) -> &slam_osu::replay::LifeBar {
+        &self.trace.life_bar
+    }
+
     /// The first counted misses, up to [`crate::MAX_MISSES`].
     pub fn misses(&self) -> &[Judgement] {
         &self.trace.misses

@@ -13,7 +13,7 @@ use slam_render::sprite::Affine;
 use crate::circles::Easing;
 use crate::playfield::PlayfieldLayout;
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModApproachDifferent.cs (getEasing)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModApproachDifferent.cs (getEasing)
 /// The easing Approach Different's approach circles shrink with. Lazer throws on a style
 /// without a name; it shrinks linearly here.
 pub(crate) fn approach_easing(style: AnimationStyle) -> Easing {
@@ -41,8 +41,8 @@ const fn hex(rgb: u32) -> Color {
     }
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Screens/Edit/BindableBeatDivisor.cs (GetColourFor)
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Graphics/OsuColour.cs (Red, Blue, Yellow, PurpleDark, Purple, YellowDark, YellowDarker, GreenLight)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Screens/Edit/BindableBeatDivisor.cs (GetColourFor)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Graphics/OsuColour.cs (Red, Blue, Yellow, PurpleDark, Purple, YellowDark, YellowDarker, GreenLight)
 /// The editor's colour of a beat divisor.
 pub fn divisor_colour(divisor: i32) -> Color {
     match divisor {
@@ -65,7 +65,7 @@ pub fn divisor_colour(divisor: i32) -> Color {
     }
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSynesthesia.cs (ApplyToDrawableHitObject)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSynesthesia.cs (ApplyToDrawableHitObject)
 /// Synesthesia's colour of an object at `time`: its beat divisor's.
 pub fn synesthesia_colour(control_points: &ControlPoints, time: f64) -> Color {
     divisor_colour(control_points.closest_beat_divisor(time))
@@ -87,7 +87,7 @@ pub(crate) fn tween_affine(transform: DrawableTransform, pivot: [f32; 2]) -> Aff
     }
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (ApplyToDrawableRuleset)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (ApplyToDrawableRuleset)
 /// Barrel Roll's scale of the playfield, so that it fits as it turns: the playfield's shorter
 /// side over its longer.
 pub const BARREL_ROLL_SCALE: f32 = 384.0 / 512.0;

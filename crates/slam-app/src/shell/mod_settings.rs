@@ -47,10 +47,15 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-name-rp",
     "song-select-mods-name-gr",
     "song-select-mods-name-df",
+    "song-select-mods-name-wu",
+    "song-select-mods-name-wd",
+    "song-select-mods-name-as",
     "song-select-mods-setting-retries",
     "song-select-mods-setting-speed-decrease",
     "song-select-mods-setting-speed-increase",
     "song-select-mods-setting-adjust-pitch",
+    "song-select-mods-setting-initial-rate",
+    "song-select-mods-setting-final-rate",
     "song-select-mods-setting-only-fade-approach-circles",
     "song-select-mods-setting-no-slider-head-accuracy",
     "song-select-mods-setting-classic-note-lock",
@@ -108,7 +113,7 @@ pub const TEXT_KEYS: &[&str] = &[
     "song-select-mods-approach-decelerate-3",
 ];
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (MinimumAccuracySlider)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (MinimumAccuracySlider)
 /// Whether the setting `key` shows as a percentage, as lazer's `SettingsPercentageSlider`:
 /// Accuracy Challenge's minimum accuracy.
 pub(super) fn is_percent(key: &str) -> bool {
@@ -144,6 +149,9 @@ fn name_key(acronym: &str) -> Option<&'static str> {
         "MU" => "song-select-mods-name-mu",
         "DP" => "song-select-mods-name-dp",
         "BM" => "song-select-mods-name-bm",
+        "WU" => "song-select-mods-name-wu",
+        "WD" => "song-select-mods-name-wd",
+        "AS" => "song-select-mods-name-as",
         _ => return None,
     })
 }
@@ -155,6 +163,8 @@ fn label_key(acronym: &str, key: &str) -> Option<&'static str> {
         ("HT" | "DC", "speed_change") => "song-select-mods-setting-speed-decrease",
         ("DT" | "NC", "speed_change") => "song-select-mods-setting-speed-increase",
         (_, "adjust_pitch") => "song-select-mods-setting-adjust-pitch",
+        (_, "initial_rate") => "song-select-mods-setting-initial-rate",
+        (_, "final_rate") => "song-select-mods-setting-final-rate",
         (_, "only_fade_approach_circles") => "song-select-mods-setting-only-fade-approach-circles",
         (_, "no_slider_head_accuracy") => "song-select-mods-setting-no-slider-head-accuracy",
         (_, "classic_note_lock") => "song-select-mods-setting-classic-note-lock",

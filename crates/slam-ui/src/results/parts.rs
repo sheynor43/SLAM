@@ -44,9 +44,9 @@ pub enum Part {
     Details,
     Card(Card),
     /// The bar of buttons along the bottom: as wide as the window. lazer's Argon footer
-    /// places it too (ADR-0306).
+    /// places it too (ADR-0307).
     Footer,
-    /// One of lazer's Argon panels, in SLAM's look (ADR-0306).
+    /// One of lazer's Argon panels, in SLAM's look (ADR-0307).
     Argon(ArgonPanel),
 }
 
@@ -170,7 +170,7 @@ impl Part {
         !matches!(self, Part::Footer | Part::Argon(_))
     }
 
-    /// Whether its element says its size: lazer's panels keep theirs (ADR-0306).
+    /// Whether its element says its size: lazer's panels keep theirs (ADR-0307).
     fn sized(self) -> bool {
         !matches!(self, Part::Argon(_))
     }

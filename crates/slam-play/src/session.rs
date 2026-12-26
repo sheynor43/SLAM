@@ -93,6 +93,7 @@ mod attempt;
 mod hud_textures;
 mod menus;
 mod muted;
+mod play_speed;
 mod practising;
 mod skipping;
 mod snapshot;
@@ -354,6 +355,11 @@ pub struct PlaySession {
     /// frequency, set once the clock takes commands.
     speed: Speed,
     speed_set: bool,
+    /// Wind Up's, Wind Down's or Adaptive Speed's speed over the play (ADR-0306), and the
+    /// gameplay time it was last updated at.
+    play_speed: Option<(slam_osu::play_speed::PlaySpeed, f64)>,
+    /// The practice's speed (ADR-0262), times the mods' speed.
+    practice_speed: f64,
     /// Practice under way (ADR-0262), whether it may start at all, and where it is to go.
     practice: Option<Practice>,
     /// Sounds in the practice only (ADR-0268).
@@ -469,18 +475,31 @@ impl PlaySession {
             None => (0.0, 0.0),
         };
         let speed = Speed::of(mods);
-        // Room for frames from the start to past the last object, where the play passes.
-        let recorder = ReplayRecorder::new(
+        let play_speed = slam_osu::play_speed::PlaySpeed::for_mods(beatmap, mods);
+        // Room for frames from the start to past the last object, where the play passes, at
+        // the slowest speed the play may reach.
+        let slowest = match mods.varying_speed() {
+            Some(slam_osu::Mod::WindUp(r) | slam_osu::Mod::WindDown(r)) => {
+                r.initial_rate.min(r.final_rate)
+            }
+            Some(_) => slam_osu::adaptive_speed::MIN_ALLOWABLE_RATE,
+            None => speed.rate,
+        };
+        let mut recorder = ReplayRecorder::new(
             playable.1 - start_time + RECORD_TAIL_MS,
-            speed.rate,
+            slowest,
             rules.max_judgements(),
         );
+        recorder.set_rate(speed.rate);
         // Stable's spinners count rotation on input frames: the replay keeps exactly those.
         let recorder = match profile {
             RulesProfile::Lazer => recorder,
             RulesProfile::Stable => recorder.input_frames_only(),
         };
-        let attempt_trace = AttemptTrace::new(beatmap.hit_objects.len());
+        let attempt_trace = AttemptTrace::new(
+            beatmap.hit_objects.len(),
+            playable.1 - start_time + RECORD_TAIL_MS,
+        );
         let health_graph = crate::health_graph::HealthGraph::new(playable.0, playable.1);
         let spare_attempt = FinishedAttempt::spare(
             recorder.spare(),
@@ -588,6 +607,8 @@ impl PlaySession {
             muted: muted::muted_audio(mods, start_time),
             speed,
             speed_set: false,
+            play_speed: play_speed.map(|p| (p, f64::NAN)),
+            practice_speed: 1.0,
             fail: None,
             spare_attempt: Some(Box::new(spare_attempt)),
             finished_attempt: None,
@@ -1186,6 +1207,7 @@ impl PlaySession {
     /// cursor expansion, health drain, shakes, the replay recorder, spinner rate, sounds and
     /// popups. A step of an automation mod may make several (ADR-0153).
     fn rules_step(&mut self, step: &StepInput<'_>, sink: &mut impl VoiceSink) {
+        self.follow_play_speed(step.time);
         self.expand.apply(step.events);
         self.smoke.apply(step.events);
         crate::ripple::record(&mut self.ripples, step.events);
@@ -1212,12 +1234,12 @@ impl PlaySession {
         // Lazer's spinners count their rate after their children, in the playfield's update.
         self.spm.update(&self.rules, step.time);
         self.update_sounds(step.time, sink);
-        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToDrawableRuleset)
+        // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToDrawableRuleset)
         // Bubbles hides the judgements (`DisplayJudgements`).
         let shows_popups = self.bubble_source.is_none();
         for judgement in self.log.events_since(self.popups_seen) {
             if let Some(mut shown) = self.popup_targets.shown(judgement).filter(|_| shows_popups) {
-                // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableOsuJudgement.cs (Apply)
+                // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableOsuJudgement.cs (Apply)
                 // The popup takes where the judged drawable stands, which a mod's motion moves.
                 let index = judgement.object.index;
                 shown.position = self
@@ -1249,7 +1271,7 @@ impl PlaySession {
                 self.health.apply(judgement, &mut self.mods);
             }
             let old_combo = self.score.statistics().combo;
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToDrawableHitObject)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToDrawableHitObject)
             // The drawable's result comes to Bubbles before the score processor.
             if let Some(source) = &self.bubble_source
                 && let Some(bubble) = source.bubble(judgement, old_combo, &self.rules)
@@ -1257,7 +1279,7 @@ impl PlaySession {
                 self.bubbles.push(bubble);
             }
             self.score.apply(judgement, failed_before);
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (ApplyToScoreProcessor)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (ApplyToScoreProcessor)
             // Accuracy Challenge watches the score processor's accuracy.
             if !practising
                 && !self.health.has_failed()
@@ -1275,6 +1297,11 @@ impl PlaySession {
             if let Some(muted) = &mut self.muted {
                 muted.follow_combo(new_combo, step.time);
             }
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (ApplyToDrawableHitObject)
+            // Adaptive Speed takes every new result, after the fail too.
+            if let Some((speed, _)) = &mut self.play_speed {
+                speed.judged(judgement);
+            }
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Scoring/ScoreProcessor.cs (ApplyResultInternal)
             // Judgements after the fail make no hit events.
             if !failed_before {
@@ -1282,6 +1309,8 @@ impl PlaySession {
                 self.attempt_trace.apply(
                     judgement,
                     offset,
+                    self.rate,
+                    self.health.health(),
                     old_combo > 0 && new_combo == 0,
                     self.playable,
                 );
@@ -1326,7 +1355,7 @@ impl PlaySession {
             self.input.hold(events);
             return;
         }
-        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (Update)
+        // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (Update)
         // Barrel Roll turns the playfield under the cursor before the frame's input.
         let roll = self.mods.mods().iter().find_map(|m| match m {
             slam_osu::mods::Mod::BarrelRoll {
@@ -1543,6 +1572,11 @@ impl PlaySession {
         self.failed_replay_saved = false;
         self.menu_miss_progress = [0; 2];
         self.restarts += 1;
+        if let Some((speed, time)) = &mut self.play_speed {
+            speed.restart();
+            *time = f64::NAN;
+        }
+        self.refresh_speed(true);
         self.key_counts = [0; SLOTS];
         self.key_presses_seen = [0; SLOTS];
         self.auto_keys = AutoKeys::default();

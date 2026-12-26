@@ -249,11 +249,14 @@ pub(crate) fn parse_mods(value: &str) -> Result<ModSet, String> {
             | Mod::Muted(_)
             | Mod::Bubbles
             | Mod::Depth { .. }
-            | Mod::Bloom { .. } => mods.push(m),
+            | Mod::Bloom { .. }
+            | Mod::WindUp(_)
+            | Mod::WindDown(_)
+            | Mod::AdaptiveSpeed(_) => mods.push(m),
             _ => {
                 return Err(format!(
                     "--mods: {acronym} is not supported \
-                     (NF, EZ, HT, DC, HR, SD, PF, DT, NC, HD, FL, BL, ST, AC, DA, CL, MR, TP, RD, AL, SG, SO, CN, AD, NS, SY, TR, WG, MG, RP, FR, SI, GR, DF, BR, MU, BU, DP, BM are)"
+                     (NF, EZ, HT, DC, HR, SD, PF, DT, NC, HD, FL, BL, ST, AC, DA, CL, MR, TP, RD, AL, SG, SO, CN, AD, NS, SY, TR, WG, MG, RP, FR, SI, GR, DF, WU, WD, BR, MU, AS, BU, DP, BM are)"
                 ));
             }
         }
@@ -944,7 +947,7 @@ mod tests {
         for value in ["", "H", "HDH", "HDé", "HD HR"] {
             assert!(bad(value).contains("two-letter"), "{value}");
         }
-        for value in ["WU", "WD", "AS", "HDTC", "XX", "RX"] {
+        for value in ["TD", "HDTC", "XX", "RX"] {
             assert!(bad(value).contains("not supported"), "{value}");
         }
         // Sets lazer does not accept.
@@ -953,7 +956,7 @@ mod tests {
         }
         for value in [
             "HREZ", "EZHR", "SDPF", "NFSD", "PFNF", "HDNFHRPF", "DTHT", "NCDT", "DCHT", "HRMR",
-            "DAHR", "EZDA", "FLBL", "NFAC", "CLST", "ALSG",
+            "DAHR", "EZDA", "FLBL", "NFAC", "CLST", "ALSG", "WUWD", "WUDT", "ASHT", "WDAS",
         ] {
             assert!(bad(value).contains("incompatible"), "{value}");
         }

@@ -5,7 +5,7 @@ use slam_formats::osr::SettingValue;
 
 use super::setting::{set_bindable_int, to_bool, to_i32};
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModMuted.cs (MuteComboCount)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModMuted.cs (MuteComboCount)
 /// `MuteComboCount`: default and maximum; the minimum is 0, or 1 when muting is inverted.
 const MUTE_COMBO_COUNT: (i32, i32) = (100, 500);
 /// How long the volumes take to follow the combo, ms (`TransformBindableTo` duration).
@@ -39,7 +39,7 @@ impl Default for MutedSettings {
 }
 
 impl MutedSettings {
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModMuted.cs (ModMuted)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModMuted.cs (ModMuted)
     /// The smallest combo count: inverted muting moves it to 1.
     fn min_combo_count(&self) -> i32 {
         i32::from(self.inverse_muting)
@@ -94,7 +94,7 @@ impl MutedSettings {
         }
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModMuted.cs (ApplyToScoreProcessor)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModMuted.cs (ApplyToScoreProcessor)
     /// The volumes the track (and hit sounds) and the metronome go to at `combo`: lazer's
     /// `1 - dimFactor` and `dimFactor`, not clamped (the audio clamps them).
     pub fn volumes(&self, combo: u32) -> (f64, f64) {

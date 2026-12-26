@@ -450,7 +450,7 @@ impl HealthProcessor {
         }
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFailCondition.cs (TriggerFailure)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModFailCondition.cs (TriggerFailure)
     /// A mod fails the player outside a judgement's fail condition (Accuracy Challenge on the
     /// score processor's accuracy), unless a mod prevents it.
     pub fn fail_from_mod(&mut self, mods: &mut ModSet) {

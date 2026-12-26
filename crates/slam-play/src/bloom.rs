@@ -2,7 +2,7 @@
 
 use slam_osu::{Mod, ModSet};
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs (MIN_SIZE, TRANSITION_DURATION)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs (MIN_SIZE, TRANSITION_DURATION)
 const MIN_SIZE: f32 = 1.0;
 /// How long a change of the cursor's size takes, in ms of game time.
 const TRANSITION_DURATION: f32 = 100.0;
@@ -38,14 +38,14 @@ impl Bloom {
         })
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs (ApplyToScoreProcessor)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs (ApplyToScoreProcessor)
     /// `currentSize`: the size the cursor grows to at `combo`.
     fn size_at(&self, combo: u32) -> f32 {
         let size = self.max_cursor_size * (combo as f32 / self.max_size_combo_count as f32);
         size.clamp(MIN_SIZE, self.max_cursor_size)
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs (Update)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs (Update)
     /// The cursor's `ModScaleAdjust` at game `time` with `combo`: 1 in a break, else it moves
     /// towards the combo's size by the frame's share of [`TRANSITION_DURATION`]. A new attempt
     /// (`restarts`) starts at 1. Does not allocate.

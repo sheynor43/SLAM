@@ -9,6 +9,7 @@ use crate::hit_events::HitEvents;
 use crate::judgement::{Judgement, JudgementLog};
 use crate::lead_in::gameplay_start_time;
 use crate::mods::ModSet;
+use crate::play_speed::PlaySpeed;
 use crate::scoring::ScoreProcessor;
 
 use slam_formats::osu::Vec2;
@@ -62,6 +63,10 @@ pub trait Rules {
 
     /// Whether every object is judged.
     fn is_complete(&self) -> bool;
+
+    /// Sets the gameplay rate from the next update on, for mods that change it during the
+    /// play (Wind Up, Wind Down, Adaptive Speed): spinners scale their rotation by it.
+    fn set_rate(&mut self, _rate: f64) {}
 }
 
 /// Rules without object rules: judge nothing and finish once the last object has ended.
@@ -121,6 +126,9 @@ pub struct Simulator<R> {
     health: Option<Health>,
     score: Option<ScoreProcessor>,
     hit_events: Option<HitEvents>,
+    /// Wind Up's, Wind Down's or Adaptive Speed's speed, which the rules and the hit events
+    /// follow, and the time of the last step it was updated at.
+    speed: Option<(PlaySpeed, f64)>,
     /// Judgements of the log already given to the health and score processors.
     applied: usize,
     /// Judgements of the log made before the player failed (all while not failed).
@@ -143,6 +151,7 @@ impl<R: Rules> Simulator<R> {
             health: None,
             score: None,
             hit_events: None,
+            speed: None,
             applied: 0,
             counted: 0,
             events: [ActionEvent {
@@ -185,6 +194,21 @@ impl<R: Rules> Simulator<R> {
     pub fn with_hit_events(mut self, events: HitEvents) -> Simulator<R> {
         debug_assert_eq!(self.steps, 0, "hit events tracked from the first step");
         self.hit_events = Some(events);
+        self
+    }
+
+    /// Plays at `speed` from the first step on: the rules scale spinners and the hit events
+    /// the unstable rate by its rate at each step, and its judgements move Adaptive Speed's.
+    /// Adaptive Speed eases per step of the replay, not per frame as lazer's does, so its
+    /// speed only follows lazer's closely.
+    pub fn with_speed(mut self, mut speed: PlaySpeed) -> Simulator<R> {
+        debug_assert_eq!(self.steps, 0, "speed tracked from the first step");
+        speed.restart();
+        self.rules.set_rate(speed.rate());
+        if let Some(events) = &mut self.hit_events {
+            events.set_rate(speed.rate());
+        }
+        self.speed = Some((speed, f64::NAN));
         self
     }
 
@@ -232,6 +256,15 @@ impl<R: Rules> Simulator<R> {
         if let Some(health) = &mut self.health {
             health.processor.update(time);
         }
+        if let Some((speed, last)) = &mut self.speed {
+            let elapsed = if last.is_nan() { 0.0 } else { time - *last };
+            *last = time;
+            let rate = speed.update(time, elapsed);
+            self.rules.set_rate(rate);
+            if let Some(events) = &mut self.hit_events {
+                events.set_rate(rate);
+            }
+        }
         self.rules.update(&step, &mut self.log);
         self.steps += 1;
 
@@ -240,6 +273,9 @@ impl<R: Rules> Simulator<R> {
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/Scoring/HealthProcessor.cs (ApplyResultInternal)
         // A judgement is `FailedAtJudgement` if the player failed before it.
         for judgement in self.log.events_since(self.applied) {
+            if let Some((speed, _)) = &mut self.speed {
+                speed.judged(judgement);
+            }
             let mut failed_before = false;
             if let Some(health) = &mut self.health {
                 failed_before = health.processor.has_failed();

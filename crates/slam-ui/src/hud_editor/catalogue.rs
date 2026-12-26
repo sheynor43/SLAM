@@ -25,7 +25,7 @@ pub enum Group {
     Player,
     /// The parts of SLAM's results screen (ADR-0301).
     Results,
-    /// lazer's Argon panels of the results screen, in SLAM's look (ADR-0306).
+    /// lazer's Argon panels of the results screen, in SLAM's look (ADR-0307).
     Argon,
 }
 
@@ -601,7 +601,7 @@ impl Component {
         };
         let mut element = LayoutElement::new(kind, Anchor::TopCentre, [0.0, 0.0]);
         // A part of the results screen says its own size, so the editor shows it; lazer's
-        // Argon components keep their type and lazer's sizes (ADR-0306).
+        // Argon components keep their type and lazer's sizes (ADR-0307).
         if let Some(part) = crate::results::parts::Part::of(&element.component) {
             let lazer = matches!(element.component, ComponentKind::Unknown(_));
             let kind = element.component.clone();

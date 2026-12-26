@@ -182,6 +182,13 @@ impl ReplayRecorder {
         }
     }
 
+    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Rulesets/UI/ReplayRecorder.cs (RecordFrame)
+    /// Sets the gameplay clock's rate from now on: the interval between regular frames
+    /// follows it. Wind Up, Wind Down and Adaptive Speed change it during the play.
+    pub fn set_rate(&mut self, rate: f64) {
+        self.interval = 1000.0 / RECORD_FRAME_RATE * rate;
+    }
+
     /// Forgets the frames recorded (a restart), keeping the buffer.
     pub fn clear(&mut self) {
         self.frames.clear();

@@ -90,9 +90,9 @@ pub struct BoardLabels {
     pub rpm: String,
     /// Names of the miss reasons, in [`MissReason::ALL`] order.
     pub reasons: [String; MissReason::COUNT],
-    /// The judgements' names, in [`StatKind::ALL`] order: lazer's Argon grid (ADR-0306).
+    /// The judgements' names, in [`StatKind::ALL`] order: lazer's Argon grid (ADR-0307).
     pub stat_names: [String; StatKind::COUNT],
-    /// The Argon grid's combo, the score's tags, and when the play was (ADR-0306).
+    /// The Argon grid's combo, the score's tags, and when the play was (ADR-0307).
     pub argon_combo: String,
     pub argon_best: String,
     pub argon_perfect: String,
@@ -220,7 +220,7 @@ pub struct BoardView {
     notice: Line,
     histogram: [u32; HISTOGRAM_BINS],
     drift: Option<Drift>,
-    /// lazer's Argon panels (ADR-0306).
+    /// lazer's Argon panels (ADR-0307).
     argon: Box<argon::ArgonLines>,
 }
 

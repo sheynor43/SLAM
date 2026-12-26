@@ -8,7 +8,7 @@ use super::setting::{
 };
 use crate::dotnet;
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs
 /// `FollowDelay` of Flashlight in milliseconds: default (and step), minimum, maximum.
 pub(super) const FOLLOW_DELAY: (f64, f64, f64) = (120.0, 120.0, 1200.0);
 /// `SizeMultiplier` of Flashlight: default, minimum, maximum.
@@ -18,7 +18,7 @@ pub(super) const SIZE_DECIMALS: u32 = 1;
 /// `DefaultFlashlightSize` of osu!standard, in osu!pixels.
 pub const FLASHLIGHT_SIZE: f32 = 125.0;
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs
 /// `MinimumAccuracy` of Accuracy Challenge: default, minimum, maximum.
 pub(super) const MINIMUM_ACCURACY: (f64, f64, f64) = (0.9, 0.6, 0.999);
 /// `Precision = 0.001` of `MinimumAccuracy`, as decimal places.
@@ -45,7 +45,7 @@ impl Default for FlashlightSettings {
     }
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (AccuracyMode)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (AccuracyMode)
 /// The accuracy Accuracy Challenge watches (lazer's `AccuracyMode`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum AccuracyMode {
@@ -168,7 +168,7 @@ impl FlashlightSettings {
         }
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs (flashlightMultiplier)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs (flashlightMultiplier)
     pub(super) fn multiplier_v2(&self) -> f64 {
         // Multiplier of 1.2x, reduced by 0.02 per 0.1 increase in flashlight size.
         let mut value = dotnet::max(
@@ -227,7 +227,7 @@ impl AccuracyChallengeSettings {
         }
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (ApplyToScoreProcessor)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (ApplyToScoreProcessor)
     /// Whether the play fails at these accuracies: the watched one is below the minimum.
     pub fn fails(&self, accuracy: f64, maximum_accuracy: f64) -> bool {
         let current = match self.accuracy_judge_mode {

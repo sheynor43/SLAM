@@ -1,4 +1,4 @@
-//! «Как в лазере» with lazer's Argon panels (ADR-0306): the results components lazer's
+//! «Как в лазере» with lazer's Argon panels (ADR-0307): the results components lazer's
 //! Argon and Triangles skins place on their `Results` target, drawn in SLAM's look as parts
 //! of the screen. Their sizes and default places are lazer's, in its pixels of a screen
 //! 768 high; the footer is SLAM's bar of buttons.
