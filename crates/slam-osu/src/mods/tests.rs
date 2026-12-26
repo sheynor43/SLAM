@@ -1624,12 +1624,13 @@ fn wind_up_wind_down_and_adaptive_speed() {
     assert!((m("WU").score_multiplier(&v2) - (0.8 + 0.2 * 1.23)).abs() < 1e-9);
     assert!((m("WD").score_multiplier(&v2) - (0.8 * 0.55 + 0.2)).abs() < 1e-9);
 
-    // The speed at the start, and the one the difficulty is rated at.
+    // The speed at the start, which the difficulty is rated at (`CalculateRateWithMods` asks
+    // for the rate at time 0, before the first object), and the preview's final speed.
     let set = |a: &str| ModSet::new(vec![m(a)]).unwrap();
     assert_eq!(set("WU").true_gameplay_rate(), 1.0);
-    assert_eq!(set("WU").difficulty_rate(), 1.5);
-    assert_eq!(set("WD").difficulty_rate(), 0.75);
-    assert_eq!(set("AS").difficulty_rate(), 1.0);
+    assert_eq!(set("WU").preview_rate().rate, 1.5);
+    assert_eq!(set("WD").preview_rate().frequency, 0.75);
+    assert_eq!(set("AS").preview_rate().rate, 1.0);
     let mut wu = m("WU");
     assert!(wu.set_setting("initial_rate", &SettingValue::Float(0.8)));
     assert!(wu.set_setting("adjust_pitch", &SettingValue::Bool(false)));

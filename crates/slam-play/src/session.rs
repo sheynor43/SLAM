@@ -1306,7 +1306,7 @@ impl PlaySession {
                 self.attempt_trace.apply(
                     judgement,
                     offset,
-                    self.speed.rate,
+                    self.rate,
                     old_combo > 0 && new_combo == 0,
                     self.playable,
                 );
@@ -1572,7 +1572,7 @@ impl PlaySession {
             speed.restart();
             *time = f64::NAN;
         }
-        self.refresh_speed();
+        self.refresh_speed(true);
         self.key_counts = [0; SLOTS];
         self.key_presses_seen = [0; SLOTS];
         self.auto_keys = AutoKeys::default();

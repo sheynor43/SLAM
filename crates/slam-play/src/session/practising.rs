@@ -217,7 +217,7 @@ impl PlaySession {
     /// command.
     pub(super) fn set_practice_speed(&mut self, speed: f64) {
         self.practice_speed = speed;
-        self.refresh_speed();
+        self.refresh_speed(false);
     }
 
     /// Starts the attempt over at `wanted`, within the beatmap: the rules count the objects before it as gone,

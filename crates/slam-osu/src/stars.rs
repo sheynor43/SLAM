@@ -114,7 +114,7 @@ impl RatingMods {
                 _ => {}
             }
         }
-        let rate = mods.difficulty_rate();
+        let rate = mods.true_gameplay_rate();
         if rate != 1.0 {
             out.rate = rate;
         }

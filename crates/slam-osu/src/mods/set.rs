@@ -247,15 +247,23 @@ impl ModSet {
         self.gameplay_rate_of(GameplayMod::rate)
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Difficulty/DifficultyCalculator.cs (Calculate), osu.Game/Rulesets/Mods/ModTimeRamp.cs (ApplyToTrack)
-    /// The gameplay rate the difficulty is rated at: the track's rate once the mods applied
-    /// themselves to it, which leaves Wind Up and Wind Down at their final rate (their
-    /// `ApplyToTrack` sets it) and Adaptive Speed at its initial one.
-    pub fn difficulty_rate(&self) -> f64 {
-        self.gameplay_rate_of(|m| match m {
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs (ModTimeRamp, ApplyToTrack)
+    /// The track's speed change in the song select's preview: Wind Up and Wind Down play
+    /// their final rate there (lazer applies the ramp at infinity for the preview).
+    pub fn preview_rate(&self) -> RateChange {
+        let mut rate = RateChange {
+            rate: 1.0,
+            frequency: 1.0,
+        };
+        let changes = self.mods.iter().filter_map(|m| match m {
             Mod::WindUp(r) | Mod::WindDown(r) => Some(r.change_at(r.final_rate)),
             _ => m.rate(),
-        })
+        });
+        for change in changes {
+            rate.rate *= change.rate;
+            rate.frequency *= change.frequency;
+        }
+        rate
     }
 
     /// The mod whose speed changes during the play, if the set has one: Wind Up, Wind Down

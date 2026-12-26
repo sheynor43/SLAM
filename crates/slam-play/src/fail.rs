@@ -118,6 +118,13 @@ pub fn mod_track_speed(mods: &slam_osu::mods::ModSet) -> (f64, f64) {
     (change.rate / change.frequency, change.frequency)
 }
 
+/// [`mod_track_speed`] for the song select's preview, where Wind Up and Wind Down play their
+/// final rate (ADR-0301).
+pub fn preview_track_speed(mods: &slam_osu::mods::ModSet) -> (f64, f64) {
+    let change = mods.preview_rate();
+    (change.rate / change.frequency, change.frequency)
+}
+
 /// Gives a menu track the rate mods' tempo and frequency, as lazer's song select does
 /// (`ApplyModTrackAdjustments`, ADR-0167). On an error, call again until the queue takes
 /// both.

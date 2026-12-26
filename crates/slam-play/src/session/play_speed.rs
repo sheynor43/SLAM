@@ -23,15 +23,17 @@ impl PlaySession {
         };
         *last = time;
         let rate = speed.update(time, elapsed);
-        let sent = self.speed.rate / self.practice_speed;
-        if (rate - sent).abs() >= SEND_STEP - 1e-9 {
-            self.refresh_speed();
+        if (rate - self.rate).abs() >= SEND_STEP - 1e-9 {
+            self.refresh_speed(false);
         }
     }
 
-    /// The speed of the mods (the changing one's now) times the practice's, given to
-    /// everything that follows it; the clock and the track get it on the next sync.
-    pub(super) fn refresh_speed(&mut self) {
+    /// The speed of the mods (the changing one's now) times the practice's, for the clock and
+    /// the track (on the next sync), within what the track can play. The rules, the hit
+    /// events, the sounds and the recorder take the mods' speed alone, as they did before
+    /// the practice could change the speed. `force` gives it to them even if it did not
+    /// change, as after a restart, which takes fresh rules.
+    pub(super) fn refresh_speed(&mut self, force: bool) {
         let own = match &self.play_speed {
             Some((speed, _)) => {
                 let change = speed.change();
@@ -43,26 +45,31 @@ impl PlaySession {
             }
             None => Speed::of(&self.initial.mods),
         };
+        let range = slam_audio::MIN_MUSIC_RATE..=slam_audio::MAX_MUSIC_RATE;
+        let practice = self.practice_speed;
+        let tempo = (own.tempo * practice).clamp(*range.start(), *range.end());
         let speed = Speed {
-            rate: own.rate * self.practice_speed,
-            tempo: own.tempo * self.practice_speed,
+            rate: tempo * own.frequency,
+            tempo,
             ..own
         };
-        if speed == self.speed {
-            return;
+        if speed != self.speed {
+            // The track's frequency goes with its other adjustments; a fail's fall keeps the
+            // frequency it started from.
+            if speed.frequency != self.speed.frequency
+                && self.track_effects == TrackEffects::Neutral
+            {
+                self.applied_effects = None;
+            }
+            self.speed = speed;
+            self.speed_set = false;
         }
-        if speed.frequency != self.speed.frequency {
-            // The track's frequency goes with its other adjustments.
-            self.applied_effects = None;
-        }
-        self.speed = speed;
-        self.speed_set = false;
-        if self.play_speed.is_some() {
+        if own.rate != self.rate || force {
             self.rate = own.rate;
+            self.rules.set_rate(own.rate);
+            self.hit_events.set_rate(own.rate);
+            self.sounds.set_rate(own.rate);
+            self.recorder.set_rate(own.rate);
         }
-        self.rules.set_rate(speed.rate);
-        self.hit_events.set_rate(speed.rate);
-        self.sounds.set_rate(speed.rate);
-        self.recorder.set_rate(speed.rate);
     }
 }
