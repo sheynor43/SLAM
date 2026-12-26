@@ -144,7 +144,7 @@ pub(super) struct View<B: render::Backend> {
     /// The HUD layout editor (ADR-0252).
     pub(super) hud_editor: slam_ui::hud_editor::EditorView,
     /// The results layouts' pictures and the play they show (ADR-0301).
-    pub(super) results_picture: slam_ui::results::picture::BoardPicture,
+    pub(super) results_picture: Box<slam_ui::results::picture::BoardPicture>,
     pub(super) results_sample: Option<Box<slam_ui::results::picture::Sample>>,
     /// The layouts' pictures (ADR-0252); `None` when their thread did not start.
     pub(super) hud_pictures: Option<crate::hud_preview::Pictures<B::Device>>,

@@ -126,7 +126,7 @@ enum Drawing {
 struct State {
     glyphs: GlyphCache,
     drawing: Drawing,
-    picture: BoardPicture,
+    picture: Box<BoardPicture>,
     sample: Sample,
     shapes: ShapeBatch,
     text: SpriteBatch,

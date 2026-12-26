@@ -212,6 +212,23 @@ fn an_unknown_language_asks_for_no_views() {
     assert_eq!(localizer.generation(), 0);
 }
 
+/// The views, on the heap once made: two of them would fill a test thread's stack.
+#[inline(never)]
+fn boxed_views(
+    registry: &Arc<FontRegistry>,
+    localizer: &Localizer,
+    rows: &Rows,
+    settings: &Settings,
+) -> Box<InterfaceViews> {
+    Box::new(interface_views(
+        registry,
+        theme_of(&Settings::default()),
+        localizer,
+        rows,
+        settings,
+    ))
+}
+
 #[test]
 fn dropdowns_that_came_before_the_new_screen_move_to_it() {
     let registry = Arc::new(FontRegistry::with_builtin());
@@ -219,21 +236,9 @@ fn dropdowns_that_came_before_the_new_screen_move_to_it() {
     let localizer = localizer();
     let mut rows = Rows::new(&settings);
     // Laid out before the skins of a new folder came.
-    let mut new = interface_views(
-        &registry,
-        theme_of(&Settings::default()),
-        &localizer,
-        &rows,
-        &settings,
-    );
+    let mut new = boxed_views(&registry, &localizer, &rows, &settings);
     rows.swap_skins(&mut vec!["Alpha".to_owned(), "beta".to_owned()]);
-    let mut old = interface_views(
-        &registry,
-        theme_of(&Settings::default()),
-        &localizer,
-        &rows,
-        &settings,
-    );
+    let mut old = boxed_views(&registry, &localizer, &rows, &settings);
     let row = crate::shell::rows::skin_row();
     let options = |screen: &mut SettingsView| screen.dropdown_mut(row).map(|v| v.options());
     assert_eq!(options(&mut old.settings), Some(3));
