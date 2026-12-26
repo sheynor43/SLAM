@@ -11,6 +11,7 @@ publish.workspace = true
 fake-device = []
 
 [dependencies]
+gif.workspace = true
 glow.workspace = true
 png.workspace = true
 rtrb.workspace = true

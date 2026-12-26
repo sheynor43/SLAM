@@ -1,5 +1,6 @@
 //! Rendering HAL and backends, sprite batcher, slider meshes, render targets.
 
+pub mod animation;
 pub mod atlas;
 pub mod blur;
 #[cfg(windows)]

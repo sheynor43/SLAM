@@ -613,10 +613,19 @@ impl LayoutStore {
     pub fn add_image(&self, id: &LayoutId, file: &Path) -> Result<(String, String)> {
         let name = file.file_name().and_then(|n| n.to_str());
         let bad = || StoreError::Skin(format!("{}: not an image", file.display()));
-        let name = name.filter(|n| sprites::is_image_name(n)).ok_or_else(bad)?;
+        // A GIF moves on the results screen only (ADR-0302).
+        let gif = self.section == Section::Results && sprites::is_gif_name(name.unwrap_or(""));
+        let name = name
+            .filter(|n| gif || sprites::is_image_name(n))
+            .ok_or_else(bad)?;
         let bytes = io(file, std::fs::read(file))?;
-        let limits = slam_render::image::ImageLimits::default();
-        slam_render::image::decode_image(&bytes, limits).map_err(|_| bad())?;
+        if self.section == Section::Results {
+            let limits = slam_render::animation::AnimationLimits::default();
+            slam_render::animation::decode_animation(&bytes, limits).map_err(|_| bad())?;
+        } else {
+            let limits = slam_render::image::ImageLimits::default();
+            slam_render::image::decode_image(&bytes, limits).map_err(|_| bad())?;
+        }
         let (folder, dir) = sprites::image_folder(&self.edit_dir(id))?;
         // Only before the extension is `@2x` the density: elsewhere the lookup drops it.
         let (stem, end) = name.rsplit_once('.').unwrap_or((name, "png"));

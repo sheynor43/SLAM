@@ -146,6 +146,8 @@ pub(super) struct View<B: render::Backend> {
     /// The results layouts' pictures and the play they show (ADR-0301).
     pub(super) results_picture: Box<slam_ui::results::picture::BoardPicture>,
     pub(super) results_sample: Option<Box<slam_ui::results::picture::Sample>>,
+    /// The results layouts' own images (ADR-0302).
+    pub(super) results_images: crate::results_images::ResultsImagesView,
     /// The layouts' pictures (ADR-0252); `None` when their thread did not start.
     pub(super) hud_pictures: Option<crate::hud_preview::Pictures<B::Device>>,
     pub(super) layout_views: Option<DropdownViews>,
@@ -751,6 +753,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         self.menu_cursor.process(&mut r.device, &mut r.textures);
         self.ranking.process(&mut r.device, &mut r.textures);
         self.ranking.acknowledge(snapshot.ranking_seq);
+        self.results_images.process(&mut r.device, &mut r.textures);
+        self.results_images.acknowledge(snapshot.results_images_seq);
         self.skin_preview.process(&mut r.device, &mut r.textures);
         self.guide.process(&mut r.device, &mut r.textures);
         self.skin_preview.advance(
@@ -1133,6 +1137,13 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 }
                 ScreenView::Results(results) => {
                     self.results.set_section(snapshot.results_section.as_ref());
+                    let mut frames = slam_ui::results::images::ImageFrames::default();
+                    self.results_images.frames(
+                        snapshot.results_section_images.as_ref(),
+                        info.wait.woke_ns / 1_000_000,
+                        &mut frames,
+                    );
+                    self.results.set_images(&frames);
                     // The skin's own screen when it has a panel (ADR-0158).
                     match self.ranking.resolve(&snapshot.ranking) {
                         Some(skin) => {
@@ -1426,6 +1437,12 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     let white = r.white;
                     let pictures = snapshot.results_pictures.as_deref();
                     let (board, sample) = (&mut self.results_picture, &mut self.results_sample);
+                    let mut frames = slam_ui::results::images::ImageFrames::default();
+                    self.results_images.frames(
+                        pictures.and_then(|p| p.selected_images.as_ref()),
+                        info.wait.woke_ns / 1_000_000,
+                        &mut frames,
+                    );
                     let mut paint = |shapes: &mut ShapeBatch,
                                      text: &mut SpriteBatch,
                                      glyphs: &mut GlyphCache,
@@ -1440,7 +1457,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                         Box::new(crate::screenshot::results::sample())
                                     });
                                     board.push(
-                                        shapes, text, glyphs, white, &rect, section, sample, alpha,
+                                        shapes, text, glyphs, white, &rect, section, sample,
+                                        &frames, alpha,
                                     );
                                 }
                             }
@@ -1475,9 +1493,20 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         layers += 1;
                     }
                 }
-                ScreenView::HudEditor { frame, board, .. } => {
+                ScreenView::HudEditor {
+                    frame,
+                    board,
+                    board_images,
+                    ..
+                } => {
                     let white = r.white;
                     let (picture, sample) = (&mut self.results_picture, &mut self.results_sample);
+                    let mut frames = slam_ui::results::images::ImageFrames::default();
+                    self.results_images.frames(
+                        board_images.as_ref(),
+                        info.wait.woke_ns / 1_000_000,
+                        &mut frames,
+                    );
                     let mut paint = |shapes: &mut ShapeBatch,
                                      text: &mut SpriteBatch,
                                      glyphs: &mut GlyphCache,
@@ -1488,8 +1517,9 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                             let sample = sample.get_or_insert_with(|| {
                                 Box::new(crate::screenshot::results::sample())
                             });
-                            picture
-                                .push(shapes, text, glyphs, white, &rect, section, sample, alpha);
+                            picture.push(
+                                shapes, text, glyphs, white, &rect, section, sample, &frames, alpha,
+                            );
                         }
                     };
                     let painter: Option<&mut slam_ui::results::picture::Painter<'_>> = match board {

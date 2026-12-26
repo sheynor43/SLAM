@@ -91,11 +91,14 @@ struct Clipboard {
 }
 
 /// Whether the file at `path` is an image the editor takes.
-fn is_image_file(path: &std::path::Path) -> bool {
+/// Whether `path` is an image the editor takes: a GIF too on the results screen, where it
+/// moves (ADR-0302).
+fn is_image_file(path: &std::path::Path, section: Section) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
         ["png", "jpg", "jpeg"]
             .iter()
             .any(|i| e.eq_ignore_ascii_case(i))
+            || (section == Section::Results && e.eq_ignore_ascii_case("gif"))
     })
 }
 
@@ -223,6 +226,20 @@ fn editor_key(scancode: u16, repeat: bool, mods: Mods, typing: bool) -> Option<E
     })
 }
 
+impl EditorSide {
+    /// The layout edited.
+    pub(super) fn edited_id(&self) -> Option<LayoutId> {
+        self.id.clone()
+    }
+
+    /// Makes the boxes of the results canvas be placed anew.
+    pub(super) fn forget_placement(&mut self) {
+        if self.section == Section::Results {
+            self.placement = None;
+        }
+    }
+}
+
 impl ShellState {
     /// Asks for layout `id` to edit; the editor opens when it comes.
     pub(super) fn edit_layout(&mut self, id: LayoutId) {
@@ -335,6 +352,11 @@ impl ShellState {
         self.editor.board.clone()
     }
 
+    /// The own images of the results section edited (ADR-0302).
+    pub(super) fn edited_board_images(&self) -> Option<crate::results_images::SectionImages> {
+        self.results_layouts.editor_images.clone()
+    }
+
     /// Asks for the images of the shown skin.
     fn ask_images(&self) {
         // Not offered on the results screen yet (ADR-0301).
@@ -372,7 +394,9 @@ impl ShellState {
     /// An image dropped on the open editor becomes a new element under the pointer; whether
     /// the editor took the file.
     pub(super) fn editor_drop(&mut self, path: &std::path::Path) -> bool {
-        let (AppScreen::HudEditor(screen), true) = (self.stack.top(), is_image_file(path)) else {
+        let (AppScreen::HudEditor(screen), true) =
+            (self.stack.top(), is_image_file(path, self.editor.section))
+        else {
             return false;
         };
         if let Some(id) = &self.editor.id {
@@ -865,6 +889,24 @@ impl ShellState {
         } else {
             (1 << count) - 1
         };
+        let images = self.results_layouts.editor_images.as_ref();
+        let k = theme.ui_scale;
+        let image_boxes = board.images().filter_map(|image| {
+            let size = images?
+                .iter()
+                .find(|(e, _)| *e == image.element)
+                .map(|(_, i)| i.size)?;
+            let (own, map) = board.image_place(image, size, k);
+            let origin = elements[image.element].origin.fraction();
+            let pivot = [origin[0] * own[0], origin[1] * own[1]];
+            Some((
+                image.element,
+                Drawn {
+                    size: own,
+                    origin: map.apply(pivot),
+                },
+            ))
+        });
         let drawn: Vec<(usize, Drawn)> = board
             .parts()
             .iter()
@@ -878,6 +920,7 @@ impl ShellState {
                 };
                 Some((index, drawn))
             })
+            .chain(image_boxes)
             .collect();
         for (index, drawn) in drawn {
             if index < 64 {

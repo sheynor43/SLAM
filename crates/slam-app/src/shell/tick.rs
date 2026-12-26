@@ -32,6 +32,8 @@ pub enum ScreenView {
         /// The results section edited, drawn on the canvas in place of the HUD's picture
         /// (ADR-0301).
         board: Option<Arc<[slam_ui::hud_layout::LayoutElement]>>,
+        /// Its own images (ADR-0302).
+        board_images: Option<crate::results_images::SectionImages>,
     },
 }
 
@@ -118,6 +120,9 @@ pub struct ShellSnapshot {
     pub results_pictures: Option<Arc<super::results_layouts::ResultsPictures>>,
     /// The section of the player's own results layout in use; `None`: SLAM's (ADR-0301).
     pub results_section: Option<Arc<[slam_ui::hud_layout::LayoutElement]>>,
+    /// Its own images, and the tick the images were last followed at (ADR-0302).
+    pub results_section_images: Option<crate::results_images::SectionImages>,
+    pub results_images_seq: u32,
     /// The menu skin's results screen images (ADR-0158) and the tick that made them.
     pub ranking: crate::ranking_skin::RankingSkin,
     pub ranking_seq: u32,
@@ -427,6 +432,8 @@ impl ShellState {
         snapshot.ranking.choice = self.live_settings().results.choice();
         snapshot.results_pictures = self.results_layouts.pictures();
         snapshot.results_section = self.results_layouts.active.clone();
+        snapshot.results_section_images = self.results_layouts.active_images.clone();
+        snapshot.results_images_seq = self.results_layouts.images_seq();
         self.settle_results_choice(&snapshot.ranking);
         let ranking_art = snapshot.ranking.stable().then_some(snapshot.ranking.art);
         if ranking_art != self.ranking_art {
@@ -552,6 +559,7 @@ impl ShellState {
                         places: self.editor.places(),
                         at_ms: self.editor.held_ms(),
                         board: self.edited_board(),
+                        board_images: self.edited_board_images(),
                     },
                     AppScreen::Play(id) if std::ptr::eq(screen, top) || exiting => {
                         ScreenView::Play(*id)

@@ -540,6 +540,22 @@ pub(super) fn run_with<B: render::Backend>(
             None
         }
     };
+    // The results layouts' own images (ADR-0302); it ends once the update side drops its link.
+    let mut results_images_thread = None;
+    let mut results_images_shown = None;
+    let results_images_uploads =
+        match crate::results_images::spawn(&TextureLoaderConfig::new(limits)) {
+            Ok((link, uploads, shown, thread)) => {
+                state = state.with_results_images(link);
+                results_images_thread = Some(thread);
+                results_images_shown = Some(shown);
+                Some(uploads)
+            }
+            Err(e) => {
+                tracing::warn!("results images: cannot start the loader: {e}");
+                None
+            }
+        };
     // The settings panel's skin preview images; it ends once the update side drops its link.
     let mut preview_thread = None;
     let mut preview_shown = None;
@@ -660,7 +676,7 @@ pub(super) fn run_with<B: render::Backend>(
                     let chosen = chosen.clone();
                     picker.open_file(
                         None,
-                        c"png;jpg;jpeg",
+                        c"png;jpg;jpeg;gif",
                         Box::new(move |pick| match pick {
                             slam_input::FolderPick::Chosen(path) => {
                                 let _ = chosen.send(path);
@@ -1027,6 +1043,10 @@ pub(super) fn run_with<B: render::Backend>(
         hud_editor: hud_editor_view,
         results_picture,
         results_sample: None,
+        results_images: crate::results_images::ResultsImagesView::new(
+            results_images_uploads,
+            results_images_shown,
+        ),
         hud_pictures,
         layout_views,
         results_layout_views,
@@ -1180,6 +1200,9 @@ pub(super) fn run_with<B: render::Backend>(
         let _ = thread.join();
     }
     if let Some(thread) = ranking_thread {
+        let _ = thread.join();
+    }
+    if let Some(thread) = results_images_thread {
         let _ = thread.join();
     }
     if let Some(thread) = preview_thread {
