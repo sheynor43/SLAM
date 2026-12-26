@@ -401,13 +401,20 @@ impl ShellState {
             None => Default::default(),
         };
         // Held only around a play and its results: loaded while the play runs, so the
-        // results come up in the skin's look at once.
+        // results come up in the skin's look at once. The results layouts' screen and
+        // editor draw stable's look too (ADR-0303).
+        let results_layouts = self.results_layouts.shown
+            || self.editor.section == crate::hud_layouts::Section::Results;
         let ranking_skin = self
             .stack
             .layers(now_ns)
             .iter()
             .flatten()
-            .any(|(screen, _)| matches!(screen, AppScreen::Play(_) | AppScreen::Results(_)))
+            .any(|(screen, _)| match screen {
+                AppScreen::Play(_) | AppScreen::Results(_) => true,
+                AppScreen::HudLayouts(_) | AppScreen::HudEditor(_) => results_layouts,
+                _ => false,
+            })
             .then(|| self.menu_skin().cloned());
         snapshot.ranking = match &mut self.ranking_link {
             Some(link) => {
@@ -430,6 +437,16 @@ impl ShellState {
             snapshot.skin_preview_seq = link.seq();
         }
         snapshot.ranking.choice = self.live_settings().results.choice();
+        // A layout of the player's own made of stable's components shows stable's look
+        // (ADR-0303).
+        if self
+            .results_layouts
+            .active
+            .as_deref()
+            .is_some_and(slam_ui::results::legacy::is_stable_section)
+        {
+            snapshot.ranking.choice = slam_ui::results::choice::ResultsChoice::Stable;
+        }
         snapshot.results_pictures = self.results_layouts.pictures();
         snapshot.results_section = self.results_layouts.active.clone();
         snapshot.results_section_images = self.results_layouts.active_images.clone();

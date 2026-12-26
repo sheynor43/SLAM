@@ -1502,7 +1502,7 @@ fn sample_notifications(
 
 /// The skin's ranking images of the folder `dir` over the default skin, uploaded: blocks
 /// until every image is in.
-fn load_ranking_skin(
+pub(super) fn load_ranking_skin(
     device: &mut Gl,
     gpu: &mut Gpu,
     dir: &Path,

@@ -17,6 +17,7 @@ pub mod board;
 pub mod board_view;
 pub mod choice;
 pub mod images;
+pub mod legacy;
 pub mod misses;
 pub mod misses_view;
 pub mod parts;

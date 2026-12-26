@@ -146,6 +146,7 @@ pub(super) struct View<B: render::Backend> {
     /// The results layouts' pictures and the play they show (ADR-0301).
     pub(super) results_picture: Box<slam_ui::results::picture::BoardPicture>,
     pub(super) results_sample: Option<Box<slam_ui::results::picture::Sample>>,
+    pub(super) stable_picture: Box<slam_ui::results::picture::StablePicture>,
     /// The results layouts' own images (ADR-0302).
     pub(super) results_images: crate::results_images::ResultsImagesView,
     /// The layouts' pictures (ADR-0252); `None` when their thread did not start.
@@ -698,6 +699,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             std::mem::swap(&mut self.hud_layouts, &mut views.hud_layouts);
             std::mem::swap(&mut self.hud_editor, &mut views.hud_editor);
             std::mem::swap(&mut self.results_picture, &mut views.results_picture);
+            std::mem::swap(&mut self.stable_picture, &mut views.stable_picture);
             self.theme = views.theme;
             if views.language != self.shown_language {
                 // Instead of the curtain, the texts fade in again in the new language
@@ -748,6 +750,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             self.hud_layouts.set_ui_scale(ui_scale);
             self.hud_editor.set_ui_scale(ui_scale);
             self.results_picture.set_ui_scale(ui_scale);
+            self.stable_picture.view_mut().set_ui_scale(ui_scale);
         }
         self.glyphs.process(&mut r.device, &mut r.textures);
         self.menu_cursor.process(&mut r.device, &mut r.textures);
@@ -1436,6 +1439,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     }
                     let white = r.white;
                     let pictures = snapshot.results_pictures.as_deref();
+                    let stable_skin = stable_look(&self.ranking, &snapshot.ranking);
+                    let stable_picture = &mut self.stable_picture;
                     let (board, sample) = (&mut self.results_picture, &mut self.results_sample);
                     let mut frames = slam_ui::results::images::ImageFrames::default();
                     self.results_images.frames(
@@ -1456,17 +1461,37 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                     let sample = sample.get_or_insert_with(|| {
                                         Box::new(crate::screenshot::results::sample())
                                     });
-                                    board.push(
-                                        shapes, text, glyphs, white, &rect, section, sample,
-                                        &frames, alpha,
-                                    );
+                                    let stable = stable_skin.as_ref().filter(|_| {
+                                        slam_ui::results::legacy::is_stable_section(section)
+                                    });
+                                    if let Some(skin) = stable {
+                                        stable_picture.push(
+                                            shapes, text, glyphs, white, &rect, section, skin,
+                                            sample, &frames, alpha,
+                                        );
+                                    } else {
+                                        board.push(
+                                            shapes, text, glyphs, white, &rect, section, sample,
+                                            &frames, alpha,
+                                        );
+                                    }
                                 }
                             }
                             Some(i) => {
                                 if let Some(Some(section)) = pictures.rows.get(i) {
-                                    board.push_boxes(
-                                        shapes, text, glyphs, white, &rect, section, alpha,
-                                    );
+                                    if slam_ui::results::legacy::is_stable_section(section) {
+                                        let sample = sample.get_or_insert_with(|| {
+                                            Box::new(crate::screenshot::results::sample())
+                                        });
+                                        board.push_stable_boxes(
+                                            shapes, text, glyphs, white, &rect, section, sample,
+                                            alpha,
+                                        );
+                                    } else {
+                                        board.push_boxes(
+                                            shapes, text, glyphs, white, &rect, section, alpha,
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -1500,6 +1525,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     ..
                 } => {
                     let white = r.white;
+                    let stable_skin = stable_look(&self.ranking, &snapshot.ranking);
+                    let stable_picture = &mut self.stable_picture;
                     let (picture, sample) = (&mut self.results_picture, &mut self.results_sample);
                     let mut frames = slam_ui::results::images::ImageFrames::default();
                     self.results_images.frames(
@@ -1517,9 +1544,20 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                             let sample = sample.get_or_insert_with(|| {
                                 Box::new(crate::screenshot::results::sample())
                             });
-                            picture.push(
-                                shapes, text, glyphs, white, &rect, section, sample, &frames, alpha,
-                            );
+                            let stable = stable_skin
+                                .as_ref()
+                                .filter(|_| slam_ui::results::legacy::is_stable_section(section));
+                            if let Some(skin) = stable {
+                                stable_picture.push(
+                                    shapes, text, glyphs, white, &rect, section, skin, sample,
+                                    &frames, alpha,
+                                );
+                            } else {
+                                picture.push(
+                                    shapes, text, glyphs, white, &rect, section, sample, &frames,
+                                    alpha,
+                                );
+                            }
                         }
                     };
                     let painter: Option<&mut slam_ui::results::picture::Painter<'_>> = match board {
@@ -2361,4 +2399,15 @@ pub(super) fn glyphs_pending(
         + volume.request_glyphs(glyphs)
         + toast.request_glyphs(glyphs)
         + toolbar.request_glyphs(glyphs)
+}
+
+/// The skin's stable look for the results layouts' pictures (ADR-0303), whatever layout the
+/// settings choose: `None` while its images are not in or it has no `ranking-panel`.
+fn stable_look(
+    view: &crate::ranking_skin::RankingView,
+    ranking: &crate::ranking_skin::RankingSkin,
+) -> Option<slam_ui::results::stable::StableSkin> {
+    let mut ranking = *ranking;
+    ranking.choice = slam_ui::results::choice::ResultsChoice::Stable;
+    view.resolve(&ranking)
 }

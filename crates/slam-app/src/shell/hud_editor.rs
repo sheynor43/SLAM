@@ -295,18 +295,23 @@ impl ShellState {
             _ => layout.name.clone(),
         };
         let source_is_own = source == Source::Own;
+        let stable =
+            results && slam_ui::results::legacy::is_stable_section(section.elements(&layout));
         let start = EditorStart {
             title,
             source,
             elements: section.elements(&layout).clone(),
-            // The results screen is at the interface's scale (ADR-0301).
-            game_scale: match results {
-                true => self.theme.ui_scale,
-                false => self.settings.general.game_scale,
+            // The results screen is at the interface's scale (ADR-0301); stable's look at
+            // stable's own (ADR-0303).
+            game_scale: match (results, stable) {
+                (true, true) => 1.0,
+                (true, false) => self.theme.ui_scale,
+                (false, _) => self.settings.general.game_scale,
             },
-            kind: match results {
-                true => EditorKind::Results,
-                false => EditorKind::Hud,
+            kind: match (results, stable) {
+                (true, true) => EditorKind::Stable,
+                (true, false) => EditorKind::Results,
+                (false, _) => EditorKind::Hud,
             },
         };
         let mut screen = EditorScreen::new(start, now_ns);
@@ -877,6 +882,41 @@ impl ShellState {
         let canvas = doc.canvas();
         let elements = doc.elements();
         self.editor.board = Some(elements.into());
+        // stable's components, measured on stable's usual sprites (ADR-0303).
+        if slam_ui::results::legacy::is_stable_section(elements) {
+            use slam_ui::results::legacy;
+            let art = self.ranking_art.unwrap_or_default();
+            let skin = legacy::nominal_skin(&art, false);
+            let data = crate::screenshot::results::sample().data;
+            let blocks = legacy::blocks(&skin, &data, canvas.width, canvas.height);
+            let drawn = legacy::drawn(elements, &blocks, false, canvas.width, canvas.height);
+            let count = elements.len();
+            let mut empty = if count >= 64 {
+                u64::MAX
+            } else {
+                (1 << count) - 1
+            };
+            let images = self.results_layouts.editor_images.as_ref();
+            let image_boxes = elements.iter().enumerate().filter_map(|(index, e)| {
+                let image = slam_ui::results::images::PlacedImage::of(index, 0, e)?;
+                let size = images?
+                    .iter()
+                    .find(|(i, _)| *i == index)
+                    .map(|(_, i)| i.size)?;
+                let (own, map) = legacy::image_place(&image, size, canvas.width, canvas.height);
+                let o = e.origin.fraction();
+                Some((index, own, map.apply([o[0] * own[0], o[1] * own[1]])))
+            });
+            let all: Vec<_> = drawn.into_iter().chain(image_boxes).collect();
+            for (index, size, origin) in all {
+                if index < 64 {
+                    empty &= !(1 << index);
+                }
+                screen.set_drawn(index, Drawn { size, origin });
+            }
+            screen.set_empty(empty);
+            return;
+        }
         let board = slam_ui::results::parts::BoardLayout::from_section(
             elements,
             canvas.width,

@@ -164,3 +164,64 @@ fn a_gif_dropped_on_the_results_editor_comes_in_and_gets_its_box() {
     assert!((w / h - 2.0).abs() < 1e-3, "{w} x {h}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_copy_of_like_stable_is_edited_with_stable_s_components_and_moves_retry() {
+    let (mut s, root) = shell("stable");
+    let _ = s.results_layouts_event(ScreenEvent::Edit(0));
+    pump(&mut s, |s| matches!(s.stack.top(), AppScreen::HudEditor(_)));
+    let count = slam_ui::results::legacy::LEGACY_COUNT;
+    assert_eq!(editor(&s).document().elements().len(), count);
+    // The drawn components get their boxes; the ones stable's look does not draw stay
+    // empty.
+    s.tick_hud_editor(0);
+    let doc = editor(&s).document();
+    use slam_ui::results::legacy::Legacy;
+    for l in [Legacy::Panel, Legacy::Grade, Legacy::Bar, Legacy::Heading] {
+        assert_ne!(doc.drawn(l.default_index()).size, [0.0; 2], "{l:?}");
+    }
+    assert_eq!(doc.drawn(Legacy::Online.default_index()).size, [0.0; 2]);
+    let AppScreen::HudEditor(screen) = s.stack.top_mut() else {
+        unreachable!()
+    };
+    let event = screen.sending(Some(EditorEvent::Save(SaveTo::NewLayout("Mine".into()))));
+    s.editor_event(event.expect("no save is under way"), 0);
+    pump(&mut s, |s| editor(s).title() == "Mine");
+    s.editor_event(EditorEvent::Leave, 0);
+    pump(&mut s, |s| s.results_layouts.entries.len() == 4);
+    // Made active, the results screen takes stable's look.
+    let _ = s.results_layouts_event(ScreenEvent::Activate(3));
+    pump(&mut s, |s| s.results_layouts.active.is_some());
+    assert!(
+        s.results_layouts
+            .active
+            .as_deref()
+            .is_some_and(slam_ui::results::legacy::is_stable_section)
+    );
+    // With Retry 40 units lower, the results screen hits it there.
+    s.ranking_art = Some(slam_ui::results::stable::StableArt {
+        retry: Some(slam_ui::results::stable::ArtSize {
+            size: [300.0, 90.0],
+            density: 1.0,
+        }),
+        ..Default::default()
+    });
+    s.lay_out_results();
+    let before = s.results_layout.buttons[0];
+    let mut section = s.results_layouts.active.as_deref().unwrap().to_vec();
+    section[Legacy::Retry.default_index()].position[1] += 40.0;
+    s.results_layouts.active = Some(section.clone().into());
+    s.lay_out_results();
+    let after = s.results_layout.buttons[0];
+    let unit = slam_ui::results::stable::Metrics::new(1920.0, 1080.0).ui(1.0);
+    assert!(
+        (after.y - before.y - 40.0 * unit).abs() < 0.5,
+        "{before:?} {after:?}"
+    );
+    // Without Retry, nothing is hit there.
+    section.remove(Legacy::Retry.default_index());
+    s.results_layouts.active = Some(section.into());
+    s.lay_out_results();
+    assert_eq!(s.results_layout.buttons[0].width, 0.0);
+    let _ = std::fs::remove_dir_all(&root);
+}

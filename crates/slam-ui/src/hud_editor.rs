@@ -27,14 +27,14 @@ mod menus;
 mod view;
 
 pub use catalogue::{
-    CATALOGUE, Component, Group, component_name_key, component_of, is_image, palette,
+    CATALOGUE, Component, Group, SPRITE_NAME, component_name_key, component_of, is_image, palette,
 };
 pub use document::{Align, Canvas, Document, Drawn, Guide};
 pub use labels::EditorLabels;
 pub use layout::{EditorLayout, EditorMeasure};
 pub use view::EditorView;
 
-use catalogue::{Control, SPRITE_NAME, settings_of};
+use catalogue::{Control, settings_of};
 use menus::{Dialog, Menu};
 
 /// Where the layout being edited comes from, which decides what Save does.
@@ -55,6 +55,9 @@ pub enum EditorKind {
     #[default]
     Hud,
     Results,
+    /// A results layout of stable's components (ADR-0303): only the player's own images
+    /// are offered.
+    Stable,
 }
 
 impl EditorKind {
@@ -64,6 +67,7 @@ impl EditorKind {
             EditorKind::Hud => &Group::ALL,
             // Of the shapes, the player's own images (ADR-0302).
             EditorKind::Results => &[Group::Results, Group::Shapes],
+            EditorKind::Stable => &[Group::Shapes],
         }
     }
 
@@ -72,6 +76,7 @@ impl EditorKind {
         match self {
             EditorKind::Hud => component.group != Group::Results,
             EditorKind::Results => component.group == Group::Results || component.on_results(),
+            EditorKind::Stable => component.on_results(),
         }
     }
 }

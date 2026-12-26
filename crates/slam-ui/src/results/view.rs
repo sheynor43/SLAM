@@ -15,6 +15,7 @@ use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
 use super::board::{BoardLayout, Entrance};
 use super::board_view::{BoardLabels, BoardView};
+use super::legacy::{self, Blocks, Legacy, LegacyLayout, Placed};
 use super::misses::BrowserLayout;
 use super::misses_view::{BrowserLabels, BrowserView};
 use super::placement::{BlockMap, SlotMaps, moves, place_rect, union};
@@ -76,6 +77,15 @@ fn line() -> Line {
     let mut line = Line::new("");
     line.text.reserve(TEXT_CAPACITY);
     line
+}
+
+/// The component of a header line of the stable look and the line itself.
+fn header_line(view: &ResultsView, kind: HeaderKind) -> (Legacy, &Line) {
+    match kind {
+        HeaderKind::Title => (Legacy::Heading, &view.stable_title),
+        HeaderKind::By => (Legacy::By, &view.stable_by),
+        HeaderKind::Played => (Legacy::Played, &view.stable_played),
+    }
 }
 
 /// The health line above half health and below it, as stable draws them.
@@ -473,6 +483,8 @@ impl ResultsView {
         let layout = self.layout.stable(width, height, &skin.art());
         let pl = layout.placement;
         let mut geometry = stable::geometry(width, height, &skin.art());
+        // Where the look puts Retry: its element moves it from there (ADR-0303).
+        let base_retry = geometry.retry;
         geometry.retry = layout.buttons[0];
         geometry.back = layout.buttons[1];
         let maps = self.slot_maps(
@@ -548,6 +560,94 @@ impl ResultsView {
             self.fill_grid(data, light, strong);
         }
 
+        // Where the section's components go (ADR-0303): from where the look lays them out.
+        let f = geometry.screen_scale;
+        let graph_slot = skin.images.graph.as_ref().map(|graph| Rect {
+            x: stable::GRAPH_AT[0] * f,
+            y: stable::GRAPH_AT[1] * f,
+            width: graph.size[0] / graph.density * f,
+            height: graph.size[1] / graph.density * f,
+        });
+        let legacy = match self
+            .section
+            .as_deref()
+            .filter(|s| legacy::is_stable_section(s))
+        {
+            Some(section) => {
+                let mut blocks = Blocks::default();
+                stable::lay_out(
+                    skin,
+                    data,
+                    width,
+                    height,
+                    stable::header_min_height(unit),
+                    |item| match item {
+                        Item::Bar { height } => blocks.add(
+                            Legacy::Bar,
+                            Rect {
+                                x: 0.0,
+                                y: 0.0,
+                                width,
+                                height,
+                            },
+                        ),
+                        Item::Sprite {
+                            part, centre, size, ..
+                        } => blocks.add(
+                            legacy::of_part(part),
+                            Rect {
+                                x: centre[0] - size[0] / 2.0,
+                                y: centre[1] - size[1] / 2.0,
+                                width: size[0],
+                                height: size[1],
+                            },
+                        ),
+                    },
+                );
+                if let Some(r) = graph_slot {
+                    blocks.add(Legacy::Graph, r);
+                }
+                blocks.add(Legacy::Retry, base_retry);
+                for line_at in &lines[..count] {
+                    let (legacy, line) = header_line(self, line_at.kind);
+                    blocks.add(
+                        legacy,
+                        Rect {
+                            x: line_at.x,
+                            y: line_at.y,
+                            width: line.layout.width(),
+                            height: line.layout.height(),
+                        },
+                    );
+                }
+                LegacyLayout::new(section, skin.modern, width, height, unit, &blocks.0)
+            }
+            None => LegacyLayout::BUILTIN,
+        };
+        // Draws with `draw` the sprites of `component` where the section puts it: drawn
+        // where the look has them, then moved by its element. `dy` is the scroll they move
+        // by after.
+        let place = |shapes: &mut ShapeBatch,
+                     text: &mut SpriteBatch,
+                     component: Legacy,
+                     dy: f32,
+                     draw: &mut dyn FnMut(&mut ShapeBatch, &mut SpriteBatch)| {
+            let Some(placed) = legacy.placed(component) else {
+                return;
+            };
+            let first = (shapes.len(), text.len());
+            draw(shapes, text);
+            if placed == Placed::IDENTITY {
+                return;
+            }
+            let to = Affine::about([0.0, 0.0], 1.0, 0.0, [shift, dy]);
+            let back = Affine::about([0.0, 0.0], 1.0, 0.0, [-shift, -dy]);
+            let map = to.then_after(&placed.map).then_after(&back);
+            let tint = [1.0, 1.0, 1.0, placed.alpha];
+            shapes.transform_from(first.0, &map, tint);
+            text.transform_from(first.1, &map, tint);
+        };
+
         // The scrolled content, under the bar.
         self.push_details(
             shapes,
@@ -559,43 +659,40 @@ impl ResultsView {
             white,
             &pl.background,
         );
-        let f = geometry.screen_scale;
-        if let Some(graph) = &skin.images.graph
+        if let (Some(graph), Some(slot)) = (&skin.images.graph, graph_slot)
             && pl.graph.visible
         {
-            let slot = Rect {
-                x: stable::GRAPH_AT[0] * f,
-                y: stable::GRAPH_AT[1] * f,
-                width: graph.size[0] / graph.density * f,
-                height: graph.size[1] / graph.density * f,
-            };
             let placed = place_rect(&pl.graph, slot, width, height);
-            let at = [placed.x + shift, placed.y - scrolled];
-            let size = [placed.width, placed.height];
-            let mut quad = Sprite::new(graph.texture, graph.uv, at, size);
-            quad.colour = tint_of(&pl.graph);
-            shapes.push(&quad);
-            let rect = Rect {
-                x: at[0],
-                y: at[1],
-                width: size[0],
-                height: size[1],
-            };
-            let thickness = (2.0 * f * pl.graph.scale[1]).max(1.0);
-            let alpha = opacity * pl.graph.alpha;
-            stable::health_segments(rect, &data.extra.health, |from, to, low| {
-                let colour = if low { HEALTH_LOW } else { HEALTH_HIGH };
-                line_segment(shapes, white, from, to, thickness, faded(colour, alpha));
+            place(shapes, text, Legacy::Graph, -scrolled, &mut |shapes, _| {
+                let at = [placed.x + shift, placed.y - scrolled];
+                let size = [placed.width, placed.height];
+                let mut quad = Sprite::new(graph.texture, graph.uv, at, size);
+                quad.colour = tint_of(&pl.graph);
+                shapes.push(&quad);
+                let rect = Rect {
+                    x: at[0],
+                    y: at[1],
+                    width: size[0],
+                    height: size[1],
+                };
+                let thickness = (2.0 * f * pl.graph.scale[1]).max(1.0);
+                let alpha = opacity * pl.graph.alpha;
+                stable::health_segments(rect, &data.extra.health, |from, to, low| {
+                    let colour = if low { HEALTH_LOW } else { HEALTH_HIGH };
+                    line_segment(shapes, white, from, to, thickness, faded(colour, alpha));
+                });
             });
         }
         if let Some(retry) = &skin.images.retry
             && pl.buttons.visible
         {
-            let mut rect = geometry.retry;
+            let mut rect = base_retry;
             rect.x += shift;
             rect.y -= scrolled;
             let amount = snapshot.hover_amount(ResultsButton::Retry, now);
-            push_button(shapes, retry, &rect, amount, opacity * pl.buttons.alpha);
+            place(shapes, text, Legacy::Retry, -scrolled, &mut |shapes, _| {
+                push_button(shapes, retry, &rect, amount, opacity * pl.buttons.alpha);
+            });
         }
         stable::lay_out(
             skin,
@@ -604,7 +701,7 @@ impl ResultsView {
             height,
             stable::header_min_height(unit),
             |item| match item {
-                Item::Bar { height } => {
+                Item::Bar { height } => place(shapes, text, Legacy::Bar, 0.0, &mut |shapes, _| {
                     if !pl.title.visible {
                         return;
                     }
@@ -628,7 +725,7 @@ impl ResultsView {
                         opacity * pl.title.alpha,
                     );
                     shapes.push(&bar);
-                }
+                }),
                 Item::Sprite {
                     part,
                     slot,
@@ -648,28 +745,32 @@ impl ResultsView {
                     });
                     let dy = if part == Part::Title { 0.0 } else { -scrolled };
                     let at = [placed.x + shift, placed.y + dy];
-                    let mut quad =
-                        Sprite::new(sprite.texture, sprite.uv, at, [placed.width, placed.height]);
-                    quad.colour = tint_of(p);
-                    shapes.push(&quad);
+                    place(shapes, text, legacy::of_part(part), dy, &mut |shapes, _| {
+                        let mut quad = Sprite::new(
+                            sprite.texture,
+                            sprite.uv,
+                            at,
+                            [placed.width, placed.height],
+                        );
+                        quad.colour = tint_of(p);
+                        shapes.push(&quad);
+                    });
                 }
             },
         );
         for line_at in lines[..count].iter().filter(|_| pl.title.visible) {
-            let line = match line_at.kind {
-                HeaderKind::Title => &self.stable_title,
-                HeaderKind::By => &self.stable_by,
-                HeaderKind::Played => &self.stable_played,
-            };
+            let (component, line) = header_line(self, line_at.kind);
             let at = title_map.point([line_at.x, line_at.y]);
-            crate::text::push_text(
-                text,
-                &line.layout,
-                [at[0] + shift, at[1]],
-                tint_of(&pl.title),
-                glyphs,
-                &self.theme,
-            );
+            place(shapes, text, component, 0.0, &mut |_, text| {
+                crate::text::push_text(
+                    text,
+                    &line.layout,
+                    [at[0] + shift, at[1]],
+                    tint_of(&pl.title),
+                    glyphs,
+                    &self.theme,
+                );
+            });
         }
         if let Some(back) = &skin.images.back
             && pl.buttons.visible
@@ -678,6 +779,28 @@ impl ResultsView {
             rect.x += shift;
             let amount = snapshot.hover_amount(ResultsButton::Back, now);
             push_button(shapes, back, &rect, amount, opacity * pl.buttons.alpha);
+        }
+        // The player's own images over it all (ADR-0303), scrolled with the panel.
+        if let Some(section) = self
+            .section
+            .as_deref()
+            .filter(|s| legacy::is_stable_section(s))
+        {
+            for (index, e) in section.iter().enumerate() {
+                let (Some(image), Some(frame)) = (
+                    super::images::PlacedImage::of(index, 0, e),
+                    self.images.get(index),
+                ) else {
+                    continue;
+                };
+                let (own, map) = legacy::image_place(&image, frame.size, width, height);
+                let first = shapes.len();
+                let mut quad = Sprite::new(frame.texture, frame.uv, [0.0, 0.0], own);
+                quad.colour = faded(Color::WHITE, opacity * image.alpha);
+                shapes.push(&quad);
+                let shifted = Affine::about([0.0, 0.0], 1.0, 0.0, [shift, -scrolled]);
+                shapes.transform_from(first, &shifted.then_after(&map), [1.0; 4]);
+            }
         }
     }
 
@@ -898,7 +1021,13 @@ impl ResultsView {
         let opacity = pose.opacity * shown;
         let theme = self.theme;
         let now = self.now_ns;
-        let layout = match &self.section {
+        // A section of stable's components without the skin's panel falls back on SLAM's
+        // parts (ADR-0303).
+        let layout = match self
+            .section
+            .as_deref()
+            .filter(|s| !legacy::is_stable_section(s))
+        {
             Some(section) => BoardLayout::from_section(section, width, height, &theme),
             None => BoardLayout::new(width, height, &theme),
         };

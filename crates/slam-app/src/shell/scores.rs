@@ -307,8 +307,22 @@ impl ShellState {
         let [width, height] = self.size;
         self.results_layout =
             ResultsLayout::new_for(width, height, &self.theme, self.ranking_art.as_ref());
+        // The player's own layout of stable's components moves Retry (ADR-0303).
+        if let (Some(section), None) = (&self.results_layouts.active, &self.results_layout.board)
+            && slam_ui::results::legacy::is_stable_section(section)
+        {
+            use slam_ui::results::legacy::{Blocks, Legacy, LegacyLayout};
+            let mut blocks = Blocks::default();
+            blocks.add(Legacy::Retry, self.results_layout.buttons[0]);
+            let unit = slam_ui::results::stable::Metrics::new(width, height).ui(1.0);
+            let legacy = LegacyLayout::new(section, false, width, height, unit, &blocks.0);
+            self.results_layout.buttons[0] = legacy
+                .placed(Legacy::Retry)
+                .map_or_else(Default::default, |p| p.rect(self.results_layout.buttons[0]));
+        }
         // The player's own layout places the parts its way (ADR-0301).
         if let (Some(section), Some(_)) = (&self.results_layouts.active, &self.results_layout.board)
+            && !slam_ui::results::legacy::is_stable_section(section)
         {
             self.results_layout.board = Some(slam_ui::results::parts::BoardLayout::from_section(
                 section,
