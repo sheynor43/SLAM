@@ -265,3 +265,48 @@ fn dropping_a_slamhud_imports_it_and_keeps_the_file() {
     ));
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_results_layout_goes_to_a_slamresults_and_comes_back_with_its_gif() {
+    let (hud, root) = temp_store("results");
+    let store = LayoutStore::results(root.join("results-layouts"));
+    let mine = store.duplicate(&id("builtin:stable"), "My stable").unwrap();
+    let sprites = store.sprites_dir(&mine).unwrap();
+    fs::create_dir_all(sprites.join("image")).unwrap();
+    fs::write(sprites.join("image/cat.gif"), b"IMG cat").unwrap();
+    let exports = root.join("exports");
+    let path = store.export(&mine, "My stable", &exports).unwrap();
+    assert_eq!(
+        path.extension().and_then(|e| e.to_str()),
+        Some("slamresults")
+    );
+    let bytes = fs::read(&path).unwrap();
+    let back = import(&store, bytes.clone()).unwrap();
+    let layout = store.load(&back).unwrap();
+    assert_eq!(layout.name, "My stable (2)");
+    assert!(slam_ui::results::legacy::is_stable_section(&layout.results));
+    assert!(
+        store
+            .sprites_dir(&back)
+            .unwrap()
+            .join("image/cat.gif")
+            .is_file()
+    );
+    // A HUD's store takes no results layout, a results store no HUD's.
+    let hud_file = layout_json(LAYOUT_VERSION, "Hud");
+    assert!(matches!(
+        import(&store, raw_zip(&[("layout.json", &hud_file)])),
+        Err(PackageError::NoLayout)
+    ));
+    assert!(matches!(import(&hud, bytes), Err(PackageError::NoLayout)));
+    // Dropped, it goes to the results layouts.
+    let targets = crate::import::Targets {
+        results_layouts: Some(store.root.clone()),
+        ..Default::default()
+    };
+    assert_eq!(
+        crate::import::import(&path, &targets).unwrap(),
+        crate::import::Kind::ResultsLayout
+    );
+    let _ = fs::remove_dir_all(&root);
+}

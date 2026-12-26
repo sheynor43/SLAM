@@ -148,6 +148,16 @@ fn class(e: &LayoutElement) -> Option<&str> {
     }
 }
 
+/// Whether `e` is stable's title image (`ranking-title` of the skin), not an image of the
+/// player's own.
+pub fn is_title(e: &LayoutElement) -> bool {
+    class(e) == Some(SPRITE)
+        && e.properties
+            .get(crate::hud_editor::SPRITE_NAME)
+            .and_then(|v| v.as_str())
+            == Some(TITLE_SPRITE)
+}
+
 /// Whether `e` is one of lazer's own Legacy results components (not the shared ones).
 pub fn is_legacy(e: &LayoutElement) -> bool {
     class(e).is_some_and(|c| c.starts_with("osu.Game.Screens.RankingV2.Legacy."))

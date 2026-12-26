@@ -786,7 +786,11 @@ impl ResultsView {
             .as_deref()
             .filter(|s| legacy::is_stable_section(s))
         {
-            for (index, e) in section.iter().enumerate() {
+            for (index, e) in section
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| !legacy::is_title(e))
+            {
                 let (Some(image), Some(frame)) = (
                     super::images::PlacedImage::of(index, 0, e),
                     self.images.get(index),

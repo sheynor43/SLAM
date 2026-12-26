@@ -96,7 +96,7 @@ pub struct LayoutsSide {
     /// Asks the player for a `.slamhud` file; `None` without a window.
     /// Asks for an image file for the editor; what was chosen.
     pub(super) pick_image: Option<ImagePicker>,
-    pick_file: Option<Box<dyn Fn() + Send>>,
+    pub(super) pick_file: Option<Box<dyn Fn() + Send>>,
 }
 
 impl ShellState {

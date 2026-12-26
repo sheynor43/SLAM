@@ -4316,6 +4316,7 @@ fn an_imported_skin_becomes_the_skin_in_use() {
         importer: crate::import::Importer::spawn().unwrap(),
         replays: None,
         hud_layouts: None,
+        results_layouts: None,
     });
     callback(archive);
     for n in 0..2000u64 {

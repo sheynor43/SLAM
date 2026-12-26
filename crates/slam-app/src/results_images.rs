@@ -53,7 +53,8 @@ pub type SectionImages = Arc<[(usize, ResultsImage)]>;
 /// The file element `element` of a layout whose sprites are in `sprites` shows: the
 /// double-density one first, as the HUD looks it up; with its density.
 pub fn image_file(sprites: &Path, element: &LayoutElement) -> Option<(Arc<Path>, f32)> {
-    if !slam_ui::results::images::is_image(element) {
+    // stable's title image is the skin's (ADR-0303).
+    if !slam_ui::results::images::is_image(element) || slam_ui::results::legacy::is_title(element) {
         return None;
     }
     let folder = sprites.join(element.sprite.as_deref()?);

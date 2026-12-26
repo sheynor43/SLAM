@@ -394,10 +394,20 @@ impl ShellState {
         match event {
             ScreenEvent::Selected(_) => self.results_layouts.pictures_of = None,
             // Not yet: a results layout is not packed into a file (ADR-0301).
-            ScreenEvent::Import | ScreenEvent::Export(_) => {
-                if let AppScreen::HudLayouts(screen) = self.stack.top_mut() {
-                    screen.set_message(Some(Message::Failed));
+            // A `.slamresults` picked joins the drops, as a HUD layout's does (ADR-0305).
+            ScreenEvent::Import => {
+                if let Some(pick) = &self.layouts.pick_file {
+                    pick();
                 }
+            }
+            ScreenEvent::Export(i) => {
+                let entry = side.entries.get(i)?;
+                let id = entry.id.clone();
+                let title = self.results_title(entry);
+                // A built-in's skin sprites go in the file: "Like stable"'s title image.
+                let skin = self.skin_ref();
+                self.results_layouts
+                    .send(Request::Export { id, title, skin });
             }
             ScreenEvent::PreviewSkin(_) => {}
             ScreenEvent::New => {
@@ -551,9 +561,18 @@ impl ShellState {
                         _ => {}
                     }
                 }
+                // A press on the toast shows the file (ADR-0305).
+                Reply::Exported(path) => {
+                    self.show_file_notice(
+                        crate::import::TOAST_LAYOUT_EXPORTED,
+                        None,
+                        path,
+                        false,
+                        now_ns,
+                    );
+                }
                 // Asked of the HUD's thread only.
-                Reply::Exported(_)
-                | Reply::LazerOffer { .. }
+                Reply::LazerOffer { .. }
                 | Reply::NoLazerLayout
                 | Reply::SkinLayout(_)
                 | Reply::Images { .. } => {}

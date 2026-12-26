@@ -270,3 +270,28 @@ fn like_lazer_shows_the_skin_s_own_screen_only() {
     )];
     assert!(!shows_own_screen(&argon));
 }
+
+#[test]
+fn a_results_layout_is_exported_to_a_slamresults() {
+    let (mut s, root) = shell("export");
+    let _ = s.results_layouts_event(ScreenEvent::Export(0));
+    let exports = root.join("exports");
+    let start = Instant::now();
+    let file = loop {
+        s.tick_results_layouts(0);
+        let found = std::fs::read_dir(&exports).ok().and_then(|mut d| d.next());
+        if let Some(entry) = found {
+            break entry.unwrap().path();
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "nothing exported"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    assert_eq!(
+        file.extension().and_then(|e| e.to_str()),
+        Some("slamresults")
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
