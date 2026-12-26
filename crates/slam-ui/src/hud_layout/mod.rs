@@ -168,6 +168,11 @@ impl ComponentKind {
         }
     }
 
+    /// The kind called `name` in the JSON file.
+    pub fn named(name: &str) -> Self {
+        Self::from_name(name)
+    }
+
     fn from_name(name: &str) -> Self {
         match name {
             "score" => Self::Score,

@@ -175,6 +175,19 @@ pub fn layout_options(localizer: &Localizer, own: &[(String, String)]) -> Vec<St
         .collect()
 }
 
+/// The results layout row's options: the built-ins, then the player's own (ADR-0301).
+pub fn results_layout_options(localizer: &Localizer, own: &[(String, String)]) -> Vec<String> {
+    slam_ui::results::choice::ResultsChoice::OFFERED
+        .iter()
+        .map(|c| {
+            localizer
+                .format(super::option_keys::results_layout_key(*c), None)
+                .into_owned()
+        })
+        .chain(own.iter().map(|(_, name)| name.clone()))
+        .collect()
+}
+
 /// An option of the output device row (#286).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct DeviceOption {
@@ -371,6 +384,34 @@ impl Rows {
             })
             .unwrap_or(0);
         (Builtin::ALL.len() + self.layouts.len(), selected)
+    }
+
+    /// The results layout row's option count and the option `settings` choose. An id that
+    /// is not listed shows as SLAM, as the results screen falls back to it (ADR-0301).
+    pub fn results_layout_choice(&self, settings: &Settings) -> (usize, usize) {
+        use slam_ui::results::choice::ResultsChoice;
+        let builtins = ResultsChoice::OFFERED.len();
+        let slam = ResultsChoice::OFFERED
+            .iter()
+            .position(|c| *c == ResultsChoice::Slam)
+            .unwrap_or(0);
+        let selected = match settings.results.is_own() {
+            true => self
+                .results_layouts
+                .iter()
+                .position(|(own, _)| *own == settings.results.layout)
+                .map_or(slam, |i| i + builtins),
+            false => ResultsChoice::OFFERED
+                .iter()
+                .position(|c| *c == settings.results.choice().shown())
+                .unwrap_or(slam),
+        };
+        (builtins + self.results_layouts.len(), selected)
+    }
+
+    /// Takes a new list of the player's own results layouts (ADR-0301).
+    pub fn set_results_layouts(&mut self, layouts: Vec<(String, String)>) {
+        self.results_layouts = layouts;
     }
 
     /// The id of option `i` of the layout row.

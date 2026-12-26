@@ -159,6 +159,12 @@ fn around(points: impl IntoIterator<Item = [f32; 2]>) -> Rect {
     }
 }
 
+/// Whether `element` may turn: all but the results screen's footer, which stays level
+/// (ADR-0301).
+fn turns(element: &LayoutElement) -> bool {
+    crate::results::parts::Part::of(&element.component).is_none_or(|p| p.can_rotate())
+}
+
 /// `p` turned by `degrees` clockwise about `pivot`.
 fn turned(p: [f32; 2], pivot: [f32; 2], degrees: f32) -> [f32; 2] {
     Affine::about(pivot, 1.0, degrees.to_radians(), [0.0, 0.0]).apply(p)
@@ -878,6 +884,9 @@ impl Document {
         let alone = self.selected.len() == 1;
         for k in 0..self.selected.len() {
             let i = self.selected[k];
+            if !turns(&self.elements[i]) {
+                continue;
+            }
             let turn = self.elements[i].rotation + degrees;
             self.elements[i].rotation = normal_degrees(turn);
             if !alone {
@@ -944,7 +953,11 @@ impl Document {
     }
 
     pub fn set_rotation(&mut self, degrees: f32) {
-        self.each(|doc, i| doc.elements[i].rotation = normal_degrees(degrees));
+        self.each(|doc, i| {
+            if turns(&doc.elements[i]) {
+                doc.elements[i].rotation = normal_degrees(degrees);
+            }
+        });
     }
 
     pub fn set_alpha(&mut self, alpha: f32) {

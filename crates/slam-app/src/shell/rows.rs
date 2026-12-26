@@ -47,9 +47,10 @@ mod row;
 pub use apply::round_for_save;
 pub(crate) use kinds::UPDATE_SCALE;
 pub use labels::latency_text;
+pub use option_keys::results_layout_key;
 pub use options::{
     builtin_layout_key, device_view, display_rows, display_texts, display_views, layout_options,
-    profile_options, skin_options, skin_picker_labels,
+    profile_options, results_layout_options, skin_options, skin_picker_labels,
 };
 pub use row::Row;
 
@@ -63,9 +64,9 @@ use option_keys::{
     break_display_key, channel_key, corner_key, cursor_style_key, delay_key, difficulty_info_key,
     fps_mode_key, key_animation_key, menu_background_key, menu_sounds_key, menu_style_key,
     mode_key, pause_menu_style_key, pinned_style_key, playfield_border_key, renderer_key,
-    reskin_timing_key, results_layout_key, results_toolbar_key, rules_profile_key,
-    scaling_mode_key, screens_key, screenshot_format_key, skin_scope_key, skip_button_key,
-    thumbnail_style_key, thumbnails_key, toolbar_player_key, toolbar_style_key, video_driver_key,
+    reskin_timing_key, results_toolbar_key, rules_profile_key, scaling_mode_key, screens_key,
+    screenshot_format_key, skin_scope_key, skip_button_key, thumbnail_style_key, thumbnails_key,
+    toolbar_player_key, toolbar_style_key, video_driver_key,
 };
 use options::{DeviceOption, device_labels, device_options, with_current};
 
@@ -160,6 +161,14 @@ pub fn layout_row() -> usize {
         .expect("Row::ALL lists every row")
 }
 
+/// The index of the results layout row (ADR-0301).
+pub fn results_layout_row() -> usize {
+    Row::ALL
+        .iter()
+        .position(|row| *row == Row::ResultsLayout)
+        .expect("Row::ALL lists every row")
+}
+
 /// The index of the skin profile row.
 pub fn profile_row() -> usize {
     Row::ALL
@@ -209,6 +218,8 @@ pub struct Rows {
     /// The player's own HUD layouts as `(id, name)`; option `i + 3` of the layout row is
     /// `layouts[i]`, the first three the built-ins (ADR-0195).
     layouts: Vec<(String, String)>,
+    /// The player's own results layouts as `(id, name)`, after the built-ins (ADR-0301).
+    results_layouts: Vec<(String, String)>,
     /// The displays and their resolutions; empty until the first list arrives (ADR-0072).
     displays: Box<DisplayLists>,
     /// Height of the window's title bar in points, as the window last reported it
@@ -262,6 +273,7 @@ impl Rows {
                 .collect(),
             profiles: Vec::new(),
             layouts: Vec::new(),
+            results_layouts: Vec::new(),
             displays: Box::default(),
             title_bar: 0,
             defaults: Box::default(),

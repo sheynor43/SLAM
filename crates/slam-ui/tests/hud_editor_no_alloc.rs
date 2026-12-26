@@ -53,6 +53,7 @@ fn frames_and_pointer_moves_do_not_allocate_once_warm() {
         EditorStart {
             title: "Mine".to_owned(),
             source: Source::Own,
+            kind: Default::default(),
             elements,
             game_scale: 1.0,
         },
@@ -86,6 +87,7 @@ fn frames_and_pointer_moves_do_not_allocate_once_warm() {
             Stage::Rest,
             None,
             white(),
+            None,
             now,
         );
     };

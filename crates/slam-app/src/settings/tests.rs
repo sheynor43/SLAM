@@ -2475,6 +2475,18 @@ fn the_results_layout_defaults_reads_and_writes_by_id() {
 }
 
 #[test]
+fn an_own_results_layout_reads_back_and_shows_as_slam() {
+    use slam_ui::results::choice::ResultsChoice;
+    let loaded = file::from_toml_str("[results]\nlayout = \"my-screen\"\n");
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    assert_eq!(loaded.settings.results.layout, "my-screen");
+    assert!(loaded.settings.results.is_own());
+    // Made of SLAM's parts, it never takes the skin's look.
+    assert_eq!(loaded.settings.results.choice(), ResultsChoice::Slam);
+    assert!(!Settings::default().results.is_own());
+}
+
+#[test]
 fn the_retired_results_style_says_which_layout_once() {
     let layout = |text: &str| file::from_toml_str(text).settings.results.layout;
     // SLAM's look stays SLAM's; the skin's look is settled by the first skin loaded.

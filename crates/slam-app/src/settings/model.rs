@@ -1340,15 +1340,21 @@ impl Default for HudSettings {
 /// The results screen (ADR-0301).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ResultsSettings {
-    /// Id of the results layout: one of [`slam_ui::results::choice::ResultsChoice`]'s.
-    /// Applies live.
+    /// Id of the results layout: one of [`slam_ui::results::choice::ResultsChoice`]'s, or
+    /// one of the player's own in `<data>/results-layouts/`. Applies live.
     pub layout: String,
 }
 
 impl ResultsSettings {
-    /// The layout chosen; an unknown id is SLAM's.
+    /// The layout chosen; an unknown id, and the player's own layouts, which are made of
+    /// SLAM's parts, are SLAM's.
     pub fn choice(&self) -> slam_ui::results::choice::ResultsChoice {
         slam_ui::results::choice::ResultsChoice::from_id(&self.layout).unwrap_or_default()
+    }
+
+    /// Whether the layout chosen is one of the player's own.
+    pub fn is_own(&self) -> bool {
+        slam_ui::results::choice::ResultsChoice::from_id(&self.layout).is_none()
     }
 }
 

@@ -1,0 +1,111 @@
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use slam_text::FontRegistry;
+use slam_ui::hud_editor::{EditorEvent, EditorScreen, SaveTo};
+use slam_ui::i18n::Localizer;
+use slam_ui::theme::Theme;
+use slam_ui::widgets::DropdownView;
+
+use super::*;
+use crate::hud_layouts::worker::LayoutDropdown;
+
+/// A shell on the results layouts screen, its thread on a store of its own.
+fn shell(tag: &str) -> (ShellState, PathBuf) {
+    let root = std::env::temp_dir().join(format!("slam-results-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let dropdown: LayoutDropdown = Box::new(move |own| {
+        let options: Vec<String> = own.iter().map(|(_, n)| n.clone()).collect();
+        DropdownView::new(Arc::clone(&registry), Theme::default(), &options)
+    });
+    let store = LayoutStore::results(root.join("results-layouts"));
+    let (link, _views) = LayoutsLink::spawn(store.clone(), dropdown).expect("the thread starts");
+    let mut s = ShellState::new(Theme::default(), 1920.0, 1080.0, 1.0)
+        .with_settings(crate::settings::Settings::default())
+        .with_results_layouts(link, store);
+    s.set_localizer(Arc::new(Localizer::builtin().unwrap()));
+    pump(&mut s, |s| s.results_layouts.entries.len() == 3);
+    s.open_results_layouts(0);
+    (s, root)
+}
+
+fn pump(s: &mut ShellState, done: impl Fn(&ShellState) -> bool) {
+    let start = Instant::now();
+    while !done(s) {
+        assert!(start.elapsed() < Duration::from_secs(10), "no answer");
+        s.tick_results_layouts(0);
+        s.tick_hud_editor(0);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn editor(s: &ShellState) -> &EditorScreen {
+    match s.stack.top() {
+        AppScreen::HudEditor(screen) => screen,
+        _ => panic!("the editor is not shown"),
+    }
+}
+
+#[test]
+fn the_screen_lists_the_results_layouts_under_its_own_title() {
+    let (mut s, root) = shell("list");
+    let AppScreen::HudLayouts(screen) = s.stack.top() else {
+        panic!("the layouts screen is not shown");
+    };
+    assert_eq!(screen.rows().len(), 3);
+    assert!(screen.results());
+    // SLAM, the default, is the active one; its picture is the parts of screen B.
+    assert_eq!(screen.selected(), 2);
+    pump(&mut s, |s| s.results_layouts.pictures().is_some());
+    let pictures = s.results_layouts.pictures().unwrap();
+    assert_eq!(pictures.selected.as_ref().map(|p| p.len()), Some(13));
+    assert!(pictures.rows.iter().all(Option::is_some));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_built_in_results_layout_is_edited_into_an_own_one_and_used() {
+    let (mut s, root) = shell("edit");
+    let _ = s.results_layouts_event(ScreenEvent::Edit(2));
+    pump(&mut s, |s| matches!(s.stack.top(), AppScreen::HudEditor(_)));
+    assert_eq!(s.editor.section, Section::Results);
+    assert_eq!(editor(&s).document().elements().len(), 13);
+    // The canvas knows every part's box from the results screen's own placing.
+    s.tick_hud_editor(0);
+    let doc = editor(&s).document();
+    assert!((0..13).all(|i| doc.drawn(i).size != [0.0; 2]));
+    assert_eq!(s.edited_board().map(|b| b.len()), Some(13));
+    // Saved as a new layout, it is listed after the built-ins.
+    let AppScreen::HudEditor(screen) = s.stack.top_mut() else {
+        unreachable!()
+    };
+    let event = screen.sending(Some(EditorEvent::Save(SaveTo::NewLayout("Mine".into()))));
+    s.editor_event(event.expect("no save is under way"), 0);
+    pump(&mut s, |s| editor(s).title() == "Mine");
+    s.editor_event(EditorEvent::Leave, 0);
+    pump(&mut s, |s| s.results_layouts.entries.len() == 4);
+    assert!(root.join("results-layouts/mine/layout.json").is_file());
+    // Made active, the results screen takes its section.
+    let _ = s.results_layouts_event(ScreenEvent::Activate(3));
+    assert_eq!(s.settings.results.layout, "mine");
+    pump(&mut s, |s| s.results_layouts.active.is_some());
+    assert_eq!(s.results_layouts.active.as_ref().map(|a| a.len()), Some(13));
+    // Deleted, the settings fall back to SLAM.
+    let _ = s.results_layouts_event(ScreenEvent::Delete(3));
+    pump(&mut s, |s| s.results_layouts.entries.len() == 3);
+    assert_eq!(s.settings.results.layout, "builtin:slam");
+    s.tick_results_layouts(0);
+    assert!(s.results_layouts.active.is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_skin_is_not_written_from_the_results_editor_yet() {
+    let (mut s, root) = shell("skin");
+    let _ = s.results_layouts_event(ScreenEvent::Edit(2));
+    pump(&mut s, |s| matches!(s.stack.top(), AppScreen::HudEditor(_)));
+    s.save_edited(SaveTo::Skin);
+    assert!(!root.join("Skins").exists());
+    let _ = std::fs::remove_dir_all(&root);
+}

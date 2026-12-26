@@ -29,6 +29,9 @@ pub enum ScreenView {
         frame: slam_ui::hud_editor::EditorFrame,
         places: Option<Arc<crate::hud_preview::Places>>,
         at_ms: Option<f64>,
+        /// The results section edited, drawn on the canvas in place of the HUD's picture
+        /// (ADR-0301).
+        board: Option<Arc<[slam_ui::hud_layout::LayoutElement]>>,
     },
 }
 
@@ -111,6 +114,10 @@ pub struct ShellSnapshot {
     pub scaling: crate::screen_scaling::ScalingFrame,
     /// The line round the playfield.
     pub playfield_border: crate::settings::PlayfieldBorder,
+    /// The results layouts' pictures, while the layouts screen shows them (ADR-0301).
+    pub results_pictures: Option<Arc<super::results_layouts::ResultsPictures>>,
+    /// The section of the player's own results layout in use; `None`: SLAM's (ADR-0301).
+    pub results_section: Option<Arc<[slam_ui::hud_layout::LayoutElement]>>,
     /// The menu skin's results screen images (ADR-0158) and the tick that made them.
     pub ranking: crate::ranking_skin::RankingSkin,
     pub ranking_seq: u32,
@@ -179,8 +186,13 @@ impl ShellState {
             self.open_hud_layouts(now_ns);
             self.back_to_settings = matches!(self.stack.top(), AppScreen::HudLayouts(_));
         }
+        if std::mem::take(&mut self.results_layouts_request) {
+            self.open_results_layouts(now_ns);
+            self.back_to_settings = matches!(self.stack.top(), AppScreen::HudLayouts(_));
+        }
         self.builder_seq = self.tick_skin_builder(now_ns);
         self.tick_hud_layouts(now_ns);
+        self.tick_results_layouts(now_ns);
         self.tick_hud_editor(now_ns);
         self.tick_file_assoc(now_ns);
         self.tick_sounds_page(now_ns);
@@ -413,6 +425,8 @@ impl ShellState {
             snapshot.skin_preview_seq = link.seq();
         }
         snapshot.ranking.choice = self.live_settings().results.choice();
+        snapshot.results_pictures = self.results_layouts.pictures();
+        snapshot.results_section = self.results_layouts.active.clone();
         self.settle_results_choice(&snapshot.ranking);
         let ranking_art = snapshot.ranking.stable().then_some(snapshot.ranking.art);
         if ranking_art != self.ranking_art {
@@ -537,6 +551,7 @@ impl ShellState {
                         frame: screen.frame(),
                         places: self.editor.places(),
                         at_ms: self.editor.held_ms(),
+                        board: self.edited_board(),
                     },
                     AppScreen::Play(id) if std::ptr::eq(screen, top) || exiting => {
                         ScreenView::Play(*id)

@@ -363,13 +363,15 @@ fn save(store: &LayoutStore, to: Save) -> Result<Saved, StoreError> {
     };
     match to {
         Save::Layout { id, elements } => {
+            let section = store.section();
             let mut layout = store.load(&id)?;
-            layout.gameplay = elements;
+            *section.elements_mut(&mut layout) = elements;
             store.save(&id, &layout)?;
+            let elements = section.elements(&layout).clone();
             Ok(Saved::Layout {
                 id,
                 name: layout.name,
-                elements: layout.gameplay,
+                elements,
             })
         }
         Save::NewLayout {
@@ -383,10 +385,11 @@ fn save(store: &LayoutStore, to: Save) -> Result<Saved, StoreError> {
                 return Err(StoreError::NameTaken);
             }
             let store = store.with_sprites_of(skin);
+            let section = store.section();
             let mut layout = store.load(&from)?;
-            layout.gameplay = elements;
+            *section.elements_mut(&mut layout) = elements;
             let id = store.create(layout, &from, &name, &folders)?;
-            let elements = store.load(&id)?.gameplay;
+            let elements = section.elements(&store.load(&id)?).clone();
             Ok(Saved::Layout { id, name, elements })
         }
         Save::Skin {
@@ -512,8 +515,12 @@ impl LayoutsLink {
             old: old_rx,
             built: None,
         };
+        let name = match store.section() {
+            super::Section::Hud => "slam-hud-layouts",
+            super::Section::Results => "slam-results-layouts",
+        };
         std::thread::Builder::new()
-            .name("slam-hud-layouts".into())
+            .name(name.into())
             .spawn(move || {
                 store.clear_staged();
                 while let Ok(request) = request_rx.recv() {

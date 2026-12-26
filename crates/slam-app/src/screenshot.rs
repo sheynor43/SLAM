@@ -13,7 +13,8 @@ mod intro;
 mod loader;
 
 pub mod preview;
-mod results;
+pub mod results;
+mod results_layouts;
 mod settings;
 mod song_select;
 
@@ -34,6 +35,7 @@ use crate::play::scene::{self, PlaySettings, Prepared};
 pub use intro::{render_intro, render_outro};
 pub use loader::render_loader;
 pub use results::render_results;
+pub use results_layouts::render_results_layouts;
 pub use settings::{render_player, render_settings};
 pub use song_select::{render_song_select, render_song_select_variants};
 

@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use slam_input::{InputKind, MouseButton};
 use slam_ui::hud_editor::{
-    Drawn, EditorEvent, EditorInput, EditorKey, EditorLabels, EditorLayout, EditorMeasure,
-    EditorScreen, EditorStart, PointerButton, SaveProblem, SaveTo, Source, Timeline,
+    Drawn, EditorEvent, EditorInput, EditorKey, EditorKind, EditorLabels, EditorLayout,
+    EditorMeasure, EditorScreen, EditorStart, PointerButton, SaveProblem, SaveTo, Source, Timeline,
 };
 use slam_ui::hud_layout::{Builtin, HudLayout, LayoutElement, unit_scale};
 use slam_ui::screen::Nav;
@@ -16,11 +16,12 @@ use slam_ui::widgets::{EditKey, Move};
 
 use super::Mods;
 use super::{AppScreen, KeySlot, ShellState};
-use crate::hud_layouts::LayoutId;
 use crate::hud_layouts::sprites::SkinRef;
 use crate::hud_layouts::worker::{Request, Save, Saved};
+use crate::hud_layouts::{LayoutId, Section};
 use crate::hud_preview::{Job, Places, Shown, Stand};
 use crate::loader::PlayOptions;
+use slam_ui::results::choice::ResultsChoice;
 
 /// How often the boxes the HUD draws reach the screen: digits change their width all the
 /// time, and each change lays the screen out again.
@@ -41,7 +42,13 @@ struct Seek {
 #[derive(Default)]
 pub struct EditorSide {
     /// The layout asked for, with the skin it was read from: its answer opens the editor.
-    opening: Option<(LayoutId, SkinRef)>,
+    pub(super) opening: Option<(LayoutId, SkinRef)>,
+    /// What is asked for is a results layout (ADR-0301).
+    pub(super) opening_results: bool,
+    /// Which layouts the open editor edits.
+    pub(super) section: Section,
+    /// The results section edited, for the canvas's picture.
+    board: Option<Arc<[LayoutElement]>>,
     /// The layout edited.
     id: Option<LayoutId>,
     /// The skin it was opened with, and is saved to whatever skin it is shown with.
@@ -230,6 +237,7 @@ impl ShellState {
         id: LayoutId,
         skin: SkinRef,
         layout: HudLayout,
+        section: Section,
         now_ns: u64,
     ) {
         // Every skin's layout has the same id: the skin tells them apart.
@@ -240,7 +248,13 @@ impl ShellState {
         if !matches!(self.stack.top(), AppScreen::HudLayouts(_)) {
             return;
         }
+        let results = section == Section::Results;
         let source = match Builtin::from_id(id.as_str()) {
+            // A built-in results layout goes into a new one (ADR-0301).
+            _ if results => match id.is_builtin() {
+                true => Source::Stable,
+                false => Source::Own,
+            },
             None => Source::Own,
             Some(Builtin::Stable) => Source::Stable,
             Some(Builtin::Skin) => Source::Skin {
@@ -251,19 +265,32 @@ impl ShellState {
             },
         };
         let title = match &self.localizer {
+            Some(l) if results && source != Source::Own => {
+                let choice = ResultsChoice::from_id(id.as_str()).unwrap_or_default();
+                l.format(super::rows::results_layout_key(choice), None)
+                    .into_owned()
+            }
             Some(l) if source != Source::Own => {
                 let builtin = Builtin::from_id(id.as_str()).unwrap_or(Builtin::Stable);
                 l.format(super::rows::builtin_layout_key(builtin), None)
                     .into_owned()
             }
-            _ => layout.name,
+            _ => layout.name.clone(),
         };
         let source_is_own = source == Source::Own;
         let start = EditorStart {
             title,
             source,
-            elements: layout.gameplay,
-            game_scale: self.settings.general.game_scale,
+            elements: section.elements(&layout).clone(),
+            // The results screen is at the interface's scale (ADR-0301).
+            game_scale: match results {
+                true => self.theme.ui_scale,
+                false => self.settings.general.game_scale,
+            },
+            kind: match results {
+                true => EditorKind::Results,
+                false => EditorKind::Hud,
+            },
         };
         let mut screen = EditorScreen::new(start, now_ns);
         let (skins, shown) = self.skin_choices();
@@ -279,10 +306,11 @@ impl ShellState {
             screen.set_clipboard(elements, !same);
         }
         // The picture of the layouts screen flies to the canvas as it is.
-        let ready = matches!(self.layouts.preview.stand(), Stand::Ready(_));
+        let ready = results || matches!(self.layouts.preview.stand(), Stand::Ready(_));
         screen.set_picture_ready(ready, 0);
         self.editor = EditorSide {
             id: Some(id),
+            section,
             skin,
             skins: self.rows.skins().len(),
             measure: self.editor.measure.take(),
@@ -294,9 +322,25 @@ impl ShellState {
         self.ask_images();
     }
 
+    /// Sends `request` to the thread of the layouts the editor edits.
+    fn send_edited(&self, request: Request) {
+        match self.editor.section {
+            Section::Hud => self.layouts_link.send(request),
+            Section::Results => self.results_layouts.send(request),
+        }
+    }
+
+    /// The results section edited, for the canvas's picture (ADR-0301).
+    pub(super) fn edited_board(&self) -> Option<Arc<[LayoutElement]>> {
+        self.editor.board.clone()
+    }
+
     /// Asks for the images of the shown skin.
     fn ask_images(&self) {
-        self.layouts_link.send(Request::Images(self.skin_ref()));
+        // Not offered on the results screen yet (ADR-0301).
+        if self.editor.section == Section::Hud {
+            self.layouts_link.send(Request::Images(self.skin_ref()));
+        }
     }
 
     /// The layouts thread listed the images of `skin`.
@@ -333,7 +377,7 @@ impl ShellState {
         };
         if let Some(id) = &self.editor.id {
             let layout = self.editor.layout.as_ref();
-            self.layouts_link.send(Request::AddImage {
+            self.send_edited(Request::AddImage {
                 id: id.clone(),
                 file: path.to_path_buf(),
                 number: None,
@@ -350,7 +394,7 @@ impl ShellState {
         };
         while let Ok(file) = picked.try_recv() {
             if let (Some(id), Some(number)) = (&self.editor.id, self.editor.picking.take()) {
-                self.layouts_link.send(Request::AddImage {
+                self.send_edited(Request::AddImage {
                     id: id.clone(),
                     file,
                     number: Some(number),
@@ -475,7 +519,7 @@ impl ShellState {
         }
     }
 
-    fn editor_event(&mut self, event: EditorEvent, now_ns: u64) {
+    pub(super) fn editor_event(&mut self, event: EditorEvent, now_ns: u64) {
         match event {
             EditorEvent::Save(to) => self.save_edited(to),
             EditorEvent::Leave => {
@@ -484,11 +528,16 @@ impl ShellState {
                 self.ui_sounds.push(crate::menu_sounds::MenuSound::Back);
                 self.navigate_screens(Nav::Pop, now_ns);
                 // The layouts screen shows the layouts as they are now.
-                self.layouts_link.send(Request::List);
-                self.describe_skin();
+                self.send_edited(Request::List);
+                if self.editor.section == Section::Hud {
+                    self.describe_skin();
+                }
             }
             EditorEvent::Export => {
-                if let Some(id) = self.editor.id.clone() {
+                if self.editor.section == Section::Results {
+                    // Not yet: a results layout is not packed into a file (ADR-0301).
+                    self.editor_refused(SaveProblem::Failed);
+                } else if let Some(id) = self.editor.id.clone() {
                     let AppScreen::HudEditor(screen) = self.stack.top() else {
                         return;
                     };
@@ -522,6 +571,9 @@ impl ShellState {
                     self.editor_event(EditorEvent::Sprites { own: true }, now_ns);
                 }
             }
+            // The results screen has no play to move through (ADR-0301).
+            EditorEvent::Seek(_) | EditorEvent::PlayPause
+                if self.editor.section == Section::Results => {}
             EditorEvent::Seek(ms) => {
                 if self.editor.held_ms.is_none() {
                     self.hold_music(now_ns);
@@ -543,6 +595,11 @@ impl ShellState {
             }
             EditorEvent::Sprites { own } => {
                 let skin = self.skin_ref();
+                let (hud, results) = (&self.layouts_link, &self.results_layouts);
+                let send = |request| match self.editor.section {
+                    Section::Hud => hud.send(request),
+                    Section::Results => results.send(request),
+                };
                 let AppScreen::HudEditor(screen) = self.stack.top_mut() else {
                     return;
                 };
@@ -556,7 +613,7 @@ impl ShellState {
                         // Its own stay: the player may have drawn them.
                         && element.sprite.is_none()
                     {
-                        self.layouts_link.send(Request::TakeSprites {
+                        send(Request::TakeSprites {
                             id: id.clone(),
                             number,
                             element: Box::new(element.clone()),
@@ -610,14 +667,14 @@ impl ShellState {
             }
             if element.sprite.is_none() && image {
                 // The other skin may not have it.
-                self.layouts_link.send(Request::BringImage {
+                self.send_edited(Request::BringImage {
                     id: id.clone(),
                     number: doc.id(index),
                     element: Box::new(element.clone()),
                     skin: clipboard.shown.clone(),
                 });
             } else if let Some(folder) = &element.sprite {
-                self.layouts_link.send(Request::CopySprites {
+                self.send_edited(Request::CopySprites {
                     id: id.clone(),
                     number: doc.id(index),
                     from: clipboard.id.clone(),
@@ -643,14 +700,20 @@ impl ShellState {
         Some(store.edit_dir(self.editor.id.as_ref()?))
     }
 
-    fn save_edited(&mut self, to: SaveTo) {
+    pub(super) fn save_edited(&mut self, to: SaveTo) {
         let (AppScreen::HudEditor(screen), Some(id)) = (self.stack.top(), self.editor.id.clone())
         else {
             return;
         };
         let elements = screen.document().elements().to_vec();
         let known = screen.document().places_known();
-        if !known && matches!(to, SaveTo::Skin | SaveTo::NewSkin(_)) {
+        // A skin's results layout is not written yet (ADR-0301).
+        let skin = matches!(to, SaveTo::Skin | SaveTo::NewSkin(_));
+        if skin && self.editor.section == Section::Results {
+            self.editor_refused(SaveProblem::Failed);
+            return;
+        }
+        if !known && skin {
             self.editor_refused(SaveProblem::NotDrawn);
             return;
         }
@@ -686,7 +749,7 @@ impl ShellState {
             }),
         };
         match save {
-            Some(save) => self.layouts_link.send(Request::Save(save)),
+            Some(save) => self.send_edited(Request::Save(save)),
             // The default skin has no folder to write to, or no songs folder is set.
             None => self.editor_refused(SaveProblem::Failed),
         }
@@ -774,8 +837,63 @@ impl ShellState {
         self.lay_out_editor();
     }
 
+    /// Keeps the results canvas on the document: its picture and the parts' boxes, from the
+    /// same placing the results screen does (ADR-0301).
+    fn follow_results_canvas(&mut self) {
+        let theme = self.theme;
+        let AppScreen::HudEditor(screen) = self.stack.top_mut() else {
+            return;
+        };
+        let placement = screen.placement();
+        if self.editor.placement == Some(placement) {
+            return;
+        }
+        self.editor.placement = Some(placement);
+        let doc = screen.document();
+        let canvas = doc.canvas();
+        let elements = doc.elements();
+        self.editor.board = Some(elements.into());
+        let board = slam_ui::results::parts::BoardLayout::from_section(
+            elements,
+            canvas.width,
+            canvas.height,
+            &theme,
+        );
+        let count = elements.len();
+        let mut empty = if count >= 64 {
+            u64::MAX
+        } else {
+            (1 << count) - 1
+        };
+        let drawn: Vec<(usize, Drawn)> = board
+            .parts()
+            .iter()
+            .filter_map(|part| {
+                let index = part.element?;
+                let origin = elements[index].origin.fraction();
+                let pivot = [origin[0] * part.size[0], origin[1] * part.size[1]];
+                let drawn = Drawn {
+                    size: part.size,
+                    origin: part.map.apply(pivot),
+                };
+                Some((index, drawn))
+            })
+            .collect();
+        for (index, drawn) in drawn {
+            if index < 64 {
+                empty &= !(1 << index);
+            }
+            screen.set_drawn(index, drawn);
+        }
+        screen.set_empty(empty);
+    }
+
     /// Keeps the picture on the document and gives the screen what the HUD drew.
     fn follow_edited(&mut self, now_ns: u64) {
+        if self.editor.section == Section::Results {
+            self.follow_results_canvas();
+            return;
+        }
         let of = self.pictures_of();
         let map = self.layouts.preview_map.is_some();
         let options = (map && self.editor.of != Some(of)).then(|| self.shown_options());

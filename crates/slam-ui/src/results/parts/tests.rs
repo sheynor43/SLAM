@@ -164,3 +164,25 @@ fn the_interface_scale_grows_the_parts_about_their_anchor() {
     assert!(close(b.x + b.width, 1920.0) && close(b.y + b.height, 1080.0));
     assert!(close(b.width, p.size[0] * 0.8));
 }
+
+#[test]
+fn each_placed_part_names_the_element_that_placed_it() {
+    let theme = Theme::default();
+    let mut section = builtin_section(1920.0, 1080.0, &theme);
+    // A second footer and a hidden card place nothing.
+    section.push(new_element(Part::Footer));
+    section[1].visible = false;
+    let l = BoardLayout::from_section(&section, 1920.0, 1080.0, &theme);
+    assert_eq!(l.parts().len(), Part::ALL.len() - 1);
+    for placed in l.parts() {
+        let i = placed.element.expect("placed from the section");
+        assert_eq!(Part::of(&section[i].component), Some(placed.part));
+        assert!(i != 1 && i != section.len() - 1);
+    }
+    assert!(
+        BoardLayout::new(1920.0, 1080.0, &theme)
+            .parts()
+            .iter()
+            .all(|p| p.element.is_none())
+    );
+}

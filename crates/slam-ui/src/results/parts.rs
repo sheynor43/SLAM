@@ -174,6 +174,9 @@ pub struct PlacedPart {
     pub alpha: f32,
     /// Whether it draws a card under itself.
     pub card: bool,
+    /// The index of its element in the section it was placed from; `None` for the built-in
+    /// layout.
+    pub element: Option<usize>,
 }
 
 impl PlacedPart {
@@ -393,7 +396,7 @@ impl BoardLayout {
     pub fn new(width: f32, height: f32, theme: &Theme) -> BoardLayout {
         let mut layout = BoardLayout::empty(width, height);
         for p in builtin_placements(width, height, theme) {
-            layout.place(&p, theme);
+            layout.place(&p, theme, None);
         }
         layout
     }
@@ -407,8 +410,10 @@ impl BoardLayout {
         theme: &Theme,
     ) -> BoardLayout {
         let mut layout = BoardLayout::empty(width, height);
-        for p in section.iter().filter_map(Placement::of) {
-            layout.place(&p, theme);
+        for (i, e) in section.iter().enumerate() {
+            if let Some(p) = Placement::of(e) {
+                layout.place(&p, theme, Some(i));
+            }
         }
         layout
     }
@@ -421,6 +426,7 @@ impl BoardLayout {
             inverse: None,
             alpha: 0.0,
             card: false,
+            element: None,
         };
         BoardLayout {
             scale: unit(width, height) / MOCKUP_PER_UNIT,
@@ -431,7 +437,7 @@ impl BoardLayout {
     }
 
     /// Adds `p` if it places a part not placed yet.
-    fn place(&mut self, p: &Placement, theme: &Theme) {
+    fn place(&mut self, p: &Placement, theme: &Theme, element: Option<usize>) {
         let part = p.part;
         if !p.visible || self.len == MAX_PARTS || self.find(part).is_some() {
             return;
@@ -457,6 +463,7 @@ impl BoardLayout {
             inverse: inverse(&map),
             alpha: p.alpha.clamp(0.0, 1.0),
             card: p.card.unwrap_or(part.carded()),
+            element,
         };
         self.len += 1;
     }
@@ -656,6 +663,39 @@ fn builtin_placements(width: f32, height: f32, theme: &Theme) -> [Placement; 13]
         panel, beatmap, tiles, pp, details, accuracy, judgements, timing, hit_error, health,
         misses, local, footer,
     ]
+}
+
+/// A new element of `part` at its own size, placed by its middle at the screen's middle:
+/// as the editor adds one.
+pub fn new_element(part: Part) -> LayoutElement {
+    let own = part.mockup_size().map(|m| m / MOCKUP_PER_UNIT);
+    let mut p = Placement {
+        part,
+        anchor: Anchor::Centre,
+        origin: Anchor::Centre,
+        position: [0.0; 2],
+        scale: [1.0; 2],
+        rotation: 0.0,
+        alpha: 1.0,
+        visible: true,
+        size: [Some(own[0]), Some(own[1])],
+        card: None,
+    };
+    if part == Part::Footer {
+        p.anchor = Anchor::BottomCentre;
+        p.origin = Anchor::BottomCentre;
+        p.size[0] = None;
+    }
+    let mut e = p.element();
+    for v in e.properties.values_mut() {
+        if let Some(n) = v
+            .as_f64()
+            .and_then(|f| serde_json::Number::from_f64((f * 1000.0).round() / 1000.0))
+        {
+            *v = n.into();
+        }
+    }
+    e
 }
 
 /// The `results` section of the built-in layout "SLAM" for a `width` × `height` window

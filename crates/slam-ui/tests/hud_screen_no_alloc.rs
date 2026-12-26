@@ -57,7 +57,7 @@ fn input_frame_and_push_do_not_allocate_once_warm() {
     let theme = Theme::default();
     let labels = HudScreenLabels::from_localizer(&Localizer::builtin().unwrap());
     let mut measure = HudMeasure::new(Arc::clone(&registry), &theme, &labels);
-    let layout = ScreenLayout::new(1280.0, 720.0, &theme, &mut measure, &rows());
+    let layout = ScreenLayout::new(1280.0, 720.0, &theme, &mut measure, &rows(), false);
     let mut screen = HudScreen::new(0);
     screen.set_rows(rows(), Some(0), 0);
     screen.set_skins(Arc::from(["one".into(), "two".into()]), 0);
@@ -81,6 +81,7 @@ fn input_frame_and_push_do_not_allocate_once_warm() {
             1.0,
             slam_ui::screen::Stage::Rest,
             white(),
+            None,
             now,
         );
     };
