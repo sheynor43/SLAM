@@ -416,6 +416,39 @@ const MUTED: [SettingInfo; 4] = [
     info("mute_combo_count", number(100.0, 0.0, 500.0, 0)),
     toggle("affects_hit_sounds", true),
 ];
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs, ModWindUp.cs
+/// A rate that passes the other moves it a step beyond; setting it does.
+const WIND_UP: [SettingInfo; 3] = time_ramp(
+    super::time_ramp::WIND_UP_INITIAL,
+    super::time_ramp::WIND_UP_FINAL,
+);
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs, ModWindDown.cs
+const WIND_DOWN: [SettingInfo; 3] = time_ramp(
+    super::time_ramp::WIND_DOWN_INITIAL,
+    super::time_ramp::WIND_DOWN_FINAL,
+);
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs
+const ADAPTIVE_SPEED: [SettingInfo; 2] = [
+    info(
+        "initial_rate",
+        number(
+            super::time_ramp::ADAPTIVE_INITIAL.0,
+            super::time_ramp::ADAPTIVE_INITIAL.1,
+            super::time_ramp::ADAPTIVE_INITIAL.2,
+            2,
+        ),
+    ),
+    toggle("adjust_pitch", true),
+];
+
+const fn time_ramp(initial: (f64, f64, f64), last: (f64, f64, f64)) -> [SettingInfo; 3] {
+    [
+        info("initial_rate", number(initial.0, initial.1, initial.2, 2)),
+        info("final_rate", number(last.0, last.1, last.2, 2)),
+        toggle("adjust_pitch", true),
+    ]
+}
+
 // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs
 const MAGNETISED: [SettingInfo; 1] = pull("attraction_strength");
 // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModRepel.cs
@@ -517,6 +550,9 @@ impl Mod {
             Mod::Repel { .. } => &REPEL,
             Mod::Grow { .. } => &GROW,
             Mod::Deflate { .. } => &DEFLATE,
+            Mod::WindUp(_) => &WIND_UP,
+            Mod::WindDown(_) => &WIND_DOWN,
+            Mod::AdaptiveSpeed(_) => &ADAPTIVE_SPEED,
             _ => &[],
         }
     }
@@ -623,6 +659,11 @@ impl Mod {
                 },
                 "show_approach_circles",
             ) => Toggle(*show_approach_circles),
+            (Mod::WindUp(r) | Mod::WindDown(r), "initial_rate") => Number(Some(r.initial_rate)),
+            (Mod::WindUp(r) | Mod::WindDown(r), "final_rate") => Number(Some(r.final_rate)),
+            (Mod::WindUp(r) | Mod::WindDown(r), "adjust_pitch") => Toggle(r.adjust_pitch),
+            (Mod::AdaptiveSpeed(a), "initial_rate") => Number(Some(a.initial_rate)),
+            (Mod::AdaptiveSpeed(a), "adjust_pitch") => Toggle(a.adjust_pitch),
             (Mod::Muted(m), "inverse_muting") => Toggle(m.inverse_muting),
             (Mod::Muted(m), "enable_metronome") => Toggle(m.enable_metronome),
             (Mod::Muted(m), "mute_combo_count") => Number(Some(f64::from(m.mute_combo_count))),

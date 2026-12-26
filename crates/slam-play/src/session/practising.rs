@@ -216,13 +216,8 @@ impl PlaySession {
     /// Plays at `speed` times the mods' rate, the pitch kept; the clock takes it on its next
     /// command.
     pub(super) fn set_practice_speed(&mut self, speed: f64) {
-        let own = Speed::of(&self.initial.mods);
-        self.speed = Speed {
-            rate: own.rate * speed,
-            tempo: own.tempo * speed,
-            ..own
-        };
-        self.speed_set = false;
+        self.practice_speed = speed;
+        self.refresh_speed();
     }
 
     /// Starts the attempt over at `wanted`, within the beatmap: the rules count the objects before it as gone,

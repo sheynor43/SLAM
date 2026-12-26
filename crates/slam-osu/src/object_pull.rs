@@ -88,7 +88,7 @@ fn lerp(start: f64, end: f64, amount: f64) -> f64 {
 
 // Ported from osu-framework 2026.921.1: osu.Framework/Utils/Interpolation.cs (DampContinuously, Damp)
 /// `current` towards `target`, half the way every `half_time` ms, over `elapsed` ms.
-fn damp_continuously(current: f64, target: f64, half_time: f64, elapsed: f64) -> f64 {
+pub(crate) fn damp_continuously(current: f64, target: f64, half_time: f64, elapsed: f64) -> f64 {
     let exponent = elapsed / half_time;
     lerp(current, target, 1.0 - math::pow(0.5, exponent))
 }

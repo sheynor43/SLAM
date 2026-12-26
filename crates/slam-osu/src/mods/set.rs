@@ -244,9 +244,32 @@ impl ModSet {
     /// product of the track's frequency adjustments times the product of its tempo adjustments.
     /// It equals [`ModSet::rate`] but for rounding, which this reproduces.
     pub fn true_gameplay_rate(&self) -> f64 {
+        self.gameplay_rate_of(GameplayMod::rate)
+    }
+
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Difficulty/DifficultyCalculator.cs (Calculate), osu.Game/Rulesets/Mods/ModTimeRamp.cs (ApplyToTrack)
+    /// The gameplay rate the difficulty is rated at: the track's rate once the mods applied
+    /// themselves to it, which leaves Wind Up and Wind Down at their final rate (their
+    /// `ApplyToTrack` sets it) and Adaptive Speed at its initial one.
+    pub fn difficulty_rate(&self) -> f64 {
+        self.gameplay_rate_of(|m| match m {
+            Mod::WindUp(r) | Mod::WindDown(r) => Some(r.change_at(r.final_rate)),
+            _ => m.rate(),
+        })
+    }
+
+    /// The mod whose speed changes during the play, if the set has one: Wind Up, Wind Down
+    /// or Adaptive Speed, which exclude each other.
+    pub fn varying_speed(&self) -> Option<&Mod> {
+        self.mods
+            .iter()
+            .find(|m| matches!(m, Mod::WindUp(_) | Mod::WindDown(_) | Mod::AdaptiveSpeed(_)))
+    }
+
+    fn gameplay_rate_of(&self, rate: impl Fn(&Mod) -> Option<RateChange>) -> f64 {
         let mut frequency = 1.0;
         let mut tempo = 1.0;
-        for change in self.mods.iter().filter_map(GameplayMod::rate) {
+        for change in self.mods.iter().filter_map(rate) {
             frequency *= change.frequency;
             // Each mod's tempo adjustment is the speed over its frequency adjustment: the speed
             // for Double Time without pitch, 1 with it, the speed over the default for

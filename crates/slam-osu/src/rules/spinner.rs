@@ -221,6 +221,12 @@ struct StableSpin {
 }
 
 impl SpinnerState {
+    /// Sets the gameplay rate the rotation is scaled by from now on: Wind Up, Wind Down and
+    /// Adaptive Speed change it during the play.
+    pub(crate) fn set_rate(&mut self, rate: f64) {
+        self.rate = rate;
+    }
+
     /// The state of `object`, which is `spinner`, played at `rate`; `stable` counts and judges
     /// by stable's rules.
     pub(super) fn new(

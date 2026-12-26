@@ -6188,3 +6188,99 @@ fn bubbles_hide_the_popups_and_leave_a_bubble_for_each_judgement() {
     assert_eq!(first.position, Vec2::new(100.0, 100.0));
     assert!(bubbles.len() > 1);
 }
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs (ApplyToRate, Update)
+#[test]
+fn wind_up_raises_the_tempo_in_steps_to_its_final_rate_at_three_quarters() {
+    let map = beatmap();
+    let wind_up = slam_osu::mods::Mod::WindUp(slam_osu::mods::TimeRampSettings {
+        adjust_pitch: false,
+        ..slam_osu::mods::TimeRampSettings::new(slam_osu::mods::RampKind::Up)
+    });
+    let mods = mods(vec![slam_osu::mods::Mod::NoFail, wind_up]);
+    let ramp = match mods.varying_speed() {
+        Some(slam_osu::mods::Mod::WindUp(r)) => slam_osu::mods::TimeRamp::new(r, &map),
+        _ => unreachable!(),
+    };
+    let mut d = Driver::new(&map, mods);
+    // Before the first object the speed is the initial one.
+    d.run_to(900.0);
+    assert_eq!(d.track.rates, [1.0]);
+    d.run_to(ramp.final_rate_time + 100.0);
+    let rates = &d.track.rates;
+    assert_eq!(rates.last(), Some(&1.5), "{rates:?}");
+    // In steps of 0.01 (or more between two updates), always up.
+    for pair in rates.windows(2) {
+        let step = pair[1] - pair[0];
+        assert!(step > 0.0099, "{rates:?}");
+    }
+    assert!(rates.len() > 25, "{rates:?}");
+    // The clock follows: game time runs half as fast again as the output at the end.
+    let (time, now) = (d.snapshot.time, d.now);
+    d.run(100);
+    let game_ms = d.snapshot.time - time;
+    let real_ms = (d.now - now) as f64 / MS as f64;
+    assert!(
+        (game_ms / real_ms - 1.5).abs() < 0.02,
+        "{game_ms} in {real_ms}"
+    );
+}
+
+#[test]
+fn wind_down_with_its_pitch_slows_the_track_frequency_and_a_restart_brings_it_back() {
+    let map = beatmap();
+    let mods = mods(vec![
+        slam_osu::mods::Mod::NoFail,
+        slam_osu::mods::Mod::from_acronym("WD"),
+    ]);
+    let mut d = Driver::new(&map, mods);
+    d.run_to(6_500.0);
+    // The tempo stays; the frequency falls to the final rate.
+    assert!(
+        d.track.rates.iter().all(|&r| r == 1.0),
+        "{:?}",
+        d.track.rates
+    );
+    let last_frequency = d.track.adjustments.iter().rev().find_map(|a| match a {
+        TrackAdjustment::Frequency { frequency, .. } => Some(*frequency),
+        _ => None,
+    });
+    assert_eq!(last_frequency, Some(0.75));
+    d.hold(None, GRAVE, 200);
+    assert_eq!(d.snapshot.restarts, 1);
+    d.run(5);
+    let last_frequency = d.track.adjustments.iter().rev().find_map(|a| match a {
+        TrackAdjustment::Frequency { frequency, .. } => Some(*frequency),
+        _ => None,
+    });
+    assert_eq!(last_frequency, Some(1.0));
+}
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (rate_change_on_miss)
+#[test]
+fn adaptive_speed_slows_down_as_objects_are_missed() {
+    let map = beatmap();
+    let mods = mods(vec![
+        slam_osu::mods::Mod::NoFail,
+        slam_osu::mods::Mod::from_acronym("AS"),
+    ]);
+    let mut d = Driver::new(&map, mods);
+    d.run_to(6_600.0);
+    let frequencies: Vec<f64> = d
+        .track
+        .adjustments
+        .iter()
+        .filter_map(|a| match a {
+            TrackAdjustment::Frequency { frequency, .. } => Some(*frequency),
+            _ => None,
+        })
+        .collect();
+    // Five objects are missed after the first: each eases the target further down, the more
+    // so the more misses in a row.
+    let lowest = frequencies.iter().copied().fold(f64::INFINITY, f64::min);
+    assert!(lowest < 0.98, "{frequencies:?}");
+    // Every miss slows it by the same step, so the speed only falls.
+    for pair in frequencies.windows(2).skip(1) {
+        assert!(pair[1] <= pair[0] + 1e-9, "{frequencies:?}");
+    }
+}

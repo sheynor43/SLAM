@@ -9,7 +9,7 @@ use slam_formats::osu::Vec2;
 
 use crate::beatmap::Beatmap;
 use crate::math;
-use crate::mods::ModSet;
+use crate::mods::{GameplayMod, Mod, ModSet, TimeRamp};
 use crate::objects::{OsuHitObject, OsuHitObjectKind};
 use crate::replay::{Actions, InputFrame};
 
@@ -45,7 +45,7 @@ struct Frame {
 pub fn generate(beatmap: &Beatmap, mods: &ModSet) -> Vec<InputFrame> {
     let mut generator = Generator {
         frames: Vec::new(),
-        rate: mods.rate().rate,
+        rate: Rate::of(beatmap, mods),
         button_index: 0,
         last_end: (0.0, START_POSITION),
     };
@@ -61,10 +61,42 @@ pub fn generate(beatmap: &Beatmap, mods: &ModSet) -> Vec<InputFrame> {
         .collect()
 }
 
+/// The speed of the rate mods over the play: lazer's `IApplicableToRate` at a time.
+#[derive(Debug, Clone, Copy)]
+struct Rate {
+    /// The speed of the mods whose speed does not change.
+    fixed: f64,
+    /// Wind Up's or Wind Down's speed over the play (Adaptive Speed excludes Autoplay).
+    ramp: Option<TimeRamp>,
+}
+
+impl Rate {
+    fn of(beatmap: &Beatmap, mods: &ModSet) -> Rate {
+        let ramp = match mods.varying_speed() {
+            Some(Mod::WindUp(r) | Mod::WindDown(r)) => Some(TimeRamp::new(r, beatmap)),
+            _ => None,
+        };
+        let fixed = mods
+            .mods()
+            .iter()
+            .filter(|m| !matches!(m, Mod::WindUp(_) | Mod::WindDown(_)))
+            .filter_map(GameplayMod::rate)
+            .fold(1.0, |rate, change| rate * change.rate);
+        Rate { fixed, ramp }
+    }
+
+    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Replays/OsuAutoGeneratorBase.cs (ApplyModsToRate)
+    /// The speed at `time`.
+    fn at(&self, time: f64) -> f64 {
+        self.ramp
+            .map_or(self.fixed, |ramp| self.fixed * ramp.rate_at(time))
+    }
+}
+
 struct Generator {
     frames: Vec<Frame>,
     /// The speed of the rate mods: lazer's `IApplicableToRate` over the play.
-    rate: f64,
+    rate: Rate,
     /// Even: the left button presses the next object; odd: the right one.
     button_index: i32,
     /// The time and cursor position the last object ended at, where the next movement
@@ -93,12 +125,12 @@ impl Generator {
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Replays/OsuAutoGeneratorBase.cs (ApplyModsToTimeDelta)
     fn time_delta(&self, start: f64, end: f64) -> f64 {
-        (end - start) / self.rate
+        (end - start) / self.rate.at(start)
     }
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Replays/OsuAutoGeneratorBase.cs (GetFrameDelay)
-    fn frame_delay(&self) -> f64 {
-        1000.0 / 60.0 * self.rate
+    fn frame_delay(&self, time: f64) -> f64 {
+        1000.0 / 60.0 * self.rate.at(time)
     }
 
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Replays/OsuAutoGeneratorBase.cs (FindInsertionIndex)
@@ -138,7 +170,8 @@ impl Generator {
     fn move_to(&mut self, h: &OsuHitObject, target: Vec2) {
         // Lazer measures the button alternation from the frame its cursor waits at until it
         // could "see and react" to the object (ADR-0153).
-        let reaction = 100.0 * self.rate;
+        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Replays/OsuAutoGenerator.cs (getReactionTime)
+        let reaction = 100.0 * self.rate.at(h.start_time - h.defaults.time_preempt);
         let wait_time = h.start_time - (h.defaults.time_preempt - reaction).max(0.0);
         let last_frame_time = self
             .frames
@@ -165,8 +198,7 @@ impl Generator {
                     frame.position = at(frame.time);
                 }
             }
-            let delay = self.frame_delay();
-            let mut time = from_time + delay;
+            let mut time = from_time + self.frame_delay(from_time);
             while time < h.start_time {
                 // Lazer's `(int)time`.
                 let frame_time = time.trunc();
@@ -177,7 +209,7 @@ impl Generator {
                     position: at(frame_time),
                     actions,
                 });
-                time += delay;
+                time += self.frame_delay(time);
             }
         }
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Replays/OsuAutoGenerator.cs (moveToHitObject)
@@ -237,7 +269,6 @@ impl Generator {
         }
         self.add(start);
 
-        let delay = self.frame_delay();
         let mut end_position = h.stacked_end_position();
         match &h.kind {
             OsuHitObjectKind::Spinner(spinner) => {
@@ -254,7 +285,7 @@ impl Generator {
                     math::atan2f(difference.y, difference.x)
                 };
                 let mut previous = h.start_time;
-                let mut next = h.start_time + delay;
+                let mut next = h.start_time + self.frame_delay(h.start_time);
                 while next < spinner.end_time {
                     let t = self.time_delta(previous, next) * f64::from(spinner_direction);
                     angle += t as f32 * rads_per_millisecond;
@@ -264,7 +295,7 @@ impl Generator {
                         actions: action,
                     });
                     previous = next;
-                    next += delay;
+                    next += self.frame_delay(next);
                 }
                 let t = self.time_delta(previous, spinner.end_time) * f64::from(spinner_direction);
                 angle += t as f32 * rads_per_millisecond;
@@ -278,7 +309,7 @@ impl Generator {
             }
             OsuHitObjectKind::Slider(slider) => {
                 let duration = slider.duration(h.start_time);
-                let mut j = delay;
+                let mut j = self.frame_delay(h.start_time);
                 while j < duration {
                     let position = h.stacked_position() + slider.curve_position_at(j / duration);
                     self.add(Frame {
@@ -286,7 +317,7 @@ impl Generator {
                         position,
                         actions: action,
                     });
-                    j += delay;
+                    j += self.frame_delay(h.start_time + j);
                 }
                 self.add(Frame {
                     time: h.end_time(),

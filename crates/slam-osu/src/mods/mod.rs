@@ -20,6 +20,7 @@ mod select;
 mod set;
 mod setting;
 mod target_practice;
+mod time_ramp;
 
 use slam_formats::osr::{ApiMod, OsrError, Replay, ScoreInfo, SettingValue};
 use slam_formats::osu as osu_file;
@@ -45,6 +46,9 @@ pub use set::ModSet;
 #[cfg(test)]
 use set::legacy;
 pub use target_practice::{TargetPracticeSettings, UNDIM_DURATION};
+pub use time_ramp::{
+    AdaptiveSpeedSettings, FINAL_RATE_PROGRESS, RampKind, TimeRamp, TimeRampSettings,
+};
 
 /// Lazer's `LegacyScoreEncoder.FIRST_LAZER_VERSION`: replays of older versions come from
 /// stable and are played with Classic.
@@ -456,6 +460,12 @@ pub enum Mod {
         /// `start_scale`: the size they start at.
         start_scale: f32,
     },
+    /// `WU`: the speed rises over the play.
+    WindUp(TimeRampSettings),
+    /// `WD`: the speed falls over the play.
+    WindDown(TimeRampSettings),
+    /// `AS`: the speed follows how early or late the objects are hit.
+    AdaptiveSpeed(AdaptiveSpeedSettings),
     /// Any other acronym: kept with its raw settings, has no effect. A set with such a mod
     /// is not [`supported`](ModSet::is_supported).
     Other {
@@ -559,6 +569,9 @@ impl Mod {
             "DF" => Mod::Deflate {
                 start_scale: fun::DEFLATE_SCALE.0,
             },
+            "WU" => Mod::WindUp(TimeRampSettings::new(RampKind::Up)),
+            "WD" => Mod::WindDown(TimeRampSettings::new(RampKind::Down)),
+            "AS" => Mod::AdaptiveSpeed(AdaptiveSpeedSettings::default()),
             _ => Mod::Other {
                 acronym: acronym.to_owned(),
                 settings: Vec::new(),
@@ -684,6 +697,8 @@ impl Mod {
             (Mod::Random(r), key) => r.set(key, value),
             (Mod::TargetPractice(t), key) => t.set(key, value),
             (Mod::Muted(m), key) => m.set(key, value),
+            (Mod::WindUp(r) | Mod::WindDown(r), key) => r.set(key, value),
+            (Mod::AdaptiveSpeed(a), key) => a.set(key, value),
             (
                 Mod::Bloom {
                     max_size_combo_count,
@@ -833,6 +848,8 @@ impl Mod {
             Mod::Random(r) => r.push_settings(&mut push),
             Mod::TargetPractice(t) => t.push_settings(&mut push),
             Mod::Muted(m) => m.push_settings(&mut push),
+            Mod::WindUp(r) | Mod::WindDown(r) => r.push_settings(&mut push),
+            Mod::AdaptiveSpeed(a) => a.push_settings(&mut push),
             Mod::Bloom {
                 max_size_combo_count,
                 max_cursor_size,
@@ -1148,7 +1165,19 @@ impl Mod {
                     | TouchDevice
             ),
             // `ModRateAdjust` lists itself.
-            HalfTime(_) | Daycore { .. } | DoubleTime(_) | Nightcore { .. } => rate_adjust(other),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModRateAdjust.cs (IncompatibleMods)
+            HalfTime(_) | Daycore { .. } | DoubleTime(_) | Nightcore { .. } => {
+                rate_adjust(other) || matches!(other, WindUp(_) | WindDown(_) | AdaptiveSpeed(_))
+            }
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs, ModWindUp.cs, ModWindDown.cs (IncompatibleMods)
+            WindUp(_) | WindDown(_) => {
+                rate_adjust(other) || matches!(other, WindUp(_) | WindDown(_) | AdaptiveSpeed(_))
+            }
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (IncompatibleMods)
+            // `ModAutoplay` is Autoplay and Cinema.
+            AdaptiveSpeed(_) => {
+                rate_adjust(other) || matches!(other, WindUp(_) | WindDown(_) | Autoplay | Cinema)
+            }
             Flashlight(_) => matches!(other, Blinds),
             Blinds => matches!(other, Flashlight(_)),
             StrictTracking => matches!(other, Classic(_) | TargetPractice(_)),
@@ -1220,6 +1249,9 @@ impl GameplayMod for Mod {
             Mod::SpinIn => "SI",
             Mod::Grow { .. } => "GR",
             Mod::Deflate { .. } => "DF",
+            Mod::WindUp(_) => "WU",
+            Mod::WindDown(_) => "WD",
+            Mod::AdaptiveSpeed(_) => "AS",
             Mod::Other { acronym, .. } => acronym,
         }
     }
@@ -1344,6 +1376,12 @@ impl GameplayMod for Mod {
                 rate: speed_change,
                 frequency: SPEED_UP.0,
             }),
+            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs, ModAdaptiveSpeed.cs (ApplyToRate)
+            // The speed at the start: before the first object a ramp is at its initial rate,
+            // and Adaptive Speed's `ApplyToRate` is its initial rate. The speed during the play
+            // is the session's ([`TimeRamp`], [`crate::adaptive_speed`]).
+            Mod::WindUp(r) | Mod::WindDown(r) => Some(r.change_at(r.initial_rate)),
+            Mod::AdaptiveSpeed(a) => Some(a.change_at(a.initial_rate)),
             _ => None,
         }
     }
@@ -1439,6 +1477,8 @@ impl GameplayMod for Mod {
                 Mod::SpunOut => 0.9,
                 Mod::Synesthesia => 0.8,
                 Mod::Magnetised { .. } => 0.5,
+                // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV1.cs (Fun)
+                Mod::WindUp(_) | Mod::WindDown(_) | Mod::AdaptiveSpeed(_) => 0.5,
                 _ => 1.0,
             },
             MultiplierVersion::V2 => match self {
@@ -1478,6 +1518,9 @@ impl GameplayMod for Mod {
                     attraction_strength,
                 } => 0.7 - f64::from(*attraction_strength) * 0.6,
                 Mod::Deflate { start_scale } => fun::deflate_multiplier(*start_scale),
+                // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs (Fun, timeRampMultiplier)
+                Mod::WindUp(r) | Mod::WindDown(r) => time_ramp_v2(r.initial_rate, r.final_rate),
+                Mod::AdaptiveSpeed(_) => 0.1,
                 _ => 1.0,
             },
         }

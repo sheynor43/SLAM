@@ -4,7 +4,7 @@ use slam_formats::osu::decode_str;
 
 use super::*;
 use crate::judgement::HitResult;
-use crate::mods::{GameplayMod as _, Mod};
+use crate::mods::Mod;
 use crate::replay::{ReplayInput, Simulator};
 use crate::rules::OsuRules;
 

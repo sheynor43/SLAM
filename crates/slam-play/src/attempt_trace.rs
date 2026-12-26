@@ -12,6 +12,9 @@ pub struct TimedHit {
     pub time: f64,
     /// Hit error in gameplay milliseconds, negative when early.
     pub offset: f64,
+    /// The gameplay rate at the judgement (lazer's `HitEvent.GameplayRate`), which Wind Up,
+    /// Wind Down and Adaptive Speed change during the play. Not kept in the score.
+    pub rate: f64,
     /// The circle or slider head that was hit (ADR-0248: the loader measures the cursor's
     /// distance from it).
     pub object: ObjectRef,
@@ -45,6 +48,7 @@ impl AttemptTrace {
         &mut self,
         judgement: &Judgement,
         offset: Option<f64>,
+        rate: f64,
         broke_combo: bool,
         playable: (f64, f64),
     ) {
@@ -55,6 +59,7 @@ impl AttemptTrace {
                 self.hits.push(TimedHit {
                     time: judgement.time,
                     offset,
+                    rate,
                     object: judgement.object,
                 });
             }
@@ -108,6 +113,7 @@ mod tests {
                     keeps_combo: false,
                 },
                 None,
+                1.0,
                 false,
                 (0.0, 110.0),
             );
@@ -134,18 +140,18 @@ mod tests {
             max_result: HitResult::LargeTickHit,
             keeps_combo: false,
         };
-        trace.apply(&judgement, None, true, (0.0, 100.0));
+        trace.apply(&judgement, None, 1.0, true, (0.0, 100.0));
         // A timed hit remembers its object for the aim error (ADR-0248).
         let mut head = judgement;
         head.result = HitResult::Great;
         head.max_result = HitResult::Great;
         let mut trace_hits = AttemptTrace::new(1);
-        trace_hits.apply(&head, Some(-3.0), false, (0.0, 100.0));
+        trace_hits.apply(&head, Some(-3.0), 1.0, false, (0.0, 100.0));
         assert_eq!(trace_hits.hits[0].object, head.object);
         assert_eq!(trace_hits.hits[0].offset, -3.0);
         judgement.result = HitResult::IgnoreMiss;
         judgement.max_result = HitResult::SliderTailHit;
-        trace.apply(&judgement, None, false, (0.0, 100.0));
+        trace.apply(&judgement, None, 1.0, false, (0.0, 100.0));
         assert_eq!(trace.combo_breaks, 1);
         assert_eq!(trace.slider_ends_missed, 1);
         assert_eq!(trace.slider_break_progress, [1 << 50, 0]);

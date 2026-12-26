@@ -97,6 +97,9 @@ pub fn simulate(map: &[u8], replay: &[u8]) -> Result<ReplayStats, String> {
     let rules = OsuRules::new(&beatmap, &mods);
     let mut sim = Simulator::new(&beatmap, input, rules)
         .with_hit_events(HitEvents::new(&beatmap, mods.true_gameplay_rate()));
+    if let Some(speed) = slam_osu::play_speed::PlaySpeed::for_mods(&beatmap, &mods) {
+        sim = sim.with_speed(speed);
+    }
     // As the corpus: a lazer score was played by `Player`, which fails; stable never saves a
     // failed play and its health differs from lazer's legacy processor.
     let lazer = replay
