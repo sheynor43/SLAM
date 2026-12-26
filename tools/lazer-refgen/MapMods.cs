@@ -528,7 +528,7 @@ static class MapMods
 
     public static string Generate()
     {
-        sb.Append("# Generated from osu!lazer 2026.1005.0-lazer ModHardRock.cs, ModEasy.cs, ModDifficultyAdjust.cs, OsuModHardRock.cs, OsuModEasy.cs, OsuModDifficultyAdjust.cs, OsuModMirror.cs, OsuHitObjectGenerationUtils.cs, OsuBeatmapProcessor.cs (ApplyStacking), Slider.cs, the object and slider path sources, osu-framework 2026.921.1, on osuTK 1.0.211, .NET ").Append(Environment.Version).Append('\n');
+        sb.Append("# Generated from osu!lazer 2026.1005.0-lazer ModHardRock.cs, ModEasy.cs, ModDifficultyAdjust.cs, OsuModHardRock.cs, OsuModEasy.cs, OsuModDifficultyAdjust.cs, OsuModMirror.cs, OsuHitObjectGenerationUtils.cs, OsuBeatmapProcessor.cs (ApplyStacking), Slider.cs, the object and slider path sources, object positions as osu!lazer 2026.1223.1-lazer ConvertHitObjectParser.cs (Parse), osu-framework 2026.921.1, on osuTK 1.0.211, .NET ").Append(Environment.Version).Append('\n');
         sb.Append("# case <name>\n");
         sb.Append("# map <format version> <StackLeniency> <HP> <CS> <OD> <AR> <SliderMultiplier> <SliderTickRate> <beat length>\n");
         sb.Append("# mods <mod specs in order>: HR | EZ | MR:<MirrorType int> | DA:<cs>,<ar>,<hp>,<od>,<extended limits 0/1> (each value JSON text or null; settings applied through the Bindable conversion; extended limits are applied first in even-numbered cases and last in odd ones, which does not change the results); none for no mods\n");
