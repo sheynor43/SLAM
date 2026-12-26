@@ -5161,6 +5161,7 @@ fn a_passed_play_replays_to_the_same_score() {
             total_score: attempt.score(),
             total_score_without_mods: attempt.score_without_mods(),
             rank: attempt.rank(),
+            life_bar: None,
         },
         &ReplayInfo {
             beatmap_hash: String::new(),
@@ -5366,6 +5367,7 @@ fn a_failed_play_replays_to_the_same_fail() {
             total_score: attempt.score(),
             total_score_without_mods: attempt.score_without_mods(),
             rank: attempt.rank(),
+            life_bar: None,
         },
         &ReplayInfo {
             beatmap_hash: String::new(),

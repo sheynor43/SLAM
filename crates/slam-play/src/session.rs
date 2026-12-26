@@ -496,7 +496,10 @@ impl PlaySession {
             RulesProfile::Lazer => recorder,
             RulesProfile::Stable => recorder.input_frames_only(),
         };
-        let attempt_trace = AttemptTrace::new(beatmap.hit_objects.len());
+        let attempt_trace = AttemptTrace::new(
+            beatmap.hit_objects.len(),
+            playable.1 - start_time + RECORD_TAIL_MS,
+        );
         let health_graph = crate::health_graph::HealthGraph::new(playable.0, playable.1);
         let spare_attempt = FinishedAttempt::spare(
             recorder.spare(),
@@ -1307,6 +1310,7 @@ impl PlaySession {
                     judgement,
                     offset,
                     self.rate,
+                    self.health.health(),
                     old_combo > 0 && new_combo == 0,
                     self.playable,
                 );
