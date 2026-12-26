@@ -227,10 +227,11 @@ pub fn builtin_stable_section(modern: bool) -> Vec<LayoutElement> {
     let online = element(Legacy::Online, BottomCentre, TopLeft, [-100.0, -26.0]);
     let mut bar = element(Legacy::Bar, TopLeft, TopLeft, [-5.0 / 1.6, -5.0 / 1.6]);
     bar.alpha = 0.8;
+    // Its size as lazer writes it: lazer's pixels (ADR-0198).
     bar.properties
-        .insert("width".into(), (9999.0 + 5.0 / 1.6).into());
+        .insert("lazer_width".into(), (9999.0 * 1.6 + 5.0).into());
     bar.properties
-        .insert("height".into(), (60.0 + 5.0 / 1.6).into());
+        .insert("lazer_height".into(), (60.0 * 1.6 + 5.0).into());
     let perfect = element(Legacy::Perfect, TopLeft, Centre, [v(200.0, 260.0), 430.0]);
     let heading = element(Legacy::Heading, TopLeft, TopLeft, [0.0, 0.0]);
     let by = element(Legacy::By, TopLeft, TopLeft, [1.0, 20.0]);

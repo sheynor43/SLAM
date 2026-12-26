@@ -60,14 +60,15 @@ fn the_results_store_lists_its_own_builtins() {
         .map(|e| e.id.as_str().to_owned())
         .collect();
     assert_eq!(ids, ["builtin:stable", "builtin:skin", "builtin:slam"]);
-    // SLAM's of its parts (ADR-0301), "Like lazer" too for now, "Like stable" of lazer's
-    // Legacy components (ADR-0303).
+    // SLAM's of its parts (ADR-0301), "Like stable" of lazer's Legacy components
+    // (ADR-0303); without a skin folder "Like lazer" is what a Legacy skin without
+    // `Results.json` places: stable's components.
     let slam = store.load(&id("builtin:slam")).unwrap();
     assert!(slam.gameplay.is_empty());
     assert_eq!(slam.results.len(), 13);
     assert_eq!(
         store.load(&id("builtin:skin")).unwrap().results,
-        slam.results
+        slam_ui::results::legacy::builtin_stable_section(false)
     );
     let stable = store.load(&id("builtin:stable")).unwrap();
     assert_eq!(
@@ -309,6 +310,77 @@ fn another_layouts_folders_replace_those_staged_before() {
         store.stage(&id, &names).unwrap();
         let staged = store.staged_dir().join("score/a.txt");
         assert_eq!(std::fs::read_to_string(staged).unwrap(), text);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn like_lazer_reads_the_skin_s_results_file_and_its_base_without_one() {
+    let (store, root) = results_store("results-skin");
+    let skin = root.join("skin");
+    std::fs::create_dir_all(&skin).unwrap();
+    let like_lazer = || {
+        store
+            .with_skin(Some(skin.clone()))
+            .load(&id("builtin:skin"))
+            .unwrap()
+            .results
+    };
+    // A Legacy skin without the file: stable's components.
+    assert!(slam_ui::results::legacy::is_stable_section(&like_lazer()));
+    // An Argon skin without it: SLAM's parts for now.
+    std::fs::write(
+        skin.join("skininfo.json"),
+        r#"{"InstantiationInfo": "osu.Game.Skinning.ArgonSkin, osu.Game"}"#,
+    )
+    .unwrap();
+    assert_eq!(like_lazer().len(), 13);
+    assert!(!slam_ui::results::legacy::is_stable_section(&like_lazer()));
+    // The file's `global` section, at stable's units (lazer's less its 1.6), its name in
+    // any case.
+    std::fs::write(
+        skin.join("results.json"),
+        r#"{"Version": 1, "DrawableInfo": {"global": [
+            {"Type": "osu.Game.Screens.RankingV2.Legacy.LegacyRankingGrade, osu.Game",
+             "Anchor": 4, "Origin": 4, "Position": {"x": -160, "y": 320}}
+        ]}}"#,
+    )
+    .unwrap();
+    let read = like_lazer();
+    assert_eq!(read.len(), 1);
+    assert!(slam_ui::results::legacy::is_stable_section(&read));
+    assert_eq!(read[0].position, [-100.0, 200.0]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn like_stable_written_into_a_skin_s_results_file_reads_back_in_place() {
+    let (_, root) = results_store("results-write");
+    let skin = root.join("skin");
+    std::fs::create_dir_all(&skin).unwrap();
+    let mut section = slam_ui::results::legacy::builtin_stable_section(false);
+    section[3].position = [-150.0, 250.0];
+    section[3].rotation = -12.0;
+    let written = lazer::save_target(
+        &skin,
+        &section,
+        false,
+        slam_formats::lazer_hud::LazerTarget::Results,
+    )
+    .unwrap();
+    assert_eq!(written.len(), section.len());
+    assert!(skin.join("Results.json").is_file());
+    assert!(!skin.join("MainHUDComponents.json").exists());
+    let read = lazer::results_of_skin(&skin).unwrap();
+    assert_eq!(read.len(), section.len());
+    for (a, b) in read.iter().zip(&section) {
+        assert_eq!(a.component, b.component);
+        assert_eq!(a.anchor, b.anchor);
+        assert_eq!(a.origin, b.origin);
+        assert!((a.position[0] - b.position[0]).abs() < 1e-3, "{a:?}");
+        assert!((a.position[1] - b.position[1]).abs() < 1e-3, "{a:?}");
+        assert!((a.rotation - b.rotation).abs() < 1e-3);
+        assert!((a.alpha - b.alpha).abs() < 1e-3, "{a:?}");
     }
     let _ = std::fs::remove_dir_all(&root);
 }

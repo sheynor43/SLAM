@@ -356,6 +356,15 @@ pub fn handle(store: &LayoutStore, request: Request) -> Reply {
     }
 }
 
+/// The lazer file a skin takes the store's section in: the HUD's or the results screen's
+/// (ADR-0301).
+fn lazer_target(store: &LayoutStore) -> slam_formats::lazer_hud::LazerTarget {
+    match store.section() {
+        super::Section::Hud => slam_formats::lazer_hud::LazerTarget::MainHud,
+        super::Section::Results => slam_formats::lazer_hud::LazerTarget::Results,
+    }
+}
+
 fn save(store: &LayoutStore, to: Save) -> Result<Saved, StoreError> {
     let skin_error = |e: super::package::PackageError| match e {
         super::package::PackageError::Io { path, source } => StoreError::Io { path, source },
@@ -398,7 +407,9 @@ fn save(store: &LayoutStore, to: Save) -> Result<Saved, StoreError> {
             mut elements,
         } => {
             let written = store.images_to_skin(&id, &mut elements, &dir)?;
-            let saved = super::lazer::save(&dir, &elements, true).map_err(skin_error);
+            let target = lazer_target(store);
+            let saved =
+                super::lazer::save_target(&dir, &elements, true, target).map_err(skin_error);
             let elements = saved.inspect_err(|_| {
                 // Nothing names the images just put there.
                 for file in written {
@@ -432,7 +443,10 @@ fn save(store: &LayoutStore, to: Save) -> Result<Saved, StoreError> {
                 )?;
             let saved = store
                 .images_to_skin(&id, &mut elements, &copy)
-                .and_then(|_| super::lazer::save(&copy, &elements, false).map_err(skin_error));
+                .and_then(|_| {
+                    super::lazer::save_target(&copy, &elements, false, lazer_target(store))
+                        .map_err(skin_error)
+                });
             let elements = saved.inspect_err(|_| {
                 let _ = std::fs::remove_dir_all(&copy);
             })?;

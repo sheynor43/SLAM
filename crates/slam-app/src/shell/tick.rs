@@ -437,15 +437,13 @@ impl ShellState {
             snapshot.skin_preview_seq = link.seq();
         }
         snapshot.ranking.choice = self.live_settings().results.choice();
-        // A layout of the player's own made of stable's components shows stable's look
-        // (ADR-0303).
-        if self
-            .results_layouts
-            .active
-            .as_deref()
-            .is_some_and(slam_ui::results::legacy::is_stable_section)
-        {
-            snapshot.ranking.choice = slam_ui::results::choice::ResultsChoice::Stable;
+        // A section in use (the player's own, or the skin's `Results.json`) shows stable's
+        // look when it is made of stable's components (ADR-0303), SLAM's parts otherwise.
+        if let Some(section) = self.results_layouts.active.as_deref() {
+            snapshot.ranking.choice = match slam_ui::results::legacy::is_stable_section(section) {
+                true => slam_ui::results::choice::ResultsChoice::Stable,
+                false => slam_ui::results::choice::ResultsChoice::Slam,
+            };
         }
         snapshot.results_pictures = self.results_layouts.pictures();
         snapshot.results_section = self.results_layouts.active.clone();
