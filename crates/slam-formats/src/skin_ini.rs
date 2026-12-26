@@ -171,7 +171,7 @@ impl Rgba {
 }
 
 /// `SkinConfiguration.DefaultComboColours`, the fallback when a skin gives no combo colours.
-// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/SkinConfiguration.cs
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Skinning/SkinConfiguration.cs (DEFAULT_COMBO_COLOURS, ComboColours)
 pub const DEFAULT_COMBO_COLOURS: [Rgba; 4] = [
     Rgba::rgb(255, 192, 0),
     Rgba::rgb(0, 202, 0),

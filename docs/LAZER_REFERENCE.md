@@ -4,14 +4,15 @@ SLAM сверяет правила геймплея, формулы и обра�
 
 | Репозиторий | Тег | Коммит | Путь |
 |---|---|---|---|
-| [ppy/osu](https://github.com/ppy/osu) | `2026.1005.0-lazer` | `9a10d935b05a3b896f4bd811d620f2023331db93` | `../slam-refs/osu` |
-| [ppy/osu-framework](https://github.com/ppy/osu-framework) | `2026.921.1` | `37c3e328c8cc7a018234ec78982ea12d3712096a` | `../slam-refs/osu-framework` |
-| [ppy/osu-resources](https://github.com/ppy/osu-resources) | `2026.918.0` | `d481bc98f2603348ee81c15174cd72604286310d` | `../slam-refs/osu-resources` |
+| [ppy/osu](https://github.com/ppy/osu) | `2026.1215.0-lazer` | `670af6679e8effa40d08fde85ab6344343d09f19` | `../slam-refs/osu` |
+| [ppy/osu-framework](https://github.com/ppy/osu-framework) | `2026.1117.0` | `932a5529e34eb8a0f993d51f3c3d501faf921055` | `../slam-refs/osu-framework` |
+| [ppy/osu-resources](https://github.com/ppy/osu-resources) | `2026.1112.1` | `343e0b9986497743370450101147d4cdb96238ed` | `../slam-refs/osu-resources` |
 
-- Дата фиксации эталона: 2026-10-08.
-- Версия `osu-framework` взята из `osu.Game/osu.Game.csproj` (`ppy.osu.Framework` `2026.921.1`), тег совпадает точно.
-- Версия `osu-resources` взята оттуда же (`ppy.osu.Game.Resources` `2026.918.0`). Это источник дефолтного скина (`osu.Game.Resources/Skins/Legacy`), лицензия CC-BY-NC 4.0 (`LICENCE.md`).
-- Метка в портированном коде: `// Ported from osu!lazer 2026.1005.0-lazer: <path>`.
+- Дата фиксации эталона: 2026-12-26 (прежний эталон — `2026.1005.0-lazer`, `9a10d935`, с framework `2026.921.1` и resources `2026.918.0`).
+- Версия `osu-framework` взята из `osu.Game/osu.Game.csproj` (`ppy.osu.Framework` `2026.1117.0`), тег совпадает точно.
+- Версия `osu-resources` взята оттуда же (`ppy.osu.Game.Resources` `2026.1112.1`). Это источник дефолтного скина (`osu.Game.Resources/Skins/Legacy`), лицензия CC-BY-NC 4.0 (`LICENCE.md`).
+- Метка в портированном коде: `// Ported from osu!lazer 2026.1215.0-lazer: <path>`. Код, сверенный с прежним эталоном, сохраняет метку `2026.1005.0-lazer`: метку меняют, только сверив код с новой версией (#494).
+- Что изменилось в osu!standard между эталонами и перенесено: размер курсора по размеру круга (#496), график здоровья в `.osr` (#497), мелочи интерфейса stable-скина (#494: нажатие `LegacyKeyCounter`, фон и клавиши `LegacyKeyCounterDisplay`, ширина отметки `LegacyBarHitErrorMeter`). Цвета комбо по умолчанию и их порядок сверены: совпадают, свои цвета скина по-прежнему заменяют их целиком. Формула pp и сложности не изменилась (добавлен только необязательный `FlashlightDifficulty`). Ограничение координат объектов 0–512 (#495) ждёт новых фикстур `tools/lazer-refgen`, онлайн-офсет (#498) и раскладка экрана результатов (#499) — отдельно.
 
 ## Прочие эталоны
 
