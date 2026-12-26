@@ -801,6 +801,22 @@ fn the_interface_rows_edit_their_settings() {
     assert_eq!(s.results.layout, "builtin:from-style");
     rows.apply(&mut s, index(Row::ResultsLayout), RowValue::Choice(2));
     assert_eq!(s.results.layout, "builtin:slam");
+    // The player's own layouts follow the built-ins (ADR-0301).
+    assert_eq!(rows.results_layout_choice(&s), (3, 2));
+    let mut rows = rows;
+    rows.set_results_layouts(vec![("mine".into(), "Mine".into())]);
+    assert_eq!(rows.results_layout_choice(&s), (4, 2));
+    rows.apply(&mut s, index(Row::ResultsLayout), RowValue::Choice(3));
+    assert_eq!(s.results.layout, "mine");
+    assert_eq!(rows.results_layout_choice(&s), (4, 3));
+    // Back to SLAM from an own one, which also reads as SLAM's.
+    rows.apply(&mut s, index(Row::ResultsLayout), RowValue::Choice(2));
+    assert_eq!(s.results.layout, "builtin:slam");
+    // One that is gone shows as SLAM.
+    s.results.layout = "gone".into();
+    assert_eq!(rows.results_layout_choice(&s), (4, 2));
+    rows.apply(&mut s, index(Row::ResultsLayouts), RowValue::Choice(0));
+    s.results.layout = "builtin:slam".into();
     assert_eq!(s.general.results_toolbar, ResultsToolbar::Auto);
     rows.apply(&mut s, index(Row::ResultsToolbar), RowValue::Choice(2));
     assert_eq!(s.general.results_toolbar, ResultsToolbar::Hidden);

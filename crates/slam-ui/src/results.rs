@@ -20,6 +20,7 @@ pub mod misses;
 pub mod misses_view;
 pub mod parts;
 pub(crate) mod pen;
+pub mod picture;
 #[doc(hidden)]
 pub use pen::audit;
 mod placement;

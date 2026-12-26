@@ -1458,7 +1458,12 @@ fn from_table(mut table: Table) -> Loaded {
     cx.opt(&mut results, "results", "layout", &mut layout);
     use slam_ui::results::choice::ResultsChoice;
     match (layout, results_style.as_deref()) {
-        (Some(id), _) if ResultsChoice::from_id(&id).is_some() => settings.results.layout = id,
+        (Some(id), _)
+            if ResultsChoice::from_id(&id).is_some()
+                || crate::hud_layouts::LayoutId::parse(&id).is_some_and(|l| !l.is_builtin()) =>
+        {
+            settings.results.layout = id
+        }
         (Some(id), _) => cx.warn(format!(
             "results.layout: unknown layout \"{id}\", using the default"
         )),

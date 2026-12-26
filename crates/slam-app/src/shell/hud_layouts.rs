@@ -16,7 +16,7 @@ use slam_ui::settings_screen::SettingsInput;
 use super::{AppScreen, ScreenInput, ShellState, rows, settings_input};
 use crate::hud_layouts::sprites::SkinRef;
 use crate::hud_layouts::worker::{Reply, Request};
-use crate::hud_layouts::{LayoutEntry, LayoutId, unique_copy_name};
+use crate::hud_layouts::{LayoutEntry, LayoutId, Section, unique_copy_name};
 use crate::hud_preview::{Job, PreviewLink, Shown, Stand};
 use crate::loader::PlayOptions;
 
@@ -68,7 +68,7 @@ pub struct LayoutsSide {
     /// Lays the screen's texts out, in the language it was opened in.
     measure: Option<Box<HudMeasure>>,
     /// The open screen's layout. Boxed: the shell's state is moved about as it is built.
-    layout: Option<Box<ScreenLayout>>,
+    pub(super) layout: Option<Box<ScreenLayout>>,
     /// The elements of the lazer layout of the skin shown; `None` when it has none.
     skin_elements: Option<usize>,
     /// The skin the layouts are shown with, by its folder's name (`None`: the default one),
@@ -266,7 +266,14 @@ impl ShellState {
             return;
         };
         let [width, height] = self.size;
-        let layout = ScreenLayout::new(width, height, &self.theme, measure, screen.rows());
+        let layout = ScreenLayout::new(
+            width,
+            height,
+            &self.theme,
+            measure,
+            screen.rows(),
+            screen.results(),
+        );
         self.layouts.layout = Some(Box::new(layout));
     }
 
@@ -402,6 +409,17 @@ impl ShellState {
         {
             self.follow_music(now_ns);
         }
+        // The results layouts draw their pictures themselves (ADR-0301).
+        let results = match self.stack.top() {
+            AppScreen::HudLayouts(_) => self.results_layouts.shown,
+            AppScreen::HudEditor(_) => self.editor.section == Section::Results,
+            _ => false,
+        };
+        if results {
+            self.layouts.preview.clear();
+            self.layouts.preview_of = None;
+            return;
+        }
         if matches!(self.stack.top(), AppScreen::HudEditor(_)) {
             // The editor has the picture now; back here it is asked for anew.
             self.layouts.preview_of = None;
@@ -466,6 +484,7 @@ impl ShellState {
             return;
         }
         self.close_settings(now_ns);
+        self.results_layouts.shown = false;
         let mut screen = HudScreen::new(now_ns);
         screen.set_hold_ns((self.settings.gameplay.hold_to_confirm_ms * 1e6) as u64);
         let (rows, active) = self.layout_rows();
@@ -551,7 +570,7 @@ impl ShellState {
     }
 
     /// The name of a copy of `name`: "<name> (copy)", numbered when taken.
-    fn copy_name(&self, name: &str, taken: &[String]) -> String {
+    pub(super) fn copy_name(&self, name: &str, taken: &[String]) -> String {
         let format = |number: Option<u32>| -> String {
             let Some(l) = &self.localizer else {
                 return match number {
@@ -577,6 +596,9 @@ impl ShellState {
     }
 
     fn layouts_event(&mut self, event: ScreenEvent) -> Option<Nav<AppScreen>> {
+        if self.results_layouts.shown {
+            return self.results_layouts_event(event);
+        }
         self.ui_sounds.push(match event {
             ScreenEvent::Back => crate::menu_sounds::MenuSound::Back,
             _ => crate::menu_sounds::MenuSound::Click,
@@ -620,6 +642,7 @@ impl ShellState {
             }
             ScreenEvent::Edit(i) => {
                 let id = self.layouts.entries.get(i)?.id.clone();
+                self.editor.opening_results = false;
                 self.edit_layout(id);
             }
             ScreenEvent::Back => return Some(Nav::Pop),
@@ -771,7 +794,9 @@ impl ShellState {
                     self.show_layout_rows(None, now_ns);
                 }
                 Reply::Opened { id, skin, layout } => {
-                    self.open_editor(id, skin, *layout, now_ns);
+                    if !self.editor.opening_results {
+                        self.open_editor(id, skin, *layout, Section::Hud, now_ns);
+                    }
                 }
                 Reply::NotOpened => self.refuse_layout(Message::Failed),
                 Reply::Saved(saved) => self.editor_saved(saved),

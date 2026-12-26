@@ -74,6 +74,12 @@ pub struct HudScreenLabels {
     pub show_with_skin: String,
     /// The skin's row, the stable row, an own row.
     pub notes: [String; 3],
+    /// The title, the picture's caption and the built-in rows' note of the results layouts
+    /// (ADR-0301).
+    pub results_title: String,
+    pub results_preview: String,
+    pub results_note: String,
+    pub results_section: String,
     pub name_taken: String,
     pub name_empty: String,
     pub failed: String,
@@ -119,6 +125,10 @@ impl HudScreenLabels {
                 t("hud-layouts-note-stable"),
                 t("hud-layouts-note-own"),
             ],
+            results_title: t("results-layouts-title"),
+            results_preview: t("results-layouts-preview"),
+            results_note: t("results-layouts-note-builtin"),
+            results_section: t("results-layouts-section-builtin"),
             name_taken: t("hud-layouts-name-taken"),
             name_empty: t("hud-layouts-name-empty"),
             failed: t("hud-layouts-failed"),
@@ -345,6 +355,7 @@ impl ScreenLayout {
         theme: &Theme,
         measure: &mut HudMeasure,
         rows: &[LayoutRow],
+        results: bool,
     ) -> ScreenLayout {
         let s = mockup_scale(width, height, theme);
         let band = theme.toolbar_extent() * theme.scale(height);
@@ -359,7 +370,8 @@ impl ScreenLayout {
         let regular = theme.font_weight;
 
         // The header: the buttons beside the title, or under it.
-        texts.title = Some(single(ts, &l.title, face(30.0 * s, 700)));
+        let title = if results { &l.results_title } else { &l.title };
+        texts.title = Some(single(ts, title, face(30.0 * s, 700)));
         texts.buttons = [&l.new, &l.import, &l.export, &l.duplicate, &l.edit]
             .into_iter()
             .map(|t| single(ts, t, face(text(14.5) * s, 600)))
@@ -418,7 +430,12 @@ impl ScreenLayout {
         let column = card_w - (2.0 * CARD_PAD + THUMB[0] + THUMB_GAP) * s;
         let own_column = column - (ICON_BOX + ICON_GAP) * s;
         let widths_of = [column.max(1.0), own_column.max(1.0)];
-        texts.sections = [&l.section_skin, &l.section_own]
+        let builtin = if results {
+            &l.results_section
+        } else {
+            &l.section_skin
+        };
+        texts.sections = [builtin, &l.section_own]
             .into_iter()
             .map(|t| single(ts, &t.to_uppercase(), face(text(12.5) * s, 700)))
             .collect();
@@ -436,7 +453,12 @@ impl ScreenLayout {
             .into_iter()
             .map(|t| wrapped(ts, t, face(text(13.0) * s, 600), widths_of[1]))
             .collect();
-        let preview = single(ts, &l.preview, face(text(12.5) * s, 600));
+        let caption = if results {
+            &l.results_preview
+        } else {
+            &l.preview
+        };
+        let preview = single(ts, caption, face(text(12.5) * s, 600));
         let caption_room = right_w - (2.0 * 16.0 + 14.0) * s - preview.layout.width();
         texts.preview = Some(preview);
         texts.rows.clear();
@@ -535,8 +557,12 @@ impl ScreenLayout {
         let beside_w = right_x + right_w - pad - (activate_x + activate_w + pad);
         let note_below = beside_w < NOTE_BESIDE_MIN * s;
         let note_w = if note_below { inner_w } else { beside_w };
-        texts.notes = l
-            .notes
+        // The results layouts' built-ins are all edited in a copy.
+        let notes = match results {
+            true => [&l.results_note, &l.results_note, &l.notes[2]],
+            false => [&l.notes[0], &l.notes[1], &l.notes[2]],
+        };
+        texts.notes = notes
             .iter()
             .map(|t| wrapped(ts, t, face(text(13.0) * s, regular), note_w))
             .collect();

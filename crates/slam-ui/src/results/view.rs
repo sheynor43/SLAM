@@ -168,6 +168,8 @@ pub struct ResultsView {
     /// The screen B (ADR-0248) and its miss browser.
     board: BoardView,
     browser: BrowserView,
+    /// The `results` section of the player's own layout in use; `None`: SLAM's (ADR-0301).
+    section: Option<Arc<[crate::hud_layout::LayoutElement]>>,
 }
 
 impl std::fmt::Debug for ResultsView {
@@ -179,6 +181,19 @@ impl std::fmt::Debug for ResultsView {
 }
 
 impl ResultsView {
+    /// Takes the `results` section of the layout in use: the player's own, or `None` for
+    /// SLAM's (ADR-0301). Does not allocate.
+    pub fn set_section(&mut self, section: Option<&Arc<[crate::hud_layout::LayoutElement]>>) {
+        let same = match (&self.section, section) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.section = section.cloned();
+        }
+    }
+
     /// A view with the fonts of `registry`. Lays the static texts out once: call it off
     /// the hot paths.
     pub fn new(registry: Arc<FontRegistry>, theme: Theme, labels: &ResultsLabels) -> ResultsView {
@@ -189,6 +204,7 @@ impl ResultsView {
         let mut view = ResultsView {
             board,
             browser,
+            section: None,
             type_setter: Typesetter::new(registry, theme.font_weight),
             frame: Frame { width, height },
             layout: ResultsLayout::new(width, height, &theme),
@@ -874,7 +890,10 @@ impl ResultsView {
         let opacity = pose.opacity * shown;
         let theme = self.theme;
         let now = self.now_ns;
-        let layout = BoardLayout::new(width, height, &theme);
+        let layout = match &self.section {
+            Some(section) => BoardLayout::from_section(section, width, height, &theme),
+            None => BoardLayout::new(width, height, &theme),
+        };
         let entrance = match snapshot.since_ns {
             Some(since) => Entrance::at(since, now, snapshot.skipped, snapshot.viewed, &theme),
             None => Entrance::DONE,

@@ -307,6 +307,16 @@ impl ShellState {
         let [width, height] = self.size;
         self.results_layout =
             ResultsLayout::new_for(width, height, &self.theme, self.ranking_art.as_ref());
+        // The player's own layout places the parts its way (ADR-0301).
+        if let (Some(section), Some(_)) = (&self.results_layouts.active, &self.results_layout.board)
+        {
+            self.results_layout.board = Some(slam_ui::results::parts::BoardLayout::from_section(
+                section,
+                width,
+                height,
+                &self.theme,
+            ));
+        }
     }
 
     /// Turns the old setting's choice into what it showed once a skin is loaded

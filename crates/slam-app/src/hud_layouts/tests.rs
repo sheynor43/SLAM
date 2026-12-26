@@ -46,6 +46,81 @@ fn duplicating_a_builtin_makes_an_editable_copy() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+fn results_store(tag: &str) -> (LayoutStore, PathBuf) {
+    let (_, root) = temp_store(tag);
+    (LayoutStore::results(root.join("results-layouts")), root)
+}
+
+#[test]
+fn the_results_store_lists_its_own_builtins() {
+    let (store, root) = results_store("results-list");
+    let ids: Vec<_> = store
+        .list()
+        .iter()
+        .map(|e| e.id.as_str().to_owned())
+        .collect();
+    assert_eq!(ids, ["builtin:stable", "builtin:skin", "builtin:slam"]);
+    // Each is made of SLAM's parts for now (ADR-0301).
+    let slam = store.load(&id("builtin:slam")).unwrap();
+    assert!(slam.gameplay.is_empty());
+    assert_eq!(slam.results.len(), 13);
+    assert_eq!(
+        store.load(&id("builtin:stable")).unwrap().results,
+        slam.results
+    );
+    assert!(store.save(&id("builtin:slam"), &slam).is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_results_layout_is_copied_saved_and_listed_apart_from_the_huds() {
+    let (store, root) = results_store("results-copy");
+    let new = store.duplicate(&id("builtin:slam"), "My screen").unwrap();
+    assert_eq!(new.as_str(), "my-screen");
+    let mut layout = store.load(&new).unwrap();
+    assert_eq!(layout.name, "My screen");
+    layout.results.truncate(3);
+    store.save(&new, &layout).unwrap();
+    assert_eq!(store.load(&new).unwrap().results.len(), 3);
+    let list = store.list();
+    assert_eq!(list.len(), 4);
+    assert!(!list[3].builtin);
+    // The HUD's store keeps another folder.
+    let hud = LayoutStore::new(root.join("hud-layouts"));
+    assert!(hud.list().iter().all(|e| e.builtin));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_editor_saves_a_results_section_through_the_thread() {
+    use super::worker::{Reply, Request, Save, Saved, handle};
+    let (store, root) = results_store("results-save");
+    let elements = results_builtin(ResultsChoice::Slam).results[..2].to_vec();
+    let reply = handle(
+        &store,
+        Request::Save(Save::NewLayout {
+            from: id("builtin:slam"),
+            name: "Two".into(),
+            elements: elements.clone(),
+            skin: Default::default(),
+            folders: Vec::new(),
+        }),
+    );
+    let Reply::Saved(Saved::Layout {
+        id: new,
+        elements: saved,
+        ..
+    }) = reply
+    else {
+        panic!("{reply:?}");
+    };
+    assert_eq!(saved, elements);
+    let layout = store.load(&new).unwrap();
+    assert_eq!(layout.results, elements);
+    assert!(layout.gameplay.is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn duplicating_twice_suffixes_the_id() {
     let (store, root) = temp_store("twice");

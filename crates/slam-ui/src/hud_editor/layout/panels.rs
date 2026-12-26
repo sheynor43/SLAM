@@ -6,7 +6,7 @@ use slam_text::Icon;
 use super::{
     Build, COMPONENT, EditorLayout, LEFT_W, Layer, PLAY_H, Paint, TOOLS_H, TOOLS_TOP, TOP_H, rect,
 };
-use crate::hud_editor::catalogue::{CATALOGUE, Control, Group, Sample, Setting, settings_of};
+use crate::hud_editor::catalogue::{CATALOGUE, Control, Sample, Setting, settings_of};
 use crate::hud_editor::{FieldId, Id, Num, Picked, Snapshot, component_name_key};
 use crate::hud_layout::LayoutElement;
 use crate::menu::Rect;
@@ -206,8 +206,12 @@ pub(super) fn middle(
     let canvas = layout.canvas_shown;
     let bar = rect(x0, canvas.y + canvas.height + 14.0 * s, x1 - x0, PLAY_H * s);
     b.fill(bar, t.bg[1], 12.0);
+    // The results screen has no play to move through (ADR-0301).
+    let timeline = snapshot.kind == super::super::EditorKind::Hud;
     let play = rect(bar.x + 8.0 * s, bar.y + 8.0 * s, 36.0 * s, 36.0 * s);
-    b.button(play, Id::Play, faded(t.bg[2], 0.0), 9.0);
+    if timeline {
+        b.button(play, Id::Play, faded(t.bg[2], 0.0), 9.0);
+    }
     layout.play = play;
     let mid = bar.y + bar.height / 2.0;
     layout.time_at = [play.x + play.width + 36.0 * s, mid];
@@ -219,7 +223,9 @@ pub(super) fn middle(
         (bar.x + bar.width - 72.0 * s - from).max(1.0),
         20.0 * s,
     );
-    b.push(layout.seek, Id::Seek, Paint::Area);
+    if timeline {
+        b.push(layout.seek, Id::Seek, Paint::Area);
+    }
     if t.hotkey_hints {
         hints(b, bar);
     }
@@ -398,11 +404,12 @@ fn components(b: &mut Build<'_>, snapshot: &Snapshot, [x, mut y, w]: [f32; 3]) -
     let needle = snapshot.search.trim().to_lowercase();
     let mut any = false;
     let mut wave = 0u8;
-    for group in Group::ALL {
+    for &group in snapshot.kind.groups() {
         let shown: Vec<usize> = (0..CATALOGUE.len())
             .filter(|&i| {
                 let c = &CATALOGUE[i];
                 c.group == group
+                    && snapshot.kind.offers(c)
                     && (needle.is_empty()
                         || b.l.t(c.name_key).to_lowercase().contains(&needle)
                         || b.l.t(c.detail_key).to_lowercase().contains(&needle))

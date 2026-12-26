@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use slam_play::hud::{SPRITE_NAME, is_sprite};
 use slam_ui::hud_layout::{self, Builtin, HudLayout, LAYOUT_VERSION, LayoutElement, LayoutError};
+use slam_ui::results::choice::ResultsChoice;
 
 use crate::settings::Dirs;
 
@@ -32,7 +33,7 @@ pub struct LayoutId(String);
 
 impl LayoutId {
     pub fn parse(s: &str) -> Option<LayoutId> {
-        if Builtin::from_id(s).is_some() {
+        if is_builtin_id(s) {
             return Some(LayoutId(s.to_owned()));
         }
         let ok = !s.is_empty()
@@ -43,7 +44,7 @@ impl LayoutId {
     }
 
     pub fn is_builtin(&self) -> bool {
-        Builtin::from_id(&self.0).is_some()
+        is_builtin_id(&self.0)
     }
 
     pub fn as_str(&self) -> &str {
@@ -53,6 +54,57 @@ impl LayoutId {
     pub(crate) fn builtin(&self) -> Option<Builtin> {
         Builtin::from_id(&self.0)
     }
+}
+
+/// A built-in id of either kind of layout: the HUD's or the results screen's (ADR-0301).
+fn is_builtin_id(s: &str) -> bool {
+    Builtin::from_id(s).is_some() || ResultsChoice::OFFERED.iter().any(|c| c.id() == s)
+}
+
+/// Which section of a layout file a store keeps (ADR-0301): the HUD's `gameplay`, or the
+/// results screen's `results`, each in a folder of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Section {
+    #[default]
+    Hud,
+    Results,
+}
+
+impl Section {
+    pub fn elements(self, layout: &HudLayout) -> &Vec<LayoutElement> {
+        match self {
+            Section::Hud => &layout.gameplay,
+            Section::Results => &layout.results,
+        }
+    }
+
+    pub fn elements_mut(self, layout: &mut HudLayout) -> &mut Vec<LayoutElement> {
+        match self {
+            Section::Hud => &mut layout.gameplay,
+            Section::Results => &mut layout.results,
+        }
+    }
+}
+
+/// The built-in results layout `choice` (ADR-0301). Until the skins' own results
+/// components are drawn, each starts from the parts of "SLAM".
+pub fn results_builtin(choice: ResultsChoice) -> HudLayout {
+    let mut layout = HudLayout {
+        version: LAYOUT_VERSION,
+        name: match choice {
+            ResultsChoice::Stable => "stable",
+            ResultsChoice::Skin | ResultsChoice::FromStyle => "skin",
+            ResultsChoice::Slam => "SLAM",
+        }
+        .to_owned(),
+        gameplay: Vec::new(),
+        pause: Vec::new(),
+        results: Vec::new(),
+        extra: Default::default(),
+    };
+    layout.results =
+        slam_ui::results::parts::builtin_section(1920.0, 1080.0, &slam_ui::theme::Theme::default());
+    layout
 }
 
 impl fmt::Display for LayoutId {
@@ -135,6 +187,7 @@ pub struct LayoutStore {
     skin: Option<PathBuf>,
     /// The skin whose sprites a copy of a built-in layout takes along.
     sprites_from: Option<sprites::SkinRef>,
+    section: Section,
 }
 
 /// The built-in layout `builtin`; [`Builtin::Skin`] is read from the skin folder `skin`, and
@@ -172,7 +225,20 @@ impl LayoutStore {
             root,
             skin: None,
             sprites_from: None,
+            section: Section::Hud,
         }
+    }
+
+    /// The store of results layouts in `root` (ADR-0301).
+    pub fn results(root: PathBuf) -> Self {
+        Self {
+            section: Section::Results,
+            ..Self::new(root)
+        }
+    }
+
+    pub fn section(&self) -> Section {
+        self.section
     }
 
     /// The same store with [`Builtin::Skin`] read from the skin in `skin` (ADR-0252).
@@ -181,6 +247,7 @@ impl LayoutStore {
             root: self.root.clone(),
             skin,
             sprites_from: None,
+            section: self.section,
         }
     }
 
@@ -197,6 +264,11 @@ impl LayoutStore {
         Self::new(dirs.hud_layouts())
     }
 
+    /// The results layouts in the data folder (ADR-0301).
+    pub fn results_in_data_dir(dirs: &Dirs) -> Self {
+        Self::results(dirs.results_layouts())
+    }
+
     fn dir(&self, id: &LayoutId) -> PathBuf {
         self.root.join(id.as_str())
     }
@@ -207,15 +279,26 @@ impl LayoutStore {
 
     /// Builtins first, then user layouts by name (case-insensitive) and id.
     pub fn list(&self) -> Vec<LayoutEntry> {
-        let mut out: Vec<LayoutEntry> = Builtin::ALL
-            .iter()
-            .map(|b| LayoutEntry {
-                id: LayoutId(b.id().to_owned()),
-                name: b.layout().name,
-                builtin: true,
-                independent: false,
-            })
-            .collect();
+        let mut out: Vec<LayoutEntry> = match self.section {
+            Section::Hud => Builtin::ALL
+                .iter()
+                .map(|b| LayoutEntry {
+                    id: LayoutId(b.id().to_owned()),
+                    name: b.layout().name,
+                    builtin: true,
+                    independent: false,
+                })
+                .collect(),
+            Section::Results => ResultsChoice::OFFERED
+                .iter()
+                .map(|&c| LayoutEntry {
+                    id: LayoutId(c.id().to_owned()),
+                    name: results_builtin(c).name,
+                    builtin: true,
+                    independent: false,
+                })
+                .collect(),
+        };
         let Ok(read) = std::fs::read_dir(&self.root) else {
             return out;
         };
@@ -243,7 +326,7 @@ impl LayoutStore {
             match self.read_user(&id) {
                 Ok(layout) => users.push(LayoutEntry {
                     id,
-                    independent: sprites::independent(&layout.gameplay),
+                    independent: sprites::independent(self.section.elements(&layout)),
                     name: layout.name,
                     builtin: false,
                 }),
@@ -267,6 +350,12 @@ impl LayoutStore {
     }
 
     pub fn load(&self, id: &LayoutId) -> Result<HudLayout> {
+        if self.section == Section::Results {
+            return match ResultsChoice::from_id(id.as_str()) {
+                Some(choice) if id.is_builtin() => Ok(results_builtin(choice)),
+                _ => self.read_user(id),
+            };
+        }
         match id.builtin() {
             Some(b) => Ok(builtin_layout(b, self.skin.as_deref())),
             None => self.read_user(id),
@@ -342,7 +431,7 @@ impl LayoutStore {
         } else {
             // The names stay: undo and the clipboard hold them too.
             Self::copy_folders(&self.staged_dir(), &own, folders, false)?;
-            for element in &mut layout.gameplay {
+            for element in self.section.elements_mut(layout) {
                 if element
                     .sprite
                     .as_ref()
@@ -355,7 +444,7 @@ impl LayoutStore {
         if from.is_builtin()
             && let Some(skin) = &self.sprites_from
         {
-            sprites::copy(&mut layout.gameplay, skin, &own)?;
+            sprites::copy(self.section.elements_mut(layout), skin, &own)?;
         }
         write_atomic(
             &dir.join(LAYOUT_FILE),

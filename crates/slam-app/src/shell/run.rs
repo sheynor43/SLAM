@@ -283,6 +283,7 @@ pub(super) fn run_with<B: render::Backend>(
         builder: builder_view,
         hud_layouts: hud_layouts_view,
         hud_editor: hud_editor_view,
+        results_picture,
         ..
     } = language::interface_views(&registry, theme, &localizer, state.rows(), &settings);
     // Its first showing would otherwise lay out and grow its lines in a frame (ADR-0145).
@@ -471,6 +472,28 @@ pub(super) fn run_with<B: render::Backend>(
                 }
                 Err(e) => {
                     tracing::warn!("HUD layouts: cannot start the thread: {e}");
+                    None
+                }
+            }
+        }
+        None => None,
+    };
+    // The results layouts' thread (ADR-0301), as the HUD's.
+    let results_layout_views = match Dirs::detect() {
+        Some(dirs) => {
+            let (registry, localizer) = (Arc::clone(&registry), Arc::clone(&localizer));
+            let dropdown: crate::hud_layouts::worker::LayoutDropdown = Box::new(move |own| {
+                let options = rows::results_layout_options(&localizer, own);
+                DropdownView::new(Arc::clone(&registry), theme, &options)
+            });
+            let store = crate::hud_layouts::LayoutStore::results_in_data_dir(&dirs);
+            match crate::hud_layouts::worker::LayoutsLink::spawn(store.clone(), dropdown) {
+                Ok((link, views)) => {
+                    state = state.with_results_layouts(link, store);
+                    Some(views)
+                }
+                Err(e) => {
+                    tracing::warn!("results layouts: cannot start the thread: {e}");
                     None
                 }
             }
@@ -1002,8 +1025,11 @@ pub(super) fn run_with<B: render::Backend>(
         builder: builder_view,
         hud_layouts: hud_layouts_view,
         hud_editor: hud_editor_view,
+        results_picture,
+        results_sample: None,
         hud_pictures,
         layout_views,
+        results_layout_views,
         builder_textures: crate::skin_builder::BuilderTextures::new(builder_uploads, builder_shown),
         profile_views,
         languages: language_views,

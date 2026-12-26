@@ -51,6 +51,8 @@ pub struct InterfaceViews {
     /// The HUD layouts screen (ADR-0195).
     pub hud_layouts: slam_ui::hud_screen::HudScreenView,
     pub hud_editor: slam_ui::hud_editor::EditorView,
+    /// The results layouts' pictures (ADR-0301).
+    pub results_picture: slam_ui::results::picture::BoardPicture,
     /// The theme they were laid out with: the draw side's from the swap on.
     pub theme: Theme,
     /// The switch ([`AppliedLanguage::switches`]) they were laid out for.
@@ -381,6 +383,11 @@ pub fn interface_views(
             Arc::clone(registry),
             theme,
             &slam_ui::hud_editor::EditorLabels::from_localizer(localizer),
+        ),
+        results_picture: slam_ui::results::picture::BoardPicture::new(
+            Arc::clone(registry),
+            theme,
+            board_labels(localizer),
         ),
         theme,
         switch: 0,

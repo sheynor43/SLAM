@@ -76,7 +76,7 @@ pub(super) fn results_toolbar_key(mode: ResultsToolbar) -> &'static str {
     }
 }
 
-pub(super) fn results_layout_key(choice: ResultsChoice) -> &'static str {
+pub fn results_layout_key(choice: ResultsChoice) -> &'static str {
     match choice {
         ResultsChoice::Stable => "settings-option-results-layout-stable",
         ResultsChoice::Skin | ResultsChoice::FromStyle => "settings-option-results-layout-skin",
