@@ -624,12 +624,16 @@ impl ShellState {
         select: Option<LayoutId>,
         now_ns: u64,
     ) {
-        // A deleted layout in use is replaced by SLAM.
-        if let Some(gone) = self.results_layouts.deleting.take() {
+        // A deleted layout in use is replaced by SLAM, once a list without it comes: an
+        // answer to an earlier request may still come first.
+        let deleted = self
+            .results_layouts
+            .deleting
+            .as_ref()
+            .is_some_and(|gone| !entries.iter().any(|e| e.id == *gone));
+        if deleted && let Some(gone) = self.results_layouts.deleting.take() {
             self.results_layouts.known.remove(&gone);
-            if !entries.iter().any(|e| e.id == gone)
-                && self.settings.results.layout == gone.as_str()
-            {
+            if self.settings.results.layout == gone.as_str() {
                 self.set_results_layout(SLAM);
             }
         }
