@@ -40,6 +40,7 @@ pub mod ranking_skin;
 pub mod replay_stats;
 pub mod replays;
 pub mod results_detail;
+pub mod results_images;
 pub mod reveal;
 pub mod scores;
 pub mod screen_scaling;

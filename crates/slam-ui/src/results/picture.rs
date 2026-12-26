@@ -12,6 +12,7 @@ use slam_text::{FontRegistry, GlyphCache};
 use super::ResultsData;
 use super::board::{Entrance, ResultsDetail};
 use super::board_view::{BoardLabels, BoardMotion, BoardView};
+use super::images::ImageFrames;
 use super::parts::{BoardLayout, Part};
 use super::pen::Pen;
 use crate::hud_layout::LayoutElement;
@@ -88,6 +89,7 @@ impl BoardPicture {
         rect: &Rect,
         section: &[LayoutElement],
         sample: &Sample,
+        images: &ImageFrames,
         alpha: f32,
     ) {
         if alpha <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 {
@@ -109,6 +111,7 @@ impl BoardPicture {
             0.0,
             alpha,
             Stage::Rest,
+            images,
         );
         let map = Affine::about([0.0, 0.0], 1.0, 0.0, [rect.x, rect.y]);
         shapes.transform_from(first.0, &map, [1.0; 4]);

@@ -13,6 +13,7 @@ use super::board::{
     BarButton, Card, FOOTER_BUTTON, FOOTER_GAP, FOOTER_HEIGHT, FOOTER_PAD, FOOTER_WIDTHS,
     MISS_ROWS, toolbar_band,
 };
+use super::images::{MAX_IMAGES, PlacedImage};
 use crate::hud_layout::{Anchor, ComponentKind, LayoutElement, unit_scale};
 use crate::menu::Rect;
 use crate::theme::Theme;
@@ -380,6 +381,8 @@ pub struct BoardLayout {
     pub scale: f32,
     parts: [PlacedPart; MAX_PARTS],
     len: usize,
+    /// The player's own images, in the section's order (ADR-0302).
+    images: [Option<PlacedImage>; MAX_IMAGES],
     /// The window.
     pub size: [f32; 2],
 }
@@ -410,9 +413,15 @@ impl BoardLayout {
         theme: &Theme,
     ) -> BoardLayout {
         let mut layout = BoardLayout::empty(width, height);
+        let mut images = 0;
         for (i, e) in section.iter().enumerate() {
             if let Some(p) = Placement::of(e) {
                 layout.place(&p, theme, Some(i));
+            } else if images < MAX_IMAGES
+                && let Some(image) = PlacedImage::of(i, layout.len, e)
+            {
+                layout.images[images] = Some(image);
+                images += 1;
             }
         }
         layout
@@ -432,8 +441,22 @@ impl BoardLayout {
             scale: unit(width, height) / MOCKUP_PER_UNIT,
             parts: [blank; MAX_PARTS],
             len: 0,
+            images: [None; MAX_IMAGES],
             size: [width, height],
         }
+    }
+
+    /// The player's own images of the section, in its order (ADR-0302).
+    pub fn images(&self) -> impl Iterator<Item = &PlacedImage> {
+        self.images.iter().flatten()
+    }
+
+    /// The box in its own pixels and the map to the window's of `image`, an image `size`
+    /// pixels big, at the interface scale `k`.
+    pub fn image_place(&self, image: &PlacedImage, size: [f32; 2], k: f32) -> ([f32; 2], Affine) {
+        let own = PlacedImage::own_size(size, self.scale);
+        let [width, height] = self.size;
+        (own, image.map(width, height, unit(width, height), own, k))
     }
 
     /// Adds `p` if it places a part not placed yet.

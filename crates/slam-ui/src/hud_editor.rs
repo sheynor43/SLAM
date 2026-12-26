@@ -26,7 +26,9 @@ mod layout;
 mod menus;
 mod view;
 
-pub use catalogue::{CATALOGUE, Component, Group, component_name_key, component_of, palette};
+pub use catalogue::{
+    CATALOGUE, Component, Group, component_name_key, component_of, is_image, palette,
+};
 pub use document::{Align, Canvas, Document, Drawn, Guide};
 pub use labels::EditorLabels;
 pub use layout::{EditorLayout, EditorMeasure};
@@ -60,8 +62,8 @@ impl EditorKind {
     pub fn groups(self) -> &'static [Group] {
         match self {
             EditorKind::Hud => &Group::ALL,
-            // Images and shapes come to the results screen later (ADR-0301).
-            EditorKind::Results => &[Group::Results],
+            // Of the shapes, the player's own images (ADR-0302).
+            EditorKind::Results => &[Group::Results, Group::Shapes],
         }
     }
 

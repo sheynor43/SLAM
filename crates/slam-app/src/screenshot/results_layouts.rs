@@ -17,6 +17,7 @@ use slam_ui::hud_screen::{Badge, HudFrame, HudScreen, HudScreenView, LayoutRow, 
 use slam_ui::i18n::Localizer;
 use slam_ui::menu::Rect;
 use slam_ui::results::board::Card;
+use slam_ui::results::images::ImageFrames;
 use slam_ui::results::parts::{BoardLayout, Part, builtin_section};
 use slam_ui::results::picture::{BoardPicture, Painter, Sample};
 use slam_ui::results::{Results, ResultsSnapshot, ResultsView};
@@ -34,8 +35,46 @@ use crate::shell::language::interface_views;
 /// When the frames are drawn: the entrances are long over.
 const NOW_NS: u64 = 60_000_000_000;
 
+/// The size of the sticker of the frames, pixels.
+const STICKER: u32 = 220;
+
+/// The player's own picture of the frames: a round badge.
+fn sticker_image() -> slam_render::image::Image {
+    let size = STICKER;
+    let mut pixels = Vec::with_capacity((size * size * 4) as usize);
+    let c = size as f32 / 2.0;
+    for y in 0..size {
+        for x in 0..size {
+            let (dx, dy) = (x as f32 + 0.5 - c, y as f32 + 0.5 - c);
+            let r = (dx * dx + dy * dy).sqrt() / c;
+            let angle = dy.atan2(dx);
+            // Five points round the middle.
+            let star = 0.42 + 0.16 * (angle * 5.0 + 1.57).cos();
+            let (rgb, a) = if r > 1.0 {
+                ([0.0, 0.0, 0.0], 0.0)
+            } else if r > 0.9 {
+                ([1.0, 1.0, 1.0], 1.0)
+            } else if r < star {
+                ([1.0, 0.86, 0.35], 1.0)
+            } else {
+                let t = (dy / c + 1.0) / 2.0;
+                ([0.62 + 0.3 * t, 0.36 - 0.1 * t, 0.98 - 0.25 * t], 1.0)
+            };
+            for v in rgb {
+                pixels.push((v * 255.0) as u8);
+            }
+            pixels.push((a * 255.0) as u8);
+        }
+    }
+    slam_render::image::Image {
+        size: Extent::new(size, size),
+        pixels,
+    }
+}
+
 /// The player's own layout of the frames: SLAM's parts with the left column moved to the
-/// right edge, the cards to the left, and the misses card turned a little.
+/// right edge, the cards to the left, the misses card turned a little, and a picture of
+/// the player's own over the column's corner.
 pub fn own_section(theme: &Theme) -> Vec<LayoutElement> {
     // Screen units of 1080 / 480 pixels: the column is 600 px wide, 40 px from the edge;
     // the cards start 18 px after it.
@@ -58,6 +97,18 @@ pub fn own_section(theme: &Theme) -> Vec<LayoutElement> {
             _ => e.position[0] += column,
         }
     }
+    let mut sticker = LayoutElement::new(
+        slam_ui::hud_layout::ComponentKind::Unknown("osu.Game.Skinning.SkinnableSprite".into()),
+        slam_ui::hud_layout::Anchor::BottomRight,
+        [-96.0, -92.0],
+    );
+    sticker.origin = slam_ui::hud_layout::Anchor::Centre;
+    sticker.rotation = -10.0;
+    sticker.sprite = Some("sticker".to_owned());
+    sticker
+        .properties
+        .insert(slam_play::hud::SPRITE_NAME.to_owned(), "sticker.png".into());
+    section.push(sticker);
     section
 }
 
@@ -124,6 +175,9 @@ enum Drawing {
 }
 
 struct State {
+    images: ImageFrames,
+    _requests: slam_render::upload::TextureRequests,
+    _uploads: slam_render::upload::TextureUploads,
     glyphs: GlyphCache,
     drawing: Drawing,
     picture: Box<BoardPicture>,
@@ -157,7 +211,8 @@ fn shoot(
     );
     let slam: Arc<[LayoutElement]> = builtin_section(1920.0, 1080.0, &theme).into();
     let own: Arc<[LayoutElement]> = own_section(&theme).into();
-    let drawing = match which {
+    let sticker = own.len() - 1;
+    let mut drawing = match which {
         Which::Screen => {
             let row = |name: String, note: &str, badge, builtin| LayoutRow {
                 name,
@@ -245,6 +300,18 @@ fn shoot(
                     accuracy = Some(part.map.apply([part.size[0] / 2.0, part.size[1] / 2.0]));
                 }
             }
+            for image in board.images() {
+                let size = [STICKER as f32, STICKER as f32];
+                let (own_px, map) = board.image_place(image, size, theme.ui_scale);
+                let origin = own[image.element].origin.fraction();
+                screen.set_drawn(
+                    image.element,
+                    Drawn {
+                        size: own_px,
+                        origin: map.apply([origin[0] * own_px[0], origin[1] * own_px[1]]),
+                    },
+                );
+            }
             // The accuracy part picked by a click.
             let rect = layout.canvas_settled();
             if let Some([x, y]) = accuracy {
@@ -287,7 +354,46 @@ fn shoot(
             }
         }
     };
+    // The sticker, uploaded before the frame.
+    let config = slam_render::upload::TextureLoaderConfig {
+        max_textures: 4,
+        ..slam_render::upload::TextureLoaderConfig::new(device.limits())
+    };
+    let (mut requests, mut uploads) =
+        slam_render::upload::texture_loader(&config).map_err(|e| e.to_string())?;
+    let handle = requests
+        .load_pixels(
+            sticker_image(),
+            slam_render::upload::TextureKind::Standalone,
+        )
+        .map_err(|e| format!("{:?}", e.reason))?;
+    let deadline = std::time::Instant::now() + super::LOAD_TIMEOUT;
+    let region = loop {
+        uploads.process(device, &mut gpu.textures);
+        if let slam_render::upload::TextureState::Ready(region) = uploads.get(handle) {
+            break region;
+        }
+        if std::time::Instant::now() > deadline {
+            return Err("the sticker did not load".to_owned());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    };
+    let mut images = ImageFrames::default();
+    images.push(
+        sticker,
+        slam_ui::results::images::ImageFrame {
+            texture: region.texture,
+            uv: region.uv,
+            size: [STICKER as f32, STICKER as f32],
+        },
+    );
+    if let Drawing::Results { view, .. } = &mut drawing {
+        view.set_images(&images);
+    }
     let mut state = State {
+        images,
+        _requests: requests,
+        _uploads: uploads,
         glyphs: glyph_atlas(registry, &GlyphAtlasConfig::new(device.limits()))
             .map_err(|e| e.to_string())?,
         drawing,
@@ -314,7 +420,7 @@ impl State {
         self.shapes.clear();
         self.text.clear();
         let white = gpu.white;
-        let (picture, sample) = (&mut self.picture, &self.sample);
+        let (picture, sample, images) = (&mut self.picture, &self.sample, &self.images);
         let split = match &mut self.drawing {
             Drawing::Screen {
                 view,
@@ -322,6 +428,7 @@ impl State {
                 pictures,
                 selected,
             } => {
+                let none = ImageFrames::default();
                 let mut paint = |shapes: &mut ShapeBatch,
                                  text: &mut SpriteBatch,
                                  glyphs: &mut GlyphCache,
@@ -336,6 +443,7 @@ impl State {
                         &rect,
                         &pictures[*selected],
                         sample,
+                        if *selected == 3 { images } else { &none },
                         alpha,
                     ),
                     Some(i) => {
@@ -366,7 +474,9 @@ impl State {
                                  rect: Rect,
                                  alpha: f32,
                                  _: Option<usize>| {
-                    picture.push(shapes, text, glyphs, white, &rect, board, sample, alpha);
+                    picture.push(
+                        shapes, text, glyphs, white, &rect, board, sample, images, alpha,
+                    );
                 };
                 let painter: &mut Painter<'_> = &mut paint;
                 view.push(

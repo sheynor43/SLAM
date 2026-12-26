@@ -12,8 +12,14 @@ use slam_ui::results::choice::ResultsChoice;
 use slam_ui::screen::Nav;
 
 use super::{AppScreen, ShellState, rows};
+use std::path::{Path, PathBuf};
+
 use crate::hud_layouts::worker::{LayoutsLink, Reply, Request};
 use crate::hud_layouts::{LayoutEntry, LayoutId, LayoutStore, Section, results_builtin};
+use crate::results_images::{ResultsImagesLink, SectionImages, image_file};
+
+/// A section shown and the folder of its sprites, if it has its own.
+type ShownSection = (Option<Arc<[LayoutElement]>>, Option<PathBuf>);
 
 /// The layout a new one copies, and the one the settings fall back to when theirs goes.
 const SLAM: &str = "builtin:slam";
@@ -23,6 +29,8 @@ const SLAM: &str = "builtin:slam";
 #[derive(Debug, Default)]
 pub struct ResultsPictures {
     pub selected: Option<Arc<[LayoutElement]>>,
+    /// The own images of the selected one (ADR-0302).
+    pub selected_images: Option<SectionImages>,
     pub rows: Vec<Option<Arc<[LayoutElement]>>>,
 }
 
@@ -47,7 +55,27 @@ pub struct ResultsSide {
     reads: u64,
     /// The section of the player's own layout in use, for the results screen.
     pub(super) active: Option<Arc<[LayoutElement]>>,
+    /// The thread of the own images (ADR-0302).
+    pub(super) images: Option<ResultsImagesLink>,
+    /// The files the shown layouts' images are in, as last asked for.
+    wanted: Vec<(Arc<Path>, f32)>,
+    /// What the image lists were made of: the sections shown and the images in.
+    images_of: Option<ImagesOf>,
+    /// The own images of the section in use, of the edited one and of the selected one.
+    pub(super) active_images: Option<SectionImages>,
+    pub(super) editor_images: Option<SectionImages>,
+    picture_images: Option<SectionImages>,
 }
+
+/// What the image lists were made of.
+#[derive(Clone, PartialEq)]
+struct ImagesOf {
+    sections: [Option<(*const LayoutElement, usize)>; 3],
+    revision: u64,
+}
+
+// The pointers are only compared, never read.
+unsafe impl Send for ImagesOf {}
 
 impl std::fmt::Debug for ResultsSide {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -100,11 +128,41 @@ impl ResultsSide {
     pub(super) fn pictures(&self) -> Option<Arc<ResultsPictures>> {
         self.shown.then(|| self.pictures.clone()).flatten()
     }
+
+    /// The `seq` the frame of the images' last tick must carry.
+    pub(super) fn images_seq(&self) -> u32 {
+        self.images.as_ref().map_or(0, ResultsImagesLink::seq)
+    }
+}
+
+/// The images of `section`, whose sprites are in `sprites`, among those in.
+fn section_images(
+    link: &ResultsImagesLink,
+    section: Option<&Arc<[LayoutElement]>>,
+    sprites: Option<&Path>,
+) -> Option<SectionImages> {
+    let (section, sprites) = (section?, sprites?);
+    let images: Vec<_> = section
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| {
+            let (path, _) = image_file(sprites, e)?;
+            Some((i, link.get(&path)?.clone()))
+        })
+        .take(slam_ui::results::images::MAX_IMAGES)
+        .collect();
+    (!images.is_empty()).then(|| images.into())
 }
 
 impl ShellState {
     /// A shell whose results layouts thread is `link`, on `store` (ADR-0301); asks it for
     /// the list at once.
+    /// A shell whose results layouts' own images come through `link` (ADR-0302).
+    pub fn with_results_images(mut self, link: ResultsImagesLink) -> ShellState {
+        self.results_layouts.images = Some(link);
+        self
+    }
+
     pub fn with_results_layouts(mut self, link: LayoutsLink, store: LayoutStore) -> ShellState {
         link.send(Request::List);
         self.results_layouts.link = Some(link);
@@ -414,6 +472,93 @@ impl ShellState {
         }
         self.follow_results_active();
         self.follow_results_pictures();
+        self.follow_results_images();
+    }
+
+    /// Where the sprites of the three sections shown are: the one in use, the edited one
+    /// and the selected one.
+    fn shown_sections(&self) -> [ShownSection; 3] {
+        let side = &self.results_layouts;
+        let store = side.store.as_ref();
+        let settings = self.live_settings();
+        let active = settings
+            .results
+            .is_own()
+            .then(|| LayoutId::parse(&settings.results.layout))
+            .flatten();
+        let edited = (self.editor.section == Section::Results)
+            .then(|| self.editor.edited_id())
+            .flatten();
+        let selected = match (side.shown, self.stack.top()) {
+            (true, AppScreen::HudLayouts(screen)) => side.entries.get(screen.selected()),
+            _ => None,
+        };
+        [
+            (
+                side.active.clone(),
+                store
+                    .zip(active.as_ref())
+                    .and_then(|(s, id)| s.sprites_dir(id)),
+            ),
+            (
+                self.edited_board(),
+                store.zip(edited.as_ref()).map(|(s, id)| s.edit_dir(id)),
+            ),
+            (
+                side.pictures.as_ref().and_then(|p| p.selected.clone()),
+                store.zip(selected).and_then(|(s, e)| s.sprites_dir(&e.id)),
+            ),
+        ]
+    }
+
+    /// Keeps the images of the sections shown coming in and the lists of them current.
+    /// Allocates only when a section or the images in change.
+    fn follow_results_images(&mut self) {
+        if self.results_layouts.images.is_none() {
+            return;
+        }
+        let sections = self.shown_sections();
+        let wanted: Vec<(Arc<Path>, f32)> = sections
+            .iter()
+            .filter_map(|(section, dir)| Some((section.as_ref()?, dir.as_deref()?)))
+            .flat_map(|(section, dir)| section.iter().filter_map(|e| image_file(dir, e)))
+            .collect();
+        let side = &mut self.results_layouts;
+        if side.wanted != wanted {
+            side.wanted = wanted;
+        }
+        let Some(link) = side.images.as_mut() else {
+            return;
+        };
+        link.tick(&side.wanted);
+        let of = ImagesOf {
+            sections: sections
+                .each_ref()
+                .map(|(s, _)| s.as_ref().map(|s| (s.as_ptr(), s.len()))),
+            revision: link.revision(),
+        };
+        if side.images_of.as_ref() == Some(&of) {
+            return;
+        }
+        side.images_of = Some(of);
+        let [active, edited, selected] = sections
+            .each_ref()
+            .map(|(s, dir)| section_images(link, s.as_ref(), dir.as_deref()));
+        side.active_images = active;
+        side.editor_images = edited;
+        side.picture_images = selected.clone();
+        if let Some(pictures) = &side.pictures
+            && pictures.selected_images.as_ref().map(Arc::as_ptr)
+                != selected.as_ref().map(Arc::as_ptr)
+        {
+            side.pictures = Some(Arc::new(ResultsPictures {
+                selected: pictures.selected.clone(),
+                selected_images: selected,
+                rows: pictures.rows.clone(),
+            }));
+        }
+        // The editor's boxes take the images' sizes.
+        self.editor.forget_placement();
     }
 
     /// Keeps the section of the player's own layout in use for the results screen.
@@ -462,8 +607,11 @@ impl ShellState {
             .collect();
         let pictures = ResultsPictures {
             selected: rows.get(selected).cloned().flatten(),
+            selected_images: None,
             rows,
         };
+        // The selected one's images are listed anew.
+        self.results_layouts.images_of = None;
         self.results_layouts.pictures = Some(Arc::new(pictures));
     }
 

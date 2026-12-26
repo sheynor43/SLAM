@@ -170,6 +170,8 @@ pub struct ResultsView {
     browser: BrowserView,
     /// The `results` section of the player's own layout in use; `None`: SLAM's (ADR-0301).
     section: Option<Arc<[crate::hud_layout::LayoutElement]>>,
+    /// The frames of the section's own images now (ADR-0302).
+    images: super::images::ImageFrames,
 }
 
 impl std::fmt::Debug for ResultsView {
@@ -194,6 +196,11 @@ impl ResultsView {
         }
     }
 
+    /// Takes the frames of the own images of the section in use now (ADR-0302).
+    pub fn set_images(&mut self, images: &super::images::ImageFrames) {
+        self.images = *images;
+    }
+
     /// A view with the fonts of `registry`. Lays the static texts out once: call it off
     /// the hot paths.
     pub fn new(registry: Arc<FontRegistry>, theme: Theme, labels: &ResultsLabels) -> ResultsView {
@@ -205,6 +212,7 @@ impl ResultsView {
             board,
             browser,
             section: None,
+            images: super::images::ImageFrames::default(),
             type_setter: Typesetter::new(registry, theme.font_weight),
             frame: Frame { width, height },
             layout: ResultsLayout::new(width, height, &theme),
@@ -919,6 +927,7 @@ impl ResultsView {
             if browsing { 0.0 } else { snapshot.notice(now) },
             opacity,
             pose.stage,
+            &self.images,
         );
         if lift != 0.0 {
             let map = Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, lift * height]);

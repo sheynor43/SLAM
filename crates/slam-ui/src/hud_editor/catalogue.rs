@@ -561,7 +561,8 @@ impl Component {
 
     /// Whether it is offered on the results screen besides its parts (ADR-0301).
     pub fn on_results(&self) -> bool {
-        false
+        // The player's own images (ADR-0302).
+        self.sample == Sample::Image
     }
 
     /// The lazer class or kind, as shown under the element's name.

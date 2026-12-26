@@ -109,3 +109,58 @@ fn a_skin_is_not_written_from_the_results_editor_yet() {
     assert!(!root.join("Skins").exists());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A 4x2 GIF of two frames.
+fn gif_file(path: &std::path::Path) {
+    let palette = [255, 0, 0, 0, 255, 0];
+    let mut out = Vec::new();
+    {
+        let mut encoder = gif::Encoder::new(&mut out, 4, 2, &palette).unwrap();
+        for i in 0..2u8 {
+            let frame = gif::Frame {
+                width: 4,
+                height: 2,
+                delay: 10,
+                buffer: std::borrow::Cow::Owned(vec![i; 8]),
+                ..gif::Frame::default()
+            };
+            encoder.write_frame(&frame).unwrap();
+        }
+    }
+    std::fs::write(path, out).unwrap();
+}
+
+#[test]
+fn a_gif_dropped_on_the_results_editor_comes_in_and_gets_its_box() {
+    let (s, root) = shell("gif");
+    let limits = slam_render::Limits {
+        max_texture_size: 4096,
+        max_uniform_block_size: 16384,
+        max_uniform_buffer_slots: 12,
+        max_texture_slots: 16,
+    };
+    let config = slam_render::upload::TextureLoaderConfig::new(limits);
+    let (images, _uploads, _shown, _thread) = crate::results_images::spawn(&config).unwrap();
+    let mut s = s.with_results_images(images);
+    let _ = s.results_layouts_event(ScreenEvent::Edit(2));
+    pump(&mut s, |s| matches!(s.stack.top(), AppScreen::HudEditor(_)));
+    std::fs::create_dir_all(&root).unwrap();
+    let file = root.join("cat.gif");
+    gif_file(&file);
+    assert!(s.editor_drop(&file));
+    pump(&mut s, |s| editor(s).document().elements().len() == 14);
+    let index = 13;
+    let element = &editor(&s).document().elements()[index];
+    assert!(slam_ui::results::images::is_image(element));
+    // The image comes in, and the canvas gets its box: 4 by 2 mockup pixels at its scale.
+    pump(&mut s, |s| s.results_layouts.editor_images.is_some());
+    let images = s.edited_board_images().unwrap();
+    assert_eq!(images[0].0, index);
+    assert_eq!(images[0].1.delays.len(), 2);
+    pump(&mut s, |s| {
+        editor(s).document().drawn(index).size != [0.0; 2]
+    });
+    let [w, h] = editor(&s).document().drawn(index).size;
+    assert!((w / h - 2.0).abs() < 1e-3, "{w} x {h}");
+    let _ = std::fs::remove_dir_all(&root);
+}

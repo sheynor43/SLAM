@@ -18,6 +18,7 @@ use super::board::{
     self, BarButton, BoardLayout, Card, Drift, Entrance, HISTOGRAM_BINS, LOCAL_ROWS, MISS_ROWS,
     Part, ResultsDetail, ResultsHeader,
 };
+use super::images::ImageFrames;
 use super::misses::{MissReason, facts};
 use super::pen::{Pen, fill_template};
 use super::{ResultsData, StatKind, write_accuracy, write_grouped};
@@ -876,6 +877,7 @@ impl BoardView {
         notice: f32,
         opacity: f32,
         stage: crate::screen::Stage,
+        images: &ImageFrames,
     ) {
         use crate::choreography::{ResultsPart, results_part};
         let s = layout.scale;
@@ -900,7 +902,45 @@ impl BoardView {
             .rank
             .shake(data.rank, theme.animations)
             .map(|d| d * s);
-        for placed in layout.parts() {
+        let left = results_part(stage, ResultsPart::Left, Card::COUNT);
+        let push_images = |pen: &mut Pen<'_>, before: usize| {
+            for image in layout.images().filter(|i| i.before == before) {
+                let Some(frame) = images.get(image.element) else {
+                    continue;
+                };
+                let alpha = opacity * image.alpha * left.opacity;
+                if alpha <= 0.0 {
+                    continue;
+                }
+                let (own, map) = layout.image_place(image, frame.size, theme.ui_scale);
+                let first = (pen.shapes.len(), pen.text.len());
+                pen.alpha = alpha;
+                let rect = crate::menu::Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: own[0],
+                    height: own[1],
+                };
+                pen.image(
+                    &rect,
+                    frame.texture,
+                    frame.uv,
+                    slam_render::Color::WHITE,
+                    0.0,
+                );
+                let shift = Affine::about(
+                    [0.0, 0.0],
+                    1.0,
+                    0.0,
+                    [left.dx * window[0], left.dy * window[1]],
+                );
+                let map = shift.then_after(&map);
+                pen.shapes.transform_from(first.0, &map, [1.0; 4]);
+                pen.text.transform_from(first.1, &map, [1.0; 4]);
+            }
+        };
+        for (index, placed) in layout.parts().iter().enumerate() {
+            push_images(&mut pen, index);
             let own = placed.own();
             // How the part comes in and goes: the left column on its own, the cards one after
             // another rising, the bar (ADR-0248, ADR-0249).
@@ -956,6 +996,7 @@ impl BoardView {
             pen.text.transform_from(first.1, &map, [1.0; 4]);
             super::pen::audit::place_from(noted, &map);
         }
+        push_images(&mut pen, layout.parts().len());
     }
 }
 
