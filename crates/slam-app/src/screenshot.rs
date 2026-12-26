@@ -371,7 +371,7 @@ fn settle(
 /// not follow the track's frequency), and times out of order (the play only runs forward).
 fn check(shots: &Shots) -> Result<(), String> {
     let rate = shots.settings.mods.true_gameplay_rate();
-    if rate != 1.0 {
+    if rate != 1.0 || shots.settings.mods.varying_speed().is_some() {
         return Err(format!(
             "mods that change the speed (rate {rate}) are not supported"
         ));

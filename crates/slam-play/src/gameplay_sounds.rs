@@ -446,6 +446,12 @@ impl GameplaySounds {
         }
     }
 
+    /// Sets the gameplay rate the fades are timed by from now on: Wind Up, Wind Down and
+    /// Adaptive Speed change it during the play.
+    pub fn set_rate(&mut self, rate: f64) {
+        self.settings.rate = rate;
+    }
+
     /// Plays `sample` on failing ([`hitsounds::effect`](crate::hitsounds::effect) of
     /// `failsound`); no sound without one.
     pub fn with_fail_sound(mut self, sample: Option<Arc<Sample>>) -> Self {

@@ -129,8 +129,8 @@ impl Analysis {
             .collect();
         let offsets: Vec<_> = timings.iter().map(|t| t[1]).collect();
         let mut ur = UnstableRate::default();
-        for &offset in &offsets {
-            ur.push(offset, rate);
+        for hit in attempt.timed_hits() {
+            ur.push(hit.offset, hit.rate);
         }
         let health_graph = attempt.health_graph();
         let windows = attempt.hit_windows();
@@ -441,6 +441,7 @@ mod tests {
         let hit = slam_play::TimedHit {
             time: 1010.0,
             offset: 10.0,
+            rate: 1.0,
             object: ObjectRef {
                 index: 0,
                 nested: None,

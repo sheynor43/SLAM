@@ -1274,8 +1274,8 @@ fn grow_deflate_and_spin_in() {
     assert_eq!(
         second_page_mods_for(ModType::Fun),
         [
-            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "MU", "NS", "MG", "RP", "FR", "BU", "SY",
-            "DP", "BM"
+            "TR", "WG", "SI", "GR", "DF", "WU", "WD", "BR", "AD", "MU", "NS", "MG", "RP", "AS",
+            "FR", "BU", "SY", "DP", "BM"
         ]
     );
     // They hide the approach circles that Traceable and Approach Different need.
@@ -1383,8 +1383,8 @@ fn magnetised_and_repel() {
     assert_eq!(
         second_page_mods_for(ModType::Fun),
         [
-            "TR", "WG", "SI", "GR", "DF", "BR", "AD", "MU", "NS", "MG", "RP", "FR", "BU", "SY",
-            "DP", "BM"
+            "TR", "WG", "SI", "GR", "DF", "WU", "WD", "BR", "AD", "MU", "NS", "MG", "RP", "AS",
+            "FR", "BU", "SY", "DP", "BM"
         ]
     );
     assert!(m("MG").conflicts_with(&m("RP")));
@@ -1578,4 +1578,76 @@ fn bloom() {
             ("max_cursor_size".to_owned(), SettingValue::Float(7.5)),
         ]
     );
+}
+
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs, ModWindUp.cs, ModWindDown.cs, ModAdaptiveSpeed.cs, ModRateAdjust.cs (IncompatibleMods)
+// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV1.cs, OsuScoreMultiplierCalculatorV2.cs (Fun)
+#[test]
+fn wind_up_wind_down_and_adaptive_speed() {
+    let m = Mod::from_acronym;
+    for a in ["WU", "WD", "AS"] {
+        for b in ["HT", "DC", "DT", "NC"] {
+            assert!(
+                m(a).conflicts_with(&m(b)) && m(b).conflicts_with(&m(a)),
+                "{a} {b}"
+            );
+        }
+        assert_eq!(m(a).mod_type(), ModType::Fun);
+        assert_eq!(m(a).acronym(), a);
+    }
+    assert!(m("WU").conflicts_with(&m("WD")) && m("WD").conflicts_with(&m("AS")));
+    // Adaptive Speed lists `ModAutoplay`, Cinema among them; the ramps do not.
+    for b in ["AT", "CN"] {
+        assert!(
+            m("AS").conflicts_with(&m(b)) && m(b).conflicts_with(&m("AS")),
+            "{b}"
+        );
+        assert!(!m("WU").conflicts_with(&m(b)), "{b}");
+    }
+    assert!(!m("WU").conflicts_with(&m("HR")) && !m("AS").conflicts_with(&m("HD")));
+
+    let base = difficulty();
+    let context = |version| MultiplierContext {
+        version,
+        difficulty_without_mods: &base,
+    };
+    let (v1, v2) = (
+        context(MultiplierVersion::V1),
+        context(MultiplierVersion::V2),
+    );
+    for a in ["WU", "WD", "AS"] {
+        assert_eq!(m(a).score_multiplier(&v1), 0.5, "{a}");
+    }
+    assert_eq!(m("AS").score_multiplier(&v2), 0.1);
+    // 0.8 of the slower end's multiplier and 0.2 of the faster's: Double Time's at 1 and
+    // 1.5, Half Time's at 0.75.
+    assert!((m("WU").score_multiplier(&v2) - (0.8 + 0.2 * 1.23)).abs() < 1e-9);
+    assert!((m("WD").score_multiplier(&v2) - (0.8 * 0.55 + 0.2)).abs() < 1e-9);
+
+    // The speed at the start, which the difficulty is rated at (`CalculateRateWithMods` asks
+    // for the rate at time 0, before the first object), and the preview's final speed.
+    let set = |a: &str| ModSet::new(vec![m(a)]).unwrap();
+    assert_eq!(set("WU").true_gameplay_rate(), 1.0);
+    assert_eq!(set("WU").preview_rate().rate, 1.5);
+    assert_eq!(set("WD").preview_rate().frequency, 0.75);
+    assert_eq!(set("AS").preview_rate().rate, 1.0);
+    let mut wu = m("WU");
+    assert!(wu.set_setting("initial_rate", &SettingValue::Float(0.8)));
+    assert!(wu.set_setting("adjust_pitch", &SettingValue::Bool(false)));
+    assert_eq!(
+        wu.rate(),
+        Some(RateChange {
+            rate: 0.8,
+            frequency: 1.0
+        })
+    );
+    assert_eq!(
+        wu.settings(),
+        [
+            ("initial_rate".to_owned(), SettingValue::Float(0.8)),
+            ("adjust_pitch".to_owned(), SettingValue::Bool(false)),
+        ]
+    );
+    // A score block brings the settings back.
+    assert_eq!(Mod::from_api(&wu.to_api()), wu);
 }

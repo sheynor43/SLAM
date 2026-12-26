@@ -1309,6 +1309,13 @@ impl OsuRules {
 }
 
 impl Rules for OsuRules {
+    fn set_rate(&mut self, rate: f64) {
+        self.options.rate = rate;
+        for spinner in &mut self.spinners {
+            spinner.set_rate(rate);
+        }
+    }
+
     fn max_judgements(&self) -> usize {
         let circles = self
             .objects

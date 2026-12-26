@@ -18,6 +18,23 @@ pub(crate) fn min(a: f64, b: f64) -> f64 {
     if a.is_sign_negative() { a } else { b }
 }
 
+// Ported from dotnet/runtime (.NET 10): src/libraries/System.Private.CoreLib/src/System/Math.cs (Round(double, int, MidpointRounding))
+// Written without a local copy of the runtime sources: below 1e16 the value is scaled by
+// 10^digits, rounded half to even and scaled back.
+/// .NET's `Math.Round(double, int)`: half to even at `digits` decimals (at most 15).
+pub(crate) fn round_digits(value: f64, digits: u32) -> f64 {
+    const ROUND_LIMIT: f64 = 1e16;
+    /// `RoundPower10Double`: the exact powers of ten.
+    const POWER10: [f64; 16] = [
+        1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+    ];
+    if value.abs() >= ROUND_LIMIT || !value.is_finite() {
+        return value;
+    }
+    let power10 = POWER10[digits.min(15) as usize];
+    (value * power10).round_ties_even() / power10
+}
+
 /// .NET's `Math.Min(float, float)`, see [`min`].
 pub(crate) fn min_f32(a: f32, b: f32) -> f32 {
     if a != b {

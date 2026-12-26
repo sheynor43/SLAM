@@ -362,7 +362,7 @@ impl PlayHost {
     /// select, and plain speed elsewhere, as lazer's song select (ADR-0167).
     pub(super) fn preview_speed(&mut self, state: &ShellState) {
         let want = match state.stack().top() {
-            AppScreen::SongSelect => slam_play::fail::mod_track_speed(state.selected_mods()),
+            AppScreen::SongSelect => slam_play::fail::preview_track_speed(state.selected_mods()),
             _ => (1.0, 1.0),
         };
         if self.preview_speed == Some(want) {

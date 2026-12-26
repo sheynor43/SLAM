@@ -2,6 +2,7 @@
 
 #![warn(missing_docs)]
 
+pub mod adaptive_speed;
 pub mod auto;
 mod autoplay;
 pub mod beatmap;
@@ -25,6 +26,7 @@ pub mod object_pull;
 pub mod object_tween;
 pub mod objects;
 pub mod path;
+pub mod play_speed;
 mod precision;
 pub mod profile;
 pub mod replay;
