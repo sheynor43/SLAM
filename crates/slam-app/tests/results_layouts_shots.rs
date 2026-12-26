@@ -16,7 +16,7 @@ fn results_layouts_frames() {
         let frames = render_results_layouts((width, height), false)
             .unwrap_or_else(|e| panic!("results layouts: {e}"));
         let some = std::env::var("SLAM_SHOTS").is_ok_and(|v| !v.is_empty());
-        assert!(some || frames.len() == 6);
+        assert!(some || frames.len() == 10);
         for (name, frame) in &frames {
             frame
                 .write_png(&out.join(format!("{name}-{width}x{height}.png")))

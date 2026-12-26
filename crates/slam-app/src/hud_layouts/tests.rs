@@ -328,13 +328,16 @@ fn like_lazer_reads_the_skin_s_results_file_and_its_base_without_one() {
     };
     // A Legacy skin without the file: stable's components.
     assert!(slam_ui::results::legacy::is_stable_section(&like_lazer()));
-    // An Argon skin without it: SLAM's parts for now.
+    // An Argon skin without it: Argon's panels (ADR-0307).
     std::fs::write(
         skin.join("skininfo.json"),
         r#"{"InstantiationInfo": "osu.Game.Skinning.ArgonSkin, osu.Game"}"#,
     )
     .unwrap();
-    assert_eq!(like_lazer().len(), 13);
+    assert_eq!(
+        like_lazer(),
+        slam_ui::results::argon::builtin_argon_section()
+    );
     assert!(!slam_ui::results::legacy::is_stable_section(&like_lazer()));
     // The file's `global` section, at stable's units (lazer's less its 1.6), its name in
     // any case.

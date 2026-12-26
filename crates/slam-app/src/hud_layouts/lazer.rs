@@ -610,15 +610,11 @@ pub fn results_of_skin(skin_dir: &Path) -> Option<Vec<LayoutElement>> {
 
 /// The results screen of the skin in `skin_dir` without a `Results.json`: what its base
 /// places (ADR-0301). A Legacy skin gets stable's components (ADR-0303); lazer's own
-/// skins get SLAM's parts until their Argon panels are drawn.
+/// skins, Argon and Triangles, get Argon's panels (ADR-0307).
 pub fn results_defaults(skin_dir: Option<&Path>) -> Vec<LayoutElement> {
     match skin_dir.map_or(SkinBase::Legacy, SkinBase::of) {
         SkinBase::Legacy => slam_ui::results::legacy::builtin_stable_section(false),
-        SkinBase::Argon | SkinBase::Triangles => slam_ui::results::parts::builtin_section(
-            1920.0,
-            1080.0,
-            &slam_ui::theme::Theme::default(),
-        ),
+        SkinBase::Argon | SkinBase::Triangles => slam_ui::results::argon::builtin_argon_section(),
     }
 }
 

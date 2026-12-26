@@ -90,6 +90,13 @@ pub struct BoardLabels {
     pub rpm: String,
     /// Names of the miss reasons, in [`MissReason::ALL`] order.
     pub reasons: [String; MissReason::COUNT],
+    /// The judgements' names, in [`StatKind::ALL`] order: lazer's Argon grid (ADR-0307).
+    pub stat_names: [String; StatKind::COUNT],
+    /// The Argon grid's combo, the score's tags, and when the play was (ADR-0307).
+    pub argon_combo: String,
+    pub argon_best: String,
+    pub argon_perfect: String,
+    pub argon_achieved: String,
 }
 
 /// The accuracy, combo and performance tiles: their height in mockup pixels and the room
@@ -213,6 +220,8 @@ pub struct BoardView {
     notice: Line,
     histogram: [u32; HISTOGRAM_BINS],
     drift: Option<Drift>,
+    /// lazer's Argon panels (ADR-0307).
+    argon: Box<argon::ArgonLines>,
 }
 
 impl std::fmt::Debug for BoardView {
@@ -276,6 +285,7 @@ impl BoardView {
             notice: line(),
             histogram: [0; HISTOGRAM_BINS],
             drift: None,
+            argon: Box::new(argon::ArgonLines::new()),
         }
     }
 
@@ -335,6 +345,7 @@ impl BoardView {
         .chain(self.local_rows.iter().flatten())
         .chain(&self.local_ranks)
         .chain(&self.buttons)
+        .chain(self.argon.all())
         .chain(rows)
         .flat_map(|l| l.layout.glyphs())
         .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
@@ -361,7 +372,9 @@ impl BoardView {
         }
         self.holds = Some(key);
         self.fill(data, header, detail);
+        self.argon.fill(&self.labels, data, header, detail);
         self.lay_out(scale, title_box, header, data);
+        self.argon.lay_out(&mut self.ts, scale, &self.theme);
     }
 
     fn fill(&mut self, data: &ResultsData, header: &ResultsHeader, detail: Option<&ResultsDetail>) {
@@ -884,6 +897,7 @@ impl BoardView {
         let beatmap = layout.find(Part::Beatmap).map_or([0.0; 2], |p| p.size);
         self.prepare(data, header, detail, s, left::title_box(beatmap, s));
         self.count(data, detail, entrance.fill, s);
+        self.argon.count(&mut self.ts, data, entrance.fill, s);
         let theme = self.theme;
         let mut pen = Pen {
             shapes,
@@ -982,6 +996,7 @@ impl BoardView {
                 Part::Details => self.push_details(&mut pen, &own),
                 Part::Card(card) => self.push_card(&mut pen, card, &own, data, detail, motion),
                 Part::Footer => self.push_bar(&mut pen, placed.size, detail, motion, notice),
+                Part::Argon(panel) => self.push_argon(&mut pen, panel, &own, data, entrance),
             }
             let [nx, ny] = if nudged { nudge } else { [0.0, 0.0] };
             let shift = Affine::about(
@@ -1000,6 +1015,7 @@ impl BoardView {
     }
 }
 
+mod argon;
 mod bar;
 mod cards;
 mod left;
