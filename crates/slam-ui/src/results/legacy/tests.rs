@@ -124,3 +124,30 @@ fn the_editor_boxes_sit_where_the_builtin_puts_the_components() {
         assert!((mods.1[0] * 1.5 - m.width).abs() < 1e-3);
     }
 }
+
+#[test]
+fn the_stable_editor_offers_the_drawn_components_where_stable_has_them() {
+    use crate::hud_editor::{CATALOGUE, EditorKind, Group};
+    let builtin = builtin_stable_section(false);
+    let offered: Vec<_> = CATALOGUE
+        .iter()
+        .filter(|c| c.group == Group::Stable)
+        .collect();
+    assert_eq!(offered.len(), 5);
+    for component in offered {
+        assert!(EditorKind::Stable.offers(component));
+        assert!(!EditorKind::Hud.offers(component));
+        assert!(!EditorKind::Results.offers(component));
+        let e = component.element();
+        assert!(is_legacy(&e), "{e:?}");
+        assert!(builtin.contains(&e), "{e:?}");
+        let legacy = components(std::slice::from_ref(&e))
+            .next()
+            .flatten()
+            .unwrap();
+        assert!(
+            !matches!(legacy, Legacy::Overlay | Legacy::Online | Legacy::Replay),
+            "only what the stable look draws"
+        );
+    }
+}

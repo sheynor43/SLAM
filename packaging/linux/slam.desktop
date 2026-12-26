@@ -6,4 +6,4 @@ Exec=slam %F
 Icon=slam
 Categories=Game;
 Terminal=false
-MimeType=application/x-osu-skin-archive;application/x-osu-beatmap-archive;application/x-osu-replay;application/x-slam-hud-layout;
+MimeType=application/x-osu-skin-archive;application/x-osu-beatmap-archive;application/x-osu-replay;application/x-slam-hud-layout;application/x-slam-results-layout;

@@ -66,17 +66,17 @@ impl EditorKind {
         match self {
             EditorKind::Hud => &Group::ALL,
             // Of the shapes, the player's own images (ADR-0302).
-            EditorKind::Results => &[Group::Results, Group::Shapes],
-            EditorKind::Stable => &[Group::Shapes],
+            EditorKind::Results => &[Group::Results, Group::Argon, Group::Shapes],
+            EditorKind::Stable => &[Group::Stable, Group::Shapes],
         }
     }
 
     /// Whether `component` is offered.
     pub fn offers(self, component: &Component) -> bool {
         match self {
-            EditorKind::Hud => component.group != Group::Results,
-            EditorKind::Results => component.group == Group::Results || component.on_results(),
-            EditorKind::Stable => component.on_results(),
+            EditorKind::Hud => !component.group.results_only(),
+            EditorKind::Results => component.group.on_results() || component.on_results(),
+            EditorKind::Stable => component.group == Group::Stable || component.on_results(),
         }
     }
 }

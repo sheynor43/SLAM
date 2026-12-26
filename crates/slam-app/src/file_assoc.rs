@@ -27,7 +27,7 @@ pub struct AssocKind {
 }
 
 /// The kinds, matching [`crate::import::classify`].
-pub const KINDS: [AssocKind; 4] = [
+pub const KINDS: [AssocKind; 5] = [
     AssocKind {
         suffix: "osk",
         extensions: &["osk"],
@@ -56,12 +56,19 @@ pub const KINDS: [AssocKind; 4] = [
         description: "SLAM HUD layout",
         archive: true,
     },
+    AssocKind {
+        suffix: "slamresults",
+        extensions: &["slamresults"],
+        mime: "application/x-slam-results-layout",
+        description: "SLAM results layout",
+        archive: true,
+    },
 ];
 
 impl AssocKind {
     /// Whether the extension exists only because of SLAM (nobody else owns it).
     pub fn own_extension(&self) -> bool {
-        self.suffix == "slamhud"
+        matches!(self.suffix, "slamhud" | "slamresults")
     }
 
     /// The Windows ProgID of the kind.
@@ -141,7 +148,8 @@ pub enum RemoveStep {
 }
 
 /// What unregistering `ext` of the kind with ProgID `prog` removes. Our values always go;
-/// `.slamhud` is SLAM's own extension, so its key goes whole when nothing else is left in it.
+/// `.slamhud` and `.slamresults` are SLAM's own extensions, so the key goes whole when
+/// nothing else is left in it.
 pub fn removal_plan(
     prog: &str,
     ext: &str,

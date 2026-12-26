@@ -20,4 +20,9 @@
     <sub-class-of type="application/zip"/>
     <glob pattern="*.slamhud" weight="60"/>
   </mime-type>
+  <mime-type type="application/x-slam-results-layout">
+    <comment>SLAM results layout</comment>
+    <sub-class-of type="application/zip"/>
+    <glob pattern="*.slamresults" weight="60"/>
+  </mime-type>
 </mime-info>

@@ -221,6 +221,26 @@ impl Pen<'_> {
         audit::note(|| audit::Item::Rect(*r));
     }
 
+    /// A rounded rectangle leaning by `shear` (the top's shift right per pixel of height)
+    /// about its middle line, with the panel's soft shadow when `shadow`: lazer's sheared
+    /// panels (ADR-0307). `radius` in reference units.
+    pub fn slant(&mut self, r: &Rect, colour: Color, radius: f32, shear: f32, shadow: bool) {
+        if r.width <= 0.0 || r.height <= 0.0 {
+            return;
+        }
+        let shape = Shape {
+            radius: (radius * self.s).min(r.width.min(r.height) / 2.0),
+            skew: shear.atan(),
+            ..self.shape([r.x, r.y], [r.width, r.height], colour)
+        };
+        if shadow {
+            let theme_scale = self.s * 1080.0 / self.theme.reference_height.max(1.0);
+            crate::widgets::push_shadow(self.shapes, &shape, self.theme, theme_scale, self.alpha);
+        }
+        self.shapes.push_shape(&shape);
+        audit::note(|| audit::Item::Rect(*r));
+    }
+
     /// A ring of `stroke` pixels inside the circle of `radius` pixels about `centre`.
     pub fn ring(&mut self, centre: [f32; 2], radius: f32, stroke: f32, colour: Color) {
         let shape = Shape {

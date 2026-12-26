@@ -13,7 +13,13 @@ fn the_table_matches_what_the_import_classifies() {
             kinds.push(found);
         }
     }
-    for wanted in [Kind::Beatmap, Kind::Skin, Kind::Replay, Kind::HudLayout] {
+    for wanted in [
+        Kind::Beatmap,
+        Kind::Skin,
+        Kind::Replay,
+        Kind::HudLayout,
+        Kind::ResultsLayout,
+    ] {
         assert!(kinds.contains(&wanted), "{wanted:?} has no extension");
     }
     // The extensions are lowercase and unique.
@@ -29,6 +35,12 @@ fn the_table_matches_what_the_import_classifies() {
         KINDS[3].extensions,
         &[crate::hud_layouts::package::EXTENSION]
     );
+    assert_eq!(
+        KINDS[4].extensions,
+        &[crate::hud_layouts::package::RESULTS_EXTENSION]
+    );
+    assert!(KINDS[3].own_extension() && KINDS[4].own_extension());
+    assert!(!KINDS[0].own_extension());
 }
 
 fn value<'a>(entries: &'a [RegEntry], key: &str, name: Option<&str>) -> Option<&'a str> {
@@ -73,11 +85,17 @@ fn osz_and_olz_share_one_prog_id() {
         );
     }
     assert!(entries.iter().all(|e| e.key != "SLAM.olz"));
-    for prog in ["SLAM.osk", "SLAM.osz", "SLAM.osr", "SLAM.slamhud"] {
+    for prog in [
+        "SLAM.osk",
+        "SLAM.osz",
+        "SLAM.osr",
+        "SLAM.slamhud",
+        "SLAM.slamresults",
+    ] {
         assert!(value(&entries, prog, None).is_some(), "{prog}");
     }
-    // Four ProgIDs of three keys, five extensions of two entries.
-    assert_eq!(entries.len(), 4 * 3 + 5 * 2);
+    // Five ProgIDs of three keys, six extensions of two entries.
+    assert_eq!(entries.len(), 5 * 3 + 6 * 2);
 }
 
 #[test]
@@ -91,7 +109,7 @@ fn the_mime_xml_has_every_type_and_glob() {
     }
     assert_eq!(
         xml.matches("sub-class-of type=\"application/zip\"").count(),
-        3
+        4
     );
     let replay = xml
         .split("<mime-type")
@@ -135,7 +153,7 @@ fn the_desktop_exec_is_quoted_by_the_specification() {
     assert!(entry.contains("\nExec=\"/my games/slam\" %F\n"), "{entry}");
     assert!(entry.contains("\nMimeType=application/x-osu-skin-archive;"));
     assert!(
-        entry.ends_with("application/x-slam-hud-layout;\n"),
+        entry.ends_with("application/x-slam-hud-layout;application/x-slam-results-layout;\n"),
         "{entry}"
     );
 }

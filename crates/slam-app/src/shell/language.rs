@@ -840,6 +840,12 @@ fn board_labels(localizer: &Localizer) -> slam_ui::results::board_view::BoardLab
         radii: text("results-b-radii"),
         rpm: text("results-b-rpm"),
         reasons: reason_names(localizer),
+        stat_names: slam_ui::results::StatKind::ALL
+            .map(|kind| text(super::results_label_key(kind))),
+        argon_combo: text("results-b-argon-combo"),
+        argon_best: text("results-b-argon-best"),
+        argon_perfect: text("results-b-argon-perfect"),
+        argon_achieved: t("results-b-argon-achieved", &["date"]),
     }
 }
 
