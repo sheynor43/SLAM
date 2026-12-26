@@ -231,7 +231,7 @@ pub enum Row {
     /// How the skip button looks (ADR-0160).
     SkipButton,
     /// Which look the results screen takes (ADR-0163).
-    ResultsStyle,
+    ResultsLayout,
     /// Whether the top bar stays over the results screen (ADR-0249).
     ResultsToolbar,
     UpdateHz,
@@ -478,7 +478,7 @@ impl Row {
         Row::MenuBackground,
         Row::PauseMenuStyle,
         Row::SkipButton,
-        Row::ResultsStyle,
+        Row::ResultsLayout,
         Row::ResultsToolbar,
         Row::UpdateHz,
         Row::DrawHz,
@@ -742,7 +742,7 @@ impl Row {
             Row::AutoCursorSize => Some("settings-gameplay-auto-cursor-size-hint"),
             Row::SkipButton => Some("settings-gameplay-skip-button-hint"),
             Row::PauseMenuStyle => Some("settings-gameplay-pause-menu-style-hint"),
-            Row::ResultsStyle => Some("settings-general-results-style-hint"),
+            Row::ResultsLayout => Some("settings-general-results-layout-hint"),
             Row::ResultsToolbar => Some("settings-general-results-toolbar-hint"),
             Row::SkinProfile => Some("settings-skin-profile-hint"),
             Row::SkinHotkeysScope => Some("settings-skin-hotkeys-scope-hint"),
@@ -963,7 +963,7 @@ impl Row {
             | Row::MenuBackground
             | Row::PauseMenuStyle
             | Row::SkipButton
-            | Row::ResultsStyle
+            | Row::ResultsLayout
             | Row::ResultsToolbar => "settings-group-elements",
             Row::UpdateHz | Row::DrawHz | Row::MenuDrawHz => "settings-group-rates",
             Row::ShowFps | Row::FpsCorner | Row::FpsScreens | Row::FpsMode => {
@@ -1129,7 +1129,7 @@ impl Row {
             | Row::MenuCursorSize
             | Row::MenuCursorRipple
             | Row::PauseMenuStyle
-            | Row::ResultsStyle
+            | Row::ResultsLayout
             | Row::ResultsToolbar
             | Row::PauseMenuScale
             | Row::SongSelectDim
@@ -1385,7 +1385,7 @@ impl Row {
             Row::Rules => "settings-gameplay-rules",
             Row::PauseMenuStyle => "settings-gameplay-pause-menu-style",
             Row::SkipButton => "settings-gameplay-skip-button",
-            Row::ResultsStyle => "settings-general-results-style",
+            Row::ResultsLayout => "settings-general-results-layout",
             Row::ResultsToolbar => "settings-general-results-toolbar",
             Row::UiStyle => "settings-general-ui-style",
             Row::MenuStyle => "settings-general-menu-style",

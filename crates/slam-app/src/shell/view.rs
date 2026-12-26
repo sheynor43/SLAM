@@ -1137,7 +1137,6 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                 layer_from = (self.shapes.len(), self.text.len());
                             }
                             self.results.set_time(info.wait.woke_ns);
-                            self.results.set_placement(snapshot.results_placement);
                             self.results.push_stable(
                                 &mut self.shapes,
                                 &mut self.text,
@@ -1185,7 +1184,6 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                 ));
                                 layer_from = (self.shapes.len(), self.text.len());
                             }
-                            self.results.set_placement(snapshot.results_placement);
                             // The miss browser over the screen's texts (ADR-0248).
                             if let Some((shapes_at, text_at)) = self.results.push(
                                 &mut self.shapes,

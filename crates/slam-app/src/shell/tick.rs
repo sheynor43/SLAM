@@ -117,8 +117,6 @@ pub struct ShellSnapshot {
     /// The skin preview strip's images (ADR-0210) and the tick that made them.
     pub skin_preview: crate::skin_preview::PreviewSkin,
     pub skin_preview_seq: u32,
-    /// Where the active HUD layout puts the results screen's parts (ADR-0199).
-    pub results_placement: slam_ui::results::ResultsPlacement,
     /// The volume overlay over the screens and the play (ADR-0145).
     pub volume: VolumeFrame,
     /// The replay toast (ADR-0154).
@@ -414,13 +412,13 @@ impl ShellState {
             snapshot.skin_preview = link.tick(preview_wish.as_ref());
             snapshot.skin_preview_seq = link.seq();
         }
-        snapshot.ranking.style = self.live_settings().general.results_style;
+        snapshot.ranking.choice = self.live_settings().results.choice();
+        self.settle_results_choice(&snapshot.ranking);
         let ranking_art = snapshot.ranking.stable().then_some(snapshot.ranking.art);
         if ranking_art != self.ranking_art {
             self.ranking_art = ranking_art;
             self.lay_out_results();
         }
-        snapshot.results_placement = self.layouts.results_placement;
         // The beatmap's background behind stable's results is grey 0x99, as McOsu's.
         if self.ranking_art.is_some() && matches!(self.stack.top(), AppScreen::Results(_)) {
             snapshot.background_dim = 1.0 - 0x99 as f32 / 255.0;

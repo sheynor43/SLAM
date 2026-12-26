@@ -805,8 +805,6 @@ impl ShellState {
             first_track_known: false,
             intro_events: IntroEvents::default(),
         };
-        // The default layout's results section, so that the first ticks do not read it.
-        state.follow_results_section();
         state.song_select.mods_mut().set_theme(&state.theme);
         state.sync_mod_tiles();
         state.name_hint_key();

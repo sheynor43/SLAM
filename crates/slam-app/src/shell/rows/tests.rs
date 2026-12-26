@@ -792,9 +792,15 @@ fn the_interface_rows_edit_their_settings() {
     assert_eq!(s.gameplay.pause_menu_style, PauseMenuStyle::Stable);
     rows.apply(&mut s, index(Row::SkipButton), RowValue::Choice(1));
     assert_eq!(s.gameplay.skip_button, SkipButtonStyle::Lazer);
-    assert_eq!(s.general.results_style, ResultsStyle::Skin);
-    rows.apply(&mut s, index(Row::ResultsStyle), RowValue::Choice(1));
-    assert_eq!(s.general.results_style, ResultsStyle::Slam);
+    assert_eq!(s.results.layout, "builtin:slam");
+    rows.apply(&mut s, index(Row::ResultsLayout), RowValue::Choice(0));
+    assert_eq!(s.results.layout, "builtin:stable");
+    // The old setting's choice reads as "As in lazer" and stays while that is picked.
+    s.results.layout = "builtin:from-style".into();
+    rows.apply(&mut s, index(Row::ResultsLayout), RowValue::Choice(1));
+    assert_eq!(s.results.layout, "builtin:from-style");
+    rows.apply(&mut s, index(Row::ResultsLayout), RowValue::Choice(2));
+    assert_eq!(s.results.layout, "builtin:slam");
     assert_eq!(s.general.results_toolbar, ResultsToolbar::Auto);
     rows.apply(&mut s, index(Row::ResultsToolbar), RowValue::Choice(2));
     assert_eq!(s.general.results_toolbar, ResultsToolbar::Hidden);
@@ -1434,7 +1440,7 @@ fn design_page_holds_menu_and_song_select_appearance_settings() {
         Row::SongSelectInfoWidth,
         Row::PauseMenuStyle,
         Row::PauseMenuScale,
-        Row::ResultsStyle,
+        Row::ResultsLayout,
         Row::ResultsToolbar,
     ] {
         assert_eq!(row.section(), section::DESIGN, "{row:?}");
@@ -2080,7 +2086,7 @@ fn the_approved_hints_exist_in_both_languages() {
         Row::AutoCursorSize,
         Row::SkipButton,
         Row::PauseMenuStyle,
-        Row::ResultsStyle,
+        Row::ResultsLayout,
         Row::ResultsToolbar,
         Row::SkinProfile,
         Row::SkinHotkeysScope,

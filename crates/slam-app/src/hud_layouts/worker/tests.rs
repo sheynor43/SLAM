@@ -201,42 +201,6 @@ fn a_skin_with_a_lazer_layout_is_offered_and_copied() {
 }
 
 #[test]
-fn the_results_section_of_a_layout_is_read() {
-    let (store, root) = store("results");
-    let Reply::Listed { select, .. } = handle(
-        &store,
-        Request::Duplicate {
-            from: id("builtin:stable"),
-            name: "Mine".into(),
-            skin: SkinRef::default(),
-            sprites: false,
-        },
-    ) else {
-        panic!("not duplicated")
-    };
-    let mine = select.unwrap();
-    let mut layout = store.load(&mine).unwrap();
-    layout.results.truncate(1);
-    layout.results[0].alpha = 0.5;
-    store.save(&mine, &layout).unwrap();
-    let Reply::Results { id: read, section } = handle(&store, Request::Results(mine.clone()))
-    else {
-        panic!("no section")
-    };
-    assert_eq!(read, mine);
-    assert_eq!(section, layout.results);
-    // A layout that is gone reads as stable's.
-    let Reply::Results { section, .. } = handle(&store, Request::Results(id("gone"))) else {
-        panic!("no section")
-    };
-    assert_eq!(
-        section,
-        slam_ui::hud_layout::Builtin::Stable.layout().results
-    );
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
 fn the_editor_saves_over_its_layout_in_a_new_one_and_in_a_new_skin() {
     let (store, root) = store("save");
     let skin = root.join("Skins/Mine");

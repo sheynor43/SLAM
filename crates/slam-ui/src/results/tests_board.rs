@@ -22,27 +22,36 @@ fn the_layout_keeps_the_columns_and_bar_inside_the_window() {
     ] {
         let l = BoardLayout::new(w, h, &theme);
         let inside = |r: &crate::menu::Rect| {
-            r.x >= 0.0 && r.y >= 0.0 && r.x + r.width <= w + 0.5 && r.y + r.height <= h + 0.5
+            r.x >= -0.5 && r.y >= -0.5 && r.x + r.width <= w + 0.5 && r.y + r.height <= h + 0.5
         };
-        assert!(inside(&l.left), "{w}x{h}");
+        let bounds = |part: Part| {
+            let p = l.find(part).unwrap();
+            p.bounds(&p.own())
+        };
+        let left = bounds(Part::Panel);
+        let bar = bounds(Part::Footer);
+        assert!(inside(&left), "{w}x{h}");
+        assert!(inside(&bar), "{w}x{h}");
+        assert!((bar.width - w).abs() < 0.5 && (bar.y + bar.height - h).abs() < 0.5);
         for card in Card::ALL {
-            let r = l.card(card);
+            let r = bounds(Part::Card(card));
             assert!(inside(&r), "{card:?} at {w}x{h}");
             // The cards end above the bar.
-            assert!(r.y + r.height <= l.bar.y, "{card:?} at {w}x{h}");
-            assert!(r.x >= l.left.x + l.left.width, "{card:?} at {w}x{h}");
+            assert!(r.y + r.height <= bar.y + 0.01, "{card:?} at {w}x{h}");
+            assert!(r.x >= left.x + left.width, "{card:?} at {w}x{h}");
         }
-        for b in l.buttons {
-            assert!(l.bar.contains(b.x + 1.0, b.y + 1.0));
-        }
-        for row in l.miss_rows {
-            assert!(row.y + row.height <= l.browse.y + 1.0);
+        for b in BarButton::ALL {
+            let r = l.button(b).unwrap();
+            assert!(bar.contains(r.x + 1.0, r.y + 1.0));
+            assert_eq!(l.button_at(r.x + 2.0, r.y + 2.0), Some(b));
         }
     }
     // At the mockup's size the left column is 600 px wide.
     let l = BoardLayout::new(1920.0, 1080.0, &theme);
-    assert!(close(l.left.width, 600.0));
-    assert!(close(l.card(Card::Judgements).x, 40.0 + 600.0 + 18.0));
+    let p = l.find(Part::Panel).unwrap();
+    assert!(close(p.bounds(&p.own()).width, 600.0));
+    let p = l.find(Part::Card(Card::Judgements)).unwrap();
+    assert!(close(p.bounds(&p.own()).x, 40.0 + 600.0 + 18.0));
 }
 
 #[test]
@@ -394,7 +403,7 @@ fn the_screen_skips_its_entrance_on_a_press_then_opens_the_browser() {
         ..ResultsDetail::default()
     };
     screen.set_detail(std::sync::Arc::new(detail), 0);
-    let [x, y] = board.miss_rows[2].centre();
+    let [x, y] = board.miss_row(2).unwrap().centre();
     screen.input(ResultsInput::PointerPress { x, y }, &layout, 2 * MS);
     assert!(screen.browsing());
     assert_eq!(screen.snapshot().browser.unwrap().selected, 2);

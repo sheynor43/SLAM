@@ -232,9 +232,12 @@ impl Rows {
                 settings.general.toolbar_fade_length =
                     round_to((v / 5.0).round() * 5.0 / 100.0, 2).clamp(0.0, 4.0);
             }
-            (Row::ResultsStyle, RowValue::Choice(i)) => {
-                if let Some(style) = ResultsStyle::ALL.get(i) {
-                    settings.general.results_style = *style;
+            (Row::ResultsLayout, RowValue::Choice(i)) => {
+                if let Some(choice) = ResultsChoice::OFFERED.get(i) {
+                    // The old setting's choice stays as it is while the same is shown.
+                    if settings.results.choice().shown() != *choice {
+                        settings.results.layout = choice.id().to_owned();
+                    }
                 }
             }
             (Row::ResultsToolbar, RowValue::Choice(i)) => {
