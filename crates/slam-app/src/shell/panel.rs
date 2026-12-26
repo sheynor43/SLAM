@@ -780,6 +780,12 @@ impl ShellState {
                 self.layouts_request = true;
             }
             Some(SettingsAction::Pressed { row })
+                if Row::ALL.get(row) == Some(&Row::ResultsLayouts) =>
+            {
+                self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
+                self.results_layouts_request = true;
+            }
+            Some(SettingsAction::Pressed { row })
                 if Row::ALL.get(row).and_then(|row| row.feedback()).is_some() =>
             {
                 self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);

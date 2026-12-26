@@ -76,10 +76,11 @@ pub(super) fn results_toolbar_key(mode: ResultsToolbar) -> &'static str {
     }
 }
 
-pub(super) fn results_style_key(style: ResultsStyle) -> &'static str {
-    match style {
-        ResultsStyle::Skin => "settings-option-results-style-skin",
-        ResultsStyle::Slam => "settings-option-results-style-slam",
+pub fn results_layout_key(choice: ResultsChoice) -> &'static str {
+    match choice {
+        ResultsChoice::Stable => "settings-option-results-layout-stable",
+        ResultsChoice::Skin | ResultsChoice::FromStyle => "settings-option-results-layout-skin",
+        ResultsChoice::Slam => "settings-option-results-layout-slam",
     }
 }
 

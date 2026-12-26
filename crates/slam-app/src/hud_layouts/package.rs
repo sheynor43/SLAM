@@ -15,6 +15,16 @@ use super::{LAYOUT_FILE, LayoutId, LayoutStore, SPRITES_DIR, StoreError, unique_
 
 /// The file extension, without the dot.
 pub const EXTENSION: &str = "slamhud";
+/// The extension of a results layout's file (ADR-0305), without the dot.
+pub const RESULTS_EXTENSION: &str = "slamresults";
+
+/// The extension of a file of `section`'s layouts.
+pub fn extension(section: super::Section) -> &'static str {
+    match section {
+        super::Section::Hud => EXTENSION,
+        super::Section::Results => RESULTS_EXTENSION,
+    }
+}
 /// The largest `.slamhud` file imported.
 pub const MAX_PACKAGE_BYTES: u64 = 64 << 20;
 /// The most files in one `.slamhud`.
@@ -89,14 +99,16 @@ fn io<T>(path: &Path, r: io::Result<T>) -> Result<T> {
     })
 }
 
-/// Whether a file in `sprites/` is taken: images (checked by `image_ok`) and `skin.ini`.
-fn sprite_kind(name: &str) -> Option<bool> {
+/// Whether a file in `sprites/` is taken: images (checked by `image_ok`) and `skin.ini`;
+/// GIFs in a results layout (ADR-0302).
+fn sprite_kind(name: &str, section: super::Section) -> Option<bool> {
     let file = name.rsplit('/').next().unwrap_or(name).to_ascii_lowercase();
     if file == "skin.ini" {
         return Some(false);
     }
     let extension = file.rsplit_once('.')?.1;
-    matches!(extension, "png" | "jpg" | "jpeg").then_some(true)
+    let gif = section == super::Section::Results && extension == "gif";
+    (matches!(extension, "png" | "jpg" | "jpeg") || gif).then_some(true)
 }
 
 /// `name` made safe as a file name on Windows and Unix: reserved characters become `_`,
@@ -191,7 +203,7 @@ impl LayoutStore {
             }
             (None, Some(skin)) => {
                 let dir = Temporary::new()?;
-                super::sprites::copy(&mut layout.gameplay, skin, &dir.0)?;
+                super::sprites::copy(self.section.elements_mut(&mut layout), skin, &dir.0)?;
                 collect_files(&dir.0, SPRITES_DIR, &mut files)?;
                 Some(dir)
             }
@@ -214,11 +226,12 @@ impl LayoutStore {
         let bytes = self.package(id)?;
         io(exports, fs::create_dir_all(exports))?;
         let stem = file_stem(title);
+        let extension = extension(self.section);
         for n in 1..=10_000u32 {
             let name = if n == 1 {
-                format!("{stem}.{EXTENSION}")
+                format!("{stem}.{extension}")
             } else {
-                format!("{stem} ({n}).{EXTENSION}")
+                format!("{stem} ({n}).{extension}")
             };
             let path = exports.join(name);
             match fs::OpenOptions::new()
@@ -287,6 +300,14 @@ impl LayoutStore {
         let text = String::from_utf8(text).map_err(|_| PackageError::NoLayout)?;
         let mut layout = hud_layout::from_json(&text)?;
         layout.version = LAYOUT_VERSION;
+        // A results layout's file carries the results screen, a HUD's the HUD (ADR-0305).
+        let wrong = match self.section {
+            super::Section::Results => layout.results.is_empty(),
+            super::Section::Hud => layout.gameplay.is_empty() && !layout.results.is_empty(),
+        };
+        if wrong {
+            return Err(PackageError::NoLayout);
+        }
         let base = if layout.name.trim().is_empty() {
             "Layout".to_owned()
         } else {
@@ -319,7 +340,7 @@ impl LayoutStore {
                     tracing::warn!(name = %entry.name, "HUD layout import: skipping a file outside sprites/");
                     continue;
                 };
-                let Some(is_image) = sprite_kind(rest) else {
+                let Some(is_image) = sprite_kind(rest, self.section) else {
                     tracing::warn!(name = %entry.name, "HUD layout import: skipping a file that is not an image or skin.ini");
                     continue;
                 };

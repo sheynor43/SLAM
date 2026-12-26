@@ -385,3 +385,25 @@ fn a_slot_placement_takes_the_first_element_and_drops_the_mirror() {
         SlotPlacement::default()
     );
 }
+
+#[test]
+fn the_big_black_boxs_old_opacity_is_read_under_its_new_name() {
+    let text = r#"{"version": 1, "name": "x", "gameplay": [
+        {"component": "osu.Game.Skinning.Components.BigBlackBox", "anchor": "centre",
+         "origin": "centre", "position": [0, 0], "properties": {"box_alpha": 0.5}},
+        {"component": "osu.Game.Skinning.Components.BigBlackBox", "anchor": "centre",
+         "origin": "centre", "position": [0, 0],
+         "properties": {"box_alpha": 0.5, "opacity": 0.75}},
+        {"component": "osu.Game.Skinning.Components.TextElement", "anchor": "centre",
+         "origin": "centre", "position": [0, 0], "properties": {"box_alpha": 0.5}}
+    ]}"#;
+    let layout = from_json(text).unwrap();
+    let props = |i: usize| &layout.gameplay[i].properties;
+    assert_eq!(props(0)["opacity"], 0.5);
+    assert!(!props(0).contains_key("box_alpha"));
+    // The new name wins.
+    assert_eq!(props(1)["opacity"], 0.75);
+    assert!(!props(1).contains_key("box_alpha"));
+    // Only the big black box has had it.
+    assert_eq!(props(2)["box_alpha"], 0.5);
+}

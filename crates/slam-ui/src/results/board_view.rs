@@ -12,16 +12,17 @@ use slam_render::shape::ShapeBatch;
 use slam_render::sprite::SpriteBatch;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
+use slam_render::sprite::Affine;
+
 use super::board::{
     self, BarButton, BoardLayout, Card, Drift, Entrance, HISTOGRAM_BINS, LOCAL_ROWS, MISS_ROWS,
-    ResultsDetail, ResultsHeader,
+    Part, ResultsDetail, ResultsHeader,
 };
+use super::images::ImageFrames;
 use super::misses::{MissReason, facts};
 use super::pen::{Pen, fill_template};
-use super::{ResultsData, StatKind, rank_drop, write_accuracy, write_grouped};
-use crate::menu::Rect;
+use super::{ResultsData, StatKind, write_accuracy, write_grouped};
 use crate::menu::view::{Face, Line, Typesetter};
-use crate::settings_screen::icons::Icon;
 use crate::theme::{Theme, faded};
 
 /// Bytes reserved in every line.
@@ -158,8 +159,9 @@ pub struct BoardView {
     theme: Theme,
     ts: Typesetter,
     labels: BoardLabels,
-    /// What the lines hold: the play's id, whether its detail had come, the scale.
-    holds: Option<(u64, usize, u32)>,
+    /// What the lines hold: the play's id, whether its detail had come, the scale and the
+    /// width of the beatmap's texts.
+    holds: Option<(u64, usize, u32, [u32; 2])>,
     // Left column.
     title: Line,
     artist: Line,
@@ -346,18 +348,20 @@ impl BoardView {
         header: &ResultsHeader,
         detail: Option<&ResultsDetail>,
         scale: f32,
+        title_box: [f32; 2],
     ) {
         let key = (
             data.id,
             detail.map_or(0, |d| d as *const _ as usize),
             scale.to_bits(),
+            title_box.map(f32::to_bits),
         );
         if self.holds == Some(key) {
             return;
         }
         self.holds = Some(key);
         self.fill(data, header, detail);
-        self.lay_out(scale, header, data);
+        self.lay_out(scale, title_box, header, data);
     }
 
     fn fill(&mut self, data: &ResultsData, header: &ResultsHeader, detail: Option<&ResultsDetail>) {
@@ -680,7 +684,13 @@ impl BoardView {
         }
     }
 
-    fn lay_out(&mut self, s: f32, _header: &ResultsHeader, _data: &ResultsData) {
+    fn lay_out(
+        &mut self,
+        s: f32,
+        [left_w, left_h]: [f32; 2],
+        _header: &ResultsHeader,
+        _data: &ResultsData,
+    ) {
         let t = self.theme;
         let heavy = 800;
         let bold = 700;
@@ -692,13 +702,19 @@ impl BoardView {
                 self.ts.lay_out_face(&mut $line, f);
             }};
         }
-        let left_w = 556.0 * s;
-        let title_face = face(super::board::text(28.0) * s, bold);
-        self.ts
-            .lay_out_ellipsis(&mut self.title, title_face, left_w, 2);
         let artist_face = face(super::board::text(17.0) * s, regular);
         self.ts
             .lay_out_ellipsis(&mut self.artist, artist_face, left_w, 1);
+        // The title takes a second line only where the beatmap's part has room for it
+        // (ADR-0301): screen B's own has room for one.
+        let title_face = face(super::board::text(28.0) * s, bold);
+        let room = left_h - left::BEATMAP_FRAME * s - self.artist.layout.height();
+        self.ts
+            .lay_out_ellipsis(&mut self.title, title_face, left_w, 2);
+        if self.title.layout.height() > room + 0.5 {
+            self.ts
+                .lay_out_ellipsis(&mut self.title, title_face, left_w, 1);
+        }
         face!(self.version, 15.0, semi);
         face!(self.stars, 14.0, heavy);
         for i in 0..self.mod_count {
@@ -842,7 +858,9 @@ impl BoardView {
         }
     }
 
-    /// Writes the screen. `detail` is `None` until the application has built it.
+    /// Writes the screen. `detail` is `None` until the application has built it. Each part
+    /// of `layout` draws in its own pixels and is then moved into place by its map, after
+    /// its entrance's shift (ADR-0301).
     #[allow(clippy::too_many_arguments)]
     pub fn push(
         &mut self,
@@ -859,10 +877,12 @@ impl BoardView {
         notice: f32,
         opacity: f32,
         stage: crate::screen::Stage,
+        images: &ImageFrames,
     ) {
         use crate::choreography::{ResultsPart, results_part};
         let s = layout.scale;
-        self.prepare(data, header, detail, s);
+        let beatmap = layout.find(Part::Beatmap).map_or([0.0; 2], |p| p.size);
+        self.prepare(data, header, detail, s, left::title_box(beatmap, s));
         self.count(data, detail, entrance.fill, s);
         let theme = self.theme;
         let mut pen = Pen {
@@ -876,834 +896,118 @@ impl BoardView {
             clip: None,
         };
         let pane = faded(theme.bg[0], 0.9);
-        // The window, for the storyboards' shifts.
-        let window = [layout.bar.width, layout.bar.y + layout.bar.height];
-        let shift = |pen: &mut Pen<'_>, first: (usize, usize), dx: f32, dy: f32| {
-            if dx != 0.0 || dy != 0.0 {
-                let map = slam_render::sprite::Affine::about([0.0, 0.0], 1.0, 0.0, [dx, dy]);
-                pen.shapes.transform_from(first.0, &map, [1.0; 4]);
-                pen.text.transform_from(first.1, &map, [1.0; 4]);
-            }
-        };
+        let window = layout.size;
         // The rank's blow nudges the panels; the bar at the window's edge stays (ADR-0297).
         let nudge = entrance
             .rank
             .shake(data.rank, theme.animations)
             .map(|d| d * s);
-        // The left column slides in and out on its own (ADR-0249).
         let left = results_part(stage, ResultsPart::Left, Card::COUNT);
-        if left.opacity > 0.0 {
-            let first = (pen.shapes.len(), pen.text.len());
-            pen.alpha = opacity * left.opacity;
-            pen.panel(&layout.left, pane, 18.0);
-            self.push_left(&mut pen, layout, data, detail, entrance);
-            shift(
-                &mut pen,
-                first,
-                left.dx * window[0] + nudge[0],
-                left.dy * window[1] + nudge[1],
-            );
-        }
-        // The cards rise one after another, and leave the other way round.
-        for (i, card) in Card::ALL.into_iter().enumerate() {
-            let (below, shown) = entrance.card(card);
-            let away = results_part(stage, ResultsPart::Card(i), Card::COUNT);
-            if shown <= 0.0 || away.opacity <= 0.0 {
-                continue;
-            }
-            let r = layout.card(card);
-            let lift = below * 0.25 * r.height;
-            let first = (pen.shapes.len(), pen.text.len());
-            pen.alpha = opacity * shown * away.opacity;
-            pen.panel(&r, pane, 18.0);
-            self.push_card(&mut pen, card, &r, data, detail, motion, layout);
-            shift(
-                &mut pen,
-                first,
-                away.dx * window[0] + nudge[0],
-                lift + away.dy * window[1] + nudge[1],
-            );
-        }
-        let bar = results_part(stage, ResultsPart::Bar, Card::COUNT);
-        if bar.opacity > 0.0 {
-            let first = (pen.shapes.len(), pen.text.len());
-            pen.alpha = opacity * bar.opacity;
-            self.push_bar(&mut pen, layout, detail, motion, notice);
-            shift(&mut pen, first, bar.dx * window[0], bar.dy * window[1]);
-        }
-    }
-
-    fn push_left(
-        &self,
-        pen: &mut Pen<'_>,
-        layout: &BoardLayout,
-        data: &ResultsData,
-        detail: Option<&ResultsDetail>,
-        entrance: &Entrance,
-    ) {
-        let s = pen.s;
-        let t = *pen.theme;
-        let r = layout.left;
-        let x0 = r.x + 22.0 * s;
-        let x1 = r.x + r.width - 22.0 * s;
-        let dim = faded(t.text, 0.68);
-        let dimmer = faded(t.text, 0.48);
-        let mut y = r.y + 18.0 * s;
-        pen.line(&self.title, [x0, y], t.text);
-        y += self.title.layout.height();
-        pen.line(&self.artist, [x0, y], dim);
-        y += self.artist.layout.height() + 10.0 * s;
-        // Stars, difficulty, mods; the mapper at the right.
-        let row_h = 28.0 * s;
-        let mid = y + row_h / 2.0;
-        // The ring under it: its rays shine from behind everything here.
-        let ring = 210.0 * s;
-        let centre = [x0 + ring / 2.0, y + row_h + 18.0 * s + ring / 2.0];
-        let stroke = 14.0 * s;
-        let shown = data.accuracy * f64::from(entrance.fill);
-        let gauge = rank_drop::Ring {
-            centre,
-            radius: ring / 2.0 - stroke / 2.0,
-            stroke,
-            accuracy: shown as f32,
-            fill: entrance.fill,
-            colour: board::ring_colour(shown, entrance.fill, data.rank, &t),
-        };
-        rank_drop::push_rays(pen, &gauge, data.rank, &entrance.rank);
-        let mut x = x0;
-        if let Some(stars) = self.star_value {
-            // The song select's pill, in the theme's reference units.
-            let ps = s * 1080.0 / t.reference_height.max(1.0);
-            let shapes = std::cell::RefCell::new(&mut *pen.shapes);
-            let texts = std::cell::RefCell::new((&mut *pen.text, &mut *pen.glyphs));
-            let alpha = pen.alpha;
-            crate::song_select::info_panel::push_star_pill(
-                &mut |rect: &Rect, colour, look| {
-                    crate::widgets::draw(
-                        &mut shapes.borrow_mut(),
-                        pen.white,
-                        rect,
-                        faded(colour, alpha),
-                        look,
-                        &t,
-                        ps,
-                    );
-                },
-                &mut |line: &Line, lx: f32, cy: f32, colour| {
-                    let (text, glyphs) = &mut *texts.borrow_mut();
-                    crate::text::push_text(
-                        text,
-                        &line.layout,
-                        [lx, cy - line.layout.height() / 2.0],
-                        faded(colour, alpha),
-                        glyphs,
-                        &t,
-                    );
-                },
-                &self.stars,
-                stars,
-                &t,
-                ps,
-                x,
-                mid,
-            );
-            x += crate::song_select::info_panel::star_pill_width(&self.stars, &t, ps) + 10.0 * s;
-        }
-        pen.left(&self.version, x, mid, t.text);
-        // Without a name the chips start at the column's edge, as the ring under them.
-        if !self.version.text.is_empty() {
-            x += self.version.layout.width() + 10.0 * s;
-        }
-        for i in 0..self.mod_count {
-            let line = &self.mods[i];
-            let w = line.layout.width() + 22.0 * s;
-            let kind = usize::from(self.mod_kinds[i]);
-            let tint = crate::mod_sign::ink(&t, kind);
-            let pill = Rect {
-                x,
-                y: mid - 15.0 * s,
-                width: w,
-                height: 30.0 * s,
-            };
-            pen.rect(
-                &pill,
-                crate::mod_sign::plate(&t, kind),
-                crate::mod_sign::radius(30.0),
-            );
-            pen.centred(line, pill.centre(), tint);
-            x += w + 8.0 * s;
-        }
-        if !self.mapped.text.is_empty() && x1 - x > self.mapped.layout.width() + 8.0 * s {
-            pen.right(&self.mapped, x1, mid, dim);
-        }
-        y += row_h + 18.0 * s;
-        // The score at the ring's right.
-        let sx = x0 + ring + 24.0 * s;
-        let mut sy = centre[1] - 50.0 * s;
-        pen.line(&self.score, [sx, sy], t.text);
-        sy += self.score.layout.height() + 8.0 * s;
-        pen.line(&self.played, [sx, sy], dim);
-        sy += self.played.layout.height() + 8.0 * s;
-        if !self.best.text.is_empty() {
-            pen.line(&self.best, [sx, sy], dim);
-            let diff = if data.score >= detail.and_then(|d| d.personal_best).map_or(0, |b| b.0) {
-                board::OK
-            } else {
-                board::MISS
-            };
-            pen.line(
-                &self.best_diff,
-                [sx + self.best.layout.width() + 8.0 * s, sy],
-                diff,
-            );
-        }
-        y += ring + 18.0 * s;
-        // Tiles.
-        let gap = 10.0 * s;
-        let tile_w = (x1 - x0 - 2.0 * gap) / 3.0;
-        let tile_h = TILE_HEIGHT * s;
-        for (i, row) in self.tiles.iter().enumerate() {
-            let tile = Rect {
-                x: x0 + i as f32 * (tile_w + gap),
-                y,
-                width: tile_w,
-                height: tile_h,
-            };
-            pen.rect(&tile, t.bg[2], 12.0);
-            let base = pen.pair_spaced(
-                &tile,
-                tile.x + 12.0 * s,
-                (&row.label, dim),
-                (&row.value, t.text),
-                TILE_GAP,
-            );
-            if i == 1 {
-                let vx = tile.x + 12.0 * s + row.value.layout.width() + 5.0 * s;
-                pen.line(
-                    &self.combo_of,
-                    [vx, base - Pen::baseline(&self.combo_of)],
-                    dim,
-                );
-            }
-        }
-        y += tile_h + 22.0 * s;
-        // The performance breakdown.
-        pen.left(&self.breakdown, x0, y + 8.0 * s, dim);
-        pen.right(&self.if_fc, x1, y + 8.0 * s, t.text);
-        y += 30.0 * s;
-        // The bars start after the widest label.
-        let label_w = self
-            .pp_rows
-            .iter()
-            .map(|r| r.label.layout.width())
-            .fold(0.0, f32::max)
-            + 16.0 * s;
-        let value_w = 54.0 * s;
-        for (row, share) in self.pp_rows.iter().zip(self.pp_share) {
-            let cy = y + 9.0 * s;
-            pen.left(&row.label, x0, cy, dim);
-            let track = Rect {
-                x: x0 + label_w,
-                y: cy - 4.0 * s,
-                width: x1 - x0 - label_w - value_w - 12.0 * s,
-                height: 8.0 * s,
-            };
-            pen.rect(&track, t.bg[3], 4.0);
-            let filled = share * entrance.fill;
-            pen.rect(
-                &Rect {
-                    width: track.width * filled,
-                    ..track
-                },
-                t.primary,
-                4.0,
-            );
-            pen.right(&row.value, x1, cy, t.text);
-            y += 27.0 * s;
-        }
-        y += 14.0 * s;
-        pen.left(&self.details, x0, y + 8.0 * s, dim);
-        y += 30.0 * s;
-        let half = (x1 - x0 - 14.0 * s) / 2.0;
-        for (i, row) in self.detail_rows.iter().enumerate() {
-            let col = i % 2;
-            let cy = y + (i / 2) as f32 * 25.0 * s + 8.0 * s;
-            let lx = x0 + col as f32 * (half + 14.0 * s);
-            pen.left(&row.label, lx, cy, dim);
-            pen.right(&row.value, lx + half, cy, t.text);
-        }
-        let _ = dimmer;
-        // Over the tiles: the blow knocks the ring about and sends its waves across them.
-        rank_drop::push(pen, &gauge, data.rank, &self.rank, &entrance.rank);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn push_card(
-        &self,
-        pen: &mut Pen<'_>,
-        card: Card,
-        r: &Rect,
-        data: &ResultsData,
-        detail: Option<&ResultsDetail>,
-        motion: &BoardMotion,
-        layout: &BoardLayout,
-    ) {
-        let s = pen.s;
-        let t = *pen.theme;
-        let dim = faded(t.text, 0.68);
-        let x0 = r.x + 22.0 * s;
-        let x1 = r.x + r.width - 22.0 * s;
-        let head_y = r.y + 26.0 * s;
-        pen.left(&self.heads[card as usize], x0, head_y, dim);
-        pen.right(&self.corners[card as usize], x1, head_y, t.text);
-        let body = Rect {
-            x: x0,
-            y: r.y + 44.0 * s,
-            width: x1 - x0,
-            height: r.height - 62.0 * s,
-        };
-        if card == Card::Judgements {
-            self.push_judgements(pen, &body, data);
-            return;
-        }
-        let d = match detail {
-            None => {
-                pen.centred(&self.loading, body.centre(), dim);
-                return;
-            }
-            Some(d) if d.missing && card != Card::Local => {
-                pen.centred(&self.empty, body.centre(), dim);
-                return;
-            }
-            Some(d) => d,
-        };
-        // A detail that came after the screen fades in (ADR-0249).
-        let alpha = pen.alpha;
-        pen.alpha = alpha * motion.detail_fade;
-        match card {
-            Card::Judgements => {}
-            Card::Timing => self.push_timing(pen, &body, d),
-            Card::HitError => self.push_hit_error(pen, &body, d),
-            Card::Health => self.push_health(pen, &body, d),
-            Card::Misses => self.push_misses(pen, &body, d, &motion.miss_hover, layout),
-            Card::Local => self.push_local(pen, &body),
-        }
-        pen.alpha = alpha;
-    }
-
-    fn push_judgements(&self, pen: &mut Pen<'_>, body: &Rect, data: &ResultsData) {
-        let s = pen.s;
-        let t = *pen.theme;
-        let dim = faded(t.text, 0.68);
-        let size = (180.0 * s).min(body.height - 8.0 * s);
-        let centre = [body.x + 8.0 * s + size / 2.0, body.y + body.height / 2.0];
-        let stroke = 22.0 * s;
-        let radius = size / 2.0 - stroke / 2.0;
-        let counts = [StatKind::Great, StatKind::Ok, StatKind::Meh, StatKind::Miss]
-            .map(|k| data.stats[k.index()].value);
-        let shares = board::judgement_shares(counts);
-        let colours = [board::GREAT, board::OK, board::MEH, board::MISS];
-        pen.ring(centre, size / 2.0, stroke, faded(t.bg[3], 0.6));
-        let gap = 0.004;
-        let mut from = 0.0;
-        for (share, colour) in shares.iter().zip(colours) {
-            if share.share <= 0.0 {
-                continue;
-            }
-            let to = from + share.share;
-            let pad = if share.share > 2.0 * gap { gap } else { 0.0 };
-            pen.arc(centre, radius, stroke, from + pad, to - pad, colour, false);
-            from = to;
-        }
-        pen.centred(&self.donut_count, [centre[0], centre[1] - 8.0 * s], t.text);
-        pen.centred(&self.donut_word, [centre[0], centre[1] + 20.0 * s], dim);
-        // The legend.
-        let lx = centre[0] + size / 2.0 + 24.0 * s;
-        let rx = body.x + body.width;
-        let widest = self
-            .judgement_rows
-            .iter()
-            .map(|r| r.label.layout.width())
-            .fold(0.0, f32::max);
-        let share_x = lx + 22.0 * s + (64.0 * s).max(widest + 12.0 * s);
-        let mut y = body.y + 12.0 * s;
-        for (i, row) in self.judgement_rows.iter().enumerate() {
-            let cy = y + 10.0 * s;
-            pen.rect(
-                &Rect {
-                    x: lx,
-                    y: cy - 6.0 * s,
-                    width: 12.0 * s,
-                    height: 12.0 * s,
-                },
-                colours[i],
-                3.0,
-            );
-            pen.left(&row.label, lx + 22.0 * s, cy, colours[i]);
-            pen.left(&self.judgement_shares[i], share_x, cy, dim);
-            pen.right(&row.value, rx, cy, t.text);
-            y += 29.0 * s;
-        }
-        pen.rect(
-            &Rect {
-                x: lx,
-                y: y + 4.0 * s,
-                width: rx - lx,
-                height: s.max(1.0),
-            },
-            t.bg[3],
-            0.0,
-        );
-        let cy = y + 26.0 * s;
-        pen.left(&self.combo_row.label, lx + 22.0 * s, cy, dim);
-        pen.right(&self.combo_row.value, rx, cy, t.text);
-    }
-
-    fn push_timing(&self, pen: &mut Pen<'_>, body: &Rect, d: &ResultsDetail) {
-        let s = pen.s;
-        let t = *pen.theme;
-        let dimmer = faded(t.text, 0.48);
-        let hist = Rect {
-            height: 118.0 * s,
-            ..*body
-        };
-        let most = self.histogram.iter().copied().max().unwrap_or(0).max(1);
-        let gap = 3.0 * s;
-        let bar_w = (hist.width - gap * (HISTOGRAM_BINS - 1) as f32) / HISTOGRAM_BINS as f32;
-        for (i, count) in self.histogram.iter().enumerate() {
-            let h = hist.height * *count as f32 / most as f32;
-            if h <= 0.0 {
-                continue;
-            }
-            let bar = Rect {
-                x: hist.x + i as f32 * (bar_w + gap),
-                y: hist.y + hist.height - h,
-                width: bar_w,
-                height: h,
-            };
-            pen.rect(&bar, t.primary, 3.0);
-        }
-        let [great, ok, _] = d.hit_windows;
-        if ok > 0.0 {
-            for w in [-great, great] {
-                let x = hist.x + ((w + ok) / (2.0 * ok)) as f32 * hist.width;
-                pen.dashed(
-                    x,
-                    hist.y - 4.0 * s,
-                    hist.y + hist.height + 4.0 * s,
-                    faded(t.text, 0.3),
-                );
-            }
-            let zero = hist.x + hist.width / 2.0;
-            pen.rect(
-                &Rect {
-                    x: zero - s,
-                    y: hist.y - 6.0 * s,
-                    width: 2.0 * s,
-                    height: hist.height + 12.0 * s,
-                },
-                faded(t.text, 0.55),
-                0.0,
-            );
-        }
-        let ay = hist.y + hist.height + 12.0 * s;
-        pen.left(&self.axis[0], hist.x, ay, dimmer);
-        pen.centred(&self.axis[1], [hist.x + hist.width / 2.0, ay], dimmer);
-        pen.right(&self.axis[2], hist.x + hist.width, ay, dimmer);
-        let gap = 10.0 * s;
-        let tile_w = (body.width - 2.0 * gap) / 3.0;
-        let ty = ay + 16.0 * s;
-        for (i, row) in self.timing_tiles.iter().enumerate() {
-            let tile = Rect {
-                x: body.x + i as f32 * (tile_w + gap),
-                y: ty,
-                width: tile_w,
-                height: 52.0 * s,
-            };
-            pen.rect(&tile, t.bg[2], 10.0);
-            pen.pair(
-                &tile,
-                tile.x + 11.0 * s,
-                (&row.label, faded(t.text, 0.68)),
-                (&row.value, t.text),
-            );
-        }
-    }
-
-    fn push_hit_error(&self, pen: &mut Pen<'_>, body: &Rect, d: &ResultsDetail) {
-        let s = pen.s;
-        let t = *pen.theme;
-        let plot = Rect {
-            height: 140.0 * s,
-            ..*body
-        };
-        let [great, ok, meh] = d.hit_windows;
-        let span = d.playable[1] - d.playable[0];
-        let x_of = |ms: f64| {
-            if span <= 0.0 {
-                plot.x
-            } else {
-                plot.x + (((ms - d.playable[0]) / span).clamp(0.0, 1.0) as f32) * plot.width
-            }
-        };
-        let mid = plot.y + plot.height / 2.0;
-        let range = meh.max(1.0);
-        let y_of = |o: f64| mid + ((o / range).clamp(-1.0, 1.0) as f32) * plot.height / 2.0;
-        // The 300's band.
-        pen.rect(
-            &Rect {
-                x: plot.x,
-                y: y_of(-great),
-                width: plot.width,
-                height: y_of(great) - y_of(-great),
-            },
-            faded(board::GREAT, 0.08),
-            4.0,
-        );
-        pen.rect(
-            &Rect {
-                x: plot.x,
-                y: mid - 0.5 * s,
-                width: plot.width,
-                height: s.max(1.0),
-            },
-            faded(t.text, 0.15),
-            0.0,
-        );
-        if let Some(drift) = self.drift {
-            let from = x_of(drift.from_ms);
-            pen.rect(
-                &Rect {
-                    x: from,
-                    y: plot.y,
-                    width: x_of(drift.to_ms) - from,
-                    height: plot.height,
-                },
-                faded(t.primary, 0.08),
-                4.0,
-            );
-        }
-        for p in &d.miss_progress {
-            let x = plot.x + f32::from(*p) / 100.0 * plot.width;
-            pen.rect(
-                &Rect {
-                    x: x - 0.75 * s,
-                    y: plot.y - 4.0 * s,
-                    width: 1.5 * s,
-                    height: plot.height + 8.0 * s,
-                },
-                faded(board::MISS, 0.75),
-                0.0,
-            );
-        }
-        let dot = 2.2 * s;
-        for [time, offset] in &d.timings {
-            let colour = if offset.abs() <= great {
-                board::GREAT
-            } else if offset.abs() <= ok {
-                board::OK
-            } else {
-                board::MEH
-            };
-            pen.dot([x_of(*time), y_of(*offset)], dot, faded(colour, 0.85));
-        }
-        let ly = plot.y + plot.height + 14.0 * s;
-        let dim = faded(t.text, 0.68);
-        let mut x = plot.x;
-        pen.left(&self.legend[0], x, ly, dim);
-        x += self.legend[0].layout.width() + 16.0 * s;
-        pen.left(&self.legend[1], x, ly, dim);
-        x += self.legend[1].layout.width() + 16.0 * s;
-        pen.rect(
-            &Rect {
-                x,
-                y: ly - 5.0 * s,
-                width: 10.0 * s,
-                height: 10.0 * s,
-            },
-            board::MISS,
-            2.0,
-        );
-        pen.left(&self.legend[2], x + 15.0 * s, ly, dim);
-    }
-
-    fn push_health(&self, pen: &mut Pen<'_>, body: &Rect, d: &ResultsDetail) {
-        let s = pen.s;
-        let t = *pen.theme;
-        let plot = Rect {
-            height: 130.0 * s,
-            ..*body
-        };
-        let n = d.health.len();
-        if n >= 2 {
-            let step = plot.width / (n - 1) as f32;
-            let y_of = |h: f32| plot.y + (1.0 - h.clamp(0.0, 1.0)) * plot.height;
-            let fill_top = faded(t.primary, 0.38);
-            let fill_bottom = faded(t.primary, 0.0);
-            // Columns on whole pixels, so that their edges meet without seams.
-            let edge = |i: usize| {
-                (plot.x + (i as f32 - 0.5) * step)
-                    .clamp(plot.x, plot.x + plot.width)
-                    .round()
-            };
-            for (i, h) in d.health.iter().enumerate() {
-                let (left, right) = (edge(i), edge(i + 1));
-                let y = y_of(*h);
-                pen.gradient(
-                    &Rect {
-                        x: left,
-                        y,
-                        width: right - left,
-                        height: plot.y + plot.height - y,
-                    },
-                    fill_top,
-                    fill_bottom,
-                );
-            }
-            for i in 1..n {
-                let a = [plot.x + (i - 1) as f32 * step, y_of(d.health[i - 1])];
-                let b = [plot.x + i as f32 * step, y_of(d.health[i])];
-                pen.segment(a, b, 2.0 * s, t.primary_light);
-            }
-        }
-        for p in &d.miss_progress {
-            let x = plot.x + f32::from(*p) / 100.0 * plot.width;
-            pen.rect(
-                &Rect {
-                    x: x - 0.75 * s,
-                    y: plot.y,
-                    width: 1.5 * s,
-                    height: plot.height,
-                },
-                faded(board::MISS, 0.85),
-                0.0,
-            );
-        }
-        for p in &d.slider_break_progress {
-            let x = plot.x + f32::from(*p) / 100.0 * plot.width;
-            pen.dot(
-                [x, plot.y + plot.height - 6.0 * s],
-                3.0 * s,
-                board::SLIDER_BREAK,
-            );
-        }
-        let ly = plot.y + plot.height + 16.0 * s;
-        let dim = faded(t.text, 0.68);
-        let mut x = plot.x;
-        for (line, colour) in
-            self.health_legend
-                .iter()
-                .zip([t.primary, board::MISS, board::SLIDER_BREAK])
-        {
-            pen.rect(
-                &Rect {
-                    x,
-                    y: ly - 5.0 * s,
-                    width: 10.0 * s,
-                    height: 10.0 * s,
-                },
-                colour,
-                if colour == board::SLIDER_BREAK {
-                    5.0
-                } else {
-                    2.0
-                },
-            );
-            pen.left(line, x + 15.0 * s, ly, dim);
-            x += 15.0 * s + line.layout.width() + 16.0 * s;
-        }
-    }
-
-    fn push_misses(
-        &self,
-        pen: &mut Pen<'_>,
-        _body: &Rect,
-        d: &ResultsDetail,
-        hover: &[f32; super::board::MISS_ROWS],
-        layout: &BoardLayout,
-    ) {
-        let s = pen.s;
-        let t = *pen.theme;
-        let dim = faded(t.text, 0.68);
-        let dimmer = faded(t.text, 0.48);
-        for (i, row) in self.miss_rows.iter().take(self.miss_shown).enumerate() {
-            let r = layout.miss_rows[i];
-            if i % 2 == 0 {
-                pen.rect(&r, faded(t.text, 0.03), 10.0);
-            }
-            // The pointer's highlight fades in and out.
-            if hover[i] > 0.0 {
-                pen.rect(&r, faded(t.primary, 0.16 * hover[i]), 10.0);
-            }
-            let cy = r.y + r.height / 2.0;
-            pen.left(&row[0], r.x + 8.0 * s, cy, dimmer);
-            pen.left(&row[1], r.x + 44.0 * s, cy, dim);
-            pen.left(&row[2], r.x + 140.0 * s, cy, t.text);
-            pen.right(&row[3], r.x + r.width - 8.0 * s, cy, dim);
-        }
-        if d.misses.is_empty() {
-            return;
-        }
-        let b = layout.browse;
-        pen.rect(&b, t.primary, 11.0);
-        let total = 18.0 * s + 8.0 * s + self.browse.layout.width();
-        let x = b.x + (b.width - total) / 2.0;
-        let ink = t.bg[0];
-        pen.icon(
-            Icon::Search,
-            [x + 9.0 * s, b.y + b.height / 2.0],
-            18.0 * s,
-            ink,
-        );
-        pen.left(&self.browse, x + 26.0 * s, b.y + b.height / 2.0, ink);
-    }
-
-    fn push_local(&self, pen: &mut Pen<'_>, body: &Rect) {
-        let s = pen.s;
-        let t = *pen.theme;
-        let dim = faded(t.text, 0.68);
-        let dimmer = faded(t.text, 0.48);
-        let _ = dim;
-        let mut y = body.y;
-        for (i, row) in self.local_rows.iter().take(self.local_shown).enumerate() {
-            let r = Rect {
-                x: body.x - 8.0 * s,
-                y,
-                width: body.width + 16.0 * s,
-                height: 36.0 * s,
-            };
-            if self.local_current == Some(i) {
-                pen.rect(&r, faded(t.primary, 0.16), 10.0);
-                pen.rect(
-                    &Rect {
-                        width: 3.0 * s,
-                        ..r
-                    },
-                    t.primary,
-                    1.5,
-                );
-            }
-            let cy = r.y + r.height / 2.0;
-            pen.left(&row[0], r.x + 8.0 * s, cy, dimmer);
-            let rank = &self.local_ranks[i];
-            let colour = self.local_colours[i];
-            pen.left(rank, r.x + 40.0 * s, cy, colour);
-            pen.left(&row[1], r.x + 80.0 * s, cy, t.text);
-            pen.right(&row[2], r.x + r.width - 8.0 * s, cy, faded(t.text, 0.68));
-            y += 40.0 * s;
-        }
-    }
-
-    fn push_bar(
-        &self,
-        pen: &mut Pen<'_>,
-        layout: &BoardLayout,
-        detail: Option<&ResultsDetail>,
-        motion: &BoardMotion,
-        notice: f32,
-    ) {
-        let s = pen.s;
-        let t = *pen.theme;
-        let hover = &motion.bar_hover;
-        // The song select's footer (ADR-0175, ADR-0249): the bar in the screen's darkest
-        // fill with its shadow above; Back a chevron and its word with a fill only under the
-        // pointer, the others flat buttons with their key hint where they have one.
-        pen.panel(&layout.bar, t.bg[0], 0.0);
-        let exportable = detail.is_some_and(|d| d.replay_saved);
-        let mix = |a: Color, b: Color, k: f32| Color {
-            r: a.r + (b.r - a.r) * k,
-            g: a.g + (b.g - a.g) * k,
-            b: a.b + (b.b - a.b) * k,
-            a: a.a + (b.a - a.a) * k,
-        };
-        for button in BarButton::ALL {
-            let i = button as usize;
-            let r = layout.buttons[i];
-            let enabled = match button {
-                BarButton::Replay => false,
-                BarButton::Export => exportable,
-                _ => true,
-            };
-            let press = if enabled { motion.bar_press[i] } else { 0.0 };
-            let hot = if enabled { hover[i].max(press) } else { 0.0 };
-            let first = (pen.shapes.len(), pen.text.len());
-            let mut fill = mix(t.bg[3], t.bg[4], hot);
-            if button == BarButton::Back {
-                fill.a *= hot;
-            }
-            pen.rect(&r, fill, super::board::FOOTER_RADIUS);
-            let ink = if !enabled {
-                faded(t.text, 0.42)
-            } else if button == BarButton::Back {
-                faded(t.text, 0.65 + 0.35 * hover[i])
-            } else {
-                t.text
-            };
-            let cy = r.y + r.height / 2.0;
-            let label = &self.buttons[i];
-            if button == BarButton::Back {
-                let side = r.height * 0.42;
-                let total = side + 4.0 * s + label.layout.width();
-                let x = r.x + (r.width - total) / 2.0;
-                pen.icon(Icon::ChevronLeft, [x + side / 2.0, cy], side, ink);
-                pen.left(label, x + side + 4.0 * s, cy, ink);
-            } else {
-                let hinted = button == BarButton::Retry && t.hotkey_hints;
-                let chip_w = self.retry_key.layout.width() + 10.0 * s;
-                let (hint, gap) = if hinted {
-                    (chip_w, 8.0 * s)
-                } else {
-                    (0.0, 0.0)
+        let push_images = |pen: &mut Pen<'_>, before: usize| {
+            for image in layout.images().filter(|i| i.before == before) {
+                let Some(frame) = images.get(image.element) else {
+                    continue;
                 };
-                let total = label.layout.width() + gap + hint;
-                let x = r.x + (r.width - total) / 2.0;
-                pen.left(label, x, cy, ink);
-                if hinted {
-                    let h = self.retry_key.layout.height() + 4.0 * s;
-                    let key = Rect {
-                        x: x + label.layout.width() + gap,
-                        y: cy - h / 2.0,
-                        width: chip_w,
-                        height: h,
-                    };
-                    pen.rect(&key, t.bg[4], 4.0);
-                    pen.left(&self.retry_key, key.x + 5.0 * s, cy, faded(t.text, 0.42));
+                let alpha = opacity * image.alpha * left.opacity;
+                if alpha <= 0.0 {
+                    continue;
                 }
-            }
-            // A press pops the button a little larger, as the song select's footer does.
-            if press > 0.0 {
-                let map = slam_render::sprite::Affine::about(
-                    r.centre(),
-                    1.0 + t.footer_pop * press,
+                let (own, map) = layout.image_place(image, frame.size, theme.ui_scale);
+                let first = (pen.shapes.len(), pen.text.len());
+                pen.alpha = alpha;
+                let rect = crate::menu::Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: own[0],
+                    height: own[1],
+                };
+                pen.image(
+                    &rect,
+                    frame.texture,
+                    frame.uv,
+                    slam_render::Color::WHITE,
                     0.0,
-                    [0.0, 0.0],
                 );
+                let shift = Affine::about(
+                    [0.0, 0.0],
+                    1.0,
+                    0.0,
+                    [left.dx * window[0], left.dy * window[1]],
+                );
+                let map = shift.then_after(&map);
                 pen.shapes.transform_from(first.0, &map, [1.0; 4]);
                 pen.text.transform_from(first.1, &map, [1.0; 4]);
             }
-        }
-        if notice > 0.0 {
-            let anchor = layout.buttons[BarButton::Replay as usize];
-            let w = self.notice.layout.width() + 24.0 * s;
-            let h = 34.0 * s;
-            let r = Rect {
-                x: anchor.x,
-                y: anchor.y - h - 10.0 * s,
-                width: w,
-                height: h,
+        };
+        for (index, placed) in layout.parts().iter().enumerate() {
+            push_images(&mut pen, index);
+            let own = placed.own();
+            // How the part comes in and goes: the left column on its own, the cards one after
+            // another rising, the bar (ADR-0248, ADR-0249).
+            let (away, rise, shown, nudged) = match placed.part {
+                Part::Card(card) => {
+                    let (below, shown) = entrance.card(card);
+                    let away = results_part(stage, ResultsPart::Card(card as usize), Card::COUNT);
+                    (away, below * 0.25 * own.height, shown, true)
+                }
+                Part::Footer => (
+                    results_part(stage, ResultsPart::Bar, Card::COUNT),
+                    0.0,
+                    1.0,
+                    false,
+                ),
+                _ => (
+                    results_part(stage, ResultsPart::Left, Card::COUNT),
+                    0.0,
+                    1.0,
+                    true,
+                ),
             };
-            let alpha = pen.alpha;
-            pen.alpha = alpha * notice;
-            pen.panel(&r, t.widget_popup_fill, 8.0);
-            pen.left(&self.notice, r.x + 12.0 * s, r.y + h / 2.0, t.text);
+            let alpha = opacity * placed.alpha * shown * away.opacity;
+            if alpha <= 0.0 {
+                continue;
+            }
+            let first = (pen.shapes.len(), pen.text.len());
+            let noted = super::pen::audit::len();
             pen.alpha = alpha;
+            if placed.card {
+                pen.panel(&own, pane, 18.0);
+            }
+            match placed.part {
+                Part::Panel => {}
+                Part::Beatmap => self.push_beatmap(&mut pen, &own),
+                Part::Accuracy => self.push_accuracy(&mut pen, &own, data, detail, entrance),
+                Part::Tiles => self.push_tiles(&mut pen, &own),
+                Part::Pp => self.push_pp(&mut pen, &own, entrance),
+                Part::Details => self.push_details(&mut pen, &own),
+                Part::Card(card) => self.push_card(&mut pen, card, &own, data, detail, motion),
+                Part::Footer => self.push_bar(&mut pen, placed.size, detail, motion, notice),
+            }
+            let [nx, ny] = if nudged { nudge } else { [0.0, 0.0] };
+            let shift = Affine::about(
+                [0.0, 0.0],
+                1.0,
+                0.0,
+                [away.dx * window[0] + nx, away.dy * window[1] + ny],
+            );
+            let lift = Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, rise]);
+            let map = shift.then_after(&placed.map.then_after(&lift));
+            pen.shapes.transform_from(first.0, &map, [1.0; 4]);
+            pen.text.transform_from(first.1, &map, [1.0; 4]);
+            super::pen::audit::place_from(noted, &map);
         }
+        push_images(&mut pen, layout.parts().len());
     }
 }
+
+mod bar;
+mod cards;
+mod left;
 
 #[cfg(test)]
 mod tile_tests {
     use super::*;
+    use crate::menu::Rect;
     use crate::results::pen::pair_baselines;
 
     #[test]

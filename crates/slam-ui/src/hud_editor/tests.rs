@@ -66,6 +66,7 @@ impl Bed {
             EditorStart {
                 title: "Mine".to_owned(),
                 source,
+                kind: Default::default(),
                 elements,
                 game_scale: 1.0,
             },

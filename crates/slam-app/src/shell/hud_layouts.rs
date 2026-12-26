@@ -10,14 +10,13 @@ use slam_ui::hud_screen::{
     ScreenLayout,
 };
 use slam_ui::i18n::FluentArgs;
-use slam_ui::results::ResultsPlacement;
 use slam_ui::screen::Nav;
 use slam_ui::settings_screen::SettingsInput;
 
 use super::{AppScreen, ScreenInput, ShellState, rows, settings_input};
 use crate::hud_layouts::sprites::SkinRef;
 use crate::hud_layouts::worker::{Reply, Request};
-use crate::hud_layouts::{LayoutEntry, LayoutId, unique_copy_name};
+use crate::hud_layouts::{LayoutEntry, LayoutId, Section, unique_copy_name};
 use crate::hud_preview::{Job, PreviewLink, Shown, Stand};
 use crate::loader::PlayOptions;
 
@@ -66,14 +65,10 @@ pub struct LayoutsSide {
     deleting: Option<LayoutId>,
     /// The skin whose lazer layout the toast offers (ADR-0198).
     lazer_offer: Option<String>,
-    /// The layout whose results section was asked for (ADR-0199).
-    results_for: Option<String>,
-    /// Where the active layout puts the results screen's parts.
-    pub(super) results_placement: ResultsPlacement,
     /// Lays the screen's texts out, in the language it was opened in.
     measure: Option<Box<HudMeasure>>,
     /// The open screen's layout. Boxed: the shell's state is moved about as it is built.
-    layout: Option<Box<ScreenLayout>>,
+    pub(super) layout: Option<Box<ScreenLayout>>,
     /// The elements of the lazer layout of the skin shown; `None` when it has none.
     skin_elements: Option<usize>,
     /// The skin the layouts are shown with, by its folder's name (`None`: the default one),
@@ -101,7 +96,7 @@ pub struct LayoutsSide {
     /// Asks the player for a `.slamhud` file; `None` without a window.
     /// Asks for an image file for the editor; what was chosen.
     pub(super) pick_image: Option<ImagePicker>,
-    pick_file: Option<Box<dyn Fn() + Send>>,
+    pub(super) pick_file: Option<Box<dyn Fn() + Send>>,
 }
 
 impl ShellState {
@@ -271,7 +266,14 @@ impl ShellState {
             return;
         };
         let [width, height] = self.size;
-        let layout = ScreenLayout::new(width, height, &self.theme, measure, screen.rows());
+        let layout = ScreenLayout::new(
+            width,
+            height,
+            &self.theme,
+            measure,
+            screen.rows(),
+            screen.results(),
+        );
         self.layouts.layout = Some(Box::new(layout));
     }
 
@@ -407,6 +409,17 @@ impl ShellState {
         {
             self.follow_music(now_ns);
         }
+        // The results layouts draw their pictures themselves (ADR-0301).
+        let results = match self.stack.top() {
+            AppScreen::HudLayouts(_) => self.results_layouts.shown,
+            AppScreen::HudEditor(_) => self.editor.section == Section::Results,
+            _ => false,
+        };
+        if results {
+            self.layouts.preview.clear();
+            self.layouts.preview_of = None;
+            return;
+        }
         if matches!(self.stack.top(), AppScreen::HudEditor(_)) {
             // The editor has the picture now; back here it is asked for anew.
             self.layouts.preview_of = None;
@@ -471,6 +484,7 @@ impl ShellState {
             return;
         }
         self.close_settings(now_ns);
+        self.results_layouts.shown = false;
         let mut screen = HudScreen::new(now_ns);
         screen.set_hold_ns((self.settings.gameplay.hold_to_confirm_ms * 1e6) as u64);
         let (rows, active) = self.layout_rows();
@@ -556,7 +570,7 @@ impl ShellState {
     }
 
     /// The name of a copy of `name`: "<name> (copy)", numbered when taken.
-    fn copy_name(&self, name: &str, taken: &[String]) -> String {
+    pub(super) fn copy_name(&self, name: &str, taken: &[String]) -> String {
         let format = |number: Option<u32>| -> String {
             let Some(l) = &self.localizer else {
                 return match number {
@@ -582,6 +596,9 @@ impl ShellState {
     }
 
     fn layouts_event(&mut self, event: ScreenEvent) -> Option<Nav<AppScreen>> {
+        if self.results_layouts.shown {
+            return self.results_layouts_event(event);
+        }
         self.ui_sounds.push(match event {
             ScreenEvent::Back => crate::menu_sounds::MenuSound::Back,
             _ => crate::menu_sounds::MenuSound::Click,
@@ -625,6 +642,7 @@ impl ShellState {
             }
             ScreenEvent::Edit(i) => {
                 let id = self.layouts.entries.get(i)?.id.clone();
+                self.editor.opening_results = false;
                 self.edit_layout(id);
             }
             ScreenEvent::Back => return Some(Nav::Pop),
@@ -750,15 +768,8 @@ impl ShellState {
     /// Takes what the thread answered and the screen's own timed events. Allocates only
     /// when an answer comes (on the player's actions).
     pub(super) fn tick_hud_layouts(&mut self, now_ns: u64) {
-        self.follow_results_section();
         while let Some(reply) = self.layouts_link.poll() {
             match reply {
-                // Only while the layout is still the active one.
-                Reply::Results { id, section } => {
-                    if self.layouts.results_for.as_deref() == Some(id.as_str()) {
-                        self.set_results_placement(ResultsPlacement::from_section(&section));
-                    }
-                }
                 // A press on the toast shows the file (ADR-0197).
                 Reply::Exported(path) => {
                     self.show_file_notice(
@@ -783,7 +794,9 @@ impl ShellState {
                     self.show_layout_rows(None, now_ns);
                 }
                 Reply::Opened { id, skin, layout } => {
-                    self.open_editor(id, skin, *layout, now_ns);
+                    if !self.editor.opening_results {
+                        self.open_editor(id, skin, *layout, Section::Hud, now_ns);
+                    }
                 }
                 Reply::NotOpened => self.refuse_layout(Message::Failed),
                 Reply::Saved(saved) => self.editor_saved(saved),
@@ -830,33 +843,6 @@ impl ShellState {
         };
         if let Some(event) = event {
             let _ = self.layouts_event(event);
-        }
-    }
-
-    /// Asks for the results section of the active layout once it changes (ADR-0199): a
-    /// built-in one at once, the player's own from the layouts thread. Allocates only then.
-    pub(super) fn follow_results_section(&mut self) {
-        let active = self.live_settings().hud.layout.as_str();
-        if self.layouts.results_for.as_deref() == Some(active) {
-            return;
-        }
-        let active = active.to_owned();
-        match LayoutId::parse(&active) {
-            Some(id) if id.builtin().is_none() && self.layouts_link.is_running() => {
-                self.layouts_link.send(Request::Results(id));
-            }
-            _ => {
-                let section = crate::hud_layouts::migrate::resolve(None, &active).results;
-                self.set_results_placement(ResultsPlacement::from_section(&section));
-            }
-        }
-        self.layouts.results_for = Some(active);
-    }
-
-    fn set_results_placement(&mut self, placement: ResultsPlacement) {
-        if self.layouts.results_placement != placement {
-            self.layouts.results_placement = placement;
-            self.lay_out_results();
         }
     }
 

@@ -1,5 +1,5 @@
 //! Wind Up, Wind Down and Adaptive Speed: mods whose speed changes during the play
-//! (ADR-0301). The settings live here; the speed over the play is [`TimeRamp`] for Wind Up
+//! (ADR-0306). The settings live here; the speed over the play is [`TimeRamp`] for Wind Up
 //! and Wind Down and [`crate::adaptive_speed`] for Adaptive Speed.
 
 use slam_formats::osr::SettingValue;

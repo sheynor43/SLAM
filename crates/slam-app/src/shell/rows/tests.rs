@@ -792,9 +792,31 @@ fn the_interface_rows_edit_their_settings() {
     assert_eq!(s.gameplay.pause_menu_style, PauseMenuStyle::Stable);
     rows.apply(&mut s, index(Row::SkipButton), RowValue::Choice(1));
     assert_eq!(s.gameplay.skip_button, SkipButtonStyle::Lazer);
-    assert_eq!(s.general.results_style, ResultsStyle::Skin);
-    rows.apply(&mut s, index(Row::ResultsStyle), RowValue::Choice(1));
-    assert_eq!(s.general.results_style, ResultsStyle::Slam);
+    assert_eq!(s.results.layout, "builtin:slam");
+    rows.apply(&mut s, index(Row::ResultsLayout), RowValue::Choice(0));
+    assert_eq!(s.results.layout, "builtin:stable");
+    // The old setting's choice reads as "As in lazer" and stays while that is picked.
+    s.results.layout = "builtin:from-style".into();
+    rows.apply(&mut s, index(Row::ResultsLayout), RowValue::Choice(1));
+    assert_eq!(s.results.layout, "builtin:from-style");
+    rows.apply(&mut s, index(Row::ResultsLayout), RowValue::Choice(2));
+    assert_eq!(s.results.layout, "builtin:slam");
+    // The player's own layouts follow the built-ins (ADR-0301).
+    assert_eq!(rows.results_layout_choice(&s), (3, 2));
+    let mut rows = rows;
+    rows.set_results_layouts(vec![("mine".into(), "Mine".into())]);
+    assert_eq!(rows.results_layout_choice(&s), (4, 2));
+    rows.apply(&mut s, index(Row::ResultsLayout), RowValue::Choice(3));
+    assert_eq!(s.results.layout, "mine");
+    assert_eq!(rows.results_layout_choice(&s), (4, 3));
+    // Back to SLAM from an own one, which also reads as SLAM's.
+    rows.apply(&mut s, index(Row::ResultsLayout), RowValue::Choice(2));
+    assert_eq!(s.results.layout, "builtin:slam");
+    // One that is gone shows as SLAM.
+    s.results.layout = "gone".into();
+    assert_eq!(rows.results_layout_choice(&s), (4, 2));
+    rows.apply(&mut s, index(Row::ResultsLayouts), RowValue::Choice(0));
+    s.results.layout = "builtin:slam".into();
     assert_eq!(s.general.results_toolbar, ResultsToolbar::Auto);
     rows.apply(&mut s, index(Row::ResultsToolbar), RowValue::Choice(2));
     assert_eq!(s.general.results_toolbar, ResultsToolbar::Hidden);
@@ -1434,7 +1456,7 @@ fn design_page_holds_menu_and_song_select_appearance_settings() {
         Row::SongSelectInfoWidth,
         Row::PauseMenuStyle,
         Row::PauseMenuScale,
-        Row::ResultsStyle,
+        Row::ResultsLayout,
         Row::ResultsToolbar,
     ] {
         assert_eq!(row.section(), section::DESIGN, "{row:?}");
@@ -2080,7 +2102,7 @@ fn the_approved_hints_exist_in_both_languages() {
         Row::AutoCursorSize,
         Row::SkipButton,
         Row::PauseMenuStyle,
-        Row::ResultsStyle,
+        Row::ResultsLayout,
         Row::ResultsToolbar,
         Row::SkinProfile,
         Row::SkinHotkeysScope,

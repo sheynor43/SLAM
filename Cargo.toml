@@ -43,6 +43,8 @@ semver = "1.0.28"
 rosu-pp = "=4.0.1"
 # Skin and background images (ADR-0034).
 png = "0.18.1"
+# Animated GIF images of the results layouts (ADR-0301).
+gif = { version = "0.14.2", default-features = false, features = ["std"] }
 # JPEG backgrounds and skin images (ADR-0040).
 zune-jpeg = "0.5.15"
 # Screenshot JPEG encoding (ADR-0206).

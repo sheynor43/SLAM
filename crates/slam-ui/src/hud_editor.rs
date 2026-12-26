@@ -26,13 +26,15 @@ mod layout;
 mod menus;
 mod view;
 
-pub use catalogue::{CATALOGUE, Component, Group, component_name_key, component_of, palette};
+pub use catalogue::{
+    CATALOGUE, Component, Group, SPRITE_NAME, component_name_key, component_of, is_image, palette,
+};
 pub use document::{Align, Canvas, Document, Drawn, Guide};
 pub use labels::EditorLabels;
 pub use layout::{EditorLayout, EditorMeasure};
 pub use view::EditorView;
 
-use catalogue::{Control, SPRITE_NAME, settings_of};
+use catalogue::{Control, settings_of};
 use menus::{Dialog, Menu};
 
 /// Where the layout being edited comes from, which decides what Save does.
@@ -46,11 +48,46 @@ pub enum Source {
     Stable,
 }
 
+/// What the editor edits: the HUD of a play or the results screen (ADR-0301). It decides
+/// which components are offered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EditorKind {
+    #[default]
+    Hud,
+    Results,
+    /// A results layout of stable's components (ADR-0303): only the player's own images
+    /// are offered.
+    Stable,
+}
+
+impl EditorKind {
+    /// The groups of components offered, in the list's order.
+    pub fn groups(self) -> &'static [Group] {
+        match self {
+            EditorKind::Hud => &Group::ALL,
+            // Of the shapes, the player's own images (ADR-0302).
+            EditorKind::Results => &[Group::Results, Group::Shapes],
+            EditorKind::Stable => &[Group::Shapes],
+        }
+    }
+
+    /// Whether `component` is offered.
+    pub fn offers(self, component: &Component) -> bool {
+        match self {
+            EditorKind::Hud => component.group != Group::Results,
+            EditorKind::Results => component.group == Group::Results || component.on_results(),
+            EditorKind::Stable => component.on_results(),
+        }
+    }
+}
+
 /// What the editor opens with.
 #[derive(Clone, Debug)]
 pub struct EditorStart {
     pub title: String,
     pub source: Source,
+    /// The HUD's elements or the results screen's.
+    pub kind: EditorKind,
     pub elements: Vec<LayoutElement>,
     /// The in-game interface scale the elements are shown at (ADR-0118).
     pub game_scale: f32,
@@ -478,6 +515,7 @@ pub(crate) struct State {
     pub doc: Document,
     pub title: String,
     pub source: Source,
+    pub kind: EditorKind,
     /// The elements as last saved.
     saved: Vec<LayoutElement>,
     /// The numbers of the locked elements.
@@ -525,6 +563,7 @@ pub(crate) struct Snapshot {
     pub can_redo: bool,
     pub can_paste: bool,
     pub source: Source,
+    pub kind: EditorKind,
     pub elements: Vec<ElementInfo>,
     /// The first selected element.
     pub first: Option<Box<LayoutElement>>,
@@ -699,6 +738,7 @@ impl EditorScreen {
             doc: Document::new(start.elements, canvas),
             title: start.title,
             source: start.source,
+            kind: start.kind,
             locked: Vec::new(),
             empty: 0,
             skins: Arc::from(Vec::new()),
@@ -1038,6 +1078,7 @@ fn snapshot(state: &State) -> Snapshot {
         can_redo: doc.can_redo(),
         can_paste: doc.can_paste(),
         source: state.source.clone(),
+        kind: state.kind,
         elements,
         first: doc
             .selected()

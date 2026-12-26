@@ -1,4 +1,4 @@
-//! The speed of a play whose mods change it while it runs (ADR-0301): Wind Up and Wind Down
+//! The speed of a play whose mods change it while it runs (ADR-0306): Wind Up and Wind Down
 //! by the time, Adaptive Speed by the hits. The play's clock, track and rules follow
 //! [`PlaySpeed::rate`]; the rate mods that keep one speed exclude these three, so the rate
 //! is the play's whole gameplay rate.

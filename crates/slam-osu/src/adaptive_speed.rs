@@ -1,4 +1,4 @@
-//! Adaptive Speed's speed over a play (ADR-0301): every circle and slider head hit early
+//! Adaptive Speed's speed over a play (ADR-0306): every circle and slider head hit early
 //! speeds the track up, every one hit late slows it down, a miss slows it by a fixed step.
 //! The speed eases towards the average of the last eight such rates, more so the more
 //! consistent they are.

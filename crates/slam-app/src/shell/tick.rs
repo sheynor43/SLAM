@@ -29,6 +29,11 @@ pub enum ScreenView {
         frame: slam_ui::hud_editor::EditorFrame,
         places: Option<Arc<crate::hud_preview::Places>>,
         at_ms: Option<f64>,
+        /// The results section edited, drawn on the canvas in place of the HUD's picture
+        /// (ADR-0301).
+        board: Option<Arc<[slam_ui::hud_layout::LayoutElement]>>,
+        /// Its own images (ADR-0302).
+        board_images: Option<crate::results_images::SectionImages>,
     },
 }
 
@@ -111,14 +116,19 @@ pub struct ShellSnapshot {
     pub scaling: crate::screen_scaling::ScalingFrame,
     /// The line round the playfield.
     pub playfield_border: crate::settings::PlayfieldBorder,
+    /// The results layouts' pictures, while the layouts screen shows them (ADR-0301).
+    pub results_pictures: Option<Arc<super::results_layouts::ResultsPictures>>,
+    /// The section of the player's own results layout in use; `None`: SLAM's (ADR-0301).
+    pub results_section: Option<Arc<[slam_ui::hud_layout::LayoutElement]>>,
+    /// Its own images, and the tick the images were last followed at (ADR-0302).
+    pub results_section_images: Option<crate::results_images::SectionImages>,
+    pub results_images_seq: u32,
     /// The menu skin's results screen images (ADR-0158) and the tick that made them.
     pub ranking: crate::ranking_skin::RankingSkin,
     pub ranking_seq: u32,
     /// The skin preview strip's images (ADR-0210) and the tick that made them.
     pub skin_preview: crate::skin_preview::PreviewSkin,
     pub skin_preview_seq: u32,
-    /// Where the active HUD layout puts the results screen's parts (ADR-0199).
-    pub results_placement: slam_ui::results::ResultsPlacement,
     /// The volume overlay over the screens and the play (ADR-0145).
     pub volume: VolumeFrame,
     /// The replay toast (ADR-0154).
@@ -181,8 +191,13 @@ impl ShellState {
             self.open_hud_layouts(now_ns);
             self.back_to_settings = matches!(self.stack.top(), AppScreen::HudLayouts(_));
         }
+        if std::mem::take(&mut self.results_layouts_request) {
+            self.open_results_layouts(now_ns);
+            self.back_to_settings = matches!(self.stack.top(), AppScreen::HudLayouts(_));
+        }
         self.builder_seq = self.tick_skin_builder(now_ns);
         self.tick_hud_layouts(now_ns);
+        self.tick_results_layouts(now_ns);
         self.tick_hud_editor(now_ns);
         self.tick_file_assoc(now_ns);
         self.tick_sounds_page(now_ns);
@@ -386,13 +401,20 @@ impl ShellState {
             None => Default::default(),
         };
         // Held only around a play and its results: loaded while the play runs, so the
-        // results come up in the skin's look at once.
+        // results come up in the skin's look at once. The results layouts' screen and
+        // editor draw stable's look too (ADR-0303).
+        let results_layouts = self.results_layouts.shown
+            || self.editor.section == crate::hud_layouts::Section::Results;
         let ranking_skin = self
             .stack
             .layers(now_ns)
             .iter()
             .flatten()
-            .any(|(screen, _)| matches!(screen, AppScreen::Play(_) | AppScreen::Results(_)))
+            .any(|(screen, _)| match screen {
+                AppScreen::Play(_) | AppScreen::Results(_) => true,
+                AppScreen::HudLayouts(_) | AppScreen::HudEditor(_) => results_layouts,
+                _ => false,
+            })
             .then(|| self.menu_skin().cloned());
         snapshot.ranking = match &mut self.ranking_link {
             Some(link) => {
@@ -414,13 +436,25 @@ impl ShellState {
             snapshot.skin_preview = link.tick(preview_wish.as_ref());
             snapshot.skin_preview_seq = link.seq();
         }
-        snapshot.ranking.style = self.live_settings().general.results_style;
+        snapshot.ranking.choice = self.live_settings().results.choice();
+        // A section in use (the player's own, or the skin's `Results.json`) shows stable's
+        // look when it is made of stable's components (ADR-0303), SLAM's parts otherwise.
+        if let Some(section) = self.results_layouts.active.as_deref() {
+            snapshot.ranking.choice = match slam_ui::results::legacy::is_stable_section(section) {
+                true => slam_ui::results::choice::ResultsChoice::Stable,
+                false => slam_ui::results::choice::ResultsChoice::Slam,
+            };
+        }
+        snapshot.results_pictures = self.results_layouts.pictures();
+        snapshot.results_section = self.results_layouts.active.clone();
+        snapshot.results_section_images = self.results_layouts.active_images.clone();
+        snapshot.results_images_seq = self.results_layouts.images_seq();
+        self.settle_results_choice(&snapshot.ranking);
         let ranking_art = snapshot.ranking.stable().then_some(snapshot.ranking.art);
         if ranking_art != self.ranking_art {
             self.ranking_art = ranking_art;
             self.lay_out_results();
         }
-        snapshot.results_placement = self.layouts.results_placement;
         // The beatmap's background behind stable's results is grey 0x99, as McOsu's.
         if self.ranking_art.is_some() && matches!(self.stack.top(), AppScreen::Results(_)) {
             snapshot.background_dim = 1.0 - 0x99 as f32 / 255.0;
@@ -539,6 +573,8 @@ impl ShellState {
                         frame: screen.frame(),
                         places: self.editor.places(),
                         at_ms: self.editor.held_ms(),
+                        board: self.edited_board(),
+                        board_images: self.edited_board_images(),
                     },
                     AppScreen::Play(id) if std::ptr::eq(screen, top) || exiting => {
                         ScreenView::Play(*id)

@@ -23,10 +23,21 @@ pub enum Group {
     Scales,
     Shapes,
     Player,
+    /// The parts of SLAM's results screen (ADR-0301).
+    Results,
 }
 
 impl Group {
+    /// The HUD's groups.
     pub const ALL: [Group; 4] = [Group::Counters, Group::Scales, Group::Shapes, Group::Player];
+    /// Every group.
+    pub const EVERY: [Group; 5] = [
+        Group::Counters,
+        Group::Scales,
+        Group::Shapes,
+        Group::Player,
+        Group::Results,
+    ];
 
     pub(crate) fn key(self) -> &'static str {
         match self {
@@ -34,6 +45,7 @@ impl Group {
             Group::Scales => "hud-editor-group-scales",
             Group::Shapes => "hud-editor-group-shapes",
             Group::Player => "hud-editor-group-player",
+            Group::Results => "hud-editor-group-results",
         }
     }
 }
@@ -87,7 +99,7 @@ macro_rules! component {
 
 /// Every component that can be added, in the list's order. A kind with styles has its plain
 /// one before the styled.
-pub const CATALOGUE: [Component; 44] = [
+pub const CATALOGUE: [Component; 57] = [
     component!(
         Is::Kind("score"),
         Counters,
@@ -390,6 +402,97 @@ pub const CATALOGUE: [Component; 44] = [
         "no-account",
         Sample::Text("?")
     ),
+    component!(
+        Is::Kind("results_card"),
+        Results,
+        "results-card",
+        "results-card",
+        Sample::Box
+    ),
+    component!(
+        Is::Kind("results_beatmap"),
+        Results,
+        "results-beatmap",
+        "results-beatmap",
+        Sample::Text("Cat Loving")
+    ),
+    component!(
+        Is::Kind("results_accuracy"),
+        Results,
+        "results-accuracy",
+        "results-accuracy",
+        Sample::Pie
+    ),
+    component!(
+        Is::Kind("results_tiles"),
+        Results,
+        "results-tiles",
+        "results-tiles",
+        Sample::Text("92.32%")
+    ),
+    component!(
+        Is::Kind("results_pp"),
+        Results,
+        "results-pp",
+        "results-pp",
+        Sample::Bar
+    ),
+    component!(
+        Is::Kind("results_details"),
+        Results,
+        "results-details",
+        "results-details",
+        Sample::Text("0.21 r")
+    ),
+    component!(
+        Is::Kind("results_judgements"),
+        Results,
+        "results-judgements",
+        "results-judgements",
+        Sample::Pie
+    ),
+    component!(
+        Is::Kind("results_timing"),
+        Results,
+        "results-timing",
+        "results-timing",
+        Sample::Bar
+    ),
+    component!(
+        Is::Kind("results_hit_error"),
+        Results,
+        "results-hit-error",
+        "results-hit-error",
+        Sample::Meter
+    ),
+    component!(
+        Is::Kind("results_health"),
+        Results,
+        "results-health",
+        "results-health",
+        Sample::Bar
+    ),
+    component!(
+        Is::Kind("results_misses"),
+        Results,
+        "results-misses",
+        "results-misses",
+        Sample::Text("0:12.408")
+    ),
+    component!(
+        Is::Kind("results_local"),
+        Results,
+        "results-local",
+        "results-local",
+        Sample::Text("#2 of 5")
+    ),
+    component!(
+        Is::Kind("results_footer"),
+        Results,
+        "results-footer",
+        "results-footer",
+        Sample::Box
+    ),
 ];
 
 fn style(e: &LayoutElement) -> &str {
@@ -446,10 +549,20 @@ impl Component {
             Is::Class(c) => (ComponentKind::Unknown(c.to_owned()), None),
         };
         let mut element = LayoutElement::new(kind, Anchor::TopCentre, [0.0, 0.0]);
+        // A part of the results screen says its own size, so the editor shows it.
+        if let Some(part) = crate::results::parts::Part::of(&element.component) {
+            element = crate::results::parts::new_element(part);
+        }
         if let Some(style) = style {
             element.properties.insert(STYLE.to_owned(), style.into());
         }
         element
+    }
+
+    /// Whether it is offered on the results screen besides its parts (ADR-0301).
+    pub fn on_results(&self) -> bool {
+        // The player's own images (ADR-0302).
+        self.sample == Sample::Image
     }
 
     /// The lazer class or kind, as shown under the element's name.
@@ -472,6 +585,9 @@ pub fn palette() -> Vec<Vec<(usize, LayoutElement)>> {
     let mut counters = COUNTERS;
     for (i, component) in CATALOGUE.iter().enumerate() {
         use ComponentKind as K;
+        if component.group == Group::Results {
+            continue;
+        }
         let mut element = component.element();
         element.anchor = Anchor::TopLeft;
         element.origin = Anchor::Centre;
@@ -499,6 +615,9 @@ pub fn palette() -> Vec<Vec<(usize, LayoutElement)>> {
 
 fn kind_of(name: &str) -> ComponentKind {
     use ComponentKind as K;
+    if name.starts_with("results_") {
+        return K::named(name);
+    }
     match name {
         "score" => K::Score,
         "accuracy" => K::Accuracy,
@@ -1018,7 +1137,7 @@ const WEDGE: [Setting; 2] = [
 const BLACK_BOX: [Setting; 2] = [
     setting("text_spin", "hud-editor-setting-spin", Control::Flag(false)),
     setting(
-        "box_alpha",
+        "opacity",
         "hud-editor-opacity",
         Control::Number {
             min: 0.0,
@@ -1052,6 +1171,44 @@ const BOX: [Setting; 2] = [
     ),
     ACCENT,
 ];
+/// A part of the results screen (ADR-0301): its own card and its size in screen units.
+const PART_CARD: Setting = setting(
+    crate::results::parts::CARD_PROPERTY,
+    "hud-editor-setting-card",
+    Control::Flag(true),
+);
+const fn part_side(key: &'static str, label: &'static str) -> Setting {
+    setting(
+        key,
+        label,
+        Control::Number {
+            min: 10.0,
+            max: 640.0,
+            step: 1.0,
+            default: 200.0,
+        },
+    )
+}
+const PART_WIDTH: Setting = part_side(
+    crate::results::parts::WIDTH_PROPERTY,
+    "hud-editor-setting-width",
+);
+const PART_HEIGHT: Setting = part_side(
+    crate::results::parts::HEIGHT_PROPERTY,
+    "hud-editor-setting-height",
+);
+const PART: [Setting; 3] = [PART_CARD, PART_WIDTH, PART_HEIGHT];
+const PART_SIZE: [Setting; 2] = [PART_WIDTH, PART_HEIGHT];
+const FOOTER: [Setting; 1] = [setting(
+    crate::results::parts::HEIGHT_PROPERTY,
+    "hud-editor-setting-height",
+    Control::Number {
+        min: 10.0,
+        max: 120.0,
+        step: 1.0,
+        default: 28.444,
+    },
+)];
 const FONT_ONLY: [Setting; 1] = [FONT];
 const TEXT_ALL: [Setting; 7] = with(TEXT, OUTLINE);
 const ATTRIBUTE_ALL: [Setting; 8] = with(ATTRIBUTE, OUTLINE);
@@ -1075,6 +1232,9 @@ pub(crate) fn settings_of(element: &LayoutElement) -> &'static [Setting] {
         return &[];
     };
     match (component.is, short(component.id_name())) {
+        (_, "results_card") => &PART_SIZE,
+        (_, "results_footer") => &FOOTER,
+        (Is::Kind(k), _) if k.starts_with("results_") => &PART,
         (_, "TextElement") => &TEXT_ALL,
         (_, "BeatmapAttributeText") => &ATTRIBUTE_ALL,
         (_, "JudgementCounterDisplay") => &JUDGEMENTS_ALL,

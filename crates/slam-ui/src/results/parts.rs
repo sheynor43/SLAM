@@ -1,0 +1,734 @@
+//! SLAM's results screen made of parts (ADR-0301): which parts there are, how big each is
+//! and where a layout's `results` section puts them in a window. Each part draws itself
+//! with its box's top-left corner at (0, 0) at [`BoardLayout::scale`] pixels per mockup
+//! pixel; its element's map then moves, scales and turns it into place, as a HUD element's
+//! (ADR-0109). Hit testing turns the pointer back into the part's own pixels.
+//!
+//! The built-in layout "SLAM" ([`builtin_section`]) puts the parts where screen B has them
+//! (ADR-0248) for the window it is made for.
+
+use slam_render::sprite::Affine;
+
+use super::board::{
+    BarButton, Card, FOOTER_BUTTON, FOOTER_GAP, FOOTER_HEIGHT, FOOTER_PAD, FOOTER_WIDTHS,
+    MISS_ROWS, toolbar_band,
+};
+use super::images::{MAX_IMAGES, PlacedImage};
+use crate::hud_layout::{Anchor, ComponentKind, LayoutElement, unit_scale};
+use crate::menu::Rect;
+use crate::theme::Theme;
+
+/// Mockup pixels (the 1920×1080 mockups of ADR-0248) per screen unit (the 640×480 screen
+/// of a layout): 1080 / 480.
+pub const MOCKUP_PER_UNIT: f32 = 1080.0 / 480.0;
+
+/// The most parts a screen places; further elements are left out.
+pub const MAX_PARTS: usize = 24;
+
+/// The property that says whether a part draws its own card under it; true without it.
+pub const CARD_PROPERTY: &str = "card";
+/// The properties with a part's size in screen units; the part's own size without them.
+pub const WIDTH_PROPERTY: &str = "width";
+pub const HEIGHT_PROPERTY: &str = "height";
+
+/// A part of the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// A plain card other parts stand on.
+    Panel,
+    Beatmap,
+    Accuracy,
+    Tiles,
+    Pp,
+    Details,
+    Card(Card),
+    /// The bar of buttons along the bottom: as wide as the window.
+    Footer,
+}
+
+/// Top padding, a title line, the artist, the gap and the stars' row, in mockup pixels; a
+/// taller part gives a long title a second line.
+const BEATMAP_HEIGHT: f32 = 136.0;
+/// The ring and the gap under it (as screen B measures it).
+const ACCURACY_HEIGHT: f32 = 225.0;
+/// The tiles and the gap under them.
+const TILES_HEIGHT: f32 = 88.0;
+/// The heading, three rows and the gap under them.
+const PP_HEIGHT: f32 = 125.0;
+/// The heading, three rows of two and the padding under them: the column ends where
+/// screen B's card does (702 px).
+const DETAILS_HEIGHT: f32 = 128.0;
+/// The left column's width.
+const LEFT_WIDTH: f32 = 600.0;
+
+impl Part {
+    pub const ALL: [Part; 13] = [
+        Part::Panel,
+        Part::Beatmap,
+        Part::Accuracy,
+        Part::Tiles,
+        Part::Pp,
+        Part::Details,
+        Part::Card(Card::Judgements),
+        Part::Card(Card::Timing),
+        Part::Card(Card::HitError),
+        Part::Card(Card::Health),
+        Part::Card(Card::Misses),
+        Part::Card(Card::Local),
+        Part::Footer,
+    ];
+
+    /// The part an element of `kind` places, if it is one.
+    pub fn of(kind: &ComponentKind) -> Option<Part> {
+        Some(match kind {
+            ComponentKind::ResultsCard => Part::Panel,
+            ComponentKind::ResultsBeatmap => Part::Beatmap,
+            ComponentKind::ResultsAccuracy => Part::Accuracy,
+            ComponentKind::ResultsTiles => Part::Tiles,
+            ComponentKind::ResultsPp => Part::Pp,
+            ComponentKind::ResultsDetails => Part::Details,
+            ComponentKind::ResultsJudgements => Part::Card(Card::Judgements),
+            ComponentKind::ResultsTiming => Part::Card(Card::Timing),
+            ComponentKind::ResultsHitError => Part::Card(Card::HitError),
+            ComponentKind::ResultsHealth => Part::Card(Card::Health),
+            ComponentKind::ResultsMisses => Part::Card(Card::Misses),
+            ComponentKind::ResultsLocal => Part::Card(Card::Local),
+            ComponentKind::ResultsFooter => Part::Footer,
+            _ => return None,
+        })
+    }
+
+    /// The kind of the elements that place it.
+    pub fn kind(self) -> ComponentKind {
+        match self {
+            Part::Panel => ComponentKind::ResultsCard,
+            Part::Beatmap => ComponentKind::ResultsBeatmap,
+            Part::Accuracy => ComponentKind::ResultsAccuracy,
+            Part::Tiles => ComponentKind::ResultsTiles,
+            Part::Pp => ComponentKind::ResultsPp,
+            Part::Details => ComponentKind::ResultsDetails,
+            Part::Card(Card::Judgements) => ComponentKind::ResultsJudgements,
+            Part::Card(Card::Timing) => ComponentKind::ResultsTiming,
+            Part::Card(Card::HitError) => ComponentKind::ResultsHitError,
+            Part::Card(Card::Health) => ComponentKind::ResultsHealth,
+            Part::Card(Card::Misses) => ComponentKind::ResultsMisses,
+            Part::Card(Card::Local) => ComponentKind::ResultsLocal,
+            Part::Footer => ComponentKind::ResultsFooter,
+        }
+    }
+
+    /// Its own size in mockup pixels: screen B's at 1920×1080 (ADR-0248). The footer's
+    /// width is the window's.
+    pub fn mockup_size(self) -> [f32; 2] {
+        let side = (1920.0 - 2.0 * 40.0 - LEFT_WIDTH - 2.0 * 18.0) / 2.0;
+        match self {
+            Part::Panel => [LEFT_WIDTH, left_height()],
+            Part::Beatmap => [LEFT_WIDTH, BEATMAP_HEIGHT],
+            Part::Accuracy => [LEFT_WIDTH, ACCURACY_HEIGHT],
+            Part::Tiles => [LEFT_WIDTH, TILES_HEIGHT],
+            Part::Pp => [LEFT_WIDTH, PP_HEIGHT],
+            Part::Details => [LEFT_WIDTH, DETAILS_HEIGHT],
+            Part::Card(card) => [side, card_height(card)],
+            Part::Footer => [1920.0, FOOTER_HEIGHT],
+        }
+    }
+
+    /// Whether it may turn: the footer stays level, as lazer's (ADR-0301).
+    pub fn can_rotate(self) -> bool {
+        self != Part::Footer
+    }
+
+    /// Whether it draws a card under itself unless told not to: all but the footer, which
+    /// is a bar. The plain card is nothing but its card.
+    fn carded(self) -> bool {
+        self != Part::Footer
+    }
+}
+
+/// The heights of the mockup's cards.
+fn card_height(card: Card) -> f32 {
+    match card {
+        Card::Judgements => 266.0,
+        Card::Timing => 273.0,
+        Card::HitError => 230.0,
+        Card::Health => 222.0,
+        Card::Misses => 277.0,
+        Card::Local => 174.0,
+    }
+}
+
+/// The left column: its five parts one under the other.
+fn left_height() -> f32 {
+    BEATMAP_HEIGHT + ACCURACY_HEIGHT + TILES_HEIGHT + PP_HEIGHT + DETAILS_HEIGHT
+}
+
+/// One placed part.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlacedPart {
+    pub part: Part,
+    /// Its box in its own pixels, before its element's scale.
+    pub size: [f32; 2],
+    /// From its own pixels to the window's.
+    pub map: Affine,
+    /// From the window's pixels to its own; `None` when the map squashes it flat.
+    inverse: Option<Affine>,
+    pub alpha: f32,
+    /// Whether it draws a card under itself.
+    pub card: bool,
+    /// The index of its element in the section it was placed from; `None` for the built-in
+    /// layout.
+    pub element: Option<usize>,
+}
+
+impl PlacedPart {
+    /// `point` (window pixels) in the part's own pixels.
+    pub fn local(&self, point: [f32; 2]) -> Option<[f32; 2]> {
+        self.inverse.map(|inverse| inverse.apply(point))
+    }
+
+    /// Whether `point` (window pixels) is on `rect` (the part's own pixels).
+    pub fn hits(&self, rect: &Rect, point: [f32; 2]) -> bool {
+        self.local(point).is_some_and(|[x, y]| rect.contains(x, y))
+    }
+
+    /// The window's box around `rect` (the part's own pixels).
+    pub fn bounds(&self, rect: &Rect) -> Rect {
+        let corners = [
+            [rect.x, rect.y],
+            [rect.x + rect.width, rect.y],
+            [rect.x, rect.y + rect.height],
+            [rect.x + rect.width, rect.y + rect.height],
+        ]
+        .map(|p| self.map.apply(p));
+        let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for [x, y] in corners {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+        Rect {
+            x: x0,
+            y: y0,
+            width: x1 - x0,
+            height: y1 - y0,
+        }
+    }
+
+    /// Its whole box in its own pixels.
+    pub fn own(&self) -> Rect {
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            width: self.size[0],
+            height: self.size[1],
+        }
+    }
+}
+
+/// `map`'s inverse, if it has one.
+fn inverse(map: &Affine) -> Option<Affine> {
+    let det = map.a * map.d - map.b * map.c;
+    if det.abs() < 1e-9 || !det.is_finite() {
+        return None;
+    }
+    let (a, b, c, d) = (map.d / det, -map.b / det, -map.c / det, map.a / det);
+    Some(Affine {
+        a,
+        b,
+        c,
+        d,
+        tx: -(a * map.tx + c * map.ty),
+        ty: -(b * map.tx + d * map.ty),
+    })
+}
+
+/// What an element says of its part, without its properties' map: what placing needs,
+/// so that the built-in layout is placed without allocating.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Placement {
+    part: Part,
+    anchor: Anchor,
+    origin: Anchor,
+    /// Screen units.
+    position: [f32; 2],
+    scale: [f32; 2],
+    rotation: f32,
+    alpha: f32,
+    visible: bool,
+    /// Screen units; the part's own without it.
+    size: [Option<f32>; 2],
+    card: Option<bool>,
+}
+
+impl Placement {
+    fn of(e: &LayoutElement) -> Option<Placement> {
+        let number = |key: &str| {
+            e.properties
+                .get(key)
+                .and_then(serde_json::Value::as_f64)
+                .map(|v| v as f32)
+        };
+        Some(Placement {
+            part: Part::of(&e.component)?,
+            anchor: e.anchor,
+            origin: e.origin,
+            position: e.position,
+            scale: e.scale,
+            rotation: e.rotation,
+            alpha: e.alpha,
+            visible: e.visible,
+            size: [number(WIDTH_PROPERTY), number(HEIGHT_PROPERTY)],
+            card: e
+                .properties
+                .get(CARD_PROPERTY)
+                .and_then(serde_json::Value::as_bool),
+        })
+    }
+
+    /// The element that says it.
+    fn element(&self) -> LayoutElement {
+        let mut e = LayoutElement::new(self.part.kind(), self.anchor, self.position);
+        e.origin = self.origin;
+        e.scale = self.scale;
+        e.rotation = self.rotation;
+        e.alpha = self.alpha;
+        e.visible = self.visible;
+        for (key, side) in [WIDTH_PROPERTY, HEIGHT_PROPERTY].into_iter().zip(self.size) {
+            if let Some(n) = side.and_then(|v| serde_json::Number::from_f64(f64::from(v))) {
+                e.properties.insert(key.to_owned(), n.into());
+            }
+        }
+        if let Some(card) = self.card {
+            e.properties.insert(CARD_PROPERTY.to_owned(), card.into());
+        }
+        e
+    }
+
+    /// The map from the part's own pixels of `size` to the window's, as
+    /// [`LayoutElement::transform`] at the interface scale `k`.
+    fn transform(&self, width: f32, height: f32, size: [f32; 2], k: f32) -> Affine {
+        let unit = unit(width, height);
+        let anchor = self.anchor.fraction();
+        let origin = self.origin.fraction();
+        let at = [
+            anchor[0] * width + self.position[0] * k * unit,
+            anchor[1] * height + self.position[1] * k * unit,
+        ];
+        let pivot = [origin[0] * size[0], origin[1] * size[1]];
+        let rotation = if self.part.can_rotate() {
+            self.rotation
+        } else {
+            0.0
+        };
+        let (sin, cos) = rotation.to_radians().sin_cos();
+        let [sx, sy] = self.scale.map(|s| s * k);
+        let (a, b, c, d) = (cos * sx, sin * sx, -sin * sy, cos * sy);
+        Affine {
+            a,
+            b,
+            c,
+            d,
+            tx: at[0] - (a * pivot[0] + c * pivot[1]),
+            ty: at[1] - (b * pivot[0] + d * pivot[1]),
+        }
+    }
+}
+
+/// The footer's bar and buttons in its own pixels at `s` pixels per mockup pixel.
+pub fn footer_geometry(size: [f32; 2], s: f32) -> (Rect, [Rect; BarButton::COUNT]) {
+    let bar = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: size[0],
+        height: size[1],
+    };
+    let button_h = FOOTER_BUTTON * s;
+    let mut x = FOOTER_PAD * s;
+    let buttons = FOOTER_WIDTHS.map(|w| {
+        let r = Rect {
+            x,
+            y: (size[1] - button_h) / 2.0,
+            width: w * s,
+            height: button_h,
+        };
+        x += (w + FOOTER_GAP) * s;
+        r
+    });
+    (bar, buttons)
+}
+
+/// The misses card's rows and its button in its own pixels at `s`.
+pub fn misses_geometry(size: [f32; 2], s: f32) -> ([Rect; MISS_ROWS], Rect) {
+    let pad_x = 22.0 * s;
+    let rows = std::array::from_fn(|i| Rect {
+        x: pad_x - 8.0 * s,
+        y: 42.0 * s + i as f32 * 34.0 * s,
+        width: size[0] - 2.0 * pad_x + 16.0 * s,
+        height: 34.0 * s,
+    });
+    let browse = Rect {
+        x: pad_x,
+        y: size[1] - 18.0 * s - 44.0 * s,
+        width: size[0] - 2.0 * pad_x,
+        height: 44.0 * s,
+    };
+    (rows, browse)
+}
+
+/// Where a layout's results parts are in a window (ADR-0301). Fixed size: the update side
+/// keeps it for hit testing and the draw side builds it each frame without allocating.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoardLayout {
+    /// Pixels per mockup pixel in a part's own pixels.
+    pub scale: f32,
+    parts: [PlacedPart; MAX_PARTS],
+    len: usize,
+    /// The player's own images, in the section's order (ADR-0302).
+    images: [Option<PlacedImage>; MAX_IMAGES],
+    /// The window.
+    pub size: [f32; 2],
+}
+
+/// Window pixels per screen unit at the interface scale: the 640×480 screen fitted in the
+/// window, grown with the menu's scale (as the HUD with the game's, ADR-0118).
+fn unit(width: f32, height: f32) -> f32 {
+    unit_scale(width, height)
+}
+
+impl BoardLayout {
+    /// The built-in layout "SLAM" (ADR-0301): screen B's parts where they are for this
+    /// window. Does not allocate.
+    pub fn new(width: f32, height: f32, theme: &Theme) -> BoardLayout {
+        let mut layout = BoardLayout::empty(width, height);
+        for p in builtin_placements(width, height, theme) {
+            layout.place(&p, theme, None);
+        }
+        layout
+    }
+
+    /// The parts of `section` (a layout's `results`) in a `width` × `height` window. The
+    /// first element of each part counts; hidden ones and other kinds are left out.
+    pub fn from_section(
+        section: &[LayoutElement],
+        width: f32,
+        height: f32,
+        theme: &Theme,
+    ) -> BoardLayout {
+        let mut layout = BoardLayout::empty(width, height);
+        let mut images = 0;
+        for (i, e) in section.iter().enumerate() {
+            if let Some(p) = Placement::of(e) {
+                layout.place(&p, theme, Some(i));
+            } else if images < MAX_IMAGES
+                && let Some(image) = PlacedImage::of(i, layout.len, e)
+            {
+                layout.images[images] = Some(image);
+                images += 1;
+            }
+        }
+        layout
+    }
+
+    fn empty(width: f32, height: f32) -> BoardLayout {
+        let blank = PlacedPart {
+            part: Part::Panel,
+            size: [0.0; 2],
+            map: Affine::IDENTITY,
+            inverse: None,
+            alpha: 0.0,
+            card: false,
+            element: None,
+        };
+        BoardLayout {
+            scale: unit(width, height) / MOCKUP_PER_UNIT,
+            parts: [blank; MAX_PARTS],
+            len: 0,
+            images: [None; MAX_IMAGES],
+            size: [width, height],
+        }
+    }
+
+    /// The player's own images of the section, in its order (ADR-0302).
+    pub fn images(&self) -> impl Iterator<Item = &PlacedImage> {
+        self.images.iter().flatten()
+    }
+
+    /// The box in its own pixels and the map to the window's of `image`, an image `size`
+    /// pixels big, at the interface scale `k`.
+    pub fn image_place(&self, image: &PlacedImage, size: [f32; 2], k: f32) -> ([f32; 2], Affine) {
+        let own = PlacedImage::own_size(size, self.scale);
+        let [width, height] = self.size;
+        (own, image.map(width, height, unit(width, height), own, k))
+    }
+
+    /// Adds `p` if it places a part not placed yet.
+    fn place(&mut self, p: &Placement, theme: &Theme, element: Option<usize>) {
+        let part = p.part;
+        if !p.visible || self.len == MAX_PARTS || self.find(part).is_some() {
+            return;
+        }
+        let [width, height] = self.size;
+        let unit = unit(width, height);
+        let k = theme.ui_scale;
+        let own = part.mockup_size().map(|m| m / MOCKUP_PER_UNIT);
+        let side = |i: usize| p.size[i].unwrap_or(own[i]).max(0.0) * unit;
+        let size = [
+            match part {
+                // As wide as the window whatever its scale (lazer's footer, ADR-0301).
+                Part::Footer => width / (p.scale[0].abs() * k).max(1e-3),
+                _ => side(0),
+            },
+            side(1),
+        ];
+        let map = p.transform(width, height, size, k);
+        self.parts[self.len] = PlacedPart {
+            part,
+            size,
+            map,
+            inverse: inverse(&map),
+            alpha: p.alpha.clamp(0.0, 1.0),
+            card: p.card.unwrap_or(part.carded()),
+            element,
+        };
+        self.len += 1;
+    }
+
+    /// The placed parts in drawing order.
+    pub fn parts(&self) -> &[PlacedPart] {
+        &self.parts[..self.len]
+    }
+
+    pub fn find(&self, part: Part) -> Option<&PlacedPart> {
+        self.parts().iter().find(|p| p.part == part)
+    }
+
+    /// The topmost part under `point` among those `wanted`.
+    fn top(&self, point: [f32; 2], wanted: impl Fn(Part) -> bool) -> Option<&PlacedPart> {
+        self.parts()
+            .iter()
+            .rev()
+            .find(|p| wanted(p.part) && p.hits(&p.own(), point))
+    }
+
+    /// The footer button under the pointer.
+    pub fn button_at(&self, x: f32, y: f32) -> Option<BarButton> {
+        let footer = self.top([x, y], |p| p == Part::Footer)?;
+        let (_, buttons) = footer_geometry(footer.size, self.scale);
+        BarButton::ALL
+            .into_iter()
+            .find(|b| footer.hits(&buttons[*b as usize], [x, y]))
+    }
+
+    /// The miss row under the pointer, if it shows a miss of `count`.
+    pub fn miss_row_at(&self, x: f32, y: f32, count: usize) -> Option<usize> {
+        let card = self.top([x, y], |p| p == Part::Card(Card::Misses))?;
+        let (rows, _) = misses_geometry(card.size, self.scale);
+        rows.iter().take(count).position(|r| card.hits(r, [x, y]))
+    }
+
+    /// Whether the pointer is on the misses card's button.
+    pub fn browse_at(&self, x: f32, y: f32) -> bool {
+        self.top([x, y], |p| p == Part::Card(Card::Misses))
+            .is_some_and(|card| card.hits(&misses_geometry(card.size, self.scale).1, [x, y]))
+    }
+
+    /// A footer button's box in the window; `None` without a footer.
+    pub fn button(&self, button: BarButton) -> Option<Rect> {
+        let footer = self.find(Part::Footer)?;
+        let (_, buttons) = footer_geometry(footer.size, self.scale);
+        Some(footer.bounds(&buttons[button as usize]))
+    }
+
+    /// The `i`th miss row's box in the window; `None` without a misses card.
+    pub fn miss_row(&self, i: usize) -> Option<Rect> {
+        let card = self.find(Part::Card(Card::Misses))?;
+        let (rows, _) = misses_geometry(card.size, self.scale);
+        Some(card.bounds(rows.get(i)?))
+    }
+
+    /// The free part of the footer, right of its buttons, in the window: the key hints go
+    /// there. Empty without a footer.
+    pub fn bar_room(&self) -> Rect {
+        let Some(footer) = self.find(Part::Footer) else {
+            return Rect::default();
+        };
+        let s = self.scale;
+        let (bar, buttons) = footer_geometry(footer.size, s);
+        let end = buttons.iter().map(|r| r.x + r.width).fold(0.0, f32::max);
+        let gap = 24.0 * s;
+        footer.bounds(&Rect {
+            x: end + gap,
+            y: bar.y,
+            width: (bar.width - end - 2.0 * gap).max(0.0),
+            height: bar.height,
+        })
+    }
+}
+
+/// Screen B's boxes for a window (ADR-0248), in window pixels at its scale.
+struct Classic {
+    /// Window pixels per mockup pixel.
+    s: f32,
+    top: f32,
+    margin: f32,
+    left_w: f32,
+    side_w: f32,
+    gap: f32,
+}
+
+impl Classic {
+    fn new(width: f32, height: f32, theme: &Theme) -> Classic {
+        let s = super::board::mockup_scale(width, height, theme);
+        let margin = 40.0 * s;
+        let gap = 18.0 * s;
+        // A window taller than the mockup's shape keeps the cards in the middle; the top bar,
+        // when it stays over the screen, keeps its band (ADR-0249).
+        let top = margin + ((height - 1080.0 * s) / 2.0).max(0.0) + toolbar_band(height, theme);
+        let left_w = (LEFT_WIDTH * s).min(width * 0.36);
+        let side_w = ((width - 2.0 * margin - left_w - 2.0 * gap) / 2.0).max(0.0);
+        Classic {
+            s,
+            top,
+            margin,
+            left_w,
+            side_w,
+            gap,
+        }
+    }
+}
+
+/// A placement of `part` with its box at `rect` (window pixels, drawn at `s` window
+/// pixels per mockup pixel) in a `width` × `height` window at `theme`'s scale.
+fn placement_at(
+    part: Part,
+    rect: Rect,
+    s: f32,
+    width: f32,
+    height: f32,
+    theme: &Theme,
+) -> Placement {
+    let unit = unit(width, height);
+    let k = theme.ui_scale.max(1e-3);
+    // The part's own pixels are `unit / MOCKUP_PER_UNIT` per mockup pixel; the scale makes
+    // them `s`, after the interface scale it is placed at.
+    let scale = s * MOCKUP_PER_UNIT / unit / k;
+    let units = |px: f32| (px / s / MOCKUP_PER_UNIT * 1000.0).round() / 1000.0;
+    Placement {
+        part,
+        anchor: Anchor::TopLeft,
+        origin: Anchor::TopLeft,
+        position: [rect.x / unit / k, rect.y / unit / k],
+        scale: [scale; 2],
+        rotation: 0.0,
+        alpha: 1.0,
+        visible: true,
+        size: match part {
+            Part::Footer => [None; 2],
+            _ => [Some(units(rect.width)), Some(units(rect.height))],
+        },
+        card: None,
+    }
+}
+
+/// The placements of the built-in layout "SLAM" for a `width` × `height` window: screen
+/// B's parts where ADR-0248 puts them, the left column's five on one card.
+fn builtin_placements(width: f32, height: f32, theme: &Theme) -> [Placement; 13] {
+    let c = Classic::new(width, height, theme);
+    let s = c.s;
+    let at = |part: Part, x: f32, y: f32, w: f32, h: f32| {
+        placement_at(
+            part,
+            Rect {
+                x,
+                y,
+                width: w,
+                height: h,
+            },
+            s,
+            width,
+            height,
+            theme,
+        )
+    };
+    let x0 = c.margin;
+    let mut y = c.top;
+    let mut left = |part: Part| {
+        let h = part.mockup_size()[1] * s;
+        let p = Placement {
+            card: Some(false),
+            ..at(part, x0, y, c.left_w, h)
+        };
+        y += h;
+        p
+    };
+    let beatmap = left(Part::Beatmap);
+    let accuracy = left(Part::Accuracy);
+    let tiles = left(Part::Tiles);
+    let pp = left(Part::Pp);
+    let details = left(Part::Details);
+    let panel = at(Part::Panel, x0, c.top, c.left_w, left_height() * s);
+    let x1 = x0 + c.left_w + c.gap;
+    let x2 = x1 + c.side_w + c.gap;
+    let column = |x: f32, cards: [Card; 3]| {
+        let mut y = c.top;
+        cards.map(|card| {
+            let h = card_height(card) * s;
+            let p = at(Part::Card(card), x, y, c.side_w, h);
+            y += h + c.gap;
+            p
+        })
+    };
+    let [judgements, timing, hit_error] =
+        column(x1, [Card::Judgements, Card::Timing, Card::HitError]);
+    let [health, misses, local] = column(x2, [Card::Health, Card::Misses, Card::Local]);
+    let bar_h = FOOTER_HEIGHT * s;
+    let footer = at(Part::Footer, 0.0, height - bar_h, width, bar_h);
+    // The ring is drawn after the tiles: its blow sends waves across them (ADR-0297).
+    [
+        panel, beatmap, tiles, pp, details, accuracy, judgements, timing, hit_error, health,
+        misses, local, footer,
+    ]
+}
+
+/// A new element of `part` at its own size, placed by its middle at the screen's middle:
+/// as the editor adds one.
+pub fn new_element(part: Part) -> LayoutElement {
+    let own = part.mockup_size().map(|m| m / MOCKUP_PER_UNIT);
+    let mut p = Placement {
+        part,
+        anchor: Anchor::Centre,
+        origin: Anchor::Centre,
+        position: [0.0; 2],
+        scale: [1.0; 2],
+        rotation: 0.0,
+        alpha: 1.0,
+        visible: true,
+        size: [Some(own[0]), Some(own[1])],
+        card: None,
+    };
+    if part == Part::Footer {
+        p.anchor = Anchor::BottomCentre;
+        p.origin = Anchor::BottomCentre;
+        p.size[0] = None;
+    }
+    let mut e = p.element();
+    for v in e.properties.values_mut() {
+        if let Some(n) = v
+            .as_f64()
+            .and_then(|f| serde_json::Number::from_f64((f * 1000.0).round() / 1000.0))
+        {
+            *v = n.into();
+        }
+    }
+    e
+}
+
+/// The `results` section of the built-in layout "SLAM" for a `width` × `height` window
+/// (ADR-0301): what a copy of it starts from.
+pub fn builtin_section(width: f32, height: f32, theme: &Theme) -> Vec<LayoutElement> {
+    builtin_placements(width, height, theme)
+        .iter()
+        .map(Placement::element)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

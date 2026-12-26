@@ -83,7 +83,7 @@ enum Panel {
     Menu,
     /// Open on the second page (ADR-0300), with Flashlight and Hidden on.
     SecondPage,
-    /// Open on the second page with Wind Up on and its settings under its tile (ADR-0301).
+    /// Open on the second page with Wind Up on and its settings under its tile (ADR-0306).
     WindUp,
 }
 

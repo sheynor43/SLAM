@@ -16,7 +16,6 @@ use super::misses::MissEntry;
 use super::rank_drop::RankDrop;
 use crate::anim::{ease_out_cubic, progress};
 use crate::choreography::spring;
-use crate::menu::Rect;
 use crate::theme::Theme;
 
 /// Judgement colours of the screen (ADR-0248): 300, 100, 50 and miss.
@@ -442,20 +441,6 @@ pub const MISS_ROWS: usize = 5;
 /// Rows of the local scores' card.
 pub const LOCAL_ROWS: usize = 3;
 
-/// Where the screen's panels go, in pixels (ADR-0248): the mockup's 1920×1080 at
-/// [`mockup_scale`]; the columns share the width.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BoardLayout {
-    pub scale: f32,
-    pub left: Rect,
-    pub cards: [Rect; Card::COUNT],
-    pub bar: Rect,
-    pub buttons: [Rect; BarButton::COUNT],
-    /// The misses' rows on their card and the button under them.
-    pub miss_rows: [Rect; MISS_ROWS],
-    pub browse: Rect,
-}
-
 /// Pixels per pixel of the 1920×1080 mockups in a `width`×`height` window at the interface
 /// scale: the mockup fits both ways, so a narrower window (5:4, 4:3) gets a smaller screen
 /// rather than columns too narrow for their texts.
@@ -472,126 +457,7 @@ pub fn toolbar_band(height: f32, theme: &Theme) -> f32 {
     }
 }
 
-impl BoardLayout {
-    /// The free part of the bottom bar, right of its buttons: the key hints go there.
-    pub fn bar_room(&self) -> Rect {
-        let end = self
-            .buttons
-            .iter()
-            .map(|r| r.x + r.width)
-            .fold(0.0, f32::max);
-        let gap = 24.0 * self.scale;
-        Rect {
-            x: end + gap,
-            y: self.bar.y,
-            width: (self.bar.x + self.bar.width - end - 2.0 * gap).max(0.0),
-            height: self.bar.height,
-        }
-    }
-
-    pub fn new(width: f32, height: f32, theme: &Theme) -> BoardLayout {
-        let s = mockup_scale(width, height, theme);
-        let margin = 40.0 * s;
-        let gap = 18.0 * s;
-        // The bar along the bottom is the song select's footer (ADR-0249): its height, the
-        // buttons' height, margins and gaps, in the same 1080p pixels.
-        let bar_h = FOOTER_HEIGHT * s;
-        // A window taller than the mockup's shape keeps the cards in the middle; the top bar,
-        // when it stays over the screen, keeps its band (ADR-0249).
-        let top = margin + ((height - 1080.0 * s) / 2.0).max(0.0) + toolbar_band(height, theme);
-        let left_w = (600.0 * s).min(width * 0.36);
-        let side_w = ((width - 2.0 * margin - left_w - 2.0 * gap) / 2.0).max(0.0);
-        let x1 = margin + left_w + gap;
-        let x2 = x1 + side_w + gap;
-        let left = Rect {
-            x: margin,
-            y: top,
-            width: left_w,
-            height: 702.0 * s,
-        };
-        // Heights of the mockup's cards.
-        let column = |x: f32, heights: [f32; 3]| {
-            let mut y = top;
-            heights.map(|h| {
-                let r = Rect {
-                    x,
-                    y,
-                    width: side_w,
-                    height: h * s,
-                };
-                y += h * s + gap;
-                r
-            })
-        };
-        let [judgements, timing, hit_error] = column(x1, [266.0, 273.0, 230.0]);
-        let [health, misses, local] = column(x2, [222.0, 277.0, 174.0]);
-        let mut cards = [Rect::default(); Card::COUNT];
-        cards[Card::Judgements as usize] = judgements;
-        cards[Card::Timing as usize] = timing;
-        cards[Card::HitError as usize] = hit_error;
-        cards[Card::Health as usize] = health;
-        cards[Card::Misses as usize] = misses;
-        cards[Card::Local as usize] = local;
-        let bar = Rect {
-            x: 0.0,
-            y: height - bar_h,
-            width,
-            height: bar_h,
-        };
-        let button_h = FOOTER_BUTTON * s;
-        let mut x = FOOTER_PAD * s;
-        let buttons = FOOTER_WIDTHS.map(|w| {
-            let r = Rect {
-                x,
-                y: bar.y + (bar_h - button_h) / 2.0,
-                width: w * s,
-                height: button_h,
-            };
-            x += (w + FOOTER_GAP) * s;
-            r
-        });
-        let pad_x = 22.0 * s;
-        let miss_rows = std::array::from_fn(|i| Rect {
-            x: misses.x + pad_x - 8.0 * s,
-            y: misses.y + 42.0 * s + i as f32 * 34.0 * s,
-            width: misses.width - 2.0 * pad_x + 16.0 * s,
-            height: 34.0 * s,
-        });
-        let browse = Rect {
-            x: misses.x + pad_x,
-            y: misses.y + misses.height - 18.0 * s - 44.0 * s,
-            width: misses.width - 2.0 * pad_x,
-            height: 44.0 * s,
-        };
-        BoardLayout {
-            scale: s,
-            left,
-            cards,
-            bar,
-            buttons,
-            miss_rows,
-            browse,
-        }
-    }
-
-    pub fn card(&self, card: Card) -> Rect {
-        self.cards[card as usize]
-    }
-
-    pub fn button_at(&self, x: f32, y: f32) -> Option<BarButton> {
-        BarButton::ALL
-            .into_iter()
-            .find(|b| self.buttons[*b as usize].contains(x, y))
-    }
-
-    /// The miss row under the pointer, if it shows a miss of `count`.
-    pub fn miss_row_at(&self, x: f32, y: f32, count: usize) -> Option<usize> {
-        self.miss_rows
-            .iter()
-            .take(count)
-            .position(|r| r.contains(x, y))
-    }
-}
+pub use super::parts::{BoardLayout, Part, PlacedPart};
 
 /// The detail a screen shows: none yet, or built.
 pub type SharedDetail = Option<Arc<ResultsDetail>>;
