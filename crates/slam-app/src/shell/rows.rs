@@ -31,10 +31,11 @@ use crate::settings::model::{ModHotkeyStyle, ReskinTiming, SkinHotkeyScope};
 use crate::settings::{
     BreakDisplay, DrawRate, FpsScreens, HitsoundDelay, InputSettings, KeyOverlayAnimation, KeySlot,
     MenuBackground, MenuSounds, MenuStyle, PauseMenuStyle, PlayfieldBorder, RendererChoice,
-    ResultsStyle, ResultsToolbar, ScalingMode, ScreenshotFormat, Settings, SkipButtonStyle,
-    ThumbnailStyle, Thumbnails, Timing, skins,
+    ResultsToolbar, ScalingMode, ScreenshotFormat, Settings, SkipButtonStyle, ThumbnailStyle,
+    Thumbnails, Timing, skins,
 };
 use crate::update::Channel;
+use slam_ui::results::choice::ResultsChoice;
 
 mod apply;
 mod kinds;
@@ -62,9 +63,9 @@ use option_keys::{
     break_display_key, channel_key, corner_key, cursor_style_key, delay_key, difficulty_info_key,
     fps_mode_key, key_animation_key, menu_background_key, menu_sounds_key, menu_style_key,
     mode_key, pause_menu_style_key, pinned_style_key, playfield_border_key, renderer_key,
-    reskin_timing_key, results_style_key, results_toolbar_key, rules_profile_key, scaling_mode_key,
-    screens_key, screenshot_format_key, skin_scope_key, skip_button_key, thumbnail_style_key,
-    thumbnails_key, toolbar_player_key, toolbar_style_key, video_driver_key,
+    reskin_timing_key, results_layout_key, results_toolbar_key, rules_profile_key,
+    scaling_mode_key, screens_key, screenshot_format_key, skin_scope_key, skip_button_key,
+    thumbnail_style_key, thumbnails_key, toolbar_player_key, toolbar_style_key, video_driver_key,
 };
 use options::{DeviceOption, device_labels, device_options, with_current};
 

@@ -185,8 +185,6 @@ pub struct General {
     /// The cursor of the menus, the pause menu and the results (ADR-0124). Applies live.
     #[serde(serialize_with = "serialize_cursor_style")]
     pub menu_cursor: CursorStyle,
-    /// Which look the results screen takes (ADR-0163). Applies live.
-    pub results_style: ResultsStyle,
     /// Whether the top bar stays over the results screen (ADR-0249). Applies live.
     pub results_toolbar: ResultsToolbar,
     /// How the main menu's buttons come out of the logo (ADR-0186). Applies live.
@@ -319,7 +317,6 @@ impl Default for General {
             game_scale: 1.0,
             menu_background: MenuBackground::default(),
             menu_cursor: CursorStyle::Slam,
-            results_style: ResultsStyle::default(),
             results_toolbar: ResultsToolbar::default(),
             menu_style: MenuStyle::default(),
             discord_presence: true,
@@ -1340,6 +1337,31 @@ impl Default for HudSettings {
     }
 }
 
+/// The results screen (ADR-0301).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ResultsSettings {
+    /// Id of the results layout: one of [`slam_ui::results::choice::ResultsChoice`]'s.
+    /// Applies live.
+    pub layout: String,
+}
+
+impl ResultsSettings {
+    /// The layout chosen; an unknown id is SLAM's.
+    pub fn choice(&self) -> slam_ui::results::choice::ResultsChoice {
+        slam_ui::results::choice::ResultsChoice::from_id(&self.layout).unwrap_or_default()
+    }
+}
+
+impl Default for ResultsSettings {
+    fn default() -> ResultsSettings {
+        ResultsSettings {
+            layout: slam_ui::results::choice::ResultsChoice::default()
+                .id()
+                .to_owned(),
+        }
+    }
+}
+
 /// Song select options.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SongSelect {
@@ -1732,34 +1754,6 @@ impl UiStyle {
 
     pub fn from_name(name: &str) -> Option<UiStyle> {
         UiStyle::ALL.into_iter().find(|style| style.name() == name)
-    }
-}
-
-/// Which look the results screen takes (ADR-0163).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ResultsStyle {
-    /// Stable's look when the menu skin has a `ranking-panel`, SLAM's screen otherwise.
-    #[default]
-    Skin,
-    /// Always SLAM's screen.
-    Slam,
-}
-
-impl ResultsStyle {
-    pub const ALL: [ResultsStyle; 2] = [ResultsStyle::Skin, ResultsStyle::Slam];
-
-    /// The name in the settings file.
-    pub fn name(self) -> &'static str {
-        match self {
-            ResultsStyle::Skin => "skin",
-            ResultsStyle::Slam => "slam",
-        }
-    }
-
-    /// The value called `name`.
-    pub fn from_name(name: &str) -> Option<ResultsStyle> {
-        ResultsStyle::ALL.into_iter().find(|s| s.name() == name)
     }
 }
 
@@ -2370,6 +2364,7 @@ pub struct Settings {
     pub window: Window,
     pub gameplay: Gameplay,
     pub hud: HudSettings,
+    pub results: ResultsSettings,
     pub song_select: SongSelect,
     pub input: InputSettings,
     pub hotkeys: Hotkeys,

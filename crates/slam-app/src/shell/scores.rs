@@ -302,15 +302,26 @@ impl ShellState {
         self.toast_path.replace(path)
     }
 
-    /// Lays the results screen out for the window, the skin's look and the active layout's
-    /// results section (ADR-0199).
+    /// Lays the results screen out for the window and the skin's look.
     pub(super) fn lay_out_results(&mut self) {
         let [width, height] = self.size;
         self.results_layout =
-            ResultsLayout::new_for(width, height, &self.theme, self.ranking_art.as_ref()).placed(
-                self.layouts.results_placement,
-                width,
-                height,
-            );
+            ResultsLayout::new_for(width, height, &self.theme, self.ranking_art.as_ref());
+    }
+
+    /// Turns the old setting's choice into what it showed once a skin is loaded
+    /// (ADR-0301), and saves it. Nothing else changes.
+    pub(super) fn settle_results_choice(&mut self, ranking: &crate::ranking_skin::RankingSkin) {
+        let choice = self.settings.results.choice();
+        if choice != slam_ui::results::choice::ResultsChoice::FromStyle || !ranking.loaded {
+            return;
+        }
+        let settled = choice.settled(ranking.present).id();
+        for settings in std::iter::once(&mut self.settings).chain(self.editing.as_mut()) {
+            if settings.results.layout == choice.id() {
+                settings.results.layout = settled.to_owned();
+            }
+        }
+        self.save_request = Some(Box::new(self.settings.clone()));
     }
 }

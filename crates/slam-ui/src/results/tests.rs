@@ -244,7 +244,7 @@ fn keys_and_buttons_ask_for_their_action() {
         (board::BarButton::Replay, None),
         (board::BarButton::Export, None),
     ] {
-        let [x, y] = board.buttons[button as usize].centre();
+        let [x, y] = board.button(button).unwrap().centre();
         assert_eq!(
             screen.input(ResultsInput::PointerMove { x, y }, &layout, 0),
             None

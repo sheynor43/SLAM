@@ -44,8 +44,6 @@ pub enum Request {
         dir: PathBuf,
         skin: String,
     },
-    /// Reads the results section of layout `id` (ADR-0199).
-    Results(LayoutId),
     /// Reads layout `id` for the editor.
     Open {
         id: LayoutId,
@@ -168,11 +166,6 @@ pub enum Reply {
     /// What [`Request::Describe`] asked: the number of elements of the skin's own layout,
     /// `None` when it has none.
     SkinLayout(Option<usize>),
-    /// The results section of layout `id`; stable's when it cannot be read (ADR-0199).
-    Results {
-        id: LayoutId,
-        section: Vec<LayoutElement>,
-    },
     /// Layout `id` for the editor.
     Opened {
         id: LayoutId,
@@ -355,10 +348,6 @@ pub fn handle(store: &LayoutStore, request: Request) -> Reply {
                     Reply::SpritesFailed
                 }
             };
-        }
-        Request::Results(id) => {
-            let section = super::migrate::resolve(Some(store), id.as_str()).results;
-            return Reply::Results { id, section };
         }
     };
     Reply::Listed {

@@ -827,7 +827,13 @@ fn the_miss_browser_asks_for_a_preview_and_shows_it() {
     s.take_results_details(now + 1);
     // Opens the browser from the misses card.
     let board = s.results_layout.board.expect("the screen B");
-    let [x, y] = board.browse.centre();
+    let misses = board
+        .find(slam_ui::results::board::Part::Card(
+            slam_ui::results::board::Card::Misses,
+        ))
+        .unwrap();
+    let browse = slam_ui::results::parts::misses_geometry(misses.size, board.scale).1;
+    let [x, y] = misses.map.apply(browse.centre());
     let click = mouse(InputKind::MouseButton {
         button: MouseButton::Left,
         down: true,
@@ -888,7 +894,7 @@ fn the_results_buttons_are_clickable() {
     });
     let board = s.results_layout.board.expect("the screen B");
     let retry = slam_ui::results::board::BarButton::Retry;
-    let [x, y] = board.buttons[retry as usize].centre();
+    let [x, y] = board.button(retry).unwrap().centre();
     s.tick(now + 1, &[mouse(InputKind::MouseMove { x, y })], &mut snap);
     let hovered = snap.layers.iter().flatten().find_map(|l| match &l.view {
         ScreenView::Results(r) => Some(r.bar_hover(u64::MAX)[retry as usize]),
@@ -900,7 +906,10 @@ fn the_results_buttons_are_clickable() {
     assert!(s.take_retry_request());
     s.tick(now + 3, &[key(KEY_ESCAPE)], &mut snap);
 
-    let [x, y] = board.buttons[slam_ui::results::board::BarButton::Back as usize].centre();
+    let [x, y] = board
+        .button(slam_ui::results::board::BarButton::Back)
+        .unwrap()
+        .centre();
     s.tick(
         now + 4,
         &[mouse(InputKind::MouseMove { x, y }), click],
@@ -4744,4 +4753,31 @@ fn flashlight_and_accuracy_challenge_settings_show_as_lazer_shows_them() {
             ..
         }
     ));
+}
+
+#[test]
+fn the_old_skin_style_settles_on_what_the_first_loaded_skin_showed() {
+    use crate::ranking_skin::RankingSkin;
+    use slam_ui::results::choice::ResultsChoice;
+    for (present, settled) in [(true, ResultsChoice::Stable), (false, ResultsChoice::Slam)] {
+        let (mut s, _snap, _producer, _now) = in_results();
+        let _ = s.take_save_request();
+        s.settings.results.layout = ResultsChoice::FromStyle.id().into();
+        // Not loaded yet: nothing is decided.
+        s.settle_results_choice(&RankingSkin::default());
+        assert_eq!(s.settings.results.choice(), ResultsChoice::FromStyle);
+        assert!(s.take_save_request().is_none());
+        let loaded = RankingSkin {
+            loaded: true,
+            present,
+            ..RankingSkin::default()
+        };
+        s.settle_results_choice(&loaded);
+        assert_eq!(s.settings.results.choice(), settled);
+        let saved = s.take_save_request().expect("saved once settled");
+        assert_eq!(saved.results.choice(), settled);
+        // Settled, it stays.
+        s.settle_results_choice(&loaded);
+        assert!(s.take_save_request().is_none());
+    }
 }

@@ -109,9 +109,9 @@ impl Rows {
                         .iter()
                         .map(|format| text(screenshot_format_key(*format)))
                         .collect(),
-                    Row::ResultsStyle => ResultsStyle::ALL
+                    Row::ResultsLayout => ResultsChoice::OFFERED
                         .iter()
-                        .map(|style| text(results_style_key(*style)))
+                        .map(|choice| text(results_layout_key(*choice)))
                         .collect(),
                     Row::ResultsToolbar => ResultsToolbar::ALL
                         .iter()

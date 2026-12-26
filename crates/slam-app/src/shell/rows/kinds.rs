@@ -425,11 +425,11 @@ impl Rows {
                 step: 5.0,
                 value: (s.general.toolbar_fade_length * 100.0).round(),
             },
-            Row::ResultsStyle => choice(
-                ResultsStyle::ALL.len(),
-                ResultsStyle::ALL
+            Row::ResultsLayout => choice(
+                ResultsChoice::OFFERED.len(),
+                ResultsChoice::OFFERED
                     .iter()
-                    .position(|p| *p == s.general.results_style),
+                    .position(|c| *c == s.results.choice().shown()),
             ),
             Row::ResultsToolbar => choice(
                 ResultsToolbar::ALL.len(),

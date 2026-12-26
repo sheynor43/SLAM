@@ -60,6 +60,48 @@ pub mod audit {
         ITEMS.with(|i| i.borrow_mut().take()).unwrap_or_default()
     }
 
+    /// How many items are recorded; 0 when not recording.
+    pub(crate) fn len() -> usize {
+        ITEMS.with(|i| i.borrow().as_ref().map_or(0, Vec::len))
+    }
+
+    /// Moves the items from the `first`-th on by `map`, as a drawn part is moved into
+    /// place: each box becomes the box around its moved corners.
+    pub(crate) fn place_from(first: usize, map: &slam_render::sprite::Affine) {
+        let moved = |r: &Rect| {
+            let corners = [
+                [r.x, r.y],
+                [r.x + r.width, r.y],
+                [r.x, r.y + r.height],
+                [r.x + r.width, r.y + r.height],
+            ]
+            .map(|p| map.apply(p));
+            let x0 = corners.iter().map(|p| p[0]).fold(f32::MAX, f32::min);
+            let y0 = corners.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+            let x1 = corners.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+            let y1 = corners.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+            Rect {
+                x: x0,
+                y: y0,
+                width: x1 - x0,
+                height: y1 - y0,
+            }
+        };
+        ITEMS.with(|i| {
+            if let Some(items) = i.borrow_mut().as_mut() {
+                for item in items.iter_mut().skip(first) {
+                    match item {
+                        Item::Rect(r) => *r = moved(r),
+                        Item::Text(r, ink, _) => {
+                            *r = moved(r);
+                            *ink = moved(ink);
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     pub(super) fn note(item: impl FnOnce() -> Item) {
         ITEMS.with(|i| {
             if let Some(items) = i.borrow_mut().as_mut() {

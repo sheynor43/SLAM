@@ -93,6 +93,32 @@ pub enum ComponentKind {
     ResultsButtons,
     /// The key hint above the buttons.
     ResultsHint,
+    /// A part of SLAM's results screen (ADR-0301): a plain card other parts stand on.
+    ResultsCard,
+    /// The beatmap: title, artist, stars, difficulty, mods, mapper.
+    ResultsBeatmap,
+    /// The accuracy ring with the rank, the score, who played and the personal best.
+    ResultsAccuracy,
+    /// The accuracy, combo and pp tiles.
+    ResultsTiles,
+    /// The pp breakdown.
+    ResultsPp,
+    /// The details of the play.
+    ResultsDetails,
+    /// The judgements' ring and the max combo.
+    ResultsJudgements,
+    /// The timing distribution.
+    ResultsTiming,
+    /// The hit error over time.
+    ResultsHitError,
+    /// The health graph.
+    ResultsHealth,
+    /// The first misses and the button to all of them.
+    ResultsMisses,
+    /// The local scores of the beatmap.
+    ResultsLocal,
+    /// The bar of buttons along the bottom.
+    ResultsFooter,
     /// A kind this build does not know.
     Unknown(String),
 }
@@ -125,6 +151,19 @@ impl ComponentKind {
             Self::ResultsGraph => "results_graph",
             Self::ResultsButtons => "results_buttons",
             Self::ResultsHint => "results_hint",
+            Self::ResultsCard => "results_card",
+            Self::ResultsBeatmap => "results_beatmap",
+            Self::ResultsAccuracy => "results_accuracy",
+            Self::ResultsTiles => "results_tiles",
+            Self::ResultsPp => "results_pp",
+            Self::ResultsDetails => "results_details",
+            Self::ResultsJudgements => "results_judgements",
+            Self::ResultsTiming => "results_timing",
+            Self::ResultsHitError => "results_hit_error",
+            Self::ResultsHealth => "results_health",
+            Self::ResultsMisses => "results_misses",
+            Self::ResultsLocal => "results_local",
+            Self::ResultsFooter => "results_footer",
             Self::Unknown(s) => s,
         }
     }
@@ -155,6 +194,19 @@ impl ComponentKind {
             "results_graph" => Self::ResultsGraph,
             "results_buttons" => Self::ResultsButtons,
             "results_hint" => Self::ResultsHint,
+            "results_card" => Self::ResultsCard,
+            "results_beatmap" => Self::ResultsBeatmap,
+            "results_accuracy" => Self::ResultsAccuracy,
+            "results_tiles" => Self::ResultsTiles,
+            "results_pp" => Self::ResultsPp,
+            "results_details" => Self::ResultsDetails,
+            "results_judgements" => Self::ResultsJudgements,
+            "results_timing" => Self::ResultsTiming,
+            "results_hit_error" => Self::ResultsHitError,
+            "results_health" => Self::ResultsHealth,
+            "results_misses" => Self::ResultsMisses,
+            "results_local" => Self::ResultsLocal,
+            "results_footer" => Self::ResultsFooter,
             other => Self::Unknown(other.to_owned()),
         }
     }
