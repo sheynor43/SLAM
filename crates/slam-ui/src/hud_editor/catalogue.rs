@@ -27,24 +27,32 @@ pub enum Group {
     Results,
     /// lazer's Argon panels of the results screen, in SLAM's look (ADR-0307).
     Argon,
+    /// lazer's Legacy components of stable's results screen (ADR-0303, ADR-0308).
+    Stable,
 }
 
 impl Group {
     /// The HUD's groups.
     pub const ALL: [Group; 4] = [Group::Counters, Group::Scales, Group::Shapes, Group::Player];
     /// Every group.
-    pub const EVERY: [Group; 6] = [
+    pub const EVERY: [Group; 7] = [
         Group::Counters,
         Group::Scales,
         Group::Shapes,
         Group::Player,
         Group::Results,
         Group::Argon,
+        Group::Stable,
     ];
 
-    /// Whether its components are the results screen's.
+    /// Whether its components are SLAM's results screen's.
     pub fn on_results(self) -> bool {
         matches!(self, Group::Results | Group::Argon)
+    }
+
+    /// Whether its components are only a results screen's, SLAM's or stable's.
+    pub fn results_only(self) -> bool {
+        self.on_results() || self == Group::Stable
     }
 
     pub(crate) fn key(self) -> &'static str {
@@ -55,6 +63,7 @@ impl Group {
             Group::Player => "hud-editor-group-player",
             Group::Results => "hud-editor-group-results",
             Group::Argon => "hud-editor-group-argon",
+            Group::Stable => "hud-editor-group-stable",
         }
     }
 }
@@ -108,7 +117,7 @@ macro_rules! component {
 
 /// Every component that can be added, in the list's order. A kind with styles has its plain
 /// one before the styled.
-pub const CATALOGUE: [Component; 63] = [
+pub const CATALOGUE: [Component; 68] = [
     component!(
         Is::Kind("score"),
         Counters,
@@ -544,6 +553,41 @@ pub const CATALOGUE: [Component; 63] = [
         "argon-footer",
         Sample::Box
     ),
+    component!(
+        Is::Class("osu.Game.Screens.RankingV2.Legacy.LegacyRankingPanel"),
+        Stable,
+        "stable-panel",
+        "stable-panel",
+        Sample::Text("861958")
+    ),
+    component!(
+        Is::Class("osu.Game.Screens.RankingV2.Legacy.LegacyRankingGrade"),
+        Stable,
+        "stable-grade",
+        "stable-grade",
+        Sample::Text("S")
+    ),
+    component!(
+        Is::Class("osu.Game.Screens.RankingV2.Legacy.LegacyRankingHealthGraph"),
+        Stable,
+        "stable-graph",
+        "stable-graph",
+        Sample::Bar
+    ),
+    component!(
+        Is::Class("osu.Game.Screens.RankingV2.Legacy.LegacyRankingPerfectIndicator"),
+        Stable,
+        "stable-perfect",
+        "stable-perfect",
+        Sample::Text("PERFECT")
+    ),
+    component!(
+        Is::Class("osu.Game.Screens.RankingV2.Legacy.LegacyRankingRetryButton"),
+        Stable,
+        "stable-retry",
+        "stable-retry",
+        Sample::Box
+    ),
 ];
 
 fn style(e: &LayoutElement) -> &str {
@@ -611,6 +655,14 @@ impl Component {
                 element.properties.clear();
             }
         }
+        // A component of stable's look comes in where stable has it (ADR-0308).
+        if let Is::Class(class) = self.is
+            && let Some(placed) = crate::results::legacy::builtin_stable_section(false)
+                .into_iter()
+                .find(|e| e.component.as_str() == class)
+        {
+            element = placed;
+        }
         if let Some(style) = style {
             element.properties.insert(STYLE.to_owned(), style.into());
         }
@@ -643,7 +695,7 @@ pub fn palette() -> Vec<Vec<(usize, LayoutElement)>> {
     let mut counters = COUNTERS;
     for (i, component) in CATALOGUE.iter().enumerate() {
         use ComponentKind as K;
-        if component.group.on_results() {
+        if component.group.results_only() {
             continue;
         }
         let mut element = component.element();
