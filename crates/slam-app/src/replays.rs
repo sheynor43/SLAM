@@ -58,6 +58,7 @@ pub fn build(job: &ReplayJob) -> Option<(String, Vec<u8>)> {
             total_score: attempt.score(),
             total_score_without_mods: attempt.score_without_mods(),
             rank: attempt.rank(),
+            life_bar: Some(attempt.life_bar()),
         },
         &ReplayInfo {
             beatmap_hash: job.beatmap.hash.clone(),

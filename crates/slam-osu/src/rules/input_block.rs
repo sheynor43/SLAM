@@ -15,7 +15,7 @@ pub enum BlockKind {
     SingleTap,
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/InputBlockingMod.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/InputBlockingMod.cs
 /// The state of an input blocking mod over a play. Out of gameplay (before the first object
 /// can be hit, and from a break's start until the next object can be hit) every press goes
 /// through and the accepted button is forgotten.

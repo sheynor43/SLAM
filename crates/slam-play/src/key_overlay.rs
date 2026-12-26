@@ -129,16 +129,16 @@ pub enum KeyAnimation {
 const STABLE_SCALE_DURATION: f64 = 160.0;
 const STABLE_PRESSED_SCALE: f32 = 0.8;
 const STABLE_COLOUR_DURATION: f64 = 100.0;
-// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacyKeyCounter.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Skinning/LegacyKeyCounter.cs
 const LAZER_DURATION: f64 = 160.0;
-const LAZER_PRESSED_SCALE: f32 = 0.75;
+const LAZER_PRESSED_SCALE: f32 = 0.8;
 /// The keys' frame, the longest side of the default skin's key.
 pub const KEY_SIZE: f32 = 46.0;
-// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/LegacyKeyCounterDisplay.cs
-const KEYS_TOP: f32 = 7.0;
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Skinning/LegacyKeyCounterDisplay.cs
+const KEYS_TOP: f32 = 7.35;
 const KEY_SPACING: f32 = 1.2;
 const BACKGROUND_SCALE_X: f32 = 1.05;
-const BACKGROUND_X: f32 = 0.5;
+const BACKGROUND_X: f32 = 1.0;
 /// K1 and K2, M1 and M2.
 const KEYBOARD_COLOUR: Color = Color {
     r: 1.0,
@@ -403,8 +403,8 @@ pub fn size(textures: &KeyOverlayTextures, keys: usize) -> [f32; 2] {
     let (bg_width, bg_height) = textures
         .background
         .map_or((0.0, 0.0), |b| (b.size.x * BACKGROUND_SCALE_X, b.size.y));
-    // Turned a quarter clockwise about its top left, which sits half a pixel right of the
-    // box's top right: it reaches its height left of there and its width down.
+    // Turned a quarter clockwise about its top left, which sits a pixel right of the box's
+    // top right: it reaches its height left of there and its width down.
     [
         KEY_SIZE.max(bg_height - BACKGROUND_X),
         keys_height.max(bg_width),
@@ -607,11 +607,11 @@ mod tests {
         overlay.update(&values(0, false), 0.0);
         overlay.update(&values(1, true), 0.0);
         assert_eq!(overlay.pose(0, 0.0).colour, 1.0);
-        assert!(close(overlay.pose(0, 80.0).scale, 1.0 - 0.25 * 0.75));
+        assert!(close(overlay.pose(0, 80.0).scale, 1.0 - 0.2 * 0.75));
         overlay.update(&values(1, false), 80.0);
         assert_eq!(overlay.pose(0, 80.0).colour, 0.0);
         // Back from where it was.
-        let from = 1.0 - 0.25 * 0.75;
+        let from = 1.0 - 0.2 * 0.75;
         assert!(close(
             overlay.pose(0, 160.0).scale,
             from + (1.0 - from) * 0.75
@@ -633,9 +633,9 @@ mod tests {
             key: None,
         };
         let [w, h] = size(&textures, KEYS);
-        assert!(close(w, 54.5));
+        assert!(close(w, 54.0));
         assert!(close(h, 202.65));
-        assert_eq!(key_centre(w, 0), [54.5 - 23.0, 30.0]);
-        assert!(close(key_centre(w, 3)[1], 30.0 + 3.0 * 47.2));
+        assert!(close(key_centre(w, 0)[0], 54.0 - 23.0) && close(key_centre(w, 0)[1], 30.35));
+        assert!(close(key_centre(w, 3)[1], 30.35 + 3.0 * 47.2));
     }
 }

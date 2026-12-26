@@ -496,7 +496,10 @@ impl PlaySession {
             RulesProfile::Lazer => recorder,
             RulesProfile::Stable => recorder.input_frames_only(),
         };
-        let attempt_trace = AttemptTrace::new(beatmap.hit_objects.len());
+        let attempt_trace = AttemptTrace::new(
+            beatmap.hit_objects.len(),
+            playable.1 - start_time + RECORD_TAIL_MS,
+        );
         let health_graph = crate::health_graph::HealthGraph::new(playable.0, playable.1);
         let spare_attempt = FinishedAttempt::spare(
             recorder.spare(),
@@ -1231,12 +1234,12 @@ impl PlaySession {
         // Lazer's spinners count their rate after their children, in the playfield's update.
         self.spm.update(&self.rules, step.time);
         self.update_sounds(step.time, sink);
-        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToDrawableRuleset)
+        // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToDrawableRuleset)
         // Bubbles hides the judgements (`DisplayJudgements`).
         let shows_popups = self.bubble_source.is_none();
         for judgement in self.log.events_since(self.popups_seen) {
             if let Some(mut shown) = self.popup_targets.shown(judgement).filter(|_| shows_popups) {
-                // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableOsuJudgement.cs (Apply)
+                // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Objects/Drawables/DrawableOsuJudgement.cs (Apply)
                 // The popup takes where the judged drawable stands, which a mod's motion moves.
                 let index = judgement.object.index;
                 shown.position = self
@@ -1268,7 +1271,7 @@ impl PlaySession {
                 self.health.apply(judgement, &mut self.mods);
             }
             let old_combo = self.score.statistics().combo;
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToDrawableHitObject)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToDrawableHitObject)
             // The drawable's result comes to Bubbles before the score processor.
             if let Some(source) = &self.bubble_source
                 && let Some(bubble) = source.bubble(judgement, old_combo, &self.rules)
@@ -1276,7 +1279,7 @@ impl PlaySession {
                 self.bubbles.push(bubble);
             }
             self.score.apply(judgement, failed_before);
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (ApplyToScoreProcessor)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAccuracyChallenge.cs (ApplyToScoreProcessor)
             // Accuracy Challenge watches the score processor's accuracy.
             if !practising
                 && !self.health.has_failed()
@@ -1294,7 +1297,7 @@ impl PlaySession {
             if let Some(muted) = &mut self.muted {
                 muted.follow_combo(new_combo, step.time);
             }
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (ApplyToDrawableHitObject)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (ApplyToDrawableHitObject)
             // Adaptive Speed takes every new result, after the fail too.
             if let Some((speed, _)) = &mut self.play_speed {
                 speed.judged(judgement);
@@ -1307,6 +1310,7 @@ impl PlaySession {
                     judgement,
                     offset,
                     self.rate,
+                    self.health.health(),
                     old_combo > 0 && new_combo == 0,
                     self.playable,
                 );
@@ -1351,7 +1355,7 @@ impl PlaySession {
             self.input.hold(events);
             return;
         }
-        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (Update)
+        // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (Update)
         // Barrel Roll turns the playfield under the cursor before the frame's input.
         let roll = self.mods.mods().iter().find_map(|m| match m {
             slam_osu::mods::Mod::BarrelRoll {

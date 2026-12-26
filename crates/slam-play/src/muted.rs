@@ -118,7 +118,7 @@ impl MutedAudio {
         self.settings
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModMuted.cs (ApplyToScoreProcessor)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModMuted.cs (ApplyToScoreProcessor)
     /// Follows the score processor's combo at gameplay `time`: a change moves both
     /// volumes to their levels for it (the first call too, as `BindValueChanged(…, true)`).
     pub(crate) fn follow_combo(&mut self, combo: u32, time: f64) {

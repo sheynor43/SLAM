@@ -19,7 +19,7 @@ pub const MAX_COVER_SPRITES: usize = 6;
 /// Side of the flashlight's mask image.
 const MASK_SIDE: u32 = 128;
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs (OsuFlashlight)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs (OsuFlashlight)
 /// How far out the flashlight's edge fades, relative to its radius
 /// (`FlashlightSmoothness`).
 const SMOOTHNESS: f32 = 1.4;
@@ -29,7 +29,7 @@ const SCALE_SPEED: f64 = 1.875 / 1000.0;
 /// The dim over what the flashlight lights while a slider is held.
 const SLIDER_DIM: f32 = 0.8;
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs (Flashlight)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs (Flashlight)
 /// The flashlight's size in a break, relative to its size at no combo (`BreakTimeScale`).
 const BREAK_SCALE: f32 = 2.5;
 
@@ -133,8 +133,8 @@ impl ModCover {
 
 // ---- Flashlight ----
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs (Flashlight)
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs (OsuFlashlight)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs (Flashlight)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs (OsuFlashlight)
 /// Flashlight's light: a circle around the cursor, smaller as the combo grows and larger in
 /// breaks, that follows the cursor over the follow delay and dims while a slider is held.
 #[derive(Debug, Clone)]
@@ -269,7 +269,7 @@ impl Flashlight {
         };
         // The mask's fade ends a texel inside its edge.
         let half = MASK_SIDE as f32 / 2.0;
-        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs (FlashlightDrawNode.ApplyState)
+        // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs (FlashlightDrawNode.ApplyState)
         // The size is in the playfield's space: Barrel Roll's scale shrinks it.
         let size = self.size * layout.scale() * self.playfield_scale;
         let reach = size * SMOOTHNESS * half / (half - 1.0);
@@ -317,7 +317,7 @@ impl Boxes<'_> {
     }
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs (GetComboScaleFor)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs (GetComboScaleFor)
 /// The flashlight's size at `combo` relative to its size at no combo, as stable's.
 fn combo_scale(combo: u32) -> f32 {
     if combo >= 200 {
@@ -331,7 +331,7 @@ fn combo_scale(combo: u32) -> f32 {
 
 // ---- Blinds ----
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBlinds.cs (DrawableOsuBlinds)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBlinds.cs (DrawableOsuBlinds)
 /// How far past the playfield's sides the blinds start, in its width (`leniency`).
 const LENIENCY: f32 = 0.1;
 /// How long the blinds follow a change of health, in ms (`AnimateClosedness`).

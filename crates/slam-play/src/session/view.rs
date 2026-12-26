@@ -67,7 +67,7 @@ impl PlayView {
         }
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToDrawableRuleset)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBubbles.cs (ApplyToDrawableRuleset)
     /// Writes the bubbles of `snapshot` drawn at engine time `now_ns`, over the playfield.
     /// Allocation-free once `shapes` has room for
     /// [`MAX_BUBBLE_SHAPES`](crate::bubbles::MAX_BUBBLE_SHAPES).
@@ -163,7 +163,7 @@ impl PlayView {
                 },
                 smoke,
             );
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModNoScope.cs (Update)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModNoScope.cs (Update)
             // No Scope updates with the playfield, before the cursor is drawn.
             let cursor_alpha = self.no_scope.as_mut().map_or(1.0, |ns| {
                 ns.update(
@@ -173,7 +173,7 @@ impl PlayView {
                     snapshot.restarts,
                 )
             });
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs (Update)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs (Update)
             // Bloom updates with the playfield too.
             if let Some(bloom) = &mut self.bloom {
                 let adjust = bloom.update(
@@ -237,13 +237,13 @@ impl PlayView {
                 &textures.circles,
                 fail,
             );
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (Update)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (Update)
             if let Some(degrees) = self.circles.style.mods.roll(time) {
                 let roll = crate::fun_looks::roll_affine(layout, degrees);
                 batch.transform_from(playfield_first, &roll, [1.0; 4]);
                 bodies.transform_from(0, &roll, 1.0);
             }
-            // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs (ApplyToDrawableRuleset)
+            // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModFlashlight.cs (ApplyToDrawableRuleset)
             // The mods' overlays are over the objects, under the combo bursts and the HUD.
             if let Some(white) = textures.white {
                 // The cover is outside the turned playfield: it follows the cursor where
@@ -286,7 +286,7 @@ impl PlayView {
         }
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs (OnSliderUpdate)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFlashlight.cs (OnSliderUpdate)
     /// Whether a slider of `snapshot` is held past its start at game `time`: Flashlight dims
     /// then.
     fn slider_held(&self, snapshot: &PlaySnapshot, time: f64) -> bool {
@@ -387,7 +387,7 @@ impl PlayView {
                 }
                 cursor_first.set(Some(batch.len()));
             });
-        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBarrelRoll.cs (Update)
+        // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBarrelRoll.cs (Update)
         // The cursor is in the turned playfield; its own sprites turn back.
         if let Some(degrees) = roll {
             if let Some(from) = cursor_first.get() {
@@ -446,7 +446,7 @@ impl PlayView {
     }
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/InputBlockingMod.cs (checkCorrectAction)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/InputBlockingMod.cs (checkCorrectAction)
 /// How long the cursor flashes red after Alternate or Single Tap blocks a press, in ms.
 const BLOCKED_FLASH: f64 = 1000.0;
 

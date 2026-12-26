@@ -85,7 +85,7 @@ impl Rate {
         Rate { fixed, ramp }
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Replays/OsuAutoGeneratorBase.cs (ApplyModsToRate)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Replays/OsuAutoGeneratorBase.cs (ApplyModsToRate)
     /// The speed at `time`.
     fn at(&self, time: f64) -> f64 {
         self.ramp
@@ -170,7 +170,7 @@ impl Generator {
     fn move_to(&mut self, h: &OsuHitObject, target: Vec2) {
         // Lazer measures the button alternation from the frame its cursor waits at until it
         // could "see and react" to the object (ADR-0153).
-        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Replays/OsuAutoGenerator.cs (getReactionTime)
+        // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Replays/OsuAutoGenerator.cs (getReactionTime)
         let reaction = 100.0 * self.rate.at(h.start_time - h.defaults.time_preempt);
         let wait_time = h.start_time - (h.defaults.time_preempt - reaction).max(0.0);
         let last_frame_time = self

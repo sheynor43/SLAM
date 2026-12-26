@@ -2971,7 +2971,7 @@ mod tests {
         // above the middle.
         assert_eq!(batch.len(), 5);
         let (min, max) = bounds(&batch, 0, 5);
-        assert!(close(max[0], 1280.0 + 0.5 * 1.25), "{max:?}");
+        assert!(close(max[0], 1280.0 + 1.25), "{max:?}");
         assert!(close(min[1], 480.0 - 80.0), "{min:?}");
         // K1 is pressed: yellow; K2 is not.
         let colour = |i: usize| batch.vertices()[i * 4].colour;

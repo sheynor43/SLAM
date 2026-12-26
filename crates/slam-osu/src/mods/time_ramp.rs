@@ -13,21 +13,21 @@ const RATE_DECIMALS: u32 = 2;
 /// One step of a rate setting.
 const RATE_STEP: f64 = 0.01;
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModWindUp.cs (InitialRate, FinalRate)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModWindUp.cs (InitialRate, FinalRate)
 /// Wind Up's `InitialRate`: default, minimum, maximum.
 pub(crate) const WIND_UP_INITIAL: (f64, f64, f64) = (1.0, 0.5, 1.99);
 /// Wind Up's `FinalRate`: default, minimum, maximum.
 pub(crate) const WIND_UP_FINAL: (f64, f64, f64) = (1.5, 0.51, 2.0);
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModWindDown.cs (InitialRate, FinalRate)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModWindDown.cs (InitialRate, FinalRate)
 /// Wind Down's `InitialRate`: default, minimum, maximum.
 pub(crate) const WIND_DOWN_INITIAL: (f64, f64, f64) = (1.0, 0.51, 2.0);
 /// Wind Down's `FinalRate`: default, minimum, maximum.
 pub(crate) const WIND_DOWN_FINAL: (f64, f64, f64) = (0.75, 0.5, 1.99);
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (InitialRate)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModAdaptiveSpeed.cs (InitialRate)
 /// Adaptive Speed's `InitialRate`: default, minimum, maximum.
 pub(crate) const ADAPTIVE_INITIAL: (f64, f64, f64) = (1.0, 0.5, 2.0);
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs (FINAL_RATE_PROGRESS)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs (FINAL_RATE_PROGRESS)
 /// How far between the first object's start and the last object's end the final rate is
 /// reached.
 pub const FINAL_RATE_PROGRESS: f64 = 0.75;
@@ -74,7 +74,7 @@ impl TimeRampSettings {
         }
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModWindUp.cs (ModWindUp), ModWindDown.cs (ModWindDown)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModWindUp.cs (ModWindUp), ModWindDown.cs (ModWindDown)
     /// Sets `key` from `value` as lazer's bindables would; whether it was accepted. A rate
     /// that passes the other one moves it a step beyond, within its own bounds.
     pub(super) fn set(&mut self, key: &str, value: &SettingValue) -> bool {
@@ -139,7 +139,7 @@ impl TimeRampSettings {
         }
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/RateAdjustModHelper.cs (ApplyToTrack)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/RateAdjustModHelper.cs (ApplyToTrack)
     /// The track at `rate`: a frequency change with the pitch, a tempo change without.
     pub(crate) fn change_at(&self, rate: f64) -> RateChange {
         change_at(rate, self.adjust_pitch)
@@ -224,7 +224,7 @@ pub struct TimeRamp {
 }
 
 impl TimeRamp {
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs (ApplyToBeatmap)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs (ApplyToBeatmap)
     /// The ramp of `settings` over `beatmap`'s objects.
     pub fn new(settings: &TimeRampSettings, beatmap: &Beatmap) -> TimeRamp {
         let objects = &beatmap.hit_objects;
@@ -247,7 +247,7 @@ impl TimeRamp {
         }
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs (ApplyToRate)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModTimeRamp.cs (ApplyToRate)
     /// The speed at gameplay `time`, rounded to two decimals as lazer's `SpeedChange` keeps it.
     pub fn rate_at(&self, time: f64) -> f64 {
         let amount = (time - self.begin_ramp_time)

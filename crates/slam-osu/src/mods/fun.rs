@@ -20,13 +20,13 @@ fn store<T>(slot: &mut T, new: Option<T>) -> bool {
     }
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModApproachDifferent.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModApproachDifferent.cs
 /// `Scale` of Approach Different: default, minimum, maximum.
 pub(super) const APPROACH_SCALE: (f32, f32, f32) = (4.0, 1.5, 10.0);
 /// `Precision = 0.1` of `Scale`, as decimal places.
 pub(super) const APPROACH_SCALE_DECIMALS: u32 = 1;
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModApproachDifferent.cs (AnimationStyle)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModApproachDifferent.cs (AnimationStyle)
 /// How Approach Different's approach circles shrink (lazer's `AnimationStyle`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum AnimationStyle {
@@ -173,7 +173,7 @@ impl ApproachDifferentSettings {
     }
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModNoScope.cs (HiddenComboCount)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModNoScope.cs (HiddenComboCount)
 /// `HiddenComboCount` of No Scope: default, minimum, maximum.
 pub(super) const HIDDEN_COMBO_COUNT: (i32, i32, i32) = (10, 0, 50);
 
@@ -185,7 +185,7 @@ pub(super) fn set_hidden_combo_count(slot: &mut i32, value: &SettingValue) -> bo
     )
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModGrow.cs, OsuModDeflate.cs (StartScale)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModGrow.cs, OsuModDeflate.cs (StartScale)
 /// `StartScale` of Grow: default, minimum, maximum.
 pub(super) const GROW_SCALE: (f32, f32, f32) = (0.5, 0.0, 0.99);
 /// `Precision = 0.01` of Grow's `StartScale`, as decimal places.
@@ -219,13 +219,13 @@ pub(super) fn start_scale_changed(start_scale: f32, range: (f32, f32, f32), deci
     )
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs (deflateMultiplier)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Scoring/OsuScoreMultiplierCalculatorV2.cs (deflateMultiplier)
 /// Deflate's V2 multiplier: 0.02 less for each step of the start scale above its default.
 pub(super) fn deflate_multiplier(start_scale: f32) -> f64 {
     1.0 - crate::dotnet::max(0.0, 0.02 * f64::from(start_scale - DEFLATE_SCALE.0))
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModWiggle.cs (Strength)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModWiggle.cs (Strength)
 /// `Strength` of Wiggle: default, minimum (`0.1f` widened), maximum.
 pub(super) const WIGGLE_STRENGTH: (f64, f64, f64) = (1.0, 0.1f32 as f64, 2.0);
 /// `Precision = 0.1f` of `Strength`: a `float` widened to `double`.
@@ -256,7 +256,7 @@ pub(super) fn wiggle_strength_changed(strength: f64) -> bool {
     !is_default(strength, WIGGLE_STRENGTH.0, WIGGLE_STRENGTH_PRECISION)
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs (AttractionStrength), OsuModRepel.cs (RepulsionStrength)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModMagnetised.cs (AttractionStrength), OsuModRepel.cs (RepulsionStrength)
 /// `AttractionStrength` of Magnetised and `RepulsionStrength` of Repel: default, minimum,
 /// maximum.
 pub(super) const PULL_STRENGTH: (f32, f32, f32) = (0.5, 0.05, 1.0);
@@ -289,7 +289,7 @@ pub(super) fn pull_strength_changed(strength: f32) -> bool {
     )
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFreezeFrame.cs (ApplyToBeatmap, applyFadeInAdjustment)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModFreezeFrame.cs (ApplyToBeatmap, applyFadeInAdjustment)
 /// Freeze Frame: every object but a spinner appears when the last new combo before it did,
 /// its preempt longer by the time since that combo's start (0 before the first new combo).
 /// So do a slider's head, tail and first three repeats, by their own start times; ticks are
@@ -327,7 +327,7 @@ pub(super) fn freeze_frame(beatmap: &mut Beatmap) {
     }
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (SpinSpeed)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (SpinSpeed)
 /// `SpinSpeed` of Barrel Roll, in turns a minute: default, minimum, maximum.
 pub(super) const ROLL_SPEED: (f64, f64, f64) = (0.5, 0.02, 12.0);
 /// `Precision = 0.01` of `SpinSpeed`, as decimal places.
@@ -356,7 +356,7 @@ pub(super) fn roll_speed_changed(spin_speed: f64) -> bool {
     !is_default(spin_speed, ROLL_SPEED.0, 0.01)
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (Update)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModBarrelRoll.cs (Update)
 /// Barrel Roll's rotation of the playfield at gameplay `time`, in degrees clockwise.
 pub fn barrel_roll_rotation(spin_speed: f64, direction: i32, time: f64) -> f32 {
     let sign = if direction == 1 { -1.0 } else { 1.0 };
@@ -371,7 +371,7 @@ pub fn barrel_roll_sin_cos(degrees: f32) -> (f32, f32) {
     (crate::math::sinf(radians), crate::math::cosf(radians))
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (MaxDepth)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (MaxDepth)
 /// `MaxDepth` of Depth: default, minimum, maximum.
 pub(super) const MAX_DEPTH: (f32, f32, f32) = (100.0, 50.0, 200.0);
 /// Its `Precision = 10`.
@@ -393,7 +393,7 @@ pub(super) fn set_max_depth(slot: &mut f32, value: &SettingValue) -> bool {
     )
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs (MaxSizeComboCount, MaxCursorSize)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBloom.cs (MaxSizeComboCount, MaxCursorSize)
 /// `MaxSizeComboCount` of Bloom: default, minimum, maximum.
 pub(super) const BLOOM_COMBO: (i32, i32, i32) = (50, 5, 100);
 /// `MaxCursorSize` of Bloom: default, minimum, maximum.

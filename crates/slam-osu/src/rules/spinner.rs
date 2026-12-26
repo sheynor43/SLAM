@@ -454,7 +454,7 @@ impl SpinnerState {
         result
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpunOut.cs (onSpinnerUpdate)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModSpunOut.cs (onSpinnerUpdate)
     /// Spun Out's turn of the spinner, run after the spinner's own update and before its
     /// tracker's: it tracks through its whole time and turns 1.01 times as fast as finishing
     /// its required spins over its duration needs, in real time (`elapsed` without the rate,

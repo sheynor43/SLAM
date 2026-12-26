@@ -813,7 +813,7 @@ fn tick_hits_are_empty_for_other_objects() {
     assert!(rules.spinner_tick_hits(7).is_empty());
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu.Tests/Mods/TestSceneOsuModSpunOut.cs (TestSpinnerAutoCompleted, TestSpinnerGetsNoBonusScore)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu.Tests/Mods/TestSceneOsuModSpunOut.cs (TestSpinnerAutoCompleted, TestSpinnerGetsNoBonusScore)
 #[test]
 fn spun_out_completes_spinners_without_bonus_at_any_rate() {
     let map = spinner_map(500.0, 2500.0);

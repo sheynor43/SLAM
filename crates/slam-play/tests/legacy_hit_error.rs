@@ -146,7 +146,7 @@ fn push_at_bottom(
     scale: f32,
     time: f64,
 ) {
-    view.push(batch, scale, time, &textures());
+    view.push(batch, scale, 1.0, time, &textures());
     let [w, h] = view.size(scale);
     let to = Affine {
         tx: width / 2.0 - w / 2.0,

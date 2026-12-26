@@ -353,7 +353,7 @@ fn tween_map(
     ))
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (processHitObject, processSlider)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModDepth.cs (processHitObject, processSlider)
 /// Depth's move and scale of a circle, or of a slider lasting `duration` whose head is
 /// `circle`, at game `time`, in window pixels; `None` without it.
 fn depth_map(
@@ -381,7 +381,7 @@ fn depth_map(
     ))
 }
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBarrelRoll.cs (ApplyToDrawableHitObject)
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Mods/OsuModBarrelRoll.cs (ApplyToDrawableHitObject)
 /// Turns the circle piece of `circle` written from `first` back against Barrel Roll, so that
 /// it stands upright on the turning playfield.
 fn turn_piece_back(

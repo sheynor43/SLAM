@@ -243,10 +243,18 @@ impl LegacyHitErrorView {
 
     /// Writes the meter at game `time` in its box ([`LegacyHitErrorView::size`]) with the
     /// top-left corner at (0, 0), at `scale` window pixels per lazer HUD pixel.
-    /// Allocation-free once `batch` has room for [`MAX_LEGACY_METER_SPRITES`].
+    /// Allocation-free once `batch` has room for [`MAX_LEGACY_METER_SPRITES`]. `scale_x` is
+    /// the element's own horizontal scale, applied after: a tick keeps 3 wide through it.
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/HitErrorMeters/LegacyBarHitErrorMeter.cs (load)
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/Skinning/Legacy/OsuLegacySkinTransformer.cs (MainHUDComponents)
-    pub fn push(&self, batch: &mut SpriteBatch, scale: f32, time: f64, textures: &MeterTextures) {
+    pub fn push(
+        &self,
+        batch: &mut SpriteBatch,
+        scale: f32,
+        scale_x: f32,
+        time: f64,
+        textures: &MeterTextures,
+    ) {
         let meter_width = self.meter_width();
         let centre = [meter_width / 2.0 * scale, METER_HEIGHT / 2.0 * scale];
         let white = textures.white;
@@ -300,7 +308,8 @@ impl LegacyHitErrorView {
             let colour = colour_for(tick.result);
             rect(
                 tick.position * meter_width,
-                [TICK_WIDTH, METER_HEIGHT],
+                // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Screens/Play/HUD/HitErrorMeters/LegacyBarHitErrorMeter.cs (OnNewJudgement)
+                [TICK_WIDTH / scale_x, METER_HEIGHT],
                 Color {
                     a: colour.a * alpha,
                     ..colour

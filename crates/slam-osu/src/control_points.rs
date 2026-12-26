@@ -387,7 +387,7 @@ impl ControlPoints {
             .unwrap_or(fallback)
     }
 
-    // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Beatmaps/ControlPoints/ControlPointInfo.cs (GetClosestBeatDivisor, getClosestPositiveSnappedTime)
+    // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Beatmaps/ControlPoints/ControlPointInfo.cs (GetClosestBeatDivisor, getClosestPositiveSnappedTime)
     /// Lazer's `GetClosestBeatDivisor`: of the editor's divisors, the one whose snap is
     /// closest to `time`; of equally close ones, the smallest.
     pub fn closest_beat_divisor(&self, time: f64) -> i32 {

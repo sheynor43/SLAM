@@ -10,7 +10,7 @@ use crate::net_random::NetRandom;
 use crate::objects::{OsuHitObject, OsuHitObjectKind, PLAYFIELD_SIZE, Slider};
 use slam_formats::osu::Vec2;
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Utils/OsuHitObjectGenerationUtils.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Utils/OsuHitObjectGenerationUtils.cs
 /// How close to the playfield's edge, relative to its size, objects start to turn back
 /// towards the middle (`playfield_edge_ratio`).
 const EDGE_RATIO: f32 = 0.375;
@@ -20,7 +20,7 @@ const MIDDLE: Vec2 = Vec2::new(PLAYFIELD_SIZE.x / 2.0, PLAYFIELD_SIZE.y / 2.0);
 /// `MathF.PI`.
 const PI: f32 = std::f32::consts::PI;
 
-// Ported from osu!lazer 2026.1215.0-lazer: osu.Game.Rulesets.Osu/Utils/OsuHitObjectGenerationUtils.Reposition.cs
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/Utils/OsuHitObjectGenerationUtils.Reposition.cs
 /// How many circles before an object moved back into the playfield move with it
 /// (`preceding_hitobjects_to_shift`).
 const PRECEDING_TO_SHIFT: usize = 10;

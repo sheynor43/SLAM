@@ -185,7 +185,7 @@ impl PlaySession {
                 }
             }
         }
-        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/MetronomeBeat.cs (OnNewBeat)
+        // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/MetronomeBeat.cs (OnNewBeat)
         // Target Practice's beat, from a bar before the first object; the practice has its own.
         let practising = self.practising();
         // Muted turns its beat up as the music fades. With Target Practice's on too, lazer
@@ -243,7 +243,7 @@ impl PlaySession {
 pub(super) fn target_beat(beatmap: &Beatmap, mods: &ModSet) -> Option<(Metronome, f64)> {
     let on = mods.mods().iter().any(|m| match m {
         slam_osu::Mod::TargetPractice(t) => t.metronome,
-        // Ported from osu!lazer 2026.1215.0-lazer: osu.Game/Rulesets/Mods/ModMuted.cs (ApplyToDrawableRuleset)
+        // Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Mods/ModMuted.cs (ApplyToDrawableRuleset)
         // Muted's beat is the same `MetronomeBeat`, its volume Muted's own.
         slam_osu::Mod::Muted(m) => m.enable_metronome,
         _ => false,

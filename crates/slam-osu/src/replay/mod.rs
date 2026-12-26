@@ -3,6 +3,7 @@
 
 pub mod export;
 pub mod input;
+pub mod life_bar;
 pub mod record;
 pub mod sim;
 
@@ -10,5 +11,6 @@ pub use export::{LAZER_REPLAY_VERSION, PlayScore, ReplayInfo, legacy_buttons, re
 pub use input::{
     ActionEvent, Actions, InputFrame, InputState, MAX_STEP_EVENTS, ReplayCursor, ReplayInput,
 };
+pub use life_bar::LifeBar;
 pub use record::{RECORD_FRAME_RATE, ReplayRecorder};
 pub use sim::{LIVE_FRAME_INTERVAL_NS, NoRules, Rules, Simulator, StepInput, UPDATE_INTERVAL};
