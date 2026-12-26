@@ -60,14 +60,21 @@ fn the_results_store_lists_its_own_builtins() {
         .map(|e| e.id.as_str().to_owned())
         .collect();
     assert_eq!(ids, ["builtin:stable", "builtin:skin", "builtin:slam"]);
-    // Each is made of SLAM's parts for now (ADR-0301).
+    // SLAM's of its parts (ADR-0301), "Like lazer" too for now, "Like stable" of lazer's
+    // Legacy components (ADR-0303).
     let slam = store.load(&id("builtin:slam")).unwrap();
     assert!(slam.gameplay.is_empty());
     assert_eq!(slam.results.len(), 13);
     assert_eq!(
-        store.load(&id("builtin:stable")).unwrap().results,
+        store.load(&id("builtin:skin")).unwrap().results,
         slam.results
     );
+    let stable = store.load(&id("builtin:stable")).unwrap();
+    assert_eq!(
+        stable.results,
+        slam_ui::results::legacy::builtin_stable_section(false)
+    );
+    assert!(slam_ui::results::legacy::is_stable_section(&stable.results));
     assert!(store.save(&id("builtin:slam"), &slam).is_err());
     let _ = std::fs::remove_dir_all(&root);
 }

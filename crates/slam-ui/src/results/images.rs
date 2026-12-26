@@ -82,7 +82,9 @@ pub struct PlacedImage {
 }
 
 impl PlacedImage {
-    pub(crate) fn of(element: usize, before: usize, e: &LayoutElement) -> Option<PlacedImage> {
+    /// The image element `e`, index `element` in its section, `before` parts drawn under
+    /// it; `None` for any other element or a hidden one.
+    pub fn of(element: usize, before: usize, e: &LayoutElement) -> Option<PlacedImage> {
         (is_image(e) && e.visible && e.sprite.is_some()).then_some(PlacedImage {
             element,
             before,

@@ -102,8 +102,15 @@ pub fn results_builtin(choice: ResultsChoice) -> HudLayout {
         results: Vec::new(),
         extra: Default::default(),
     };
-    layout.results =
-        slam_ui::results::parts::builtin_section(1920.0, 1080.0, &slam_ui::theme::Theme::default());
+    layout.results = match choice {
+        // stable's look cut into lazer's Legacy components (ADR-0303).
+        ResultsChoice::Stable => slam_ui::results::legacy::builtin_stable_section(false),
+        _ => slam_ui::results::parts::builtin_section(
+            1920.0,
+            1080.0,
+            &slam_ui::theme::Theme::default(),
+        ),
+    };
     layout
 }
 

@@ -284,6 +284,7 @@ pub(super) fn run_with<B: render::Backend>(
         hud_layouts: hud_layouts_view,
         hud_editor: hud_editor_view,
         results_picture,
+        stable_picture,
         ..
     } = language::interface_views(&registry, theme, &localizer, state.rows(), &settings);
     // Its first showing would otherwise lay out and grow its lines in a frame (ADR-0145).
@@ -1042,6 +1043,7 @@ pub(super) fn run_with<B: render::Backend>(
         hud_layouts: hud_layouts_view,
         hud_editor: hud_editor_view,
         results_picture,
+        stable_picture,
         results_sample: None,
         results_images: crate::results_images::ResultsImagesView::new(
             results_images_uploads,

@@ -17,6 +17,7 @@ pub mod results;
 mod results_layouts;
 mod settings;
 mod song_select;
+mod stable_layouts;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -38,6 +39,7 @@ pub use results::render_results;
 pub use results_layouts::render_results_layouts;
 pub use settings::{render_player, render_settings};
 pub use song_select::{render_song_select, render_song_select_variants};
+pub use stable_layouts::render_stable_layouts;
 
 pub const USAGE: &str = "usage: slam-app screenshot MAP.osu --time MS [--time MS ...] \
                          [--skin DIR] [--mods ACRONYMS] [--scores DIR] [--size WxH] [--dim PERCENT] [--pause slam|stable] [--skip slam|lazer|skin] [--hud BUILTIN_ID] [--game-scale FACTOR] [--layouts] [--fail] [--breaks slam|section] [--practice] [--metronome] [--language LANG] [--out DIR] [--any-renderer]";

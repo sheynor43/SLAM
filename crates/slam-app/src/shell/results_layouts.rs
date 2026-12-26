@@ -46,8 +46,9 @@ pub struct ResultsSide {
     /// The sections read so far, by layout.
     known: HashMap<LayoutId, Arc<[LayoutElement]>>,
     asked: HashSet<LayoutId>,
-    /// The built-in SLAM section, which all built-ins start from for now.
-    builtin: Option<Arc<[LayoutElement]>>,
+    /// The built-in sections: SLAM's (which "Like lazer" shows for now) and stable's
+    /// components (ADR-0303).
+    builtin: [Option<Arc<[LayoutElement]>>; 2],
     pictures: Option<Arc<ResultsPictures>>,
     /// What [`Self::pictures`] was made of: the selected row and the reads.
     pictures_of: Option<(usize, u64)>,
@@ -93,17 +94,19 @@ impl ResultsSide {
         }
     }
 
-    fn builtin(&mut self) -> Arc<[LayoutElement]> {
-        Arc::clone(
-            self.builtin
-                .get_or_insert_with(|| results_builtin(ResultsChoice::Slam).results.into()),
-        )
+    fn builtin(&mut self, id: &LayoutId) -> Arc<[LayoutElement]> {
+        let choice = match ResultsChoice::from_id(id.as_str()) {
+            Some(ResultsChoice::Stable) => ResultsChoice::Stable,
+            _ => ResultsChoice::Slam,
+        };
+        let slot = &mut self.builtin[usize::from(choice == ResultsChoice::Stable)];
+        Arc::clone(slot.get_or_insert_with(|| results_builtin(choice).results.into()))
     }
 
     /// The section of `entry`, if known; asks for it otherwise.
     fn section_of(&mut self, entry: &LayoutId) -> Option<Arc<[LayoutElement]>> {
         if entry.is_builtin() {
-            return Some(self.builtin());
+            return Some(self.builtin(entry));
         }
         if let Some(known) = self.known.get(entry) {
             return Some(Arc::clone(known));
@@ -621,12 +624,16 @@ impl ShellState {
         select: Option<LayoutId>,
         now_ns: u64,
     ) {
-        // A deleted layout in use is replaced by SLAM.
-        if let Some(gone) = self.results_layouts.deleting.take() {
+        // A deleted layout in use is replaced by SLAM, once a list without it comes: an
+        // answer to an earlier request may still come first.
+        let deleted = self
+            .results_layouts
+            .deleting
+            .as_ref()
+            .is_some_and(|gone| !entries.iter().any(|e| e.id == *gone));
+        if deleted && let Some(gone) = self.results_layouts.deleting.take() {
             self.results_layouts.known.remove(&gone);
-            if !entries.iter().any(|e| e.id == gone)
-                && self.settings.results.layout == gone.as_str()
-            {
+            if self.settings.results.layout == gone.as_str() {
                 self.set_results_layout(SLAM);
             }
         }

@@ -74,7 +74,12 @@ impl BoardPicture {
     }
 
     /// The parts of `section` in a window the size of `rect`.
+    /// A section of stable's components, drawn here when the skin has no panel, shows
+    /// SLAM's parts, as the results screen does then (ADR-0303).
     pub fn layout(&self, section: &[LayoutElement], rect: &Rect) -> BoardLayout {
+        if super::legacy::is_stable_section(section) {
+            return BoardLayout::new(rect.width, rect.height, &self.theme);
+        }
         BoardLayout::from_section(section, rect.width, rect.height, &self.theme)
     }
 
@@ -168,7 +173,145 @@ impl BoardPicture {
         shapes.clip_x_from(first, rect.x, rect.x + rect.width);
         shapes.clip_y_from(first, rect.y, rect.y + rect.height);
     }
+
+    /// [`push_boxes`](Self::push_boxes) for a layout of stable's components (ADR-0303):
+    /// their boxes measured on stable's usual sprites and `sample`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_stable_boxes(
+        &self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        white: AtlasRegion,
+        rect: &Rect,
+        section: &[LayoutElement],
+        sample: &Sample,
+        alpha: f32,
+    ) {
+        use super::legacy::{self, Legacy, LegacyLayout};
+        if alpha <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 {
+            return;
+        }
+        let (width, height) = (rect.width, rect.height);
+        let skin = legacy::nominal_skin(&super::stable::StableArt::default(), false);
+        let blocks = legacy::blocks(&skin, &sample.data, width, height);
+        let unit = super::stable::Metrics::new(width, height).ui(1.0);
+        let layout = LegacyLayout::new(section, false, width, height, unit, &blocks.0);
+        let theme = self.theme;
+        let first = shapes.len();
+        let mut pen = Pen {
+            shapes,
+            text,
+            glyphs,
+            white,
+            theme: &theme,
+            s: unit / 2.25,
+            alpha,
+            clip: None,
+        };
+        for l in Legacy::ALL {
+            let (Some(placed), Some(block)) = (layout.placed(l), blocks.0[l.index()]) else {
+                continue;
+            };
+            let fill = match l {
+                Legacy::Bar => faded(theme.text, 0.3),
+                Legacy::Panel => faded(theme.text, 0.16),
+                _ => faded(theme.primary, 0.55),
+            };
+            let at = pen.shapes.len();
+            pen.alpha = alpha * placed.alpha;
+            pen.rect(&block, fill, 8.0);
+            pen.shapes.transform_from(at, &placed.map, [1.0; 4]);
+        }
+        let map = Affine::about([0.0, 0.0], 1.0, 0.0, [rect.x, rect.y]);
+        shapes.transform_from(first, &map, [1.0; 4]);
+        shapes.clip_x_from(first, rect.x, rect.x + rect.width);
+        shapes.clip_y_from(first, rect.y, rect.y + rect.height);
+    }
 }
 
 #[cfg(test)]
 mod tests;
+
+/// Draws a layout of stable's components (ADR-0303) into a rectangle: the stable look of
+/// the skin, with the sample play.
+pub struct StablePicture {
+    view: Box<super::view::ResultsView>,
+    snapshot: Option<super::ResultsSnapshot>,
+}
+
+impl std::fmt::Debug for StablePicture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StablePicture").finish_non_exhaustive()
+    }
+}
+
+impl StablePicture {
+    pub fn new(view: Box<super::view::ResultsView>) -> StablePicture {
+        StablePicture {
+            view,
+            snapshot: None,
+        }
+    }
+
+    /// The view the picture draws with, for its theme, scale and labels.
+    pub fn view_mut(&mut self) -> &mut super::view::ResultsView {
+        &mut self.view
+    }
+
+    /// Starts the glyphs the picture still needs and returns how many are pending.
+    pub fn request_glyphs(&self, glyphs: &mut GlyphCache) -> usize {
+        self.view.request_glyphs(glyphs)
+    }
+
+    /// Writes `section` in `skin`'s look showing `sample` into `rect`, cut to it, at
+    /// `alpha`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        white: AtlasRegion,
+        rect: &Rect,
+        section: &Arc<[LayoutElement]>,
+        skin: &super::stable::StableSkin,
+        sample: &Sample,
+        images: &ImageFrames,
+        alpha: f32,
+    ) {
+        if alpha <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 {
+            return;
+        }
+        self.view.set_images(images);
+        let snapshot = self.snapshot.get_or_insert_with(|| {
+            super::ResultsSnapshot::new(Arc::new(sample.data.clone()))
+                .settled(Some(Arc::new(sample.detail.clone())))
+        });
+        self.view.set_section(Some(section));
+        let first = (shapes.len(), text.len());
+        let pose = crate::screen::Pose {
+            opacity: alpha,
+            ..crate::screen::Pose::SHOWN
+        };
+        self.view.push_stable(
+            shapes,
+            text,
+            glyphs,
+            rect.width,
+            rect.height,
+            snapshot,
+            pose,
+            white,
+            skin,
+        );
+        let map = Affine::about([0.0, 0.0], 1.0, 0.0, [rect.x, rect.y]);
+        shapes.transform_from(first.0, &map, [1.0; 4]);
+        text.transform_from(first.1, &map, [1.0; 4]);
+        let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
+        shapes.clip_x_from(first.0, rect.x, right);
+        shapes.clip_y_from(first.0, rect.y, bottom);
+        text.clip_x_from(first.1, rect.x, right);
+        text.clip_y_from(first.1, rect.y, bottom);
+    }
+}

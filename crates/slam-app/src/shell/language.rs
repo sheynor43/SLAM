@@ -54,6 +54,8 @@ pub struct InterfaceViews {
     /// The results layouts' pictures (ADR-0301). Boxed: it is large, and the views are
     /// moved about on small stacks.
     pub results_picture: Box<slam_ui::results::picture::BoardPicture>,
+    /// The pictures of the layouts of stable's components (ADR-0303), in the skin's look.
+    pub stable_picture: Box<slam_ui::results::picture::StablePicture>,
     /// The theme they were laid out with: the draw side's from the swap on.
     pub theme: Theme,
     /// The switch ([`AppliedLanguage::switches`]) they were laid out for.
@@ -386,6 +388,7 @@ pub fn interface_views(
             &slam_ui::hud_editor::EditorLabels::from_localizer(localizer),
         ),
         results_picture: results_picture(registry, theme, localizer),
+        stable_picture: stable_picture(registry, theme, &results),
         theme,
         switch: 0,
         language: localizer.language().to_string(),
@@ -405,6 +408,19 @@ fn results_picture(
         theme,
         board_labels(localizer),
     ))
+}
+
+/// The pictures of stable's look (ADR-0303), made in a frame of their own: a whole results
+/// view.
+#[inline(never)]
+fn stable_picture(
+    registry: &Arc<FontRegistry>,
+    theme: Theme,
+    labels: &slam_ui::results::ResultsLabels,
+) -> Box<slam_ui::results::picture::StablePicture> {
+    Box::new(slam_ui::results::picture::StablePicture::new(Box::new(
+        ResultsView::new(Arc::clone(registry), theme, labels),
+    )))
 }
 
 /// The volume overlay's texts in the localizer's language (ADR-0145).
