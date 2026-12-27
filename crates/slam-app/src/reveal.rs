@@ -249,8 +249,8 @@ mod tests {
     fn every_system_has_a_command_opening_the_folder() {
         let commands = folder_commands(Path::new("/data/slam"));
         assert_eq!(commands.len(), 1);
-        let shown = format!("{:?}", commands[0]);
-        // Windows' `explorer` gets backslashes (`Debug` may double them: either matches).
+        // `Debug` doubles a backslash; Windows' `explorer` gets backslashes.
+        let shown = format!("{:?}", commands[0]).replace(r"\\", r"\");
         let wanted = if cfg!(windows) {
             r"\data\slam"
         } else {
