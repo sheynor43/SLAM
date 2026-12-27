@@ -318,7 +318,12 @@ fn the_settings_open_under_their_tile_and_push_the_rest_down() {
     let under_top = |panel: &ModSelect, column, index| {
         tile(panel, &l, column, index).y - at(panel, &l).column_clip(column).y
     };
-    let below = under_top(&panel, 1, 4);
+    // The tile under it in its lane, and the one beside that in the other lane.
+    let cells = at(&panel, &l).cells(1);
+    assert_eq!(cells, 2, "the test wants two lanes");
+    let (under, beside) = (3 + cells, 4);
+    let below = under_top(&panel, 1, under);
+    let side = under_top(&panel, 1, beside);
     let other = under_top(&panel, 0, 1);
     panel.set_setting_rows(&[number_row(), toggle_row()]);
     panel.open_settings(1, 3);
@@ -330,15 +335,19 @@ fn the_settings_open_under_their_tile_and_push_the_rest_down() {
         .expect("settings shown");
     assert!((area.y - (dt.y + dt.height)).abs() < 0.01);
     assert!(area.height > 0.0);
-    let pushed = under_top(&panel, 1, 4);
+    let pushed = under_top(&panel, 1, under);
     assert!((pushed - below - area.height).abs() < 0.01);
+    // A lane runs by itself: the tile beside stays where it was (#8 of 2026-12-27).
+    if cells > 1 {
+        assert!((under_top(&panel, 1, beside) - side).abs() < 0.01);
+    }
     // The other columns' tiles keep their places in them.
     assert!((under_top(&panel, 0, 1) - other).abs() < 0.01);
     // The same gear closes them.
     let (x, y) = centre(l.gear_rect(&dt));
     assert_eq!(panel.input(I::PointerPress { x, y }, &l), None);
     assert_eq!(panel.snapshot().customise.open_tile(), None);
-    assert!((under_top(&panel, 1, 4) - below).abs() < 0.01);
+    assert!((under_top(&panel, 1, under) - below).abs() < 0.01);
 }
 
 #[test]
