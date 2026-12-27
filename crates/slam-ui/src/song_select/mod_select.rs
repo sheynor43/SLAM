@@ -1445,11 +1445,30 @@ impl ModSelect {
                 }
             }
             I::Scroll { lines } => {
-                if let Some((x, y)) = self.pointer
-                    && let Some(column) = layout.column_at(x, y, &self.flow)
-                {
-                    let step = layout.px(self.mock.tile_height + self.mock.tile_gap);
+                let pointer = self.pointer.filter(|&(x, y)| layout.panel.contains(x, y));
+                let column = pointer.and_then(|(x, y)| layout.column_at(x, y, &self.flow));
+                let step = layout.px(self.mock.tile_height + self.mock.tile_gap);
+                // The presets scroll on their own; a mod column until its end.
+                let scrolls = column.is_some_and(|column| {
+                    let at = self.flow.scroll[column];
+                    let max = layout.max_scroll(column, &self.flow);
+                    column == PRESETS_COLUMN
+                        || if lines > 0.0 {
+                            at < max - 0.5
+                        } else {
+                            at > 0.5
+                        }
+                });
+                if let Some(column) = column.filter(|_| scrolls) {
                     self.flow.scroll[column] += lines * step;
+                } else if pointer.is_some() {
+                    // Past a column's end, or over no column, the wheel goes on to the other
+                    // page, as a list scrolls on down (ADR-0300).
+                    if lines > 0.0 && self.page() == 0 {
+                        self.show_page(1);
+                    } else if lines < 0.0 && self.page() > 0 {
+                        self.show_page(0);
+                    }
                 }
                 None
             }

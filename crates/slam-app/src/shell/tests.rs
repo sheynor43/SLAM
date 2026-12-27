@@ -2560,7 +2560,8 @@ fn the_stable_panel_has_no_classic_and_the_lazer_panel_is_unchanged() {
 #[test]
 fn the_second_page_has_the_new_mods_and_stable_keys_reach_them() {
     let columns = mod_columns(RulesProfile::Lazer);
-    assert_eq!(columns[5], ["FL", "BL", "ST", "AC"]);
+    assert_eq!(columns[1].last(), Some(&"FL"));
+    assert_eq!(columns[5], ["BL", "ST", "AC"]);
     assert_eq!(columns[6], ["CN", "SO"]);
     assert_eq!(columns[7], ["TP", "RD", "AL", "SG"]);
     // The stable profile shows only the mods it offers.
@@ -2570,15 +2571,15 @@ fn the_second_page_has_the_new_mods_and_stable_keys_reach_them() {
         assert!(RulesProfile::Stable.offers_mod(acronym), "{acronym}");
     }
     let s = state();
-    // G: Flashlight, then Blinds, on the second page.
+    // G: Flashlight on the first page, then Blinds on the second.
     let mut settings = s.settings().clone();
     settings.song_select.mod_hotkeys = crate::settings::model::ModHotkeyStyle::Classic;
     let s = ShellState::new(Theme::default(), 1280.0, 720.0, 1.0).with_settings(settings);
     assert_eq!(
         s.classic_mod_hotkey(10),
         Some(SongSelectInput::ModHotkey {
-            column: 5,
-            index: 0
+            column: 1,
+            index: 7
         })
     );
 }

@@ -30,7 +30,7 @@ pub(super) const CONVERSION_WITHOUT_CLASSIC: &[&str] = &["DA", "MR"];
 /// The second page's difficulty increase in the stable profile: only the mods that leave
 /// lazer's judgement alone (ADR-0300). Must stay in step with
 /// `second_page_mods_for(ModType::DifficultyIncrease)`; a test checks that.
-pub(super) const STABLE_SECOND_INCREASE: &[&str] = &["FL", "BL"];
+pub(super) const STABLE_SECOND_INCREASE: &[&str] = &["BL"];
 
 /// The second page's automation in the stable profile: Cinema, without Spun Out, whose
 /// stable spinners are not modelled. Must stay in step with

@@ -148,3 +148,47 @@ fn the_search_goes_to_the_page_with_the_matches() {
     panel.input(I::Type('d'), &l);
     assert_eq!(panel.page(), 0);
 }
+
+#[test]
+fn the_first_page_sets_the_panels_height() {
+    // A long second page does not raise the panel: it is as high as with no second page.
+    let l = paged_layout();
+    let mut tall = PAGED;
+    tall[8] = &[
+        "TR", "WG", "SI", "GR", "DF", "WU", "WD", "BR", "AD", "MU", "NS", "MG", "RP", "AS", "FR",
+        "BU", "SY", "DP", "BM",
+    ];
+    let mut long = ModSelectLayout::new(1280.0, 720.0, &Theme::default());
+    long.place(column_counts(&tall));
+    let flow = Flow::default();
+    assert_eq!(long.lift(&flow), l.lift(&flow));
+    let mut short = PAGED;
+    short[5] = &[];
+    let mut first = ModSelectLayout::new(1280.0, 720.0, &Theme::default());
+    first.place(column_counts(&short));
+    assert_eq!(first.lift(&flow), l.lift(&flow));
+}
+
+#[test]
+fn the_wheel_past_a_columns_end_goes_on_to_the_other_page() {
+    let l = paged_layout();
+    let mut panel = open_paged();
+    let arranged = l.arranged(panel.flow());
+    // Over the increase column, which fits: down goes to the second page.
+    let (x, y) = centre(arranged.column_clip(1));
+    panel.input(I::PointerMove { x, y }, &l);
+    panel.input(I::Scroll { lines: 1.0 }, &l);
+    assert_eq!(panel.page(), 1);
+    // Further down stays; up comes back.
+    panel.input(I::Scroll { lines: 1.0 }, &l);
+    assert_eq!(panel.page(), 1);
+    panel.input(I::Scroll { lines: -1.0 }, &l);
+    assert_eq!(panel.page(), 0);
+    // Up on the first page stays there.
+    panel.input(I::Scroll { lines: -1.0 }, &l);
+    assert_eq!(panel.page(), 0);
+    // Beside the panel the wheel does nothing to it.
+    panel.input(I::PointerMove { x, y: 1.0 }, &l);
+    panel.input(I::Scroll { lines: 1.0 }, &l);
+    assert_eq!(panel.page(), 0);
+}

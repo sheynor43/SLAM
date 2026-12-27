@@ -276,7 +276,9 @@ impl ModSelectLayout {
             visible: [u32::MAX; MAX_COLUMNS],
             ..*flow
         };
-        let content = (0..MAX_COLUMNS)
+        // The first page sets it, so that the panel keeps its height on the second: a long
+        // column there scrolls, and the wheel past a column's end moves between the pages.
+        let content = (0..PAGE_COLUMNS)
             .filter(|&c| self.is_shown(c))
             .chain([PRESETS_COLUMN])
             .map(|c| self.content_height(c, &all))

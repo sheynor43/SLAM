@@ -22,12 +22,12 @@ pub enum ModType {
 
 // Ported from osu!lazer 2026.1005.0-lazer: osu.Game.Rulesets.Osu/OsuRuleset.cs (GetModsFor)
 /// The acronyms of a mod type on the first page of the mod panel: the mods SLAM had before
-/// the second page (ADR-0300), in lazer's order, with lazer's `MultiMod`s flattened as the mod
-/// select overlay shows them.
+/// the second page and Flashlight (ADR-0300), in lazer's order, with lazer's `MultiMod`s
+/// flattened as the mod select overlay shows them.
 pub fn mods_for(ty: ModType) -> &'static [&'static str] {
     match ty {
         ModType::DifficultyReduction => &["EZ", "NF", "HT", "DC"],
-        ModType::DifficultyIncrease => &["HR", "SD", "PF", "DT", "NC", "HD", "TC"],
+        ModType::DifficultyIncrease => &["HR", "SD", "PF", "DT", "NC", "HD", "TC", "FL"],
         ModType::Conversion => &["DA", "CL", "MR"],
         ModType::Automation => &["AT", "RX", "AP"],
         ModType::Fun | ModType::System => &[],
@@ -39,7 +39,7 @@ pub fn mods_for(ty: ModType) -> &'static [&'static str] {
 /// lazer's osu!standard mods, in lazer's order. Mods SLAM does not implement yet are left out.
 pub fn second_page_mods_for(ty: ModType) -> &'static [&'static str] {
     match ty {
-        ModType::DifficultyIncrease => &["FL", "BL", "ST", "AC"],
+        ModType::DifficultyIncrease => &["BL", "ST", "AC"],
         ModType::Conversion => &["TP", "RD", "AL", "SG"],
         ModType::Automation => &["CN", "SO"],
         // Lazer offers no system mod for selection (`ModSelectOverlay`): Touch Device is
