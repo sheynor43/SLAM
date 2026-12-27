@@ -35,7 +35,7 @@ pub fn open_folder(path: PathBuf) {
                 tracing::warn!("cannot create {}: {e}", path.display());
                 return;
             }
-            if let Err(e) = run_first_success(folder_commands(&path)) {
+            if let Err(e) = open_folder_now(&path) {
                 tracing::warn!("cannot open {}: {e}", path.display());
             }
         });
@@ -69,6 +69,75 @@ fn reveal_now(path: &Path) -> std::io::Result<()> {
     run_first_success(commands(path))
 }
 
+/// Opens the folder `dir`. On Windows through the shell itself, with `explorer` as the
+/// fallback: given a path it cannot read (a `\\?\` one, or one with `/`), `explorer` opens
+/// the Documents folder instead and says nothing.
+fn open_folder_now(dir: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let shown = shell_path(dir);
+        match shell_open(&shown) {
+            Ok(()) => return Ok(()),
+            Err(e) => tracing::debug!(
+                "open folder: the shell cannot open {}: {e}",
+                shown.display()
+            ),
+        }
+    }
+    run_first_success(folder_commands(dir))
+}
+
+/// Asks the Windows shell to open `path` as a double click would.
+#[cfg(windows)]
+fn shell_open(path: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |text: &std::ffi::OsStr| text.encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (verb, file) = (wide("open".as_ref()), wide(path.as_os_str()));
+    // SAFETY: both strings end with a zero and outlive the call; no window is named.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Above 32 is success; the rest are error codes.
+    if result as isize > 32 {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "ShellExecuteW: {}",
+            result as isize
+        )))
+    }
+}
+
+/// `path` as the Windows shell and `explorer` read it: without the `\\?\` prefix a
+/// canonical path has (`\\?\UNC\` back to `\\`), with `\` for every `/`, and without a
+/// trailing `\` but a drive's own (`C:\`). Other paths are given back as they are.
+fn shell_path(path: &Path) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    let text = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        text.to_owned()
+    };
+    let mut text = text.replace('/', "\\");
+    while text.len() > 3 && text.ends_with('\\') {
+        text.pop();
+    }
+    PathBuf::from(text)
+}
+
 fn run_first_success(commands: Vec<Command>) -> std::io::Result<()> {
     for mut command in commands {
         let status = command
@@ -93,7 +162,7 @@ fn commands(path: &Path) -> Vec<Command> {
         // `explorer` exits with 1 even when it shows the file: its status is not checked
         // past the first command.
         let mut c = Command::new("explorer");
-        c.arg(format!("/select,{}", path.display()));
+        c.arg(format!("/select,{}", shell_path(path).display()));
         vec![c]
     } else if cfg!(target_os = "macos") {
         let mut c = Command::new("open");
@@ -130,7 +199,11 @@ fn folder_commands(dir: &Path) -> Vec<Command> {
         "xdg-open"
     };
     let mut c = Command::new(program);
-    c.arg(dir);
+    if cfg!(windows) {
+        c.arg(shell_path(dir));
+    } else {
+        c.arg(dir);
+    }
     vec![c]
 }
 
@@ -157,6 +230,19 @@ mod tests {
             file_uri(Path::new("/home/a b/Реплей.osr")),
             "file:///home/a%20b/%D0%A0%D0%B5%D0%BF%D0%BB%D0%B5%D0%B9.osr"
         );
+    }
+
+    #[test]
+    fn windows_paths_lose_the_long_prefix_forward_slashes_and_the_trailing_separator() {
+        let shown = |text: &str| shell_path(Path::new(text)).to_str().unwrap().to_owned();
+        assert_eq!(
+            shown(r"\\?\C:\Users\Матвей\AppData\Roaming\SLAM"),
+            r"C:\Users\Матвей\AppData\Roaming\SLAM"
+        );
+        assert_eq!(shown(r"\\?\UNC\server\share\SLAM"), r"\\server\share\SLAM");
+        assert_eq!(shown("D:/Games/SLAM/"), r"D:\Games\SLAM");
+        assert_eq!(shown(r"C:\"), r"C:\");
+        assert_eq!(shown(r"C:\Games\SLAM"), r"C:\Games\SLAM");
     }
 
     #[test]
