@@ -979,6 +979,20 @@ fn from_table(mut table: Table) -> Loaded {
         &mut settings.audio.menu_music_volume,
         0.0..=1.0,
     );
+    cx.field(
+        &mut audio,
+        "audio",
+        "quieter_unfocused",
+        &mut settings.audio.quieter_unfocused,
+        |_| Ok(()),
+    );
+    cx.float(
+        &mut audio,
+        "audio",
+        "unfocused_volume",
+        &mut settings.audio.unfocused_volume,
+        0.0..=1.0,
+    );
     let mut delay: Option<String> = None;
     cx.opt(&mut audio, "audio", "hitsound_delay", &mut delay);
     if let Some(name) = delay {
@@ -1780,7 +1794,13 @@ fn from_table(mut table: Table) -> Loaded {
         if !set[i]
             && matches!(
                 slot,
-                KeySlot::Screenshot | KeySlot::ToggleLeaderboard | KeySlot::Practice
+                KeySlot::Screenshot
+                    | KeySlot::ToggleLeaderboard
+                    | KeySlot::Practice
+                    | KeySlot::ToggleHud
+                    | KeySlot::ToggleMods
+                    | KeySlot::RandomBeatmap
+                    | KeySlot::BeatmapOptions
             )
             && let Some(combo) = settings.key(slot)
             && settings.key_conflict(slot, combo).is_some()

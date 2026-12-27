@@ -324,7 +324,7 @@ impl ShellState {
             layouts |= matches!(report.result, Ok(crate::import::Kind::HudLayout));
             results_layouts |= matches!(report.result, Ok(crate::import::Kind::ResultsLayout));
             if matches!(report.result, Ok(crate::import::Kind::Skin))
-                && let Some(name) = report.skin
+                && let Some(name) = report.folder
             {
                 // The name is the second line of the toast (ADR-0203).
                 self.show_dynamic_notice(
@@ -336,6 +336,13 @@ impl ShellState {
                 continue;
             }
             self.show_notice(crate::import::variant(&report.result), now_ns);
+            // A press on a new set's notice leads to it.
+            if matches!(report.result, Ok(crate::import::Kind::Beatmap))
+                && let (Some(name), Some(songs)) = (&report.folder, &self.settings.paths.songs)
+            {
+                let id = self.notifications.toast_id;
+                self.notifications.note_imported_map(id, songs.join(name));
+            }
         }
         if rescan && let Some(songs) = &mut self.songs {
             songs.rescan();
@@ -375,6 +382,35 @@ impl ShellState {
         self.save_settings();
     }
 
+    /// Opens the song select on the set imported into `dir`, from the menu, or selects it on
+    /// the song select. A set the list does not have yet (its folder is still being read)
+    /// is selected when a list brings it.
+    pub(super) fn go_to_imported_set(&mut self, dir: &Path, now_ns: u64) {
+        let key = crate::songs::set_key(dir);
+        if !self.select_set_by_key(key) {
+            self.notifications.wanted_set = Some(key);
+        }
+        if matches!(self.stack.top(), AppScreen::Menu(_)) {
+            let _ = self.navigate_screens(Nav::Push(AppScreen::SongSelect), now_ns);
+        }
+    }
+
+    /// Selects the first difficulty of the set of `key`, unless the filters hide it.
+    /// Whether the list has it.
+    fn select_set_by_key(&mut self, key: u64) -> bool {
+        let Some(set) = self
+            .song_select
+            .list()
+            .sets
+            .iter()
+            .position(|set| set.key == key)
+        else {
+            return false;
+        };
+        self.song_select.select((set, 0));
+        true
+    }
+
     /// Takes the newest list the library thread published, if any.
     pub(super) fn receive_songs(&mut self) {
         let Some(published) = self.songs.as_mut().and_then(SongsLink::latest) else {
@@ -396,6 +432,11 @@ impl ShellState {
         self.song_select.set_scanning_text(published.scanning_text);
         self.song_select.set_collections(published.collections);
         self.files = published.files;
+        if let Some(key) = self.notifications.wanted_set
+            && self.select_set_by_key(key)
+        {
+            self.notifications.wanted_set = None;
+        }
         if let Some(mut change) = published.change {
             self.change_folder(&mut change);
             if let Some(songs) = &mut self.songs {

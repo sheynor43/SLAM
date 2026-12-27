@@ -415,7 +415,7 @@ fn spawn_with(
 /// The song select's identity of a set: stable while the folder stays where it is. Lives
 /// only in this process: `DefaultHasher` may change between Rust versions, so it is never
 /// stored.
-fn set_key(dir: &Path) -> u64 {
+pub(crate) fn set_key(dir: &Path) -> u64 {
     let mut hasher = DefaultHasher::new();
     dir.hash(&mut hasher);
     hasher.finish()

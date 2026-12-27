@@ -373,6 +373,9 @@ pub struct PlaySession {
     timed: Option<(HitErrorSummary, f64)>,
     practice_allowed: bool,
     practice_seek: Option<f64>,
+    /// Where practice started the attempt played now (the last seek's place), `None` for
+    /// an attempt from the start: its replay begins there.
+    attempt_from: Option<f64>,
     /// Practice ends with this tick, as the play starts over: what is played until then is
     /// still practice.
     practice_ending: bool,
@@ -531,6 +534,7 @@ impl PlaySession {
             timed: None,
             practice_allowed: false,
             practice_seek: None,
+            attempt_from: None,
             practice_ending: false,
             practice_seeks: 0,
             skip_button: None,
@@ -1535,6 +1539,7 @@ impl PlaySession {
         self.fail = None;
         self.recorder.clear();
         self.attempt_trace.clear();
+        self.attempt_from = None;
         if self.spare_attempt.is_none() {
             self.spare_attempt = Some(Box::new(FinishedAttempt::spare(
                 self.recorder.spare(),

@@ -828,6 +828,12 @@ fn the_results_fade_follows_the_animation_speed_and_mode() {
         (at_70.1 - settled.1).abs() < 1e-3 * settled.1,
         "{at_70:?} {settled:?}"
     );
+}
+
+// Each mode in its own test: three panels in one frame overflow a test thread's stack on
+// Windows (the screen's rows are inline arrays).
+#[test]
+fn the_results_fade_only_fades_with_reduced_animations() {
     // Reduced: a fade only, no rise.
     let reduced = theme().with_animations(Animations::Reduced, 1.0);
     let (mut view, after) = searched(reduced);
@@ -838,6 +844,10 @@ fn the_results_fade_follows_the_animation_speed_and_mode() {
     );
     assert!(first.1 < settled.1, "fades");
     assert!((first.0 - settled.0).abs() < 1e-3 * settled.0, "no rise");
+}
+
+#[test]
+fn the_results_are_in_place_at_once_without_animations() {
     // Off: in place at once.
     let off = theme().with_animations(Animations::Off, 1.0);
     let (mut view, after) = searched(off);

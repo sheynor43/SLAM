@@ -131,7 +131,17 @@ const fn entering(name: &'static str, ms: f32) -> Variant {
     )
 }
 
-const VARIANTS: [Variant; 35] = [
+const VARIANTS: [Variant; 37] = [
+    // Hidden and Double Time at 1.2x: the pill shows the speed.
+    Variant {
+        name: "custom-mods",
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "custom-mods-ru",
+        language: "ru",
+        ..staged("", Stage::Rest)
+    },
     // Next to `docs/design/mockups/songselect.png` pixel for pixel.
     Variant {
         name: "mockup-scale",
@@ -546,6 +556,30 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
             slam_ui::song_select::ModSelect::new(crate::shell::mod_columns(RulesProfile::Lazer));
         screen.mods_mut().set_active(1, 0, true);
         screen.mods_mut().set_active(1, 1, true);
+        if variant.name.starts_with("custom-mods") {
+            // Hidden and Double Time at 1.2x, by their tiles in the lazer columns.
+            let columns = crate::shell::mod_columns(RulesProfile::Lazer);
+            let tile = |acronym: &str| {
+                columns
+                    .iter()
+                    .enumerate()
+                    .find_map(|(c, tiles)| Some((c, tiles.iter().position(|a| *a == acronym)?)))
+                    .unwrap()
+            };
+            let mods = screen.mods_mut();
+            mods.set_active(1, 0, false);
+            mods.set_active(1, 1, false);
+            for acronym in ["HD", "DT"] {
+                let (column, index) = tile(acronym);
+                mods.set_active(column, index, true);
+            }
+            let (column, index) = tile("DT");
+            mods.set_detail(
+                column,
+                index,
+                slam_ui::song_select::mod_select::TileDetail::Speed(120),
+            );
+        }
     }
     let layout = if variant.panel == Panel::Closed {
         layout

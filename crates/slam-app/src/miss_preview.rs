@@ -112,8 +112,9 @@ impl PreviewFrames {
 }
 
 /// Plays `beatmap` with `mods` under `profile` from `frames` (the saved replay's; Autoplay
-/// makes its own) up to the window around `miss_ms` and keeps its snapshots. Stops early,
-/// with nothing kept, once `wanted` names another preview.
+/// makes its own) up to the window around `miss_ms` and keeps its snapshots. A practiced
+/// attempt's replay begins where practice started it, `from`: the play starts there too.
+/// Stops early, with nothing kept, once `wanted` names another preview.
 #[allow(clippy::too_many_arguments)]
 pub fn capture(
     beatmap: &Beatmap,
@@ -121,12 +122,16 @@ pub fn capture(
     profile: RulesProfile,
     sounds: GameplaySounds,
     frames: Option<ReplayInput>,
+    from: Option<f64>,
     miss_ms: f64,
     id: u64,
     wanted: &AtomicU64,
 ) -> PreviewFrames {
     let layout = PlayfieldLayout::new(1024.0, 768.0);
     let mut play = OfflinePlay::replay(beatmap, mods, profile, sounds, layout, frames);
+    if let Some(from) = from {
+        play.start_at(from);
+    }
     let window = slam_ui::results::preview::WINDOW_MS;
     record(
         &mut play,
@@ -217,6 +222,8 @@ pub struct PreviewRequest {
     pub id: u64,
     pub map: PathBuf,
     pub replay: Option<PathBuf>,
+    /// Where practice started the attempt, `None` from the start: its replay begins there.
+    pub practice_from: Option<f64>,
     /// The play's mods, by acronym: used when there is no replay to read them from.
     pub mods: Vec<String>,
     pub profile: RulesProfile,
@@ -286,6 +293,7 @@ pub fn spawn_capture(
     profile: RulesProfile,
     sounds: GameplaySounds,
     replay: Option<slam_formats::osr::Replay>,
+    practice_from: Option<f64>,
     miss_ms: f64,
     to: Sender<PreviewMessage>,
     wanted: Arc<AtomicU64>,
@@ -301,7 +309,15 @@ pub fn spawn_capture(
                     .as_ref()
                     .map(|replay| ReplayInput::from_replay(replay, beatmap.format_version));
                 capture(
-                    &beatmap, &mods, profile, sounds, frames, miss_ms, id, &wanted,
+                    &beatmap,
+                    &mods,
+                    profile,
+                    sounds,
+                    frames,
+                    practice_from,
+                    miss_ms,
+                    id,
+                    &wanted,
                 )
             }));
             let result = match result {

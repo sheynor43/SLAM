@@ -43,6 +43,27 @@ impl ShellState {
         self.volume.muted()
     }
 
+    /// What the music's volume is multiplied by at `now_ns`: the inactive window's volume
+    /// while the window is out of focus and the setting is on, easing there and back.
+    pub fn music_scale(&mut self, now_ns: u64) -> f32 {
+        let focused = self
+            .pointer
+            .as_ref()
+            .is_none_or(|pointer| pointer.keyboard_focused());
+        let audio = &self.live_settings().audio;
+        let quiet = audio.quieter_unfocused && !focused;
+        let level = if audio.unfocused_volume.is_finite() {
+            audio.unfocused_volume.clamp(0.0, 1.0) as f32
+        } else {
+            1.0
+        };
+        let ease = slam_ui::anim::ease_out_quint;
+        self.unfocused
+            .aim(f32::from(u8::from(quiet)), now_ns, UNFOCUSED_FADE_NS, ease);
+        let away = self.unfocused.at(now_ns, UNFOCUSED_FADE_NS, ease);
+        1.0 - away * (1.0 - level)
+    }
+
     /// Whether the volume overlay changed a level that is not saved yet; forgets it. For
     /// the window closing (ADR-0145).
     pub fn take_volume_unsaved(&mut self) -> bool {

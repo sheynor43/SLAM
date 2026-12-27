@@ -204,6 +204,11 @@ pub fn song_select_labels(localizer: &Localizer, settings: &Settings) -> SongSel
         footer_reset: text("song-select-footer-reset"),
         footer_random: text("song-select-footer-random"),
         footer_options: text("song-select-footer-options"),
+        key_hints: song_select_keys(settings).map(|combo| {
+            combo
+                .map(crate::settings::keys::combo_name)
+                .unwrap_or_default()
+        }),
         pp_suffix: text("song-select-pp-suffix"),
         search_placeholder: text("song-select-search-placeholder"),
         search_no_matches: text("song-select-search-no-matches"),
@@ -242,6 +247,17 @@ pub fn song_select_labels(localizer: &Localizer, settings: &Settings) -> SongSel
         mod_panel: mod_panel_labels(localizer),
         filters: filter_labels(localizer),
     }
+}
+
+/// The song select's keys of Mods, Random and Options, as the player bound them.
+pub fn song_select_keys(settings: &Settings) -> [Option<crate::settings::Combo>; 3] {
+    use crate::settings::KeySlot;
+    [
+        KeySlot::ToggleMods,
+        KeySlot::RandomBeatmap,
+        KeySlot::BeatmapOptions,
+    ]
+    .map(|slot| settings.key(slot))
 }
 
 /// Lays out every screen's texts in the localizer's language: the settings screen shows
@@ -685,6 +701,9 @@ pub struct AppliedLanguage {
     theme: Theme,
     /// The rules profile the views were last asked with: it decides the mod panel's tiles.
     rules: RulesProfile,
+    /// The song select's keys the views were last asked with, the footer's chips show
+    /// them; `None` before the first settings, which the first views were made with.
+    keys: Option<[Option<crate::settings::Combo>; 3]>,
 }
 
 impl AppliedLanguage {
@@ -705,6 +724,7 @@ impl AppliedLanguage {
             switches: 0,
             theme,
             rules,
+            keys: None,
         }
     }
 
@@ -727,9 +747,13 @@ impl AppliedLanguage {
     /// Returns whether the language switched.
     pub fn apply(&mut self, settings: &Settings, rows: &Rows, theme: Theme) -> bool {
         let mut switched = false;
-        let restyled = !theme.same_style(&self.theme) || settings.gameplay.rules != self.rules;
+        let keys = song_select_keys(settings);
+        let restyled = !theme.same_style(&self.theme)
+            || settings.gameplay.rules != self.rules
+            || self.keys.is_some_and(|known| known != keys);
         self.theme = theme;
         self.rules = settings.gameplay.rules;
+        self.keys = Some(keys);
         if settings.general.language != self.applied {
             self.applied.clone_from(&settings.general.language);
             let tag = self.applied.as_deref().unwrap_or(FALLBACK_LANGUAGE);

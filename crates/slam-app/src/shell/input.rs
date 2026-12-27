@@ -22,9 +22,9 @@ pub(super) const KEY_X: u16 = 27;
 
 pub(super) const KEY_BACKSPACE: u16 = 42;
 
+/// F1, the default of the mods' key: for the tests.
+#[cfg(test)]
 pub(super) const KEY_F1: u16 = 58;
-
-pub(super) const KEY_F2: u16 = 59;
 
 pub(super) const KEY_F3: u16 = 60;
 
@@ -153,6 +153,11 @@ impl ShellState {
                 Some(KeySlot::ToggleFps) => self.toggle_fps(),
                 Some(KeySlot::Screenshot) => self.request_screenshot(),
                 Some(KeySlot::ToggleLeaderboard) => self.toggle_leaderboard(),
+                Some(KeySlot::ToggleHud) => {
+                    self.toggle_hud(now_ns);
+                    // Shift, held for the chord, is the practice bar's key: the bar goes.
+                    self.practice_key = None;
+                }
                 // The play is the host's: it asks for this after its tick.
                 Some(KeySlot::Practice) => {
                     self.practice_key = match event.kind {
@@ -171,6 +176,48 @@ impl ShellState {
                 None => {}
             }
         }
+    }
+
+    /// The song select's key (mods, random, options) `kind` presses. A key bound without
+    /// modifiers counts with any held, as F1 did before it could be bound: Ctrl+F1 still
+    /// opens the mods while Ctrl+F3 and F4 step the approach rate.
+    fn song_select_key(&self, kind: InputKind) -> Option<KeySlot> {
+        let InputKind::Key {
+            scancode,
+            down: true,
+        } = kind
+        else {
+            return None;
+        };
+        let mods = self.mods();
+        [
+            KeySlot::ToggleMods,
+            KeySlot::RandomBeatmap,
+            KeySlot::BeatmapOptions,
+        ]
+        .into_iter()
+        .find(|slot| {
+            self.settings.key(*slot).is_some_and(|combo| {
+                combo.input == Input::Key(scancode) && (combo.mods.is_empty() || combo.mods == mods)
+            })
+        })
+    }
+
+    /// Hides the play's interface or brings it back, fading.
+    fn toggle_hud(&mut self, now_ns: u64) {
+        let to = if self.hud_hidden_at(now_ns) > 0.5 {
+            0.0
+        } else {
+            1.0
+        };
+        self.hud_hidden
+            .aim(to, now_ns, HUD_TOGGLE_NS, slam_ui::anim::ease_out_quint);
+    }
+
+    /// How far the play's interface is hidden at `now_ns`, 0 to 1.
+    pub(super) fn hud_hidden_at(&self, now_ns: u64) -> f32 {
+        self.hud_hidden
+            .at(now_ns, HUD_TOGGLE_NS, slam_ui::anim::ease_out_quint)
     }
 
     /// The hotkey of a modifier key pressed alone, at once as it goes down: with another
@@ -494,15 +541,21 @@ impl ShellState {
                 _ => return None,
             }));
         }
+        // The song select's own keys, as the player bound them (F1, F2, F3 by default).
+        let bound = self.song_select_key(kind);
         Some(ScreenInput::Common(match kind {
             InputKind::Key {
                 scancode,
                 down: true,
             } => match scancode {
+                _ if bound == Some(KeySlot::ToggleMods) => SongSelectInput::ToggleMods,
+                _ if song_select && bound == Some(KeySlot::RandomBeatmap) => {
+                    SongSelectInput::Random
+                }
+                _ if song_select && bound == Some(KeySlot::BeatmapOptions) => {
+                    SongSelectInput::Options
+                }
                 KEY_R if !song_select => return Some(ScreenInput::Retry),
-                KEY_F1 => SongSelectInput::ToggleMods,
-                KEY_F2 if song_select => SongSelectInput::Random,
-                KEY_F3 if song_select => SongSelectInput::Options,
                 // With a query typed, Ctrl+Backspace erases a word; without, it deselects
                 // the mods like Backspace.
                 KEY_BACKSPACE

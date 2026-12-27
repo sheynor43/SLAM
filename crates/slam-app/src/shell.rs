@@ -335,6 +335,9 @@ pub struct ShellState {
     pending_detail: Option<(u64, Arc<slam_ui::results::board::ResultsDetail>)>,
     /// The replay files of the last results screens, by their data's id.
     results_replays: Vec<(u64, PathBuf)>,
+    /// The replays of practiced attempts by results screen, for the miss browser's preview
+    /// only, with where practice started them (ADR-0265): the newest 8.
+    results_practice: Vec<(u64, PathBuf, Option<f64>)>,
     /// The beatmaps of the last results screens, by their data's id (ADR-0249).
     results_maps: Vec<(u64, PathBuf)>,
     /// Where the loader sends the miss browser's previews (ADR-0249).
@@ -409,6 +412,12 @@ pub struct ShellState {
     toast_path: Option<PathBuf>,
     /// The practice key while it is held over the play (ADR-0265).
     practice_key: Option<Input>,
+    /// How far the play's interface is hidden, 0 to 1, on its way to 0 or 1 since the
+    /// player last pressed its key (lazer's `ToggleInGameInterface`, Shift+Tab). Kept for
+    /// the next plays of this run, as stable keeps it.
+    hud_hidden: slam_ui::anim::Towards,
+    /// How far the window is out of focus, 0 to 1, easing: the music goes quieter by it.
+    unfocused: slam_ui::anim::Towards,
     notifications: notifications::NotificationSide,
     /// The data folder on its way to another place (ADR-0270).
     data_move: data_move::DataMoveSide,
@@ -671,6 +680,7 @@ impl ShellState {
             details_rx,
             pending_detail: None,
             results_replays: Vec::with_capacity(8),
+            results_practice: Vec::with_capacity(8),
             results_maps: Vec::with_capacity(8),
             previews_tx,
             previews_rx,
@@ -703,6 +713,8 @@ impl ShellState {
             toast: slam_ui::toast::Toast::new(&theme),
             toast_path: None,
             practice_key: None,
+            hud_hidden: slam_ui::anim::Towards::default(),
+            unfocused: slam_ui::anim::Towards::default(),
             notifications: notifications::NotificationSide::default(),
             welcome: welcome::WelcomeSide::default(),
             data_move: data_move::DataMoveSide::default(),
@@ -1122,7 +1134,7 @@ impl ShellState {
                 {
                     ToastRelease::Click => {
                         self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
-                        self.answer_notice(self.notifications.toast_id, true);
+                        self.answer_notice(self.notifications.toast_id, true, now_ns);
                     }
                     ToastRelease::Dismiss => {
                         self.ui_sounds.push(crate::menu_sounds::MenuSound::Close);
@@ -1729,6 +1741,11 @@ const PLAY_SHOWN: f32 = 0.55;
 
 /// How long a screen without a storyboard part fades (ADR-0210).
 const UNCHOREOGRAPHED_FADE_MS: f32 = 300.0;
+/// How long the play's interface takes to hide or come back (lazer's HUD overlay: 300 ms,
+/// OutQuint).
+const HUD_TOGGLE_NS: u64 = 300_000_000;
+/// How long the music takes to go quieter or louder as the window loses or gets focus.
+const UNFOCUSED_FADE_NS: u64 = 400_000_000;
 
 /// How long a play's track may take to open.
 const TRACK_TIMEOUT_NS: u64 = 10_000_000_000;

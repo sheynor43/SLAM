@@ -23,6 +23,8 @@ pub struct FinishedAttempt {
     hit_windows: HitWindows,
     key_counts: [u32; SLOTS],
     practised: bool,
+    /// Where practice started it, `None` from the start: its replay begins there.
+    practice_from: Option<f64>,
 }
 
 impl FinishedAttempt {
@@ -52,12 +54,19 @@ impl FinishedAttempt {
             hit_windows,
             key_counts: [0; SLOTS],
             practised: false,
+            practice_from: None,
         }
     }
 
     /// Whether it was practice: for the results only, nothing of it is saved.
     pub fn practised(&self) -> bool {
         self.practised
+    }
+
+    /// The game time practice started it at, where its replay begins; `None` for one played
+    /// from the start.
+    pub fn practice_from(&self) -> Option<f64> {
+        self.practice_from
     }
 
     /// The attempt's input as replay frames; `None` if the recording overflowed its buffer.
@@ -240,6 +249,7 @@ impl PlaySession {
         attempt.miss_progress = self.menu_miss_progress;
         attempt.key_counts = self.key_counts;
         attempt.practised = self.practised;
+        attempt.practice_from = self.attempt_from;
         attempt.score = self.score.total_score();
         attempt.score_without_mods = self.score.total_score_without_mods();
         attempt.accuracy = self.score.accuracy();

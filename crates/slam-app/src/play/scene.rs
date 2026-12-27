@@ -980,6 +980,7 @@ pub fn prepare_with_huds(
         service: settings.service,
         gamma: settings.gamma as f32,
         reveal: (1.0, 1.0),
+        hud_hidden: 0.0,
         exit: 0.0,
         border: crate::settings::PlayfieldBorder::None,
         object_radius: beatmap.hit_objects.first().map_or(32.0, |object| {
@@ -1256,6 +1257,8 @@ pub struct PlayScene {
     /// How far the play has risen from black and its HUD faded in (ADR-0246), `1.0`
     /// each when shown whole, as screenshots draw it.
     reveal: (f32, f32),
+    /// How far the player hid the HUD with its key, 0 to 1.
+    hud_hidden: f32,
     /// How far the play has gone out, 0 to 1, after the player left it from its menu
     /// (ADR-0249): the menu and the HUD go, the picture goes to black.
     exit: f32,
@@ -1422,6 +1425,12 @@ impl PlayScene {
     /// each `0.0..=1.0`, as the play opens (ADR-0246).
     pub fn set_reveal(&mut self, scene: f32, hud: f32) {
         self.reveal = (scene.clamp(0.0, 1.0), hud.clamp(0.0, 1.0));
+    }
+
+    /// Sets how far the player hid the HUD with its key (Shift+Tab), 0 to 1; the skip
+    /// button stays.
+    pub fn set_hud_hidden(&mut self, hidden: f32) {
+        self.hud_hidden = hidden.clamp(0.0, 1.0);
     }
 
     /// Sets the line round the playfield.
@@ -1677,6 +1686,7 @@ impl PlayScene {
         let hud_first = self.batch.len();
         // Lazer's player keeps the skip overlay outside the HUD that Cinema hides.
         self.hud.set_skip_only(cinema);
+        self.hud.set_hidden(self.hud_hidden);
         self.hud.push_shapes(
             &mut self.batch,
             snapshot,

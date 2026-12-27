@@ -352,6 +352,15 @@ impl OfflinePlay {
         self.session.seek_practice(self.session.start_time());
     }
 
+    /// Starts the play over at the game time `time`, as a practice seek there does, with
+    /// the bar put away: a practiced attempt's replay begins there (ADR-0262).
+    pub fn start_at(&mut self, time: f64) {
+        self.session.set_practice_allowed(true);
+        self.session.hold_practice(true, 0);
+        self.session.seek_practice(time);
+        self.session.hold_practice(false, 0);
+    }
+
     /// Practises from the game time `time`.
     #[cfg(test)]
     pub fn practise_from(&mut self, time: f64) {

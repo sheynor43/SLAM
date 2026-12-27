@@ -3,7 +3,7 @@
 //! saves (ADR-0084). Runs on the loader thread.
 
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -96,6 +96,54 @@ pub fn save(job: &ReplayJob, dir: &Path) -> Option<String> {
     }
 }
 
+/// How many practiced attempts' replays [`save_practice`] keeps.
+const PRACTICE_KEPT: usize = 8;
+
+/// Where this run keeps its practiced attempts' replays: a folder of its own in the
+/// system's temporary folder.
+fn practice_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("slam-practice-replays-{}", std::process::id()))
+}
+
+/// Writes the replay of `job`'s practiced attempt where only the miss browser's preview
+/// reads it (practice keeps nothing of its own, ADR-0265), keeping the newest
+/// [`PRACTICE_KEPT`] of this run; the file's path if it was written.
+pub fn save_practice(job: &ReplayJob) -> Option<PathBuf> {
+    save_practice_in(job, &practice_dir())
+}
+
+fn save_practice_in(job: &ReplayJob, dir: &Path) -> Option<PathBuf> {
+    let (_, bytes) = build(job)?;
+    let path = dir.join(format!("{}.osr", job.play_id));
+    if let Err(e) =
+        std::fs::create_dir_all(dir).and_then(|()| crate::atomic_file::write(&path, &bytes))
+    {
+        tracing::warn!("practice replay not written: {}: {e}", path.display());
+        return None;
+    }
+    // The older ones of this run go: their results screens are long gone.
+    prune_practice(dir, PRACTICE_KEPT);
+    Some(path)
+}
+
+/// Deletes all but the newest `keep` practice replays in `dir`, by their play's number.
+fn prune_practice(dir: &Path, keep: usize) {
+    let mut ids: Vec<u64> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            name.to_str()?.strip_suffix(".osr")?.parse().ok()
+        })
+        .collect();
+    ids.sort_unstable();
+    let old = ids.len().saturating_sub(keep);
+    for id in &ids[..old] {
+        let _ = std::fs::remove_file(dir.join(format!("{id}.osr")));
+    }
+}
+
 /// Lowercase hex MD5, as lazer stores beatmap hashes.
 pub(crate) fn md5_hex(bytes: &[u8]) -> String {
     let mut hex = String::with_capacity(32);
@@ -109,6 +157,25 @@ pub(crate) fn md5_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_newest_practice_replays_stay() {
+        let dir = std::env::temp_dir().join(format!("slam-practice-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for id in [3, 10, 9, 1] {
+            std::fs::write(dir.join(format!("{id}.osr")), b"x").unwrap();
+        }
+        std::fs::write(dir.join("other.txt"), b"x").unwrap();
+        prune_practice(&dir, 2);
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["10.osr", "9.osr", "other.txt"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn md5_is_lowercase_hex() {

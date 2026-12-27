@@ -21,6 +21,10 @@ pub struct DetailMessage {
     pub detail: Arc<ResultsDetail>,
     /// The replay file, for "Export .osr".
     pub replay: Option<PathBuf>,
+    /// A practiced attempt's replay, kept only for the miss browser's preview, and the
+    /// game time practice started the attempt at, if it did not start from the beginning
+    /// (ADR-0249, ADR-0265).
+    pub practice: Option<(PathBuf, Option<f64>)>,
 }
 
 /// The local scores a card lists at most.
@@ -245,6 +249,7 @@ fn for_score(request: &ScoreRequest) -> DetailMessage {
         id: request.id,
         detail: Arc::new(detail),
         replay,
+        practice: None,
     }
 }
 

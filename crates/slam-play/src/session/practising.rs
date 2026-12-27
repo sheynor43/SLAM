@@ -234,6 +234,7 @@ impl PlaySession {
         }
         self.pending_seek = Some(target);
         self.last_time = target;
+        self.attempt_from = Some(target);
     }
 }
 

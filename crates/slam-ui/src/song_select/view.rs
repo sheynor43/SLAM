@@ -104,6 +104,9 @@ pub struct SongSelectLabels {
     /// The footer's buttons beside Back and Mods (ADR-0210): a random set, the options.
     pub footer_random: String,
     pub footer_options: String,
+    /// The keys of Mods, Random and Options as the player bound them, for the chips beside
+    /// them; empty for an unbound one, which shows no chip.
+    pub key_hints: [String; 3],
     /// Follows a difficulty's SS performance: "pp" in "412pp" (ADR-0151).
     pub pp_suffix: String,
     /// Shown in the search line while the query is empty.
@@ -361,6 +364,11 @@ pub struct SongSelectView {
     mod_panel: super::mod_view::ModPanelView,
     /// "Mods: HD DT" under the list, for the flags it was written for.
     mods_selected: Line,
+    /// The settings the footer's pills show after their acronym ("1.20x", "AR9.4"), for
+    /// the first [`PILL_DETAILS`] active tiles that have one, with the tile each is for.
+    pill_details: [Line; PILL_DETAILS],
+    pill_detail_of: [(usize, usize); PILL_DETAILS],
+    pill_detail_count: usize,
     mods_selected_for: Option<([u32; MAX_COLUMNS], TileDetails, u64)>,
     mod_columns: ModColumns,
     slots: Vec<RowSlot>,
@@ -648,7 +656,7 @@ impl SongSelectView {
             footer_reset: Line::new(&labels.footer_reset),
             footer_random: Line::new(&labels.footer_random),
             footer_options: Line::new(&labels.footer_options),
-            key_hints: ["F1", "F2", "F3"].map(Line::new),
+            key_hints: [0, 1, 2].map(|i| Line::new(&labels.key_hints[i])),
             signs_end: std::cell::Cell::new(0.0),
             mods_count: Line::new(""),
             mods_count_for: None,
@@ -674,6 +682,9 @@ impl SongSelectView {
             footer_mods: Line::new(&labels.mods_title),
             mod_panel: super::mod_view::ModPanelView::new(labels),
             mods_selected: Line::new(""),
+            pill_details: std::array::from_fn(|_| Line::new("")),
+            pill_detail_of: [(0, 0); PILL_DETAILS],
+            pill_detail_count: 0,
             mods_selected_for: None,
             mod_columns: labels.mod_columns,
             slots: Vec::new(),
@@ -704,6 +715,9 @@ impl SongSelectView {
         view.scanning.text.reserve(TEXT_CAPACITY);
         view.search.text.reserve(TEXT_CAPACITY);
         view.mods_selected.text.reserve(TEXT_CAPACITY);
+        for line in &mut view.pill_details {
+            line.text.reserve(16);
+        }
         view.mods_count.text.reserve(8);
         view.lay_out();
         view
@@ -878,6 +892,7 @@ impl SongSelectView {
             .mod_panel
             .lines()
             .chain(&self.key_hints)
+            .chain(&self.pill_details[..self.pill_detail_count])
             .chain(&self.rank_lines)
             .chain(&self.plus_lines)
             .chain(&self.presets)
@@ -2261,6 +2276,7 @@ impl SongSelectView {
                 } else {
                     count.layout.width().max(count.layout.height()) + 8.0 * scale
                 };
+                let hints = hints && !chip.text.is_empty();
                 let hint = if hints { hint_chip(chip) } else { 0.0 };
                 let gaps = [badge > 0.0, hints].map(|on| if on { 7.0 * scale } else { 0.0 });
                 let total = title.layout.width() + badge + hint + gaps[0] + gaps[1];
@@ -2327,6 +2343,7 @@ impl SongSelectView {
                 ),
             ] {
                 draw_button(&mut rect, area, button, 0.0, 1.0, false, Some(1.0));
+                let hints = hints && !chip.text.is_empty();
                 let hint = if hints { hint_chip(chip) } else { 0.0 };
                 let gap = if hints { 8.0 * scale } else { 0.0 };
                 let total = label.layout.width() + gap + hint;
@@ -2419,7 +2436,15 @@ impl SongSelectView {
                         if snapshot.mods.active[column] >> index & 1 == 0 {
                             continue;
                         }
-                        let width = line.layout.width() + 16.0 * scale;
+                        let detail = self.pill_details[..self.pill_detail_count]
+                            .iter()
+                            .zip(&self.pill_detail_of)
+                            .find(|(_, of)| **of == (column, index))
+                            .map(|(detail, _)| detail);
+                        let gap = 5.0 * scale;
+                        let width = line.layout.width()
+                            + 16.0 * scale
+                            + detail.map_or(0.0, |d| gap + d.layout.width());
                         if x + width > limit {
                             break 'pills;
                         }
@@ -2435,6 +2460,14 @@ impl SongSelectView {
                             Look::Radius(crate::mod_sign::radius(height) / scale),
                         );
                         left(line, x + 8.0 * scale, centre, ink);
+                        if let Some(detail) = detail {
+                            left(
+                                detail,
+                                x + 8.0 * scale + line.layout.width() + gap,
+                                centre,
+                                faded(ink, 0.8),
+                            );
+                        }
                         self.signs_end.set(x + width);
                         x += width + 6.0 * scale;
                     }
@@ -2733,6 +2766,33 @@ impl SongSelectView {
                 self.theme
                     .semibold_face(self.theme.note_size * self.layout.scale),
             );
+        }
+        // The pills' settings: a DT at 1.2 reads "DT 1.20x", not a bare DT.
+        self.pill_detail_count = 0;
+        for (column, acronyms) in self.mod_columns.iter().enumerate() {
+            for index in 0..acronyms.len() {
+                let detail = mods.details[column][index];
+                if mods.active[column] >> index & 1 == 0
+                    || detail == TileDetail::None
+                    || self.pill_detail_count == PILL_DETAILS
+                {
+                    continue;
+                }
+                let line = &mut self.pill_details[self.pill_detail_count];
+                line.text.clear();
+                push_detail(&mut line.text, detail);
+                // `push_detail` leads with the space that follows an acronym.
+                if line.text.starts_with(' ') {
+                    line.text.remove(0);
+                }
+                self.type_setter.lay_out_face(
+                    line,
+                    self.theme
+                        .semibold_face(self.theme.song_mock.key_font * self.layout.scale),
+                );
+                self.pill_detail_of[self.pill_detail_count] = (column, index);
+                self.pill_detail_count += 1;
+            }
         }
         let line = &mut self.mods_selected;
         line.text.clear();
@@ -3283,9 +3343,12 @@ impl ExpansionFrame {
     }
 }
 
+/// How many of the footer's pills show a setting after their acronym.
+const PILL_DETAILS: usize = 8;
+
 /// Appends a tile's detail after its acronym: " 1.05x", " AR9.4", " AR10" (lazer's
 /// `ToStandardFormattedString(1)` drops a zero decimal).
-fn push_detail(text: &mut String, detail: TileDetail) {
+pub(crate) fn push_detail(text: &mut String, detail: TileDetail) {
     // Writing to a `String` cannot fail.
     let _ = match detail {
         TileDetail::None => Ok(()),

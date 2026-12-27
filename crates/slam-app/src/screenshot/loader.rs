@@ -178,6 +178,11 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
             *kind = column as u8;
         }
     }
+    // The long card's Double Time is at 1.2x: its pill says so.
+    let mut mod_details = [slam_ui::song_select::mod_select::TileDetail::None; CARD_MODS];
+    if variant.long {
+        mod_details[2] = slam_ui::song_select::mod_select::TileDetail::Speed(120);
+    }
     let (title, artist) = if variant.long {
         (
             "Gimme! Gimme! Gimme! (A Man After Midnight) (Nightcore Extended Mix)",
@@ -198,6 +203,7 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
         stats: [3.4, 5.5, 4.5, 4.0],
         mods,
         mod_kinds,
+        mod_details,
         offset: offset_texts(&localizer, variant.matching),
     };
     let config = TextureLoaderConfig {
