@@ -3305,8 +3305,8 @@ fn menu_frames_do_not_allocate() {
     assert!((16..=slam_play::menu_overlay::MAX_MENU_SHAPES).contains(&count));
     // Stable: the dim, the overlay and the three buttons.
     assert_eq!(shapes(&mut view, &mut batch, &menus[3]), 5);
-    // Stable's fail menu: no continue button, and the save footer.
-    assert_eq!(shapes(&mut view, &mut batch, &menus[4]), 4 + 2);
+    // Stable's fail menu: no continue button and no save footer (ADR-0310).
+    assert_eq!(shapes(&mut view, &mut batch, &menus[4]), 4);
 }
 
 #[test]
