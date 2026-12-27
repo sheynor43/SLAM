@@ -4783,3 +4783,56 @@ fn the_old_skin_style_settles_on_what_the_first_loaded_skin_showed() {
         assert!(s.take_save_request().is_none());
     }
 }
+
+/// A press on the notice of an imported set opens the song select on it from the menu; a
+/// set the list does not have yet is selected once a list brings it.
+#[test]
+fn a_press_on_an_imported_sets_notice_leads_to_the_set() {
+    let (mut producer, link) = crate::songs::link();
+    let mut s = state().with_songs(link);
+    let mut snap = ShellSnapshot::default();
+    let published = crate::songs::publish(
+        &songs(&[("Songs/a", &["Easy"]), ("Songs/b", &["Hard"])]),
+        SongSelectStatus::Ready,
+        Arc::from(""),
+    );
+    producer.push(published).unwrap();
+    s.tick(MS, &[], &mut snap);
+    assert!(matches!(s.stack().top(), AppScreen::Menu(_)));
+    let selected_title = |s: &ShellState| {
+        let (set, _) = s.song_select.selected().unwrap();
+        s.song_select.list().sets[set].title.clone()
+    };
+    // The notice of the set imported into `Songs/b`.
+    let press = |s: &mut ShellState, dir: &str, now: u64| {
+        s.show_notice(1, now);
+        let id = s.notifications.toast_id;
+        s.notifications.note_imported_map(id, PathBuf::from(dir));
+        s.answer_notice(id, true, now);
+    };
+    press(&mut s, "Songs/b", 2 * MS);
+    assert_eq!(*s.stack().top(), AppScreen::SongSelect);
+    assert_eq!(selected_title(&s), "Songs/b");
+    // A set still being read: selected when the next list has it.
+    press(&mut s, "Songs/c", 3 * MS);
+    assert_eq!(selected_title(&s), "Songs/b");
+    let published = crate::songs::publish(
+        &songs(&[
+            ("Songs/a", &["Easy"]),
+            ("Songs/b", &["Hard"]),
+            ("Songs/c", &["Insane"]),
+        ]),
+        SongSelectStatus::Ready,
+        Arc::from(""),
+    );
+    producer.push(published).unwrap();
+    s.tick(4 * MS, &[], &mut snap);
+    assert_eq!(selected_title(&s), "Songs/c");
+    assert_eq!(s.notifications.wanted_set, None);
+    // Another notice leads nowhere new.
+    let other = s.notifications.toast_id;
+    s.show_notice(3, 5 * MS);
+    assert_ne!(s.notifications.toast_id, other);
+    s.answer_notice(s.notifications.toast_id, true, 5 * MS);
+    assert_eq!(selected_title(&s), "Songs/c");
+}

@@ -1622,6 +1622,7 @@ notification-importing-count = { $finished } of { $total }
 notification-downloading = Downloading update
 notification-use-skin-layout = Use the skin's layout
 notification-enable-associations = Enable associations
+notification-go-to-map = Go to the map
 volume-pill-hitsounds = Hit
 volume-pill-effects = FX
 volume-pill-master = Master

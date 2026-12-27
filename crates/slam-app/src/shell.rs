@@ -1122,7 +1122,7 @@ impl ShellState {
                 {
                     ToastRelease::Click => {
                         self.ui_sounds.push(crate::menu_sounds::MenuSound::Click);
-                        self.answer_notice(self.notifications.toast_id, true);
+                        self.answer_notice(self.notifications.toast_id, true, now_ns);
                     }
                     ToastRelease::Dismiss => {
                         self.ui_sounds.push(crate::menu_sounds::MenuSound::Close);
