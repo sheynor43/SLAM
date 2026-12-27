@@ -794,6 +794,9 @@ pub struct HudView {
     /// Only the skip button is drawn: Cinema hides the HUD, not the skip overlay, which
     /// lazer's player keeps outside it.
     skip_only: bool,
+    /// How far the player hid the HUD with its key (Shift+Tab), 0 to 1: every element but
+    /// the skip button fades by it.
+    hidden: f32,
     skip_anim: crate::skip::SkipAnimation,
     /// The offset panel's texts: at zero, earlier, later ([`OffsetWording`]).
     offset_templates: [Template; 3],
@@ -997,6 +1000,7 @@ impl HudView {
             skip_hint: Layout::new(),
             skip_style: crate::skip::SkipStyle::default(),
             skip_only: false,
+            hidden: 0.0,
             skip_anim: crate::skip::SkipAnimation::default(),
             offset_templates,
             offset_shown: None,
@@ -1520,6 +1524,8 @@ impl HudView {
                         return None;
                     }
                     alpha *= self.skip_pose(snapshot).alpha;
+                } else {
+                    alpha *= 1.0 - self.hidden;
                 }
                 if self.board.is_some_and(|i| placed.part == Part::Info(i)) {
                     let shown = self.board_alpha();
@@ -1622,6 +1628,12 @@ impl HudView {
     /// Draws only the skip button (`true`, Cinema) or the whole HUD.
     pub fn set_skip_only(&mut self, skip_only: bool) {
         self.skip_only = skip_only;
+    }
+
+    /// Hides every element but the skip button this far, 0 to 1 (lazer's
+    /// `ToggleInGameInterface` fades the HUD overlay; the skip overlay is outside it).
+    pub fn set_hidden(&mut self, hidden: f32) {
+        self.hidden = hidden.clamp(0.0, 1.0);
     }
 
     /// The skip button's pose of the last [`HudView::animate`].
@@ -2350,6 +2362,36 @@ mod tests {
                 .iter()
                 .all(|v| close(v.colour[3], SHADE.a * 0.5))
         );
+    }
+
+    /// The player's key hides the HUD by a fraction: the elements fade by it, and draw
+    /// nothing once it is whole.
+    #[test]
+    fn a_hidden_hud_fades_its_elements_and_draws_none_hidden_whole() {
+        let mut hud = hud(&[element(ComponentKind::Health, Anchor::Centre, [0.0, 0.0])]);
+        hud.update(640.0, 480.0, &HudValues::default(), 0.0);
+        let drawn = |hud: &HudView| {
+            let mut batch = SpriteBatch::with_capacity(MAX_HUD_SHAPES);
+            hud.push_shapes(
+                &mut batch,
+                &PlaySnapshot::default(),
+                0,
+                Some(white()),
+                None,
+                &HudTextures::default(),
+            );
+            batch
+        };
+        let shown = drawn(&hud);
+        assert!(!shown.vertices().is_empty());
+        hud.set_hidden(0.5);
+        let half = drawn(&hud);
+        assert!(close(
+            half.vertices()[0].colour[3],
+            shown.vertices()[0].colour[3] * 0.5
+        ));
+        hud.set_hidden(1.0);
+        assert!(drawn(&hud).vertices().is_empty());
     }
 
     #[test]

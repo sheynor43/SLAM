@@ -254,7 +254,8 @@ impl Shell {
         self.mouse.set_relative(input.high_precision_mouse);
         self.mouse.set_sensitivity(input.sensitivity);
         if let Some(host) = &mut self.host {
-            host.apply_settings(self.state.live_settings(), self.state.volume_muted());
+            let music = self.state.music_scale(now_ns);
+            host.apply_settings(self.state.live_settings(), self.state.volume_muted(), music);
             if let Some(game) = &mut host.game {
                 game.session.set_menu_motion(self.state.theme());
             }

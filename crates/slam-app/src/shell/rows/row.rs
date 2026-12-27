@@ -17,6 +17,9 @@ pub enum Row {
     MusicVolume,
     EffectsVolume,
     HitsoundVolume,
+    /// The music goes quieter while the window is not in focus, and how quiet.
+    QuieterUnfocused,
+    UnfocusedVolume,
     MenuMusic,
     MenuMusicVolume,
     /// Opens the page of the interface sounds (ADR-0255).
@@ -62,6 +65,10 @@ pub enum Row {
     ScreenshotKey,
     ToggleLeaderboardKey,
     PracticeKey,
+    ToggleHudKey,
+    ToggleModsKey,
+    RandomBeatmapKey,
+    BeatmapOptionsKey,
     VolumeUpKey,
     VolumeDownKey,
     VolumePreviousKey,
@@ -337,7 +344,7 @@ pub enum Row {
 }
 
 impl Row {
-    pub const ALL: [Row; 202] = [
+    pub const ALL: [Row; 208] = [
         Row::QuickSetup,
         Row::OpenDataFolder,
         Row::MoveDataFolder,
@@ -346,6 +353,8 @@ impl Row {
         Row::MusicVolume,
         Row::EffectsVolume,
         Row::HitsoundVolume,
+        Row::QuieterUnfocused,
+        Row::UnfocusedVolume,
         Row::MenuMusic,
         Row::MenuMusicVolume,
         Row::Sounds,
@@ -377,6 +386,10 @@ impl Row {
         Row::ScreenshotKey,
         Row::ToggleLeaderboardKey,
         Row::PracticeKey,
+        Row::ToggleHudKey,
+        Row::ToggleModsKey,
+        Row::RandomBeatmapKey,
+        Row::BeatmapOptionsKey,
         Row::VolumeUpKey,
         Row::VolumeDownKey,
         Row::VolumePreviousKey,
@@ -586,6 +599,10 @@ impl Row {
             Row::ScreenshotKey => KeySlot::Screenshot,
             Row::ToggleLeaderboardKey => KeySlot::ToggleLeaderboard,
             Row::PracticeKey => KeySlot::Practice,
+            Row::ToggleHudKey => KeySlot::ToggleHud,
+            Row::ToggleModsKey => KeySlot::ToggleMods,
+            Row::RandomBeatmapKey => KeySlot::RandomBeatmap,
+            Row::BeatmapOptionsKey => KeySlot::BeatmapOptions,
             _ => return None,
         })
     }
@@ -660,8 +677,10 @@ impl Row {
             Row::MasterVolume
             | Row::MusicVolume
             | Row::MenuMusicVolume
+            | Row::UnfocusedVolume
             | Row::EffectsVolume
             | Row::HitsoundVolume => [Audio, Wave, Headphones, Note],
+            Row::QuieterUnfocused => [Audio, Monitor, Headphones, Wave],
             Row::MenuMusic => [Note, Audio, Headphones, Wave],
             Row::Skin | Row::SkinProfile | Row::SkinBuilder => [Skin, Layers, Library, Pin],
             Row::Display | Row::WindowedSize | Row::FullscreenSize | Row::ScreenMode => {
@@ -682,6 +701,7 @@ impl Row {
     pub fn hint_key(self) -> Option<&'static str> {
         match self {
             Row::HitsoundDelay => Some("settings-audio-hitsound-delay-hint"),
+            Row::UnfocusedVolume => Some("settings-audio-unfocused-volume-hint"),
             Row::PositionalHitsoundsLevel => Some("settings-audio-positional-hitsounds-level-hint"),
             Row::Backend => Some("settings-audio-backend-hint"),
             Row::GlobalOffset => Some("settings-offset-global-hint"),
@@ -840,9 +860,12 @@ impl Row {
                 "settings-group-game"
             }
             Row::ResetAll => "settings-group-danger-zone",
-            Row::MasterVolume | Row::MusicVolume | Row::EffectsVolume | Row::HitsoundVolume => {
-                "settings-group-volume"
-            }
+            Row::MasterVolume
+            | Row::MusicVolume
+            | Row::EffectsVolume
+            | Row::HitsoundVolume
+            | Row::QuieterUnfocused
+            | Row::UnfocusedVolume => "settings-group-volume",
             Row::MenuMusic | Row::MenuMusicVolume => "settings-group-main-menu",
             Row::Sounds => "settings-group-sounds",
             Row::MenuSounds | Row::MenuSoundsVolume | Row::MenuSoundsReset => {
@@ -871,7 +894,11 @@ impl Row {
             | Row::ToggleSettingsKey
             | Row::ScreenshotKey
             | Row::ToggleLeaderboardKey
-            | Row::PracticeKey => "settings-group-bind-interface",
+            | Row::PracticeKey
+            | Row::ToggleHudKey => "settings-group-bind-interface",
+            Row::ToggleModsKey | Row::RandomBeatmapKey | Row::BeatmapOptionsKey => {
+                "settings-group-bind-song-select"
+            }
             Row::VolumeUpKey
             | Row::VolumeDownKey
             | Row::VolumePreviousKey
@@ -1028,6 +1055,8 @@ impl Row {
             | Row::MusicVolume
             | Row::MenuMusic
             | Row::MenuMusicVolume
+            | Row::QuieterUnfocused
+            | Row::UnfocusedVolume
             | Row::Sounds
             | Row::HitsoundVolume
             | Row::EffectsVolume
@@ -1058,6 +1087,10 @@ impl Row {
             | Row::ScreenshotKey
             | Row::ToggleLeaderboardKey
             | Row::PracticeKey
+            | Row::ToggleHudKey
+            | Row::ToggleModsKey
+            | Row::RandomBeatmapKey
+            | Row::BeatmapOptionsKey
             | Row::VolumeUpKey
             | Row::VolumeDownKey
             | Row::VolumePreviousKey
@@ -1233,6 +1266,8 @@ impl Row {
             Row::MasterVolume => "settings-audio-master-volume",
             Row::MusicVolume => "settings-audio-music-volume",
             Row::MenuMusic => "settings-audio-menu-music",
+            Row::QuieterUnfocused => "settings-audio-quieter-unfocused",
+            Row::UnfocusedVolume => "settings-audio-unfocused-volume",
             Row::MenuMusicVolume => "settings-audio-menu-music-volume",
             Row::HitsoundVolume => "settings-audio-hitsound-volume",
             Row::EffectsVolume => "settings-audio-effects-volume",
@@ -1271,6 +1306,10 @@ impl Row {
             Row::ScreenshotKey => "settings-keys-screenshot",
             Row::ToggleLeaderboardKey => "settings-keys-toggle-leaderboard",
             Row::PracticeKey => "settings-keys-practice",
+            Row::ToggleHudKey => "settings-keys-toggle-hud",
+            Row::ToggleModsKey => "settings-keys-toggle-mods",
+            Row::RandomBeatmapKey => "settings-keys-random-beatmap",
+            Row::BeatmapOptionsKey => "settings-keys-beatmap-options",
             Row::ScreenshotFormat => "settings-general-screenshot-format",
             Row::ScreenshotQuality => "settings-general-screenshot-quality",
             Row::ResetKeys => "settings-keys-reset",

@@ -144,6 +144,10 @@ impl Rows {
                 value: s.audio.menu_music,
             },
             Row::MenuMusicVolume => percent(s.audio.menu_music_volume),
+            Row::QuieterUnfocused => RowKind::Toggle {
+                value: s.audio.quieter_unfocused,
+            },
+            Row::UnfocusedVolume => percent(s.audio.unfocused_volume),
             Row::HitsoundVolume => percent(s.audio.hitsound_volume),
             Row::EffectsVolume => percent(s.audio.effects_volume),
             Row::Dim => percent(s.gameplay.dim),
@@ -694,7 +698,11 @@ impl Rows {
             | Row::RandomSkinKey
             | Row::ScreenshotKey
             | Row::ToggleLeaderboardKey
-            | Row::PracticeKey => RowKind::Button,
+            | Row::PracticeKey
+            | Row::ToggleHudKey
+            | Row::ToggleModsKey
+            | Row::RandomBeatmapKey
+            | Row::BeatmapOptionsKey => RowKind::Button,
         }
     }
 }

@@ -1337,12 +1337,12 @@ fn the_host_blocks_the_windows_key_while_playing() {
     // Switched off in the pause: playing on does not block.
     let mut settings = Settings::default();
     settings.gameplay.disable_win_key = false;
-    fixture.host.apply_settings(&settings, false);
+    fixture.host.apply_settings(&settings, false, 1.0);
     snapshot.state = PlayState::Playing;
     fixture.host.follow_play(&snapshot);
     assert!(!block.is_blocked());
     settings.gameplay.disable_win_key = true;
-    fixture.host.apply_settings(&settings, false);
+    fixture.host.apply_settings(&settings, false, 1.0);
     fixture.host.follow_play(&snapshot);
     assert!(block.is_blocked());
 }
@@ -1712,7 +1712,7 @@ fn changed_settings_reach_the_audio_and_the_next_play() {
     settings.timing.global_offset_ms = -12.0;
     settings.gameplay.mouse_buttons = !settings.gameplay.mouse_buttons;
     settings.input.clear(Actions::SMOKE, 0);
-    fixture.host.apply_settings(&settings, false);
+    fixture.host.apply_settings(&settings, false, 1.0);
     let host = &fixture.host;
     assert_eq!(
         host.audio.volumes,
@@ -1732,27 +1732,27 @@ fn a_changed_output_is_asked_of_the_output_thread_once() {
     let mut settings = Settings::default();
     // Volumes alone keep the output.
     settings.audio.master_volume = 0.5;
-    fixture.host.apply_settings(&settings, false);
+    fixture.host.apply_settings(&settings, false, 1.0);
     assert!(ends.requests.pop().is_err());
     settings.audio.device = Some("hdmi".into());
-    fixture.host.apply_settings(&settings, false);
+    fixture.host.apply_settings(&settings, false, 1.0);
     assert!(fixture.host.switching);
     assert!(matches!(
         ends.requests.pop(),
         Ok(Request::Open(a)) if a.device.as_deref() == Some("hdmi")
     ));
     // Asked once, however long it takes.
-    fixture.host.apply_settings(&settings, false);
+    fixture.host.apply_settings(&settings, false, 1.0);
     assert!(ends.requests.pop().is_err());
     // An output that did not open is not asked for again until the settings change.
     assert!(ends.opened.push(output::Opened::Lost).is_ok());
     let mut s = state();
     fixture.host.advance(1, &mut s);
     assert!(!fixture.host.switching);
-    fixture.host.apply_settings(&settings, false);
+    fixture.host.apply_settings(&settings, false, 1.0);
     assert!(ends.requests.pop().is_err());
     settings.audio.buffer_frames *= 2;
-    fixture.host.apply_settings(&settings, false);
+    fixture.host.apply_settings(&settings, false, 1.0);
     assert!(matches!(ends.requests.pop(), Ok(Request::Open(_))));
 }
 
@@ -2002,10 +2002,10 @@ fn a_full_ring_asks_for_the_output_again() {
     {}
     let mut settings = Settings::default();
     settings.audio.device = Some("hdmi".into());
-    fixture.host.apply_settings(&settings, false);
+    fixture.host.apply_settings(&settings, false, 1.0);
     assert!(!fixture.host.switching);
     while ends.requests.pop().is_ok() {}
-    fixture.host.apply_settings(&settings, false);
+    fixture.host.apply_settings(&settings, false, 1.0);
     assert!(fixture.host.switching);
     assert!(matches!(ends.requests.pop(), Ok(Request::Open(_))));
 }
@@ -4671,12 +4671,12 @@ fn the_practice_key_and_setting_reach_the_running_play() {
     };
     let mut settings = Settings::default();
     settings.gameplay.practice = false;
-    fixture.host.apply_settings(&settings, false);
+    fixture.host.apply_settings(&settings, false, 1.0);
     fixture.host.hold_practice(true, now);
     seek(&mut fixture);
     assert!(!practising(&fixture), "switched off in the settings");
     settings.gameplay.practice = true;
-    fixture.host.apply_settings(&settings, false);
+    fixture.host.apply_settings(&settings, false, 1.0);
     fixture.host.hold_practice(true, now);
     assert!(!practising(&fixture));
     seek(&mut fixture);
@@ -4782,4 +4782,50 @@ fn the_old_skin_style_settles_on_what_the_first_loaded_skin_showed() {
         s.settle_results_choice(&loaded);
         assert!(s.take_save_request().is_none());
     }
+}
+
+/// The song select's keys follow their bindings: Mods on F6 opens the panel there and F1
+/// no longer does; the footer's chip shows F6.
+#[test]
+fn the_song_selects_keys_follow_their_bindings() {
+    const KEY_F6: u16 = 63;
+    let (mut s, mut snap, _producer) = in_song_select();
+    assert!(
+        s.settings
+            .bind_key(KeySlot::ToggleMods, Combo::plain(Input::Key(KEY_F6)))
+    );
+    s.tick(at(1), &[key(KEY_F1)], &mut snap);
+    assert!(!s.song_select.mods().is_open(), "F1 is free now");
+    s.tick(at(2), &[key(KEY_F6)], &mut snap);
+    assert!(s.song_select.mods().is_open());
+    let localizer = slam_ui::i18n::Localizer::builtin().unwrap();
+    let labels = super::language::song_select_labels(&localizer, &s.settings);
+    assert_eq!(labels.key_hints, ["F6", "F2", "F3"]);
+    // An unbound key shows no chip.
+    s.settings.clear_key(KeySlot::RandomBeatmap);
+    let labels = super::language::song_select_labels(&localizer, &s.settings);
+    assert_eq!(labels.key_hints[1], "");
+}
+
+/// Shift+Tab over the play hides its interface, fading, and brings it back; Shift held for
+/// it puts the practice bar away.
+#[test]
+fn shift_tab_fades_the_plays_interface_out_and_back() {
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    let shift_tab = [key(KEY_LEFT_SHIFT), key(KEY_TAB)];
+    s.follow_pointer(&shift_tab[..1]);
+    s.watch_hotkeys(&shift_tab[..1], MS);
+    assert!(s.practice_held(), "Shift alone is the practice bar's key");
+    s.follow_pointer(&shift_tab[1..]);
+    s.watch_hotkeys(&shift_tab[1..], 2 * MS);
+    assert!(!s.practice_held(), "the chord puts the bar away");
+    s.tick(2 * MS + 50 * MS, &[], &mut snap);
+    let midway = snap.hud_hidden;
+    assert!(midway > 0.0 && midway < 1.0, "{midway}");
+    s.tick(2 * MS + 400 * MS, &[], &mut snap);
+    assert_eq!(snap.hud_hidden, 1.0);
+    s.watch_hotkeys(&shift_tab[1..], 500 * MS);
+    s.tick(500 * MS + 400 * MS, &[], &mut snap);
+    assert_eq!(snap.hud_hidden, 0.0);
 }
