@@ -6,6 +6,9 @@ use super::*;
 /// The narrowest a column of two tiles is drawn, as a part of its widest.
 const WIDE_LEAST: f32 = 0.85;
 
+/// The most tiles a column's row holds side by side.
+const MAX_CELLS: usize = 2;
+
 /// Where the panel's parts are: a function of the window size, the theme, which columns have
 /// mods ([`ModSelectLayout::place`]) and the texts' measures ([`ModSelectLayout::fit`]),
 /// shared by hit testing (update) and drawing. Tiles depend on the [`Flow`] too.
@@ -440,30 +443,23 @@ impl ModSelectLayout {
         (0..self.count(column)).filter(move |&i| flow.visible[column] >> i & 1 != 0)
     }
 
-    /// Where each row of the column's tiles starts below the first and how tall it is with
-    /// the settings under one of its tiles: `(row, top, height)` in order.
-    fn rows_of<'a>(
-        &'a self,
-        column: usize,
-        flow: &'a Flow,
-    ) -> impl Iterator<Item = (usize, f32, f32)> {
-        let cells = self.cells(column);
-        let mut tiles = self.visible_tiles(column, flow).peekable();
-        let mut top = 0.0;
-        let mut row = 0;
-        std::iter::from_fn(move || {
-            tiles.peek()?;
-            let under = tiles
-                .by_ref()
-                .take(cells)
-                .map(|i| flow.under(column, i))
-                .fold(0.0_f32, f32::max);
-            let height = self.tile_height() + self.px(under);
-            let found = (row, top, height);
-            top += height + self.px(self.mock.tile_gap);
-            row += 1;
-            Some(found)
-        })
+    /// The column's tiles in its lanes, the cells side by side: each visible tile with its
+    /// lane and its top below the column's first, then the bottom of the lowest lane. Each
+    /// lane runs on by itself, so open settings under a tile move down only the tiles under
+    /// it, not those of the lane beside it.
+    fn lanes(&self, column: usize, flow: &Flow, mut each: impl FnMut(usize, usize, f32)) -> f32 {
+        let cells = self.cells(column).clamp(1, MAX_CELLS);
+        let mut tops = [0.0_f32; MAX_CELLS];
+        let gap = self.px(self.mock.tile_gap);
+        for (at, index) in self.visible_tiles(column, flow).enumerate() {
+            let lane = at % cells;
+            each(index, lane, tops[lane]);
+            tops[lane] += self.tile_height() + self.px(flow.under(column, index)) + gap;
+        }
+        tops[..cells]
+            .iter()
+            .map(|top| (top - gap).max(0.0))
+            .fold(0.0, f32::max)
     }
 
     /// The height of the column's content as the flow stands: its tiles, their gaps, the
@@ -476,10 +472,7 @@ impl ModSelectLayout {
                 + self.save_row_height(flow)
                 + self.px(m.column_pad_bottom);
         }
-        let rows = self
-            .rows_of(column, flow)
-            .last()
-            .map_or(0.0, |(_, top, height)| top + height);
+        let rows = self.lanes(column, flow, |_, _, _| {});
         self.px(m.column_pad_top + m.column_pad_bottom) + rows
     }
 
@@ -520,16 +513,18 @@ impl ModSelectLayout {
         // pages scroll as one list (ADR-0300).
         let clip = self.column_inner(column);
         let pad = self.px(m.column_pad);
-        let cells = self.cells(column);
-        let at = self
-            .visible_tiles(column, flow)
-            .take_while(|&i| i < index)
-            .count();
-        let (_, top, _) = self.rows_of(column, flow).nth(at / cells)?;
+        let cells = self.cells(column).clamp(1, MAX_CELLS);
+        let mut place = None;
+        self.lanes(column, flow, |i, lane, top| {
+            if i == index {
+                place = Some((lane, top));
+            }
+        });
+        let (lane, top) = place?;
         let gap = self.px(m.cell_gap);
         let width = ((clip.width - 2.0 * pad - (cells - 1) as f32 * gap) / cells as f32).max(0.0);
         Some(Rect {
-            x: clip.x + pad + (at % cells) as f32 * (width + gap),
+            x: clip.x + pad + lane as f32 * (width + gap),
             y: clip.y + self.px(m.column_pad_top) - flow.scroll[column] + top,
             width,
             height: self.tile_height(),
