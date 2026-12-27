@@ -192,3 +192,30 @@ fn the_wheel_past_a_columns_end_goes_on_to_the_other_page() {
     panel.input(I::Scroll { lines: 1.0 }, &l);
     assert_eq!(panel.page(), 0);
 }
+
+#[test]
+fn both_pages_move_together_as_one_list() {
+    // Halfway between the pages, a tile of the first page has risen as far as a tile of the
+    // second: the pages scroll as one list, not one over the other.
+    let l = paged_layout();
+    let at = |page: f32| {
+        let flow = Flow {
+            page,
+            ..Flow::default()
+        };
+        let shown = l.arranged(&flow);
+        (
+            shown.tile_rect(1, 0, &flow).unwrap().y,
+            shown.tile_rect(5, 0, &flow).unwrap().y,
+        )
+    };
+    let (first_from, second_from) = at(0.0);
+    let (first_mid, second_mid) = at(0.5);
+    let (first_to, second_to) = at(1.0);
+    let rise = first_from - first_mid;
+    assert!(rise > 1.0, "{rise}");
+    assert!((second_from - second_mid - rise).abs() < 1e-3);
+    assert!((first_from - first_to - (second_from - second_to)).abs() < 1e-3);
+    // The first page's tile ends where the second page's started from.
+    assert!((second_to - first_from).abs() < 1e-3);
+}

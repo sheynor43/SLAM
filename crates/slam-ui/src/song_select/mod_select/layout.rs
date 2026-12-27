@@ -404,6 +404,18 @@ impl ModSelectLayout {
         }
     }
 
+    /// Where the column's tiles scroll, wherever its page stands: under its header, as tall
+    /// as the room. Tiles are placed in it, so that a page moves whole.
+    fn column_inner(&self, column: usize) -> Rect {
+        let room = self.column_room(column);
+        let header = self.px(self.mock.column_header);
+        Rect {
+            y: room.y + header,
+            height: (room.height - header).max(0.0),
+            ..room
+        }
+    }
+
     /// Cut to the page window too, as the pages move.
     pub fn column_clip(&self, column: usize) -> Rect {
         let room = self.column_room(column);
@@ -473,7 +485,7 @@ impl ModSelectLayout {
 
     /// The farthest the column scrolls: its content past its room.
     pub fn max_scroll(&self, column: usize, flow: &Flow) -> f32 {
-        (self.content_height(column, flow) - self.column_clip(column).height).max(0.0)
+        (self.content_height(column, flow) - self.column_inner(column).height).max(0.0)
     }
 
     /// The column's plate: its header and as much of its content as fits.
@@ -504,7 +516,9 @@ impl ModSelectLayout {
             return None;
         }
         let m = &self.mock;
-        let clip = self.column_clip(column);
+        // Placed in the column as its page stands, cut to the window only when drawn: the
+        // pages scroll as one list (ADR-0300).
+        let clip = self.column_inner(column);
         let pad = self.px(m.column_pad);
         let cells = self.cells(column);
         let at = self
