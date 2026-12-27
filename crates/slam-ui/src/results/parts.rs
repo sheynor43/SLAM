@@ -341,7 +341,7 @@ impl Placement {
 
     /// The map from the part's own pixels of `size` to the window's, as
     /// [`LayoutElement::transform`] at the interface scale `k`.
-    /// `top` window pixels at the top are not the screen's: lazer's toolbar (ADR-0310).
+    /// `top` window pixels at the top are not the screen's: lazer's toolbar (ADR-0311).
     fn transform(&self, width: f32, height: f32, size: [f32; 2], k: f32, top: f32) -> Affine {
         let unit = unit(width, height);
         let anchor = self.anchor.fraction();
@@ -424,7 +424,7 @@ pub struct BoardLayout {
     /// The window.
     pub size: [f32; 2],
     /// Whether it places lazer's Argon components: the screen is under lazer's toolbar and
-    /// the footer is lazer's (ADR-0310).
+    /// the footer is lazer's (ADR-0311).
     pub lazer: bool,
     /// The window pixels at the top its parts are placed under.
     top: f32,

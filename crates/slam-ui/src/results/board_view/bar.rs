@@ -123,7 +123,7 @@ impl BoardView {
         }
     }
 
-    /// lazer's footer (ADR-0310): its dark bar, the buttons leaning, Back in its pink,
+    /// lazer's footer (ADR-0311): its dark bar, the buttons leaning, Back in its pink,
     /// Retry in blue and the replay in green, at SLAM's places so the clicks stay.
     fn push_lazer_bar(
         &self,

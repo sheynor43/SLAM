@@ -243,7 +243,7 @@ impl Pen<'_> {
 
     /// A rounded rectangle leaning by `shear`, without a shadow: an outline `outline`
     /// pixels wide inside its edge (0 fills), and a gradient from `colour` to the other end
-    /// when given (ADR-0310). `radius` in reference units.
+    /// when given (ADR-0311). `radius` in reference units.
     pub fn slant_with(
         &mut self,
         r: &Rect,

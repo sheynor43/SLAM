@@ -1,4 +1,4 @@
-//! lazer's Argon panels (ADR-0307, ADR-0310): the rank in its graded rings, the beatmap,
+//! lazer's Argon panels (ADR-0307, ADR-0311): the rank in its graded rings, the beatmap,
 //! the player, the total score and the statistics grid. Each draws in its own pixels, its
 //! box's top-left corner at (0, 0), measured in lazer's pixels of a screen 768 high. They
 //! are drawn as lazer draws them, in its colours, leans and outlines; only the font is
