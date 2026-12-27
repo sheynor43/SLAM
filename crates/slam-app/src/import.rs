@@ -106,8 +106,9 @@ pub struct Targets {
 pub struct Report {
     pub path: PathBuf,
     pub result: Result<Kind, ImportError>,
-    /// The folder a skin was imported into (ADR-0203); `None` for the other kinds.
-    pub skin: Option<String>,
+    /// The folder a skin (ADR-0203) or a beatmap was extracted into, by its name; `None`
+    /// for the other kinds.
+    pub folder: Option<String>,
 }
 
 /// A file to import, with where it goes.
@@ -123,14 +124,15 @@ pub fn import(path: &Path, targets: &Targets) -> Result<Kind, ImportError> {
     import_named(path, targets).map(|(kind, _)| kind)
 }
 
-/// Like [`import`], and tells the name of the skin folder a skin went into.
+/// Like [`import`], and tells the name of the folder a skin or a beatmap went into.
 pub fn import_named(path: &Path, targets: &Targets) -> Result<(Kind, Option<String>), ImportError> {
     let kind = classify(path).ok_or(ImportError::Unsupported)?;
-    let mut skin = None;
+    let mut folder = None;
     match kind {
         Kind::Beatmap => {
             let songs = targets.songs.as_deref().ok_or(ImportError::NoFolder)?;
-            extract(path, songs, false)?;
+            let dir = extract(path, songs, false)?;
+            folder = dir.file_name().and_then(|n| n.to_str()).map(str::to_owned);
         }
         Kind::Skin => {
             let skins = targets
@@ -139,7 +141,7 @@ pub fn import_named(path: &Path, targets: &Targets) -> Result<(Kind, Option<Stri
                 .and_then(skins_root)
                 .ok_or(ImportError::NoFolder)?;
             let dir = extract(path, &skins, true)?;
-            skin = dir.file_name().and_then(|n| n.to_str()).map(str::to_owned);
+            folder = dir.file_name().and_then(|n| n.to_str()).map(str::to_owned);
         }
         Kind::Replay => {
             let replays = targets.replays.as_deref().ok_or(ImportError::NoFolder)?;
@@ -180,7 +182,7 @@ pub fn import_named(path: &Path, targets: &Targets) -> Result<(Kind, Option<Stri
     if let Err(e) = fs::remove_file(path) {
         tracing::warn!("import: cannot delete {}: {e}", path.display());
     }
-    Ok((kind, skin))
+    Ok((kind, folder))
 }
 
 /// The most files a skin archive may hold (ADR-0203).
@@ -523,8 +525,8 @@ impl Importer {
             .name("slam-import".to_owned())
             .spawn(move || {
                 while let Ok(job) = job_rx.recv() {
-                    let (result, skin) = match import_named(&job.path, &job.targets) {
-                        Ok((kind, skin)) => (Ok(kind), skin),
+                    let (result, folder) = match import_named(&job.path, &job.targets) {
+                        Ok((kind, folder)) => (Ok(kind), folder),
                         Err(e) => (Err(e), None),
                     };
                     match &result {
@@ -534,7 +536,7 @@ impl Importer {
                     let report = Report {
                         path: job.path,
                         result,
-                        skin,
+                        folder,
                     };
                     if report_tx.send(report).is_err() {
                         break;
@@ -971,6 +973,8 @@ pub(crate) mod tests {
         };
         assert!(matches!(report.result, Ok(Kind::Beatmap)));
         assert_eq!(variant(&report.result), 1);
+        // The folder it went into: a press on the toast leads to the set.
+        assert_eq!(report.folder.as_deref(), Some("t"));
     }
 
     #[test]

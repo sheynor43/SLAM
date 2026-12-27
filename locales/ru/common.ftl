@@ -1645,6 +1645,7 @@ notification-importing-count = { $finished } из { $total }
 notification-downloading = Скачивание обновления
 notification-use-skin-layout = Включить раскладку скина
 notification-enable-associations = Включить ассоциации
+notification-go-to-map = К карте
 volume-pill-hitsounds = Хит
 volume-pill-effects = Эфф
 volume-pill-master = Общая
