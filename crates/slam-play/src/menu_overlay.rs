@@ -28,7 +28,6 @@ use slam_text::{
 };
 use slam_ui::hud_layout::{ComponentKind, LayoutElement, SlotPlacement};
 use slam_ui::theme::{ColourScheme, Theme};
-use slam_ui::widgets::{Look, draw};
 
 use crate::hotkeys::MenuKey;
 use crate::hud::{Template, format_accuracy, number_text};
@@ -68,10 +67,6 @@ pub const MAX_MENU_SHAPES: usize = 160;
 
 mod slam;
 use slam::SlamView;
-
-const fn hex(r: u8, g: u8, b: u8) -> Color {
-    Color::rgb(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0)
-}
 
 /// Which menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
