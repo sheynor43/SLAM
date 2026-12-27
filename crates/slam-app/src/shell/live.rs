@@ -74,6 +74,16 @@ impl Volumes {
         }
     }
 
+    /// The same gains with the tracks' (the beatmap's and the menus') times `scale`: the
+    /// window out of focus turns the music down.
+    pub fn music_scaled(self, scale: f32) -> Volumes {
+        Volumes {
+            music: self.music * scale,
+            menu_music: self.menu_music * scale,
+            ..self
+        }
+    }
+
     /// The same gains, silent while `muted` (the volume overlay's mute, ADR-0145): the
     /// master gain and the tracks, which take it themselves, go to 0; the levels stay.
     pub fn muted(self, muted: bool) -> Volumes {
@@ -245,6 +255,22 @@ pub fn play_options(settings: &Settings) -> PlayOptions {
 mod tests {
     use super::*;
     use crate::settings::{HitsoundDelay, STABLE_HITSOUND_DELAY_MS};
+
+    #[test]
+    fn the_music_scale_turns_down_only_the_tracks() {
+        let volumes = Volumes::of(&Audio {
+            master_volume: 0.8,
+            music_volume: 0.5,
+            ..Audio::default()
+        });
+        let quiet = volumes.music_scaled(0.25);
+        assert_eq!(quiet.music, volumes.music * 0.25);
+        assert_eq!(quiet.menu_music, volumes.menu_music * 0.25);
+        assert_eq!(quiet.master, volumes.master);
+        assert_eq!(quiet.hitsounds, volumes.hitsounds);
+        assert_eq!(quiet.effects, volumes.effects);
+        assert_eq!(volumes.music_scaled(1.0), volumes);
+    }
 
     #[test]
     fn an_unchanged_value_is_not_sent() {

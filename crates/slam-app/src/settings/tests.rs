@@ -3330,3 +3330,49 @@ fn practice_and_its_key_default_on_and_round_trip() {
     assert_eq!(loaded.settings.hotkeys.toggle_fps, Some(plain("LShift")));
     assert_eq!(loaded.settings.key(KeySlot::Practice), None);
 }
+
+/// The song select's keys and the play's interface key: lazer's defaults, bindable, F1 too
+/// (a key of the play's own), and kept or left out by an older file as the others are.
+#[test]
+fn the_song_select_and_interface_keys_default_to_lazers_and_round_trip() {
+    let s = Settings::default();
+    assert_eq!(s.key(KeySlot::ToggleMods), Some(plain("F1")));
+    assert_eq!(s.key(KeySlot::RandomBeatmap), Some(plain("F2")));
+    assert_eq!(s.key(KeySlot::BeatmapOptions), Some(plain("F3")));
+    assert_eq!(
+        s.key(KeySlot::ToggleHud),
+        keys::combo_from_name("Shift+Tab")
+    );
+    assert!(Settings::key_allowed(KeySlot::ToggleMods, plain("F1")));
+    assert!(!Settings::key_allowed(KeySlot::ToggleFps, plain("F1")));
+    let mut s = s;
+    assert!(s.bind_key(KeySlot::RandomBeatmap, plain("F6")));
+    s.clear_key(KeySlot::ToggleHud);
+    let loaded = file::from_toml_str(&file::to_toml_string(&s).unwrap());
+    assert_eq!(loaded.status, LoadStatus::Ok);
+    assert_eq!(
+        loaded.settings.key(KeySlot::RandomBeatmap),
+        Some(plain("F6"))
+    );
+    assert_eq!(loaded.settings.key(KeySlot::ToggleHud), None);
+    // A file from before them, with F2 on another hotkey, keeps its own.
+    let loaded = file::from_toml_str("[hotkeys]\ntoggle_fps = \"F2\"\n");
+    assert_eq!(loaded.status, LoadStatus::Ok);
+    assert_eq!(loaded.settings.hotkeys.toggle_fps, Some(plain("F2")));
+    assert_eq!(loaded.settings.key(KeySlot::RandomBeatmap), None);
+    assert_eq!(loaded.settings.key(KeySlot::ToggleMods), Some(plain("F1")));
+}
+
+/// The music goes quieter in an inactive window by default, to a quarter as in lazer.
+#[test]
+fn the_inactive_windows_music_defaults_on_and_round_trips() {
+    let mut s = Settings::default();
+    assert!(s.audio.quieter_unfocused);
+    assert_eq!(s.audio.unfocused_volume, 0.25);
+    s.audio.quieter_unfocused = false;
+    s.audio.unfocused_volume = 0.5;
+    let loaded = file::from_toml_str(&file::to_toml_string(&s).unwrap());
+    assert_eq!(loaded.status, LoadStatus::Ok);
+    assert!(!loaded.settings.audio.quieter_unfocused);
+    assert_eq!(loaded.settings.audio.unfocused_volume, 0.5);
+}

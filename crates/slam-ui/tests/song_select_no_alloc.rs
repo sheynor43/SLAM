@@ -145,6 +145,7 @@ fn labels() -> SongSelectLabels {
         footer_reset: "Reset mods".into(),
         footer_random: "Random".into(),
         footer_options: "Options".into(),
+        key_hints: ["F1", "F2", "F3"].map(String::from),
         pp_suffix: "pp".into(),
         search_placeholder: "search...".into(),
         search_no_matches: "no matches".into(),

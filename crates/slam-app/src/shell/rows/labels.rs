@@ -271,6 +271,7 @@ impl Rows {
                     Row::MasterVolume
                     | Row::MusicVolume
                     | Row::MenuMusicVolume
+                    | Row::UnfocusedVolume
                     | Row::MenuSoundsVolume
                     | Row::HitsoundVolume
                     | Row::EffectsVolume

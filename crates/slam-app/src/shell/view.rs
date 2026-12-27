@@ -2140,6 +2140,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                         shown
                     };
                     scene.set_reveal(shown, hud);
+                    scene.set_hud_hidden(snapshot.hud_hidden);
                     scene.set_exit(snapshot.play_exit);
                     scene.show_leaderboard(snapshot.leaderboard);
                     // Over the screen it enters from (a 200 ms transition), the background

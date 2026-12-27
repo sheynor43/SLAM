@@ -104,6 +104,9 @@ pub struct SongSelectLabels {
     /// The footer's buttons beside Back and Mods (ADR-0210): a random set, the options.
     pub footer_random: String,
     pub footer_options: String,
+    /// The keys of Mods, Random and Options as the player bound them, for the chips beside
+    /// them; empty for an unbound one, which shows no chip.
+    pub key_hints: [String; 3],
     /// Follows a difficulty's SS performance: "pp" in "412pp" (ADR-0151).
     pub pp_suffix: String,
     /// Shown in the search line while the query is empty.
@@ -653,7 +656,7 @@ impl SongSelectView {
             footer_reset: Line::new(&labels.footer_reset),
             footer_random: Line::new(&labels.footer_random),
             footer_options: Line::new(&labels.footer_options),
-            key_hints: ["F1", "F2", "F3"].map(Line::new),
+            key_hints: [0, 1, 2].map(|i| Line::new(&labels.key_hints[i])),
             signs_end: std::cell::Cell::new(0.0),
             mods_count: Line::new(""),
             mods_count_for: None,
@@ -2273,6 +2276,7 @@ impl SongSelectView {
                 } else {
                     count.layout.width().max(count.layout.height()) + 8.0 * scale
                 };
+                let hints = hints && !chip.text.is_empty();
                 let hint = if hints { hint_chip(chip) } else { 0.0 };
                 let gaps = [badge > 0.0, hints].map(|on| if on { 7.0 * scale } else { 0.0 });
                 let total = title.layout.width() + badge + hint + gaps[0] + gaps[1];
@@ -2339,6 +2343,7 @@ impl SongSelectView {
                 ),
             ] {
                 draw_button(&mut rect, area, button, 0.0, 1.0, false, Some(1.0));
+                let hints = hints && !chip.text.is_empty();
                 let hint = if hints { hint_chip(chip) } else { 0.0 };
                 let gap = if hints { 8.0 * scale } else { 0.0 };
                 let total = label.layout.width() + gap + hint;
