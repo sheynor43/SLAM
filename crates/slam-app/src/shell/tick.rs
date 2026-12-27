@@ -68,6 +68,8 @@ pub struct ShellSnapshot {
     pub play_soft_start: Option<f32>,
     /// Whether plays show their table of scores.
     pub leaderboard: bool,
+    /// How far the play's interface is hidden by its key (Shift+Tab), 0 to 1.
+    pub hud_hidden: f32,
     /// Where the music is in the beatmap the HUD pictures show, while they go with it.
     pub preview_music: Option<f64>,
     /// The FPS counter's settings, in force or being edited (ADR-0060).
@@ -250,6 +252,7 @@ impl ShellState {
             .display_choice(Row::Display, self.live_settings())
             .1;
         snapshot.leaderboard = self.settings.hud.leaderboard;
+        snapshot.hud_hidden = self.hud_hidden_at(now_ns);
         snapshot.preview_music = self.preview_music(now_ns);
         snapshot.fps = FpsDisplay::of(&self.editing.as_ref().unwrap_or(&self.settings).frame);
         snapshot.background_dim = self

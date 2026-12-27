@@ -750,6 +750,10 @@ pub struct Audio {
     pub menu_music: bool,
     /// Volume of that music, 0.0..=1.0, on top of the master and music volumes.
     pub menu_music_volume: f64,
+    /// Whether the music goes quieter while the window is not in focus.
+    pub quieter_unfocused: bool,
+    /// How loud the music is then, 0.0..=1.0 of its volume (lazer's `VolumeInactive`, 25%).
+    pub unfocused_volume: f64,
     /// Start delay of the gameplay hitsounds (ADR-0077).
     pub hitsound_delay: HitsoundDelay,
     /// How far hitsounds pan with the object's horizontal position, 0.0..=1.0 in steps of
@@ -972,6 +976,8 @@ impl Default for Audio {
             effects_volume: 1.0,
             menu_music: true,
             menu_music_volume: 1.0,
+            quieter_unfocused: true,
+            unfocused_volume: 0.25,
             hitsound_delay: HitsoundDelay::default(),
             positional_hitsounds_level: slam_play::gameplay_sounds::DEFAULT_POSITIONAL_LEVEL,
             menu_sounds: MenuSounds::default(),
@@ -2228,6 +2234,18 @@ pub struct Hotkeys {
     /// would come back as Shift.
     #[serde(rename = "practice_bar", serialize_with = "serialize_combo")]
     pub practice: Option<Combo>,
+    /// Hides the play's interface or brings it back, fading (lazer's
+    /// `ToggleInGameInterface`, Shift+Tab). Always written, an empty name when unbound.
+    #[serde(serialize_with = "serialize_combo")]
+    pub toggle_hud: Option<Combo>,
+    /// The song select's keys (lazer's `ToggleModSelection` F1, `SelectNextRandom` F2,
+    /// `ToggleBeatmapOptions` F3). Always written, an empty name when unbound.
+    #[serde(serialize_with = "serialize_combo")]
+    pub toggle_mods: Option<Combo>,
+    #[serde(serialize_with = "serialize_combo")]
+    pub random_beatmap: Option<Combo>,
+    #[serde(serialize_with = "serialize_combo")]
+    pub beatmap_options: Option<Combo>,
 }
 
 impl Default for Hotkeys {
@@ -2273,6 +2291,13 @@ impl Default for Hotkeys {
             screenshot: Some(Combo::plain(Input::Key(KEY_F12))),
             toggle_leaderboard: Some(Combo::plain(Input::Key(KEY_TAB))),
             practice: Some(Combo::plain(Input::Key(KEY_LEFT_SHIFT))),
+            toggle_hud: Some(Combo {
+                mods: Mods::SHIFT,
+                input: Input::Key(KEY_TAB),
+            }),
+            toggle_mods: Some(Combo::plain(Input::Key(KEY_F1))),
+            random_beatmap: Some(Combo::plain(Input::Key(KEY_F2))),
+            beatmap_options: Some(Combo::plain(Input::Key(KEY_F3))),
         }
     }
 }
@@ -2296,6 +2321,10 @@ const KEY_F11: u16 = 68;
 const KEY_F12: u16 = 69;
 /// The default of the practice key.
 const KEY_LEFT_SHIFT: u16 = 225;
+/// The defaults of the song select's keys.
+const KEY_F1: u16 = 58;
+const KEY_F2: u16 = 59;
+const KEY_F3: u16 = 60;
 
 /// A key the settings screen edits: a gameplay binding slot or a hotkey.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2315,11 +2344,15 @@ pub enum KeySlot {
     Screenshot,
     ToggleLeaderboard,
     Practice,
+    ToggleHud,
+    ToggleMods,
+    RandomBeatmap,
+    BeatmapOptions,
 }
 
 impl KeySlot {
     /// The hotkey slots.
-    pub const HOTKEYS: [KeySlot; 13] = [
+    pub const HOTKEYS: [KeySlot; 17] = [
         KeySlot::ToggleFps,
         KeySlot::ToggleSettings,
         KeySlot::VolumeUp,
@@ -2333,10 +2366,14 @@ impl KeySlot {
         KeySlot::Screenshot,
         KeySlot::ToggleLeaderboard,
         KeySlot::Practice,
+        KeySlot::ToggleHud,
+        KeySlot::ToggleMods,
+        KeySlot::RandomBeatmap,
+        KeySlot::BeatmapOptions,
     ];
 
     /// The hotkeys with their names in settings files, in [`KeySlot::HOTKEYS`] order.
-    pub const HOTKEY_NAMES: [(&'static str, KeySlot); 13] = [
+    pub const HOTKEY_NAMES: [(&'static str, KeySlot); 17] = [
         ("toggle_fps", KeySlot::ToggleFps),
         ("toggle_settings", KeySlot::ToggleSettings),
         ("volume_up", KeySlot::VolumeUp),
@@ -2350,11 +2387,24 @@ impl KeySlot {
         ("screenshot", KeySlot::Screenshot),
         ("toggle_leaderboard", KeySlot::ToggleLeaderboard),
         ("practice_bar", KeySlot::Practice),
+        ("toggle_hud", KeySlot::ToggleHud),
+        ("toggle_mods", KeySlot::ToggleMods),
+        ("random_beatmap", KeySlot::RandomBeatmap),
+        ("beatmap_options", KeySlot::BeatmapOptions),
     ];
 
     /// Whether it is a hotkey, which takes modifiers.
     pub fn is_hotkey(self) -> bool {
         !matches!(self, KeySlot::Play(..))
+    }
+
+    /// Whether only the song select listens to it: it may take a key that the play has
+    /// for itself, as F1.
+    pub fn is_song_select_only(self) -> bool {
+        matches!(
+            self,
+            KeySlot::ToggleMods | KeySlot::RandomBeatmap | KeySlot::BeatmapOptions
+        )
     }
 }
 
@@ -2529,6 +2579,10 @@ impl Settings {
             KeySlot::Screenshot => self.hotkeys.screenshot,
             KeySlot::ToggleLeaderboard => self.hotkeys.toggle_leaderboard,
             KeySlot::Practice => self.hotkeys.practice,
+            KeySlot::ToggleHud => self.hotkeys.toggle_hud,
+            KeySlot::ToggleMods => self.hotkeys.toggle_mods,
+            KeySlot::RandomBeatmap => self.hotkeys.random_beatmap,
+            KeySlot::BeatmapOptions => self.hotkeys.beatmap_options,
         }
     }
 
@@ -2548,6 +2602,10 @@ impl Settings {
             KeySlot::Screenshot => Some(&mut self.hotkeys.screenshot),
             KeySlot::ToggleLeaderboard => Some(&mut self.hotkeys.toggle_leaderboard),
             KeySlot::Practice => Some(&mut self.hotkeys.practice),
+            KeySlot::ToggleHud => Some(&mut self.hotkeys.toggle_hud),
+            KeySlot::ToggleMods => Some(&mut self.hotkeys.toggle_mods),
+            KeySlot::RandomBeatmap => Some(&mut self.hotkeys.random_beatmap),
+            KeySlot::BeatmapOptions => Some(&mut self.hotkeys.beatmap_options),
         }
     }
 
@@ -2584,7 +2642,8 @@ impl Settings {
     /// hotkey: the main mouse buttons (lazer's `AllowMainMouseButtons = false` for global
     /// bindings), and, without modifiers, the menus' keys and the gameplay screen's own keys
     /// (ADR-0060, ADR-0095). F11 belongs to the window. The table of scores may take Tab: it
-    /// listens only in a play, where Tab does nothing else.
+    /// listens only in a play, where Tab does nothing else. The song select's keys may take
+    /// the play's own keys (F1): the play does not listen to them.
     pub fn key_allowed(slot: KeySlot, combo: Combo) -> bool {
         let input = combo.input;
         if input == Input::Key(KEY_F11) {
@@ -2602,7 +2661,7 @@ impl Settings {
                 input,
                 Input::Key(MENU_KEYS_FIRST..=MENU_KEYS_LAST)
                     | Input::Key(KEY_TAB | KEY_BACKSPACE | KEY_DELETE)
-            ) || slam_play::hotkeys::is_gameplay_hotkey(input))
+            ) || slam_play::hotkeys::is_gameplay_hotkey(input) && !slot.is_song_select_only())
     }
 
     /// Sets hotkey `slot` to `combo` as the file says it, without checks; a gameplay slot

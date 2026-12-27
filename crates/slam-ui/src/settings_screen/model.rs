@@ -4,7 +4,7 @@
 use super::*;
 
 /// Most rows; more are ignored.
-pub const MAX_ROWS: usize = 432;
+pub const MAX_ROWS: usize = 438;
 
 /// Most sections; rows of later ones go into the last.
 pub const MAX_SECTIONS: usize = 14;

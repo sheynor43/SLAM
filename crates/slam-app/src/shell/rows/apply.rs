@@ -26,6 +26,10 @@ impl Rows {
             (Row::MenuMusicVolume, RowValue::Slider(v)) => {
                 settings.audio.menu_music_volume = percent(v);
             }
+            (Row::QuieterUnfocused, RowValue::Toggle(v)) => settings.audio.quieter_unfocused = v,
+            (Row::UnfocusedVolume, RowValue::Slider(v)) => {
+                settings.audio.unfocused_volume = percent(v);
+            }
             (Row::HitsoundVolume, RowValue::Slider(v)) => {
                 settings.audio.hitsound_volume = percent(v);
             }

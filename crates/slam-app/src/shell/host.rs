@@ -410,7 +410,7 @@ impl PlayHost {
 
     /// Hands changed settings to the audio thread and to the next play (ADR-0048). Does
     /// not block; allocates only to ask for another output (ADR-0089).
-    pub(super) fn apply_settings(&mut self, settings: &Settings, muted: bool) {
+    pub(super) fn apply_settings(&mut self, settings: &Settings, muted: bool, music: f32) {
         self.pause_menu = (
             settings.gameplay.pause_menu_style,
             settings.gameplay.pause_menu_scale,
@@ -433,7 +433,9 @@ impl PlayHost {
         }
         let audio = &mut self.audio;
         audio.volumes.sync(
-            Volumes::of(&settings.audio).muted(muted),
+            Volumes::of(&settings.audio)
+                .muted(muted)
+                .music_scaled(music),
             &mut audio.mixer,
             &mut audio.player,
             &mut audio.previews,
