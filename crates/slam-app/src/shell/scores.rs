@@ -147,11 +147,19 @@ impl ShellState {
             .iter()
             .map(|m| m.as_str().to_owned())
             .collect();
+        // A practiced attempt's replay begins where practice started it.
+        let practice = self
+            .results_practice
+            .iter()
+            .find(|(of, ..)| *of == id)
+            .map(|(_, path, from)| (path.clone(), *from));
         let replay = self
             .results_replays
             .iter()
             .find(|(of, _)| *of == id)
-            .map(|(_, path)| path.clone());
+            .map(|(_, path)| path.clone())
+            .or_else(|| practice.as_ref().map(|(path, _)| path.clone()));
+        let practice_from = practice.and_then(|(_, from)| from);
         let map = self
             .results_maps
             .iter()
@@ -166,6 +174,7 @@ impl ShellState {
                     id: self.preview_next,
                     map,
                     replay,
+                    practice_from,
                     mods,
                     profile: self.rules,
                     miss_ms,
@@ -252,12 +261,23 @@ impl ShellState {
     /// their play gets its own; a play's that comes before its screen waits for it.
     pub fn take_results_details(&mut self, now_ns: u64) {
         while let Ok(message) = self.details_rx.try_recv() {
-            let crate::results_detail::DetailMessage { id, detail, replay } = message;
+            let crate::results_detail::DetailMessage {
+                id,
+                detail,
+                replay,
+                practice,
+            } = message;
             if let Some(path) = replay {
                 if self.results_replays.len() >= 8 {
                     self.results_replays.remove(0);
                 }
                 self.results_replays.push((id, path));
+            }
+            if let Some((path, from)) = practice {
+                if self.results_practice.len() >= 8 {
+                    self.results_practice.remove(0);
+                }
+                self.results_practice.push((id, path, from));
             }
             let mut shown = false;
             for screen in self.stack.iter_mut() {

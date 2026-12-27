@@ -179,7 +179,21 @@ fn log(
                 }
             }
             if passed && let Some(to) = details {
-                send_detail(&job, analysis.as_ref(), scores, recorded, saved.clone(), to);
+                // A practiced attempt keeps no replay, but its misses can still be watched.
+                let practice = (job.attempt.practised()
+                    && crate::scores::is_kept_play(job.attempt.mods()))
+                .then(|| crate::replays::save_practice(&job))
+                .flatten()
+                .map(|path| (path, job.attempt.practice_from()));
+                send_detail(
+                    &job,
+                    analysis.as_ref(),
+                    scores,
+                    recorded,
+                    saved.clone(),
+                    practice,
+                    to,
+                );
             }
             return saved;
         }
@@ -202,6 +216,7 @@ fn send_detail(
     scores: Option<&Path>,
     recorded: bool,
     replay: Option<PathBuf>,
+    practice: Option<(PathBuf, Option<f64>)>,
     to: &Sender<DetailMessage>,
 ) {
     use slam_osu::judgement::HitResult;
@@ -223,6 +238,7 @@ fn send_detail(
         id: job.play_id,
         detail: Arc::new(detail),
         replay,
+        practice,
     });
 }
 
@@ -467,6 +483,7 @@ fn prepare_preview(
                 request.profile,
                 sounds,
                 replay,
+                request.practice_from,
                 request.miss_ms,
                 to.clone(),
                 Arc::clone(wanted),
@@ -755,6 +772,7 @@ mod tests {
         let map =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../slam-osu/tests/data/slider-samples.osu");
         let request = |id| crate::miss_preview::PreviewRequest {
+            practice_from: None,
             id,
             map: map.clone(),
             replay: None,
@@ -1031,6 +1049,14 @@ mod tests {
             assert_eq!((files(&replays), files(&scores)), (expected, expected));
             let detail = details.try_recv().expect("the results show either way");
             assert_eq!(detail.replay.is_none(), practice);
+            // Practice keeps its replay for the miss browser's preview only, with where it
+            // started.
+            assert_eq!(detail.practice.is_some(), practice);
+            if let Some((path, from)) = &detail.practice {
+                assert!(path.is_file());
+                assert!(from.is_some());
+                let _ = std::fs::remove_file(path);
+            }
         }
         let _ = std::fs::remove_dir_all(&root);
     }

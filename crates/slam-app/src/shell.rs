@@ -335,6 +335,9 @@ pub struct ShellState {
     pending_detail: Option<(u64, Arc<slam_ui::results::board::ResultsDetail>)>,
     /// The replay files of the last results screens, by their data's id.
     results_replays: Vec<(u64, PathBuf)>,
+    /// The replays of practiced attempts by results screen, for the miss browser's preview
+    /// only, with where practice started them (ADR-0265): the newest 8.
+    results_practice: Vec<(u64, PathBuf, Option<f64>)>,
     /// The beatmaps of the last results screens, by their data's id (ADR-0249).
     results_maps: Vec<(u64, PathBuf)>,
     /// Where the loader sends the miss browser's previews (ADR-0249).
@@ -671,6 +674,7 @@ impl ShellState {
             details_rx,
             pending_detail: None,
             results_replays: Vec::with_capacity(8),
+            results_practice: Vec::with_capacity(8),
             results_maps: Vec::with_capacity(8),
             previews_tx,
             previews_rx,

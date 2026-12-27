@@ -822,6 +822,7 @@ fn the_miss_browser_asks_for_a_preview_and_shows_it() {
             id: 1,
             detail,
             replay: Some(PathBuf::from("play.osr")),
+            practice: None,
         })
         .unwrap();
     s.take_results_details(now + 1);

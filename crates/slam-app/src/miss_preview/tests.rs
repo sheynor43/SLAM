@@ -41,6 +41,7 @@ fn a_replay_plays_to_the_miss_and_keeps_the_window_around_it() {
         RulesProfile::Lazer,
         p.sounds,
         Some(frames),
+        None,
         miss,
         1,
         &AtomicU64::new(1),
@@ -68,6 +69,7 @@ fn the_cursor_moves_between_kept_snapshots() {
         RulesProfile::Lazer,
         p.sounds,
         Some(frames),
+        None,
         miss,
         1,
         &AtomicU64::new(1),
@@ -117,6 +119,7 @@ fn autoplay_plays_without_a_replay() {
         RulesProfile::Lazer,
         p.sounds,
         None,
+        None,
         miss,
         1,
         &AtomicU64::new(1),
@@ -138,6 +141,7 @@ fn a_miss_near_the_end_stops_where_the_play_does() {
         RulesProfile::Lazer,
         p.sounds,
         Some(frames),
+        None,
         last,
         1,
         &AtomicU64::new(1),
@@ -158,9 +162,45 @@ fn a_preview_nobody_wants_stops_with_nothing() {
         RulesProfile::Lazer,
         p.sounds,
         Some(frames),
+        None,
         miss,
         1,
         &AtomicU64::new(2),
     );
     assert!(preview.is_empty());
+}
+
+/// A practiced attempt's replay begins where practice started it: the preview starts the
+/// play there too, so the objects before it count as gone and those after are hit.
+#[test]
+fn a_practiced_attempts_replay_plays_from_where_practice_started_it() {
+    let p = prepared();
+    let from = p.beatmap.hit_objects[1].start_time - 200.0;
+    let frames: Vec<_> = slam_osu::auto::generate(&p.beatmap, &p.mods)
+        .into_iter()
+        .filter(|frame| frame.time >= from)
+        .collect();
+    let miss = p.beatmap.hit_objects[2].start_time;
+    let run = |start: Option<f64>| {
+        let p = prepared();
+        capture(
+            &p.beatmap,
+            &p.mods,
+            RulesProfile::Lazer,
+            p.sounds,
+            Some(ReplayInput::new(frames.iter().copied())),
+            start,
+            miss,
+            1,
+            &AtomicU64::new(1),
+        )
+    };
+    let practiced = run(Some(from));
+    let mut snapshot = PlaySnapshot::default();
+    practiced.write(practiced.span()[1], &mut snapshot).unwrap();
+    assert!(snapshot.hud.accuracy > 0.99, "{}", snapshot.hud.accuracy);
+    // From the start, the objects before the replay's first frame are missed.
+    let whole = run(None);
+    whole.write(whole.span()[1], &mut snapshot).unwrap();
+    assert!(snapshot.hud.accuracy < 0.99, "{}", snapshot.hud.accuracy);
 }
