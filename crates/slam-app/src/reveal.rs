@@ -250,7 +250,13 @@ mod tests {
         let commands = folder_commands(Path::new("/data/slam"));
         assert_eq!(commands.len(), 1);
         let shown = format!("{:?}", commands[0]);
-        assert!(shown.contains("/data/slam"), "{shown}");
+        // Windows' `explorer` gets backslashes (`Debug` may double them: either matches).
+        let wanted = if cfg!(windows) {
+            r"\data\slam"
+        } else {
+            "/data/slam"
+        };
+        assert!(shown.contains(wanted), "{shown}");
     }
 
     #[test]
