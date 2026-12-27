@@ -382,7 +382,7 @@ impl SlamView {
             info_scale: text_scale(&p.info).to_bits(),
             save_scale: text_scale(&p.save).to_bits(),
             button_width: layout.button_width.to_bits(),
-            save_width: layout.save_button(width).1[0].to_bits(),
+            save_width: layout.save_button().1[0].to_bits(),
             practising: menu.practising,
         };
         if self.key == Some(key) {
@@ -458,7 +458,7 @@ impl SlamView {
             button.shape(&mut self.context, &self.registry, &button_style);
         }
         let mut save_style = TextStyle::new(self.family, BOLD, type_scale::XL * save_scale);
-        save_style.max_width = Some((layout.save_button(width).1[0] - 100.0 * save_scale).max(1.0));
+        save_style.max_width = Some((layout.save_button().1[0] - 100.0 * save_scale).max(1.0));
         for save in &mut self.save {
             save.shape(&mut self.context, &self.registry, &save_style);
         }

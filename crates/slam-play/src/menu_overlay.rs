@@ -6,8 +6,8 @@
 //! button is selected, and what the keys and the mouse do to them. It goes to the draw side
 //! as a fixed-size [`MenuSnapshot`]; [`MenuView`] draws it over the play.
 //!
-//! The fail menu's footer holds the button that
-//! saves the failed attempt's replay (ADR-0084), labelled rather than an icon. The menus'
+//! SLAM's fail menu has a row that saves the failed attempt's replay (ADR-0084); stable's
+//! has no button for it, F1 saves there (ADR-0310). The menus'
 //! sounds (ADR-0157): the session plays the `pause-loop` ([`crate::pause_loop`]); the button
 //! sounds go to the host as [`MenuCues`].
 //!
@@ -45,21 +45,6 @@ const BUTTON_HEIGHT: f32 = 80.0;
 const BUTTON_SPACING: f32 = 2.0;
 /// Space between the buttons and the window's sides.
 const BUTTON_PADDING: f32 = 50.0;
-// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/FailOverlay.cs (load)
-// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/UserInterface/TwoLayerButton.cs (SIZE_EXTENDED)
-/// Height of the fail menu's footer, which holds the button to save the replay.
-const FAIL_FOOTER_HEIGHT: f32 = 50.0;
-// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/FailOverlay.cs (load)
-const FOOTER_COLOUR: Color = hex(0x33, 0x33, 0x33);
-/// The save button's size: lazer's `Width = 300` and the height `SaveFailedScoreButton` gives it.
-const SAVE_BUTTON_SIZE: [f32; 2] = [300.0, 30.0];
-const SAVE_TEXT_SIZE: f32 = slam_ui::theme::typography::BASE;
-// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/UserInterface/OsuAnimatedButton.cs (hoverColour, DimColour)
-/// The white over a hovered button.
-const SAVE_HOVER_ALPHA: f32 = 0.1;
-// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/OsuColour.cs (Gray4, Gray9)
-const GRAY4: Color = hex(0x44, 0x44, 0x44);
-const GRAY9: Color = hex(0x99, 0x99, 0x99);
 /// The weight of the texts that are not titles.
 const INFO_WEIGHT: u16 = slam_ui::theme::typography::BODY;
 const BOLD: u16 = slam_ui::theme::typography::STRONG;
@@ -84,9 +69,6 @@ pub const MAX_MENU_SHAPES: usize = 160;
 mod slam;
 use slam::SlamView;
 
-// Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/OsuColour.cs (Green)
-const GREEN: Color = hex(0x88, 0xb3, 0x00);
-
 const fn hex(r: u8, g: u8, b: u8) -> Color {
     Color::rgb(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0)
 }
@@ -106,7 +88,7 @@ pub enum MenuButton {
     Continue,
     Retry,
     Quit,
-    /// Save a failed replay. A row in the SLAM style, a footer elsewhere.
+    /// Save a failed replay: a row of the SLAM fail menu, F1 in stable's (ADR-0310).
     SaveReplay,
     /// Goes on from the fail in practice (ADR-0262).
     Practice,
@@ -270,7 +252,7 @@ pub struct MenuPlacement {
     pub buttons: SlotPlacement,
     /// The retries, progress and accuracy lines as a block.
     pub info: SlotPlacement,
-    /// The fail menu's save button; the footer follows only its alpha and visibility.
+    /// The SLAM fail menu's save row.
     pub save: SlotPlacement,
 }
 
@@ -309,8 +291,8 @@ fn part_alpha(part: &SlotPlacement, alpha: f32) -> f32 {
 /// The least room between the menu's buttons and the practice bar, in the bar's units.
 const BAR_GAP: f32 = 24.0;
 
-/// Where the menu's parts are on a window: lazer's grid of the title, the buttons, the
-/// information and the footer, in the interface scaled to fit 1024×768.
+/// Where the menu's parts are on a window: lazer's grid of the title, the buttons and the
+/// information, in the interface scaled to fit 1024×768.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MenuLayout {
     /// Window units per interface unit.
@@ -326,8 +308,6 @@ pub struct MenuLayout {
     buttons_top: f32,
     button_height: f32,
     button_step: f32,
-    /// Top of the footer: the window's bottom when there is none.
-    pub footer_top: f32,
     /// How many buttons the menu has.
     buttons: usize,
     /// Save replay occupies the third row of the SLAM fail menu.
@@ -344,17 +324,13 @@ impl MenuLayout {
     // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/GameplayMenuOverlay.cs (load)
     /// The layout of menu `kind` on a window of `width` × `height` units (as
     /// `DrawSizePreservingFillContainer` with the `Minimum` strategy scales). The rows around
-    /// the buttons share the height left by them and the footer; the title and the
-    /// information are centred in theirs.
+    /// the buttons share the height left by them; the title and the information are
+    /// centred in theirs. Stable's fail menu has no footer (ADR-0310).
     pub fn new(width: f32, height: f32, kind: MenuKind, ui_scale: f32) -> MenuLayout {
         let scale = Self::scale(width, height, ui_scale);
         let count = kind.buttons().len() as f32;
         let block = (count * BUTTON_HEIGHT + (count - 1.0).max(0.0) * BUTTON_SPACING) * scale;
-        let footer = match kind {
-            MenuKind::Pause => 0.0,
-            MenuKind::Fail => FAIL_FOOTER_HEIGHT * scale,
-        };
-        let row = ((height - block - footer) / 2.0).max(0.0);
+        let row = ((height - block) / 2.0).max(0.0);
         let padding = BUTTON_PADDING * scale;
         MenuLayout {
             scale,
@@ -365,7 +341,6 @@ impl MenuLayout {
             buttons_top: row,
             button_height: BUTTON_HEIGHT * scale,
             button_step: (BUTTON_HEIGHT + BUTTON_SPACING) * scale,
-            footer_top: height - footer,
             buttons: kind.buttons().len(),
             slam_fail: false,
             slam_save: ([0.0; 2], [0.0; 2]),
@@ -384,7 +359,7 @@ impl MenuLayout {
     /// Top left and size of button `index`: its whole hit area.
     pub fn button(&self, index: usize) -> ([f32; 2], [f32; 2]) {
         if self.slam_fail && index == 2 {
-            self.save_button(self.window[0])
+            self.save_button()
         } else {
             self.row(index)
         }
@@ -400,25 +375,13 @@ impl MenuLayout {
         )
     }
 
-    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/FailOverlay.cs (load)
-    /// Top left and size of the fail menu's save button, centred in the footer.
-    /// The layout's placement moves and scales it from there (ADR-0199).
-    pub fn save_button(&self, width: f32) -> ([f32; 2], [f32; 2]) {
-        if self.slam_fail {
-            let (at, size) = self.slam_save;
-            return self
-                .placement
-                .save
-                .place(at, size, self.window[0], self.window[1]);
-        }
-        let [w, h] = SAVE_BUTTON_SIZE.map(|v| v * self.scale);
-        let footer = FAIL_FOOTER_HEIGHT * self.scale;
-        self.placement.save.place(
-            [(width - w) / 2.0, self.footer_top + (footer - h) / 2.0],
-            [w, h],
-            self.window[0],
-            self.window[1],
-        )
+    /// Top left and size of the SLAM fail menu's save row. The layout's placement moves
+    /// and scales it from there (ADR-0199).
+    pub fn save_button(&self) -> ([f32; 2], [f32; 2]) {
+        let (at, size) = self.slam_save;
+        self.placement
+            .save
+            .place(at, size, self.window[0], self.window[1])
     }
 
     /// Top left of a text of `size` laid out at `part`'s text scale, which its style centres
@@ -525,7 +488,6 @@ impl MenuLayout {
                     buttons: count,
                     title_y: top - 108.0 * scale,
                     info_y: top - 24.0 * scale,
-                    footer_top: height,
                     slam_fail: menu.kind == MenuKind::Fail,
                     slam_save: ([(width - w) / 2.0, top + 2.0 * step], [w, h]),
                     slam_progress: (
@@ -583,14 +545,6 @@ impl MenuLayout {
 // Ported from osu-framework 2026.921.1: osu.Framework/Graphics/Primitives/RectangleF.cs (Contains)
 fn contains(([left, top], [width, height]): ([f32; 2], [f32; 2]), at: Vec2) -> bool {
     left <= at.x && at.x < left + width && top <= at.y && at.y < top + height
-}
-
-impl MenuLayout {
-    /// Whether `at` is over the save button of the fail menu on a window `width` units wide.
-    /// Never while the layout hides it.
-    pub fn over_save_button(&self, at: Vec2, width: f32) -> bool {
-        self.placement.save.visible && contains(self.save_button(width), at)
-    }
 }
 
 /// How the menus look (ADR-0122).
@@ -662,8 +616,6 @@ pub struct MenuSnapshot {
     /// Practice is under way: its bar has the window's bottom, so the menu leaves out its
     /// progress line and key hints and keeps above the bar.
     pub practising: bool,
-    /// The mouse is over the save button.
-    pub save_hovered: bool,
     /// Multiplies the scale the menu fits the window with: the pause menu scale setting
     /// (ADR-0122).
     pub ui_scale: f32,
@@ -730,7 +682,6 @@ impl Default for MenuSnapshot {
             practice_allowed: false,
             practice_ns: 220_000_000,
             practising: false,
-            save_hovered: false,
             ui_scale: 1.0,
             style: MenuStyle::default(),
             scheme: ColourScheme::default(),
@@ -777,8 +728,6 @@ pub struct GameplayMenu {
     pressed: Option<usize>,
     /// The mouse in window units, once it moved.
     pointer: Option<Vec2>,
-    /// The left mouse button went down on the save button.
-    save_pressed: bool,
     /// The sounds asked for since [`GameplayMenu::take_cues`].
     cues: MenuCues,
     transition_ns: Option<u64>,
@@ -813,8 +762,6 @@ impl GameplayMenu {
         self.selected = None;
         self.hovered = None;
         self.pressed = None;
-        self.save_pressed = false;
-        self.state.save_hovered = false;
         self.state.widths = [Tween::at(IDLE_WIDTH); MAX_BUTTONS];
     }
 
@@ -899,17 +846,11 @@ impl GameplayMenu {
             self.cues.hover = false;
         }
         self.pressed = None;
-        self.save_pressed = false;
         self.state.replay_save = ReplaySave::Available;
         let layout = MenuLayout::of(size[0], size[1], &self.state);
         self.hovered = self
             .pointer
             .and_then(|at| layout.button_at(at, self.state.buttons().len()));
-        self.state.save_hovered = kind == MenuKind::Fail
-            && self.state.style != MenuStyle::Slam
-            && self
-                .pointer
-                .is_some_and(|at| layout.over_save_button(at, size[0]));
     }
 
     /// Sets what the save button does: the session knows whether there is a replay.
@@ -945,8 +886,6 @@ impl GameplayMenu {
         self.state.alpha.retarget(0.0, now_ns, duration, Easing::In);
         self.deselect(now_ns);
         self.pressed = None;
-        self.save_pressed = false;
-        self.state.save_hovered = false;
     }
 
     /// Hides the menu at once: the play starts over, as lazer's new player has no menu.
@@ -1054,7 +993,6 @@ impl GameplayMenu {
             return (clicked, true);
         }
         let layout = MenuLayout::of(size[0], size[1], &self.state);
-        let fail = self.state.kind == MenuKind::Fail && self.state.style != MenuStyle::Slam;
         match event.kind {
             InputKind::MouseMove { .. } => {
                 let hovered = self
@@ -1072,10 +1010,6 @@ impl GameplayMenu {
                 if let Some(index) = hovered.filter(|&index| self.state.enabled(buttons[index])) {
                     self.set_selected(Some(index), time);
                 }
-                self.state.save_hovered = fail
-                    && self
-                        .pointer
-                        .is_some_and(|at| layout.over_save_button(at, size[0]));
                 (None, false)
             }
             // Ported from osu-framework 2026.921.1: osu.Framework/Input/MouseButtonEventManager.cs (HandleButtonUp)
@@ -1086,8 +1020,7 @@ impl GameplayMenu {
             } => {
                 if down {
                     self.pressed = self.hovered;
-                    self.save_pressed = self.state.save_hovered;
-                    return (None, self.hovered.is_some() || self.save_pressed);
+                    return (None, self.hovered.is_some());
                 }
                 let clicked = self
                     .pressed
@@ -1095,11 +1028,6 @@ impl GameplayMenu {
                     .filter(|&index| self.hovered == Some(index))
                     .map(|index| buttons[index]);
                 // A disabled button takes the click without acting.
-                let saved = std::mem::take(&mut self.save_pressed) && self.state.save_hovered;
-                if saved {
-                    let save = self.save_enabled().then_some(MenuButton::SaveReplay);
-                    return (save, true);
-                }
                 (
                     clicked.filter(|&button| self.state.enabled(button)),
                     clicked.is_some(),
@@ -1215,15 +1143,8 @@ impl InfoLine {
 
 /// The draw side of the menus.
 pub struct MenuView {
-    registry: Arc<FontRegistry>,
-    ui: FamilyId,
-    context: LayoutContext,
-    /// Window size and interface scale the texts are laid out for.
+    /// Window size and interface scale the menu is drawn on.
     frame: [f32; 3],
-    /// The placement the texts are laid out for (their sizes follow its scales).
-    placement: MenuPlacement,
-    /// The save button in each [`ReplaySave`].
-    save: [(String, Layout); 3],
     slam: SlamView,
 }
 
@@ -1239,29 +1160,15 @@ impl MenuView {
     /// The menus with fonts from `registry` and the localised `labels`. Lays out every text
     /// once, so that later layouts do not allocate: call it off the hot paths.
     pub fn new(registry: Arc<FontRegistry>, labels: &MenuLabels) -> MenuView {
-        // An unknown family lays out nothing; the built-in registry has it.
-        let ui = registry.family(UI_FAMILY).unwrap_or(FamilyId(u32::MAX));
-        let text = |s: &String| (s.clone(), Layout::new());
-        let mut view = MenuView {
-            slam: SlamView::new(registry.clone(), labels),
-            registry,
-            ui,
-            context: LayoutContext::new(),
+        MenuView {
+            slam: SlamView::new(registry, labels),
             frame: [0.0; 3],
-            placement: MenuPlacement::default(),
-            save: [
-                text(&labels.save_replay),
-                text(&labels.replay_saved),
-                text(&labels.replay_unavailable),
-            ],
-        };
-        view.lay_out_texts(1.0, &MenuPlacement::default());
-        view
+        }
     }
 
     /// A draw-side reservation for every possible menu text and icon, including metadata.
     pub fn max_glyphs(&self) -> usize {
-        self.slam.max_glyphs() + self.save.iter().map(|(text, _)| text.len()).sum::<usize>()
+        self.slam.max_glyphs()
     }
 
     /// How far SLAM's menu has gone after the player left the play, 0 to 1: each of its parts
@@ -1275,26 +1182,9 @@ impl MenuView {
         self.slam.set_song_details(text);
     }
 
-    /// Lays out the texts that do not change at interface scale `scale`, each part's at its
-    /// placement's text scale.
-    fn lay_out_texts(&mut self, scale: f32, placement: &MenuPlacement) {
-        let size = |part: &SlotPlacement, size: f32| size * scale * text_scale(part);
-        let save = TextStyle::new(self.ui, BOLD, size(&placement.save, SAVE_TEXT_SIZE));
-        for (text, layout) in &mut self.save {
-            self.context
-                .layout_into(&self.registry, text, &save, layout);
-        }
-    }
-
     /// Asks `glyphs` for every glyph the menus show. Returns how many are not ready yet.
     pub fn request_glyphs(&self, glyphs: &mut GlyphCache) -> usize {
         self.slam.request_glyphs(glyphs)
-            + self
-                .save
-                .iter()
-                .flat_map(|(_, layout)| layout.glyphs())
-                .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), slam_text::Glyph::Pending))
-                .count()
     }
 
     /// Lays out what changed for `menu` on a window of `width` × `height` pixels.
@@ -1303,12 +1193,7 @@ impl MenuView {
         if menu.style == MenuStyle::Slam {
             self.slam.update(width, height, menu);
         }
-        let scale = MenuLayout::scale(width, height, menu.ui_scale);
-        if self.frame != [width, height, menu.ui_scale] || self.placement != menu.placement {
-            self.frame = [width, height, menu.ui_scale];
-            self.placement = menu.placement;
-            self.lay_out_texts(scale, &menu.placement);
-        }
+        self.frame = [width, height, menu.ui_scale];
     }
 
     /// Writes the menu's shapes at engine time `now_ns`, tinting `white`, in the menu's
@@ -1336,9 +1221,6 @@ impl MenuView {
                 push_stable(batch, menu, now_ns, white, alpha, pause, &layout);
             }
         }
-        if menu.kind == MenuKind::Fail && menu.style == MenuStyle::Stable {
-            push_save_button(batch, menu, white, alpha, &layout, width, height);
-        }
     }
 
     /// Writes the menu's text at engine time `now_ns` into a batch drawn with the MSDF
@@ -1350,44 +1232,20 @@ impl MenuView {
         now_ns: u64,
         glyphs: &mut GlyphCache,
     ) -> TextStats {
-        let mut stats = TextStats::default();
         let alpha = menu.alpha.value_at(now_ns);
-        if alpha <= 0.0 {
-            return stats;
+        // Stable's images carry their own words.
+        if alpha <= 0.0 || menu.style != MenuStyle::Slam {
+            return TextStats::default();
         }
         let [width, height, _] = self.frame;
-        if menu.style == MenuStyle::Slam {
-            return self.slam.push_text(
-                batch,
-                menu,
-                now_ns,
-                glyphs,
-                alpha,
-                &MenuLayout::of(width, height, menu),
-            );
-        }
-        // Stable's images carry their own words; only the save button is ours.
-        let layout = MenuLayout::of(width, height, menu);
-        let save_alpha = part_alpha(&layout.placement.save, alpha);
-        if menu.kind == MenuKind::Fail && save_alpha > 0.0 {
-            let label = &self.save[menu.replay_save.index()].1;
-            let ([x, y], [w, h]) = layout.save_button(width);
-            // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/UserInterface/OsuAnimatedButton.cs (DimColour)
-            let colour = match menu.replay_save {
-                ReplaySave::Unavailable => GRAY9,
-                ReplaySave::Available | ReplaySave::Saved => Color::WHITE,
-            };
-            let at = [
-                x + (w - label.width()) / 2.0,
-                y + (h - label.height()) / 2.0,
-            ];
-            let colour = Color {
-                a: save_alpha,
-                ..colour
-            };
-            stats = push_layout(batch, label, at, colour, glyphs);
-        }
-        stats
+        self.slam.push_text(
+            batch,
+            menu,
+            now_ns,
+            glyphs,
+            alpha,
+            &MenuLayout::of(width, height, menu),
+        )
     }
 }
 
@@ -1468,70 +1326,6 @@ fn push_stable(
             ..Color::WHITE
         };
         batch.push(&sprite);
-    }
-}
-
-/// The fail menu's footer and its button that saves the replay, in stable's style.
-fn push_save_button(
-    batch: &mut ShapeBatch,
-    menu: &MenuSnapshot,
-    white: AtlasRegion,
-    alpha: f32,
-    layout: &MenuLayout,
-    width: f32,
-    height: f32,
-) {
-    let alpha = part_alpha(&layout.placement.save, alpha);
-    if alpha <= 0.0 {
-        return;
-    }
-    let theme = Theme::new(menu.scheme, 1.0);
-    let look = Look::Round;
-    let footer = slam_ui::menu::Rect {
-        x: 0.0,
-        y: layout.footer_top,
-        width,
-        height: height - layout.footer_top,
-    };
-    draw(
-        batch,
-        white,
-        &footer,
-        Color {
-            a: alpha,
-            ..FOOTER_COLOUR
-        },
-        Look::Plain,
-        &theme,
-        layout.scale,
-    );
-    // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Graphics/UserInterface/DownloadButton.cs (updateState)
-    let ([x, y], [w, h]) = layout.save_button(width);
-    let rect = slam_ui::menu::Rect {
-        x,
-        y,
-        width: w,
-        height: h,
-    };
-    let colour = match menu.replay_save {
-        ReplaySave::Saved => GREEN,
-        ReplaySave::Available | ReplaySave::Unavailable => GRAY4,
-    };
-    draw(
-        batch,
-        white,
-        &rect,
-        Color { a: alpha, ..colour },
-        look,
-        &theme,
-        layout.scale,
-    );
-    if menu.save_hovered && menu.replay_save == ReplaySave::Available {
-        let hover = Color {
-            a: SAVE_HOVER_ALPHA * alpha,
-            ..Color::WHITE
-        };
-        draw(batch, white, &rect, hover, look, &theme, layout.scale);
     }
 }
 
@@ -1832,11 +1626,11 @@ pub(crate) mod tests {
             MenuLayout::new(4000.0, 768.0, MenuKind::Fail, 1.25).scale,
             1.25
         );
-        // The fail menu's footer takes its place below the information.
+        // The fail menu has no footer (ADR-0310): its two buttons share the whole height.
         let fail = MenuLayout::new(2048.0, 1536.0, MenuKind::Fail, 1.0);
         let fail_block = (2.0 * 80.0 + 2.0) * 2.0;
         let (fail_top, _) = fail.button(0);
-        assert_eq!(fail_top[1], (1536.0 - fail_block - 100.0) / 2.0);
+        assert_eq!(fail_top[1], (1536.0 - fail_block) / 2.0);
         assert_eq!(fail.info_y, fail_top[1] + fail_block + fail_top[1] / 2.0);
         assert_eq!(layout.button_at(Vec2::new(99.0, top + 1.0), 3), None);
         assert_eq!(layout.button_at(Vec2::new(100.0, top), 3), Some(0));
@@ -1848,19 +1642,16 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_save_button_is_centred_in_the_footer() {
-        let fail = MenuLayout::new(2048.0, 1536.0, MenuKind::Fail, 1.0);
-        assert_eq!(fail.footer_top, 1536.0 - 100.0);
-        let ([x, y], [w, h]) = fail.save_button(2048.0);
+    fn stables_fail_menu_has_no_save_button() {
+        // Where lazer's footer was, a click does nothing (ADR-0310); F1 still saves.
+        let mut menu = plain();
+        menu.show(MenuKind::Fail, info(), 0, SIZE);
+        move_to(&mut menu, [SIZE[0] / 2.0, SIZE[1] - 10.0], 1);
+        assert_eq!(mouse(&mut menu, button(true), 2), (None, false));
+        assert_eq!(mouse(&mut menu, button(false), 3), (None, false));
         assert_eq!(
-            [x, y, w, h],
-            [(2048.0 - 600.0) / 2.0, 1436.0 + 20.0, 600.0, 60.0]
-        );
-        assert!(fail.over_save_button(Vec2::new(x, y), 2048.0));
-        assert!(!fail.over_save_button(Vec2::new(x - 1.0, y), 2048.0));
-        assert_eq!(
-            MenuLayout::new(1024.0, 768.0, MenuKind::Pause, 1.0).footer_top,
-            768.0
+            key(&mut menu, MenuKey::SaveReplay, 4),
+            (Some(MenuButton::SaveReplay), true)
         );
     }
 
@@ -2136,14 +1927,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn hidden_buttons_and_save_button_take_no_clicks() {
+    fn hidden_buttons_take_no_clicks() {
         let hidden = SlotPlacement {
             visible: false,
             ..SlotPlacement::default()
         };
         let placement = MenuPlacement {
             buttons: hidden,
-            save: hidden,
             ..MenuPlacement::default()
         };
         let menu = snapshot(MenuKind::Fail, MenuStyle::Stable, placement);
@@ -2153,8 +1943,6 @@ pub(crate) mod tests {
             layout.button_at(Vec2::new(x + w / 2.0, y + h / 2.0), 2),
             None
         );
-        let ([x, y], _) = layout.save_button(SIZE[0]);
-        assert!(!layout.over_save_button(Vec2::new(x + 1.0, y + 1.0), SIZE[0]));
         let mut gameplay = plain();
         gameplay.set_placement(placement);
         gameplay.show(MenuKind::Fail, info(), 0, SIZE);
@@ -2167,7 +1955,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_layout_moves_the_save_button() {
+    fn the_layout_moves_the_save_row() {
         let placement = MenuPlacement {
             save: SlotPlacement {
                 anchor: Anchor::TopCentre,
@@ -2177,37 +1965,15 @@ pub(crate) mod tests {
             },
             ..MenuPlacement::default()
         };
-        let menu = snapshot(MenuKind::Fail, MenuStyle::Stable, MenuPlacement::default());
+        let menu = snapshot(MenuKind::Fail, MenuStyle::Slam, MenuPlacement::default());
         let styled = MenuLayout::of(SIZE[0], SIZE[1], &menu);
         let placed = MenuLayout::of(SIZE[0], SIZE[1], &MenuSnapshot { placement, ..menu });
-        let ([x0, y0], [w0, h0]) = styled.save_button(SIZE[0]);
-        let ([x, y], [w, h]) = placed.save_button(SIZE[0]);
+        let ([x0, y0], [w0, h0]) = styled.save_button();
+        let ([x, y], [w, h]) = placed.save_button();
         assert_eq!([w, h], [2.0 * w0, 2.0 * h0]);
         assert_eq!([x, y + h], [x0 - w0 / 2.0, y0], "it now stands on the slot");
-        assert!(placed.over_save_button(Vec2::new(x + 1.0, y + 1.0), SIZE[0]));
-    }
-
-    #[test]
-    fn the_save_button_s_text_follows_its_place_and_the_window() {
-        let mut view = MenuView::new(Arc::new(FontRegistry::with_builtin()), &labels());
-        let mut menu = plain();
-        menu.show(MenuKind::Fail, info(), 0, SIZE);
-        let mut height = |menu: &GameplayMenu, size: [f32; 2]| {
-            view.update(size[0], size[1], &menu.snapshot());
-            view.save[0].1.height()
-        };
-        let usual = height(&menu, SIZE);
-        let large = height(&menu, [2.0 * SIZE[0], 2.0 * SIZE[1]]);
-        assert!((large / usual - 2.0).abs() < 0.05, "{usual} {large}");
-        assert_eq!(height(&menu, SIZE), usual);
-        menu.set_placement(MenuPlacement {
-            save: SlotPlacement {
-                scale: [1.0, 2.0],
-                ..SlotPlacement::default()
-            },
-            ..MenuPlacement::default()
-        });
-        assert!((height(&menu, SIZE) / usual - 2.0).abs() < 0.05);
+        assert_eq!(placed.button(2), placed.save_button());
+        assert_eq!(placed.button_at(Vec2::new(x + 1.0, y + 1.0), 3), Some(2));
     }
 
     #[test]

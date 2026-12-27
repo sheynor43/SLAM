@@ -5220,22 +5220,22 @@ fn the_fail_menu_saves_the_failed_replay_once() {
     assert!(d.session.take_finished_attempt().is_some());
 }
 
+/// Stable's fail menu has no save button (ADR-0310): a click where lazer's footer was
+/// saves nothing, F1 still saves.
 #[test]
-fn the_save_button_is_clicked_in_the_fail_menus_footer() {
+fn stables_fail_menu_saves_only_with_f1() {
     let map = beatmap();
     let mut d = Driver::new(&map, ModSet::default());
     d.run_until(10_000, |s| s.state == PlayState::Failed);
     let [width, height] = layout().window_size();
-    let ([x, y], [w, h]) = menu_layout(width, height, MenuKind::Fail).save_button(width);
     let over = press(
         d.now,
         InputKind::MouseMove {
-            x: x + w / 2.0,
-            y: y + h / 2.0,
+            x: width / 2.0,
+            y: height - 10.0,
         },
     );
     d.tick(&[over]);
-    assert!(d.snapshot.menu.save_hovered);
     let left = |d: &Driver, down| {
         press(
             d.now,
@@ -5247,14 +5247,12 @@ fn the_save_button_is_clicked_in_the_fail_menus_footer() {
     };
     let (down, up) = (left(&d, true), left(&d, false));
     d.tick(&[down, up]);
-    assert_eq!(d.snapshot.menu.replay_save, ReplaySave::Saved);
     assert_eq!(d.state(), PlayState::Failed);
-    assert!(d.session.take_finished_attempt().is_some());
-    // The disabled button takes a click without saving or retrying.
-    let (down, up) = (left(&d, true), left(&d, false));
-    d.tick(&[down, up]);
-    assert_eq!(d.state(), PlayState::Failed);
+    assert_eq!(d.snapshot.menu.replay_save, ReplaySave::Available);
     assert!(d.session.take_finished_attempt().is_none());
+    d.tap(F1);
+    assert_eq!(d.snapshot.menu.replay_save, ReplaySave::Saved);
+    assert!(d.session.take_finished_attempt().is_some());
 }
 
 #[test]
@@ -5281,35 +5279,6 @@ fn a_fail_cut_short_by_back_can_be_saved() {
     d.tap(F1);
     assert_eq!(d.snapshot.menu.replay_save, ReplaySave::Saved);
     assert!(d.session.take_finished_attempt().is_some());
-}
-
-#[test]
-fn a_press_on_the_save_button_released_elsewhere_saves_nothing() {
-    let map = beatmap();
-    let mut d = Driver::new(&map, ModSet::default());
-    d.run_until(10_000, |s| s.state == PlayState::Failed);
-    let [width, height] = layout().window_size();
-    let ([x, y], [w, h]) = menu_layout(width, height, MenuKind::Fail).save_button(width);
-    let at = |d: &Driver, x: f32| press(d.now, InputKind::MouseMove { x, y: y + h / 2.0 });
-    let left = |d: &Driver, down| {
-        press(
-            d.now,
-            InputKind::MouseButton {
-                button: MouseButton::Left,
-                down,
-            },
-        )
-    };
-    let events = [
-        at(&d, x + w / 2.0),
-        left(&d, true),
-        at(&d, x - 10.0),
-        left(&d, false),
-    ];
-    d.tick(&events);
-    assert_eq!(d.snapshot.menu.replay_save, ReplaySave::Available);
-    assert!(!d.snapshot.menu.save_hovered);
-    assert!(d.session.take_finished_attempt().is_none());
 }
 
 #[test]
