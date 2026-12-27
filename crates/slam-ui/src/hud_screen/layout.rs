@@ -546,14 +546,24 @@ impl ScreenLayout {
             240.0 * s,
         ));
         texts.activate = Some(single(ts, &l.activate, face(text(14.5) * s, 600)));
-        let label_w = texts.skin_label.as_ref().map_or(0.0, |t| t.layout.width());
         let activate_w = texts.activate.as_ref().map_or(0.0, |t| t.layout.width()) + 28.0 * s;
         let inner_w = (right_w - 2.0 * pad).max(0.0);
-        let skin_w = (inner_w - label_w - activate_w - 2.0 * pad)
-            .min(SKIN_W * s)
-            .max(SKIN_W_MIN * s);
+        // The results layouts offer no skin to show them with: "Make active" starts the row.
+        let (label_w, skin_w) = if results {
+            (0.0, 0.0)
+        } else {
+            let label_w = texts.skin_label.as_ref().map_or(0.0, |t| t.layout.width());
+            let skin_w = (inner_w - label_w - activate_w - 2.0 * pad)
+                .min(SKIN_W * s)
+                .max(SKIN_W_MIN * s);
+            (label_w, skin_w)
+        };
         let skin_x = right_x + pad + label_w + pad;
-        let activate_x = skin_x + skin_w + pad;
+        let activate_x = if results {
+            right_x + pad
+        } else {
+            skin_x + skin_w + pad
+        };
         let beside_w = right_x + right_w - pad - (activate_x + activate_w + pad);
         let note_below = beside_w < NOTE_BESIDE_MIN * s;
         let note_w = if note_below { inner_w } else { beside_w };

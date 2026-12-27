@@ -264,6 +264,21 @@ fn lerp_shape_vertex(a: &ShapeVertex, b: &ShapeVertex, t: f32) -> ShapeVertex {
     }
 }
 
+/// [`lerp_shape_vertex`] without the clamp: a point on the line through `a` and `b`.
+fn extend_shape_vertex(a: &ShapeVertex, b: &ShapeVertex, t: f32) -> ShapeVertex {
+    let mix = |x: f32, y: f32| x + (y - x) * t;
+    ShapeVertex {
+        position: [
+            mix(a.position[0], b.position[0]),
+            mix(a.position[1], b.position[1]),
+        ],
+        colour: std::array::from_fn(|i| mix(a.colour[i], b.colour[i])),
+        uv: [mix(a.uv[0], b.uv[0]), mix(a.uv[1], b.uv[1])],
+        local: [mix(a.local[0], b.local[0]), mix(a.local[1], b.local[1])],
+        ..*a
+    }
+}
+
 /// A frame's interface quads in draw order: shapes and plain sprites. Reuse it across
 /// frames with [`ShapeBatch::clear`].
 #[derive(Debug, Default)]
@@ -384,20 +399,54 @@ impl ShapeBatch {
     /// [`clip_y_from`](Self::clip_y_from) for the band `left..right`: the upright quads from
     /// the `first`-th on are cut to it along their horizontal edges, for the parts of a
     /// panel that slide sideways under its plate. Translations and uniform scales made
-    /// before the call are fine (they keep a quad upright); turns are not. A skewed or turned
-    /// quad that is not wholly inside the band collapses, as does everything for an empty or
-    /// NaN band.
+    /// before the call are fine (they keep a quad upright); turns are not. A quad skewed
+    /// along x is first stood upright over its bounding box (its pixels outside the shape
+    /// stay clear), then cut. A turned quad that is not wholly inside the band collapses, as
+    /// does everything for an empty or NaN band.
     pub fn clip_x_from(&mut self, first: usize, left: f32, right: f32) {
         let valid = left <= right;
         for quad in self.vertices.as_chunks_mut::<4>().0.iter_mut().skip(first) {
-            let (x0, x1) = (quad[0].position[0], quad[1].position[0]);
-            let upright = quad[3].position[0] == x0 && quad[2].position[0] == x1;
             let (low, high) = quad.iter().fold((f32::MAX, f32::MIN), |(low, high), v| {
                 (low.min(v.position[0]), high.max(v.position[0]))
             });
             if valid && low >= left && high <= right {
                 continue;
             }
+            let level = quad[0].position[1] == quad[1].position[1]
+                && quad[3].position[1] == quad[2].position[1];
+            let (top_span, bottom_span) = (
+                quad[1].position[0] - quad[0].position[0],
+                quad[2].position[0] - quad[3].position[0],
+            );
+            let skewed = quad[3].position[0] != quad[0].position[0]
+                || quad[2].position[0] != quad[1].position[0];
+            if valid && level && skewed && top_span != 0.0 && bottom_span != 0.0 {
+                // The shape's attributes are affine in the position: carried along each
+                // horizontal edge to the box's sides, they still describe it.
+                let (top_left, top_right, bottom_right, bottom_left) =
+                    (quad[0], quad[1], quad[2], quad[3]);
+                let along = |a: &ShapeVertex, span: f32, x: f32| (x - a.position[0]) / span;
+                quad[0] =
+                    extend_shape_vertex(&top_left, &top_right, along(&top_left, top_span, low));
+                quad[1] =
+                    extend_shape_vertex(&top_left, &top_right, along(&top_left, top_span, high));
+                quad[3] = extend_shape_vertex(
+                    &bottom_left,
+                    &bottom_right,
+                    along(&bottom_left, bottom_span, low),
+                );
+                quad[2] = extend_shape_vertex(
+                    &bottom_left,
+                    &bottom_right,
+                    along(&bottom_left, bottom_span, high),
+                );
+                // Exactly on the box's sides, whatever the rounding.
+                for (corner, x) in quad.iter_mut().zip([low, high, high, low]) {
+                    corner.position[0] = x;
+                }
+            }
+            let (x0, x1) = (quad[0].position[0], quad[1].position[0]);
+            let upright = quad[3].position[0] == x0 && quad[2].position[0] == x1;
             if !valid || !upright || x1 == x0 || high <= left || low >= right {
                 let at = quad[0].position;
                 for corner in quad.iter_mut() {
@@ -1182,15 +1231,36 @@ mod tests {
             assert!((a.position[1] - b.position[1]).abs() < 1e-4);
         }
         assert!((a[0].position[0] - 30.0).abs() < 1e-4 && (a[0].position[1] - 10.0).abs() < 1e-4);
-        // A skewed shape crossing the band's edge collapses; a NaN band drops everything.
+        // A skewed shape crossing the band's edge stands upright over its box and is cut
+        // there, its own coordinates carried on: what it draws is the same shape, cut.
         let mut batch = ShapeBatch::with_capacity(2);
         batch.push_shape(&Shape {
             skew: 0.2,
             ..square
         });
+        let skewed: Vec<ShapeVertex> = batch.vertices().to_vec();
         batch.clip_x_from(0, 30.0, 1000.0);
-        let q = batch.vertices();
-        assert!(q.iter().all(|v| v.position == q[0].position));
+        let q = batch.vertices().to_vec();
+        // `local` as the skewed quad maps it: affine in the position, from three corners.
+        let (o, u, w) = (skewed[0], skewed[1], skewed[3]);
+        let local_at = |p: [f32; 2]| {
+            let (ux, uy) = (u.position[0] - o.position[0], u.position[1] - o.position[1]);
+            let (wx, wy) = (w.position[0] - o.position[0], w.position[1] - o.position[1]);
+            let (px, py) = (p[0] - o.position[0], p[1] - o.position[1]);
+            let det = ux * wy - uy * wx;
+            let a = (px * wy - py * wx) / det;
+            let b = (ux * py - uy * px) / det;
+            std::array::from_fn::<f32, 2, _>(|i| {
+                o.local[i] + a * (u.local[i] - o.local[i]) + b * (w.local[i] - o.local[i])
+            })
+        };
+        assert_eq!(q[0].position[0], q[3].position[0], "upright");
+        assert!((q[0].position[0] - 30.0).abs() < 1e-4);
+        for v in &q {
+            assert!(v.position[0] >= 30.0 - 1e-4);
+            let want = local_at(v.position);
+            assert!(close(v.local, want), "{:?} {:?}", v.local, want);
+        }
         batch.push_shape(&square);
         batch.clip_x_from(0, f32::NAN, 1000.0);
         assert!(

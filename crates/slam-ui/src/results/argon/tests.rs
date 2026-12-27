@@ -58,8 +58,14 @@ fn the_panels_are_where_and_as_big_as_lazer_has_them() {
         let far = p.map.apply([w, h]);
         (corner, [far[0] - corner[0], far[1] - corner[1]], p.card)
     };
+    // Under lazer's toolbar, 40 of its pixels high.
+    assert!(layout.lazer);
+    let top = TOOLBAR * px;
     let (at, size, card) = window(Part::Argon(ArgonPanel::Beatmap));
-    assert!(close(at[0], -7.0 * px) && close(at[1], -7.0 * px), "{at:?}");
+    assert!(
+        close(at[0], -7.0 * px) && close(at[1], top - 7.0 * px),
+        "{at:?}"
+    );
     assert!(
         close(size[0], 560.0 * px) && close(size[1], 150.0 * px),
         "{size:?}"
@@ -67,22 +73,37 @@ fn the_panels_are_where_and_as_big_as_lazer_has_them() {
     assert!(!card, "the panels draw their own fills");
     let (at, _, _) = window(Part::Argon(ArgonPanel::Statistics));
     assert!(
-        close(at[0], 20.0 * px) && close(at[1], 354.0 * px),
+        close(at[0], 20.0 * px) && close(at[1], top + 354.0 * px),
         "{at:?}"
     );
-    // The rank hangs off the right edge's middle, half the footer above it.
+    // The rank hangs off the right edge's middle under the toolbar, half the footer above
+    // it.
     let (at, size, _) = window(Part::Argon(ArgonPanel::Rank));
     assert!(close(at[0] + size[0], 1920.0), "{at:?} {size:?}");
+    let middle = top + (1080.0 - top) / 2.0;
     assert!(
-        close(at[1] + size[1] / 2.0, 540.0 - 25.0 * px),
+        close(at[1] + size[1] / 2.0, middle - 25.0 * px),
         "{at:?} {size:?}"
     );
-    // The footer is SLAM's bar along the bottom.
+    // The footer is the bar along the bottom.
     let (at, size, _) = window(Part::Footer);
     assert!(
         close(at[1] + size[1], 1080.0) && close(size[0], 1920.0),
         "{at:?} {size:?}"
     );
+    // SLAM's own sections keep the whole window.
+    let slam = crate::results::parts::builtin_section(1920.0, 1080.0, &theme);
+    assert!(!BoardLayout::from_section(&slam, 1920.0, 1080.0, &theme).lazer);
+}
+
+#[test]
+fn slams_bar_stands_on_the_bottom_of_a_window_of_another_shape() {
+    let theme = Theme::default();
+    let slam = crate::results::parts::builtin_section(1920.0, 1080.0, &theme);
+    let layout = BoardLayout::from_section(&slam, 1920.0, 1200.0, &theme);
+    let p = layout.find(Part::Footer).unwrap();
+    let bottom = p.map.apply([0.0, p.size[1]])[1];
+    assert!(close(bottom, 1200.0), "{bottom}");
 }
 
 #[test]

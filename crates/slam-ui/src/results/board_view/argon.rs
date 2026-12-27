@@ -1,7 +1,8 @@
-//! lazer's Argon panels in SLAM's look (ADR-0307): the rank in its graded rings, the
-//! beatmap, the player, the total score and the statistics grid. Each draws in its own
-//! pixels, its box's top-left corner at (0, 0), measured in lazer's pixels of a screen 768
-//! high. The panels lean as lazer's do, in the theme's fills and colours.
+//! lazer's Argon panels (ADR-0307, ADR-0311): the rank in its graded rings, the beatmap,
+//! the player, the total score and the statistics grid. Each draws in its own pixels, its
+//! box's top-left corner at (0, 0), measured in lazer's pixels of a screen 768 high. They
+//! are drawn as lazer draws them, in its colours, leans and outlines; only the font is
+//! SLAM's (lazer's Torus is not ours to ship).
 // Laid out after osu!lazer 2026.1223.1-lazer: osu.Game/Screens/RankingV2/Argon/
 // {ArgonScoreRankDisplay,GradedCirclesV2,ArgonBeatmapInfoPanel,ArgonPlayerInfoPanel,
 // ArgonTotalScorePanel,ArgonScoreStatisticsGrid}.cs
@@ -9,12 +10,13 @@
 use std::fmt::Write as _;
 
 use slam_render::Color;
+use slam_render::shape::Gradient;
 
 use super::{BoardLabels, BoardView, face, line, lines, set};
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter};
 use crate::results::argon::{ArgonPanel, CORNER_RADIUS, SHEAR};
-use crate::results::board::{self, Entrance, ResultsDetail, ResultsHeader};
+use crate::results::board::{Entrance, ResultsDetail, ResultsHeader};
 use crate::results::pen::{Pen, fill_template};
 use crate::results::{MAX_MODS, Rank, ResultsData, StatKind, write_accuracy, write_grouped};
 use crate::theme::{Theme, faded};
@@ -83,6 +85,7 @@ pub(super) struct ArgonLines {
     is_best: bool,
     perfect: Line,
     rank: Line,
+    mods_caption: Line,
     top: [Cell; 3],
     basic: [Cell; 4],
     extra: [Cell; 5],
@@ -109,6 +112,7 @@ impl ArgonLines {
             is_best: false,
             perfect: line(),
             rank: line(),
+            mods_caption: line(),
             top: std::array::from_fn(|_| Cell::new()),
             basic: std::array::from_fn(|_| Cell::new()),
             extra: std::array::from_fn(|_| Cell::new()),
@@ -134,6 +138,7 @@ impl ArgonLines {
             &self.best,
             &self.perfect,
             &self.rank,
+            &self.mods_caption,
         ]
         .into_iter()
         .chain(self.top.iter().flat_map(Cell::lines))
@@ -159,6 +164,7 @@ impl ArgonLines {
             crate::song_select::push_stars(&mut self.stars.text, stars);
         }
         set(&mut self.version, &header.version);
+        set(&mut self.mods_caption, &l.argon_mods.to_uppercase());
         if header.mapper.is_empty() {
             self.mapped.text.clear();
         } else {
@@ -179,8 +185,8 @@ impl ArgonLines {
         // Accuracy, combo and pp.
         let captions = [
             l.accuracy.to_uppercase(),
-            l.argon_combo.to_uppercase(),
-            "PP".to_owned(),
+            l.max_combo.to_uppercase(),
+            l.performance.to_uppercase(),
         ];
         for (cell, caption) in self.top.iter_mut().zip(&captions) {
             set(&mut cell.caption, caption);
@@ -189,6 +195,7 @@ impl ArgonLines {
         }
         let _ = write_accuracy(&mut self.top[0].value.text, data.accuracy);
         let _ = write_grouped(&mut self.top[1].value.text, i64::from(data.combo));
+        self.top[1].max.text.push_str("/ ");
         let _ = write_grouped(&mut self.top[1].max.text, i64::from(data.max_combo));
         self.top[1].max.text.push('x');
         match detail.and_then(|d| d.performance) {
@@ -225,7 +232,7 @@ impl ArgonLines {
             let _ = write_grouped(&mut cell.value.text, i64::from(stat.value));
             cell.max.text.clear();
             if stat.maximum > 0 {
-                cell.max.text.push('/');
+                cell.max.text.push_str("/ ");
                 let _ = write_grouped(&mut cell.max.text, i64::from(stat.maximum));
             }
             self.extra_count += 1;
@@ -238,31 +245,39 @@ impl ArgonLines {
         self.mod_kinds = header.mod_kinds;
     }
 
-    /// Lays every line out at `s` window pixels per mockup pixel.
+    /// Lays every line out at `s` window pixels per mockup pixel, at lazer's sizes.
     pub(super) fn lay_out(&mut self, ts: &mut Typesetter, s: f32, theme: &Theme) {
         let a = s * MOCKUP_PER_LAZER;
         let regular = theme.font_weight;
         let f = |size: f32, weight: u16| face(size * a, weight);
-        ts.lay_out_ellipsis(&mut self.title, f(30.0, 700), 500.0 * a, 1);
-        ts.lay_out_ellipsis(&mut self.artist, f(20.0, 600), 500.0 * a, 1);
-        ts.lay_out_face(&mut self.stars, f(15.0, 800));
-        ts.lay_out_ellipsis(&mut self.version, f(15.0, 600), 220.0 * a, 1);
-        ts.lay_out_ellipsis(&mut self.mapped, f(14.0, regular), 200.0 * a, 1);
-        ts.lay_out_ellipsis(&mut self.player, f(22.0, 600), 380.0 * a, 1);
-        ts.lay_out_ellipsis(&mut self.achieved, f(15.0, regular), 380.0 * a, 1);
-        ts.lay_out_face(&mut self.initial, f(26.0, 800));
-        ts.lay_out_face(&mut self.best, f(13.0, 800));
+        ts.lay_out_ellipsis(&mut self.title, f(36.0, 700), 520.0 * a, 1);
+        ts.lay_out_ellipsis(&mut self.artist, f(24.0, 600), 520.0 * a, 1);
+        ts.lay_out_face(&mut self.stars, f(15.0, 700));
+        ts.lay_out_ellipsis(&mut self.version, f(22.0, 600), 250.0 * a, 1);
+        ts.lay_out_ellipsis(&mut self.mapped, f(18.0, regular), 200.0 * a, 1);
+        ts.lay_out_ellipsis(&mut self.player, f(24.0, 600), 300.0 * a, 1);
+        ts.lay_out_ellipsis(&mut self.achieved, f(20.0, regular), 300.0 * a, 1);
+        ts.lay_out_face(&mut self.initial, f(28.0, 800));
+        ts.lay_out_face(&mut self.best, f(15.0, 800));
         ts.lay_out_face(&mut self.perfect, f(13.0, 800));
-        ts.lay_out_face(&mut self.rank, f(200.0, 800));
+        ts.lay_out_face(&mut self.rank, f(330.0, 800));
+        ts.lay_out_face(&mut self.mods_caption, f(13.0, 700));
         // A cell's caption is 12 under its value's size (lazer's `StatisticsCell`).
-        let sizes = [(36.0, 20.0), (32.0, 20.0), (28.0, 16.0)];
-        for (cells, (value, max)) in [&mut self.top[..], &mut self.basic, &mut self.extra]
+        // The room a caption has in the narrowest cell of its row; a longer one is set
+        // smaller to fit, as a long translation would otherwise run out of its cell.
+        let sizes = [(36.0, 20.0, 160.0), (32.0, 20.0, 115.0), (28.0, 16.0, 95.0)];
+        for (cells, (value, max, room)) in [&mut self.top[..], &mut self.basic, &mut self.extra]
             .into_iter()
             .zip(sizes)
         {
             for cell in cells {
                 ts.lay_out_face(&mut cell.caption, f(value - 12.0, 700));
-                ts.lay_out_face(&mut cell.value, f(value, 500));
+                let wide = cell.caption.layout.width();
+                if wide > room * a {
+                    let size = (value - 12.0) * room * a / wide;
+                    ts.lay_out_face(&mut cell.caption, f(size, 700));
+                }
+                ts.lay_out_face(&mut cell.value, f(value, regular));
                 ts.lay_out_face(&mut cell.max, f(max, regular));
             }
         }
@@ -279,17 +294,81 @@ impl ArgonLines {
             (data.score as f64 * f64::from(fill)).round() as i64,
         );
         let a = s * MOCKUP_PER_LAZER;
-        ts.lay_out_face(&mut self.score, face(84.0 * a, 300));
+        // lazer's Torus Light at 120.
+        ts.lay_out_face(&mut self.score, face(120.0 * a, 300));
     }
 }
 
-/// `a` passed `k` of the way to `b`.
-fn mix(a: Color, b: Color, k: f32) -> Color {
-    Color {
-        r: a.r + (b.r - a.r) * k,
-        g: a.g + (b.g - a.g) * k,
-        b: a.b + (b.b - a.b) * k,
-        a: a.a + (b.a - a.a) * k,
+/// lazer's colours of its results panels: `OverlayColourProvider`'s backgrounds and text,
+/// the score's gradient and the tags'.
+// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Overlays/OverlayColourProvider.cs,
+// osu.Game/Screens/RankingV2/Argon/ArgonTotalScorePanel.cs, osu.Game/Graphics/OsuColour.cs
+pub(super) mod colours {
+    use slam_render::Color;
+
+    const fn hex(rgb: u32) -> Color {
+        Color::rgb(
+            ((rgb >> 16) & 0xff) as f32 / 255.0,
+            ((rgb >> 8) & 0xff) as f32 / 255.0,
+            (rgb & 0xff) as f32 / 255.0,
+        )
+    }
+
+    pub const BACKGROUND3: Color = hex(0x394246);
+    pub const BACKGROUND4: Color = hex(0x2e3538);
+    pub const BACKGROUND5: Color = hex(0x22282a);
+    pub const CONTENT1: Color = hex(0xebf3f7);
+    pub const CONTENT2: Color = hex(0xdbe9f0);
+    /// The score's and the values' gradient, white at the top to this at the bottom.
+    pub const TEXT_BOTTOM: Color = hex(0xb2e5fe);
+    pub const BEST_TOP: Color = hex(0xffe7a8);
+    pub const BEST_BOTTOM: Color = hex(0xffb800);
+    pub const PERFECT_LEFT: Color = hex(0x00ffaa);
+    pub const PERFECT_RIGHT: Color = hex(0x7cf6ff);
+    pub const GREAT: Color = hex(0x66ccff);
+    pub const OK: Color = hex(0xb3d944);
+    pub const MEH: Color = hex(0xffcc22);
+    pub const MISS: Color = hex(0xff6666);
+    pub const BACK: Color = hex(0xd8329a);
+    pub const RETRY: Color = hex(0x2299bb);
+    pub const REPLAY: Color = hex(0x88b300);
+
+    /// The graded rings' colour of a rank (`OsuColour.ForRank`).
+    pub fn ring(rank: crate::results::Rank) -> Color {
+        use crate::results::Rank;
+        match rank {
+            Rank::X | Rank::XH => hex(0xde31ae),
+            Rank::S | Rank::SH => hex(0x02b5c3),
+            Rank::A => hex(0x88da20),
+            Rank::B => hex(0xe3b130),
+            Rank::C => hex(0xff8e5d),
+            Rank::D | Rank::F => hex(0xff5a5a),
+        }
+    }
+
+    /// The rank's own colour, of its letter and its card's glow (`OsuColour.ForRankClassic`).
+    pub fn classic(rank: crate::results::Rank) -> Color {
+        use crate::results::Rank;
+        match rank {
+            Rank::XH => hex(0xb6b6b6),
+            Rank::X => hex(0xffac12),
+            Rank::SH => hex(0x848484),
+            Rank::S => hex(0xff7930),
+            Rank::A => hex(0x66d80c),
+            Rank::B => hex(0x0367ee),
+            Rank::C => hex(0xff8e5d),
+            Rank::D | Rank::F => hex(0xff5a5a),
+        }
+    }
+
+    /// The values' gradient taken at its middle, for a text in one colour.
+    pub fn text() -> Color {
+        Color {
+            r: (1.0 + TEXT_BOTTOM.r) / 2.0,
+            g: (1.0 + TEXT_BOTTOM.g) / 2.0,
+            b: (1.0 + TEXT_BOTTOM.b) / 2.0,
+            a: 1.0,
+        }
     }
 }
 
@@ -298,6 +377,9 @@ fn mix(a: Color, b: Color, k: f32) -> Color {
 fn lean(y: f32, height: f32) -> f32 {
     (height / 2.0 - y) * SHEAR
 }
+
+/// lazer's corner radius in the pen's reference units.
+const RADIUS: f32 = CORNER_RADIUS * MOCKUP_PER_LAZER;
 
 impl BoardView {
     /// Draws `panel` in its box `r` (own pixels).
@@ -310,6 +392,21 @@ impl BoardView {
         entrance: &Entrance,
     ) {
         let a = pen.s * MOCKUP_PER_LAZER;
+        // lazer's texts have no shadow under them.
+        let plain = Theme {
+            text_shadow_alpha: 0.0,
+            ..*pen.theme
+        };
+        let pen = &mut Pen {
+            shapes: &mut *pen.shapes,
+            text: &mut *pen.text,
+            glyphs: &mut *pen.glyphs,
+            white: pen.white,
+            theme: &plain,
+            s: pen.s,
+            alpha: pen.alpha,
+            clip: pen.clip,
+        };
         match panel {
             ArgonPanel::Rank => self.push_argon_rank(pen, r, a, data, entrance),
             ArgonPanel::Beatmap => self.push_argon_beatmap(pen, r, a),
@@ -319,7 +416,8 @@ impl BoardView {
         }
     }
 
-    /// The rank letter in the graded rings, on a leaning card glowing in its colour.
+    /// The rank letter in the graded rings, on a leaning card 1.2 times as wide that
+    /// glows in the rank's colour towards its right.
     fn push_argon_rank(
         &self,
         pen: &mut Pen<'_>,
@@ -328,230 +426,244 @@ impl BoardView {
         data: &ResultsData,
         entrance: &Entrance,
     ) {
-        let t = *pen.theme;
         let g = &self.argon;
-        let colour = board::rank_colour(data.rank, &t);
-        let centre = r.centre();
-        // The card is wider than the box by its lean, as lazer's 648 × 540.
+        let classic = colours::classic(data.rank);
         let back = Rect {
-            x: r.x - 54.0 * a,
-            y: r.y,
-            width: r.width + 108.0 * a,
-            height: r.height,
+            width: r.width * 1.2,
+            ..*r
         };
+        let radius = RADIUS * 4.0;
         pen.slant(
             &back,
-            faded(t.bg[0], 0.85),
-            CORNER_RADIUS * MOCKUP_PER_LAZER,
+            faded(colours::BACKGROUND5, 0.96),
+            radius,
             SHEAR,
             true,
         );
-        pen.glow(centre, 230.0 * a, 60.0 * a, faded(colour, 0.25));
-        let radius = 230.0 * a;
+        pen.slant_with(
+            &back,
+            faded(classic, 0.0),
+            radius,
+            SHEAR,
+            0.0,
+            Some(Gradient::Horizontal(faded(classic, 0.4))),
+        );
+        // The rings: 460 across inside a padding of 40, a tenth of their radius thick,
+        // each band in its rank's colour, revealed as the accuracy counts up.
+        let centre = r.centre();
+        let outer = 230.0 * a;
         let stroke = 23.0 * a;
-        let ring = radius - stroke / 2.0;
-        pen.ring(centre, radius, stroke, faded(t.bg[3], 0.6));
-        let gap = 0.004;
+        let ring = outer - stroke / 2.0;
+        let shown = (data.accuracy * f64::from(entrance.fill)).clamp(0.0, 1.0);
         for (from, to, rank) in BANDS {
-            // Opaque, so that the arc's overlapping steps do not show.
-            let tint = mix(t.bg[0], board::rank_colour(rank, &t), 0.38);
+            let end = shown.min(to);
+            if end <= from {
+                continue;
+            }
             pen.arc(
                 centre,
                 ring,
                 stroke,
-                from as f32 + gap,
-                to as f32 - gap,
-                tint,
-                false,
+                from as f32,
+                end as f32,
+                colours::ring(rank),
+                true,
             );
         }
-        // The accuracy fills the rings as it counts up.
-        let shown = (data.accuracy * f64::from(entrance.fill)).clamp(0.0, 1.0) as f32;
-        if shown > 0.0 {
-            let ink = board::ring_colour(f64::from(shown), entrance.fill, data.rank, &t);
-            pen.arc(centre, ring - 30.0 * a, 12.0 * a, 0.0, shown, ink, true);
-        }
-        pen.centred_cap(&g.rank, centre, colour);
+        pen.centred_cap(&g.rank, centre, classic);
     }
 
-    /// The title and the artist over a strip with the stars, the difficulty and its mapper.
+    /// The title and the artist over the strip with the stars, the difficulty and its
+    /// mapper.
     fn push_argon_beatmap(&self, pen: &mut Pen<'_>, r: &Rect, a: f32) {
-        let t = *pen.theme;
         let g = &self.argon;
         let h = 150.0;
-        let radius = CORNER_RADIUS * MOCKUP_PER_LAZER;
-        pen.slant(r, faded(t.bg[2], 0.9), radius, SHEAR, true);
+        pen.slant(r, faded(colours::BACKGROUND3, 0.9), RADIUS, SHEAR, true);
         let x = |lx: f32, ly: f32| r.x + (lx + lean(ly, h)) * a;
         let y = |ly: f32| r.y + ly * a;
-        pen.left(&g.title, x(36.0, 36.0), y(36.0), t.text);
-        pen.left(&g.artist, x(36.0, 74.0), y(74.0), faded(t.text, 0.7));
-        // The strip, leaning with the panel about its middle line.
+        // lazer's text padding: 8 and a corner's radius.
+        let pad = 15.0;
+        pen.left(&g.title, x(pad, 52.0), y(52.0), Color::WHITE);
+        pen.left(&g.artist, x(pad, 88.0), y(88.0), Color::WHITE);
+        // The strip along the bottom, 40 high, leaning with the panel.
         let strip = Rect {
-            x: x(18.0, 127.0),
-            y: y(108.0),
-            width: 524.0 * a,
-            height: 38.0 * a,
+            x: r.x + lean(130.0, h) * a,
+            y: y(110.0),
+            width: r.width,
+            height: 40.0 * a,
         };
-        pen.slant(&strip, t.bg[0], radius, SHEAR, false);
-        let mid = y(127.0);
-        let mut cx = strip.x + 14.0 * a;
+        pen.slant(&strip, colours::BACKGROUND5, RADIUS, SHEAR, false);
+        let mid = y(130.0);
+        let mut cx = x(pad + 12.0, 130.0);
+        let tint = g
+            .star_value
+            .map_or(colours::CONTENT2, crate::star_colour::for_stars);
+        // The ruleset's mark: a ring in the stars' colour.
+        let icon = 10.0 * a;
+        pen.ring([cx + icon, mid], icon, 2.5 * a, tint);
+        cx += 2.0 * icon + 6.0 * a;
         if let Some(stars) = g.star_value {
-            let chip = Pen::chip_rect(&g.stars, cx, mid, 9.0 * a);
+            let chip = Pen::chip_rect(&g.stars, cx, mid, 8.0 * a);
             pen.rect(&chip, crate::star_colour::for_stars(stars), 999.0);
             pen.centred_cap(
                 &g.stars,
                 chip.centre(),
                 crate::star_colour::text_for_stars(stars),
             );
-            cx += chip.width + 10.0 * a;
+            cx += chip.width + 6.0 * a;
         }
-        pen.left(&g.version, cx, mid, t.text);
+        pen.left(&g.version, cx, mid, tint);
         if !g.version.text.is_empty() {
-            cx += g.version.layout.width() + 10.0 * a;
+            cx += g.version.layout.width() + 6.0 * a;
         }
-        let right = strip.x + strip.width - 14.0 * a;
+        let right = strip.x + strip.width - pad * a;
         if !g.mapped.text.is_empty() && right - cx > g.mapped.layout.width() {
-            pen.right(&g.mapped, right, mid, faded(t.text, 0.7));
+            pen.left(&g.mapped, cx, mid, colours::CONTENT2);
         }
     }
 
-    /// The player's picture, their name and when they played.
+    /// The player's picture, their name and when they played. SLAM has no global rank or
+    /// cover, so the rank's column stays empty and the cover is the panel's fill.
     fn push_argon_player(&self, pen: &mut Pen<'_>, r: &Rect, a: f32) {
-        let t = *pen.theme;
         let g = &self.argon;
         let h = 60.0;
-        let radius = CORNER_RADIUS * MOCKUP_PER_LAZER;
-        pen.slant(r, faded(t.bg[1], 0.95), radius, SHEAR, true);
-        // The picture: the name's first letter on the scheme's colour.
+        pen.slant(r, colours::BACKGROUND4, RADIUS, SHEAR, true);
+        // The picture after the rank's column (150 wide at least): the name's first letter.
         let picture = Rect {
-            x: r.x + 52.0 * a,
+            x: r.x + 150.0 * a,
             y: r.y,
             width: 60.0 * a,
             height: 60.0 * a,
         };
-        pen.slant(&picture, t.primary, radius, SHEAR, false);
-        pen.centred_cap(&g.initial, picture.centre(), t.bg[0]);
+        pen.slant(&picture, colours::BACKGROUND3, RADIUS, SHEAR, false);
+        pen.centred_cap(&g.initial, picture.centre(), colours::CONTENT2);
         let x = |lx: f32, ly: f32| r.x + (lx + lean(ly, h)) * a;
-        pen.left(&g.player, x(128.0, 20.0), r.y + 20.0 * a, t.text);
+        pen.left(&g.player, x(222.0, 19.0), r.y + 19.0 * a, Color::WHITE);
         pen.left(
             &g.achieved,
-            x(128.0, 44.0),
-            r.y + 44.0 * a,
-            faded(t.text, 0.7),
+            x(222.0, 42.0),
+            r.y + 42.0 * a,
+            colours::CONTENT2,
         );
     }
 
-    /// The total score, with the personal best's tag and the full combo's.
+    /// The total score at the right, the full combo's mark after it and the personal
+    /// best's tag on the top edge.
     fn push_argon_score(&self, pen: &mut Pen<'_>, r: &Rect, a: f32, data: &ResultsData) {
-        let t = *pen.theme;
         let g = &self.argon;
         let h = 115.0;
-        let radius = CORNER_RADIUS * MOCKUP_PER_LAZER;
-        pen.slant(r, faded(t.bg[0], 0.98), radius, SHEAR, true);
+        pen.slant(r, faded(colours::BACKGROUND5, 0.98), RADIUS, SHEAR, true);
         let x = |lx: f32, ly: f32| r.x + (lx + lean(ly, h)) * a;
-        let mid = r.y + h / 2.0 * a;
-        pen.left(&g.score, x(70.0, h / 2.0), mid, t.text);
+        // The score's line stands 15 above the middle's padding (lazer's bottom margin).
+        let mid = r.y + (h / 2.0 - 7.5) * a;
+        // Right of it: 30 of padding, the mark's 65 and 20 between.
+        let right = x(728.0 - 30.0 - 65.0 - 20.0, h / 2.0);
+        pen.right(&g.score, right, mid, colours::text());
         if data.full_combo() {
-            let chip = Pen::chip_rect(&g.perfect, 0.0, 0.0, 10.0 * a);
+            let chip = Pen::chip_rect(&g.perfect, 0.0, 0.0, 8.0 * a);
+            let centre = [x(728.0 - 30.0 - 32.5, h / 2.0), r.y + h / 2.0 * a];
             let at = Rect {
-                x: x(700.0, 94.0) - chip.width,
-                y: r.y + 94.0 * a - chip.height / 2.0,
+                x: centre[0] - chip.width / 2.0,
+                y: centre[1] - chip.height / 2.0,
                 ..chip
             };
-            pen.slant(&at, t.success, 4.0, SHEAR, false);
-            pen.centred_cap(&g.perfect, at.centre(), t.bg[0]);
+            pen.slant_with(
+                &at,
+                colours::PERFECT_LEFT,
+                4.0,
+                SHEAR,
+                0.0,
+                Some(Gradient::Horizontal(colours::PERFECT_RIGHT)),
+            );
+            pen.centred_cap(&g.perfect, at.centre(), colours::BACKGROUND5);
         }
         if g.is_best {
             let chip = Pen::chip_rect(&g.best, 0.0, 0.0, 12.0 * a);
             let at = Rect {
-                x: x(700.0, 0.0) - chip.width,
+                x: x(0.95 * 728.0, 0.0) - chip.width / 2.0,
                 y: r.y - chip.height / 2.0,
                 ..chip
             };
-            pen.slant(&at, t.warning, 4.0, SHEAR, true);
-            pen.centred_cap(&g.best, at.centre(), t.bg[0]);
+            pen.slant_with(
+                &at,
+                colours::BEST_TOP,
+                RADIUS,
+                SHEAR,
+                0.0,
+                Some(Gradient::Vertical(colours::BEST_BOTTOM)),
+            );
+            pen.centred_cap(&g.best, at.centre(), colours::BACKGROUND5);
         }
     }
 
-    /// The statistics grid: accuracy, combo and pp; the judgements; the other results the
-    /// play had; the mods. Each cell leans, the rows step left as they go down.
+    /// The statistics grid: accuracy, combo and pp; the judgements, outlined in their
+    /// colours; the other results the play had; the mods. The cells lean, the rows step
+    /// left as they go down.
     fn push_argon_statistics(&self, pen: &mut Pen<'_>, r: &Rect, a: f32, data: &ResultsData) {
-        let t = *pen.theme;
         let g = &self.argon;
         let h = 296.0;
         let width = 610.0;
         let gap = 5.0;
-        let mut y = 0.0;
         let accents_top = [
-            (data.accuracy >= 1.0).then_some(t.success),
-            data.full_combo().then_some(t.success),
+            (data.accuracy >= 1.0).then_some(colours::PERFECT_LEFT),
+            data.full_combo().then_some(colours::PERFECT_LEFT),
             None,
         ];
-        let accents_basic = [board::GREAT, board::OK, board::MEH, board::MISS].map(Some);
+        let accents_basic = [colours::GREAT, colours::OK, colours::MEH, colours::MISS].map(Some);
         let row = |pen: &mut Pen<'_>,
                    cells: &[Cell],
                    accents: &[Option<Color>],
                    top: f32,
                    height: f32| {
             let count = cells.len().max(1) as f32;
-            // The cells fill the row's width less the lean of its height.
-            let room = width - height * SHEAR;
-            let w = (room - gap * (count - 1.0)) / count;
-            let shift = lean(top + height / 2.0, h);
+            // The cells fill the row less the lean of the whole grid, 5 apart.
+            let room = width - h * SHEAR;
+            let w = room / count - gap;
+            let shift = lean(top + height / 2.0, h) + h * SHEAR / 2.0;
             for (i, cell) in cells.iter().enumerate() {
-                let lx = i as f32 * (w + gap) + shift + height * SHEAR / 2.0;
                 let rect = Rect {
-                    x: r.x + lx * a,
+                    x: r.x + (i as f32 * (w + gap) + shift) * a,
                     y: r.y + top * a,
                     width: w * a,
                     height: height * a,
                 };
-                pen.slant(
-                    &rect,
-                    faded(t.bg[0], 0.92),
-                    CORNER_RADIUS * MOCKUP_PER_LAZER,
-                    SHEAR,
-                    true,
-                );
                 let accent = accents.get(i).copied().flatten();
+                pen.slant(&rect, colours::BACKGROUND5, RADIUS, SHEAR, true);
                 if let Some(accent) = accent {
-                    // Along the cell's top edge, where the lean has pushed it.
-                    let bar = Rect {
-                        x: rect.x + lean(1.5, height) * a,
-                        height: 3.0 * a,
-                        ..rect
-                    };
-                    pen.slant(&bar, accent, 1.5, SHEAR, false);
+                    pen.slant_with(&rect, accent, RADIUS, SHEAR, 2.0 * a, None);
                 }
-                // The texts stand upright where the cell's left edge is at their baselines:
-                // the caption's cap under the top padding, the value on the bottom's.
-                let edge = |ly: f32| rect.x + (7.0 + lean(ly, height)) * a;
+                let ink = accent.unwrap_or(colours::text());
+                // The texts stand upright where the cell's left edge is at their
+                // baselines: the caption's cap under the top padding, the value on the
+                // bottom's.
+                let edge = |ly: f32| rect.x + (14.0 + lean(ly, height)) * a;
                 let caption_size = (cell.caption.layout.font_size() / a).max(1.0);
-                let caption_base = 6.0 + 0.74 * caption_size;
+                let caption_base = 5.0 + 0.74 * caption_size;
                 pen.line(
                     &cell.caption,
                     [
                         edge(caption_base),
                         rect.y + caption_base * a - Pen::baseline(&cell.caption),
                     ],
-                    accent.unwrap_or(faded(t.text, 0.7)),
+                    accent.unwrap_or(colours::CONTENT1),
                 );
-                let value_base = height - 9.0;
+                let value_base = height - 8.0;
                 let vx = edge(value_base);
                 let base = rect.y + value_base * a;
-                pen.line(&cell.value, [vx, base - Pen::baseline(&cell.value)], t.text);
+                pen.line(&cell.value, [vx, base - Pen::baseline(&cell.value)], ink);
                 if !cell.max.text.is_empty() {
                     pen.line(
                         &cell.max,
                         [
-                            vx + cell.value.layout.width() + 4.0 * a,
-                            base - Pen::baseline(&cell.max),
+                            vx + cell.value.layout.width() + 3.0 * a,
+                            base - 2.0 * a - Pen::baseline(&cell.max),
                         ],
-                        faded(t.text, 0.55),
+                        ink,
                     );
                 }
             }
         };
+        let mut y = 0.0;
         row(pen, &g.top, &accents_top, y, 70.0);
         y += 70.0 + gap;
         row(pen, &g.basic, &accents_basic, y, 62.0);
@@ -564,41 +676,47 @@ impl BoardView {
         if g.mod_count > 0 {
             y += 10.0;
             let height = 70.0;
-            let shift = lean(y + height / 2.0, h);
+            let shift = lean(y + height / 2.0, h) + h * SHEAR / 2.0;
+            let pills: f32 = g.mods[..g.mod_count]
+                .iter()
+                .map(|l| l.layout.width() / a + 22.0 + 6.0)
+                .sum();
+            let inner = pills.max(g.mods_caption.layout.width() / a) + 2.0 * 12.0;
             let rect = Rect {
-                x: r.x + (shift + height * SHEAR / 2.0) * a,
+                x: r.x + shift * a,
                 y: r.y + y * a,
-                width: (width - height * SHEAR) * a,
+                width: (inner + height * SHEAR) * a,
                 height: height * a,
             };
-            pen.slant(
-                &rect,
-                faded(t.bg[0], 0.92),
-                CORNER_RADIUS * MOCKUP_PER_LAZER,
-                SHEAR,
-                true,
+            pen.slant(&rect, colours::BACKGROUND5, RADIUS, SHEAR, true);
+            let edge = |ly: f32| rect.x + (12.0 + height * SHEAR / 2.0 + lean(ly, height)) * a;
+            pen.left(
+                &g.mods_caption,
+                edge(16.0),
+                rect.y + 16.0 * a,
+                colours::CONTENT1,
             );
-            let mid = rect.y + rect.height / 2.0;
-            let mut cx = rect.x + (18.0 + height * SHEAR / 2.0) * a;
+            let mid = rect.y + 44.0 * a;
+            let mut cx = edge(44.0);
             for i in 0..g.mod_count {
                 let line = &g.mods[i];
                 let kind = usize::from(g.mod_kinds[i]);
                 let w = line.layout.width() + 22.0 * a;
                 let pill = Rect {
                     x: cx,
-                    y: mid - 15.0 * a,
+                    y: mid - 13.0 * a,
                     width: w,
-                    height: 30.0 * a,
+                    height: 26.0 * a,
                 };
                 pen.slant(
                     &pill,
-                    crate::mod_sign::plate(&t, kind),
-                    crate::mod_sign::radius(30.0),
+                    crate::mod_sign::plate(pen.theme, kind),
+                    crate::mod_sign::radius(26.0),
                     SHEAR,
                     false,
                 );
-                pen.centred(line, pill.centre(), crate::mod_sign::ink(&t, kind));
-                cx += w + 8.0 * a;
+                pen.centred(line, pill.centre(), crate::mod_sign::ink(pen.theme, kind));
+                cx += w + 6.0 * a;
             }
         }
     }
