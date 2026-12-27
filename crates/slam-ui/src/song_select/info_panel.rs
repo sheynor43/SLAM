@@ -422,6 +422,9 @@ pub(super) struct InfoPanel {
     tab_replays: Line,
     /// The selection and list generation the name and artist are written for.
     name_for: Option<(u64, Option<(usize, usize)>)>,
+    /// Whether the set's title, artist and mapper are laid out at the current size: they
+    /// are laid out again only when their text changes or the size does.
+    set_laid: bool,
     values: [Line; 4],
     /// Hundredths of the star rating and of CS, AR, OD, HP the texts show, so a frame
     /// rewrites a text only when its shown number changed.
@@ -471,6 +474,11 @@ struct InfoMotion {
     shown: Option<u64>,
     /// When the texts of the shown difficulty started to fade in.
     texts_since: u64,
+    /// The set the title, artist and mapper are for, by its key; they fade in only when
+    /// it changes, not with another difficulty of the same set.
+    set_shown: Option<u64>,
+    /// When the set's texts started to fade in.
+    set_since: u64,
     /// CS, AR, OD, HP as parts of the bars.
     bars: [Towards; 4],
     /// The panel's colour, by channel.
@@ -570,6 +578,7 @@ impl InfoPanel {
             tab_local: Line::new(&labels.tab_local),
             tab_replays: Line::new(&labels.tab_replays),
             name_for: None,
+            set_laid: false,
             values: std::array::from_fn(|_| line()),
             rolled_stars: NOT_SHOWN,
             rolled: [NOT_SHOWN; 4],
@@ -610,6 +619,7 @@ impl InfoPanel {
         type_setter.lay_out_face(&mut self.tab_local, theme.semibold_face(detail));
         type_setter.lay_out(&mut self.tab_replays, detail);
         self.name_for = None;
+        self.set_laid = false;
         self.details_for = None;
         self.chip_numbers = None;
         self.scores_for = None;
@@ -659,48 +669,65 @@ impl InfoPanel {
         let key = (snapshot.generation, snapshot.selected);
         if self.name_for != Some(key) {
             self.name_for = Some(key);
-            self.name.text.clear();
             self.stars.text.clear();
-            self.artist.text.clear();
             self.diff.text.clear();
-            self.mapper.text.clear();
             let set = snapshot
                 .selected
                 .and_then(|(s, d)| Some((snapshot.list.sets.get(s)?, d)));
-            if let Some((set, difficulty)) = set {
-                if let Some(d) = set.difficulties.get(difficulty) {
-                    self.diff.text.push_str(&d.version);
-                    self.rolled_stars = NOT_SHOWN;
-                    if let Some(stars) = d.stars {
-                        super::push_stars(&mut self.stars.text, stars);
-                        self.rolled_stars = hundredths(stars);
-                    }
+            if let Some((set, difficulty)) = set
+                && let Some(d) = set.difficulties.get(difficulty)
+            {
+                self.diff.text.push_str(&d.version);
+                self.rolled_stars = NOT_SHOWN;
+                if let Some(stars) = d.stars {
+                    super::push_stars(&mut self.stars.text, stars);
+                    self.rolled_stars = hundredths(stars);
                 }
-                self.name.text.push_str(&set.title);
-                self.artist.text.push_str(&set.artist);
-                self.mapper.text.push_str(&set.creator);
             }
+            // The set's texts are laid out again only when they change: another difficulty
+            // of the same set keeps its title, artist and mapper as they are drawn.
+            let (title_text, artist_text, mapper_text) = set.map_or(("", "", ""), |(set, _)| {
+                (
+                    set.title.as_str(),
+                    set.artist.as_str(),
+                    set.creator.as_str(),
+                )
+            });
             // Lazer's wedge: the pill Bold, the title Regular, the artist SemiBold
             // (ADR-0174).
             type_setter.lay_out_face(&mut self.stars, theme.heading_face(detail));
-            type_setter.lay_out_face(&mut self.name, theme.semibold_face(title * TITLE_GROW));
-            type_setter.lay_out_face(
-                &mut self.artist,
-                theme.regular_face(artist_size * ARTIST_GROW),
-            );
+            if !self.set_laid || self.name.text != title_text {
+                self.name.text.clear();
+                self.name.text.push_str(title_text);
+                type_setter.lay_out_face(&mut self.name, theme.semibold_face(title * TITLE_GROW));
+                self.natural[0] = self.name.layout.width();
+                self.cut[0] = f32::NAN;
+            }
+            if !self.set_laid || self.artist.text != artist_text {
+                self.artist.text.clear();
+                self.artist.text.push_str(artist_text);
+                type_setter.lay_out_face(
+                    &mut self.artist,
+                    theme.regular_face(artist_size * ARTIST_GROW),
+                );
+                self.natural[1] = self.artist.layout.width();
+                self.cut[1] = f32::NAN;
+            }
             type_setter.lay_out_face(
                 &mut self.diff,
                 theme.semibold_face(theme.song_mock.info_diff_font * scale),
             );
-            type_setter.lay_out_face(
-                &mut self.mapper,
-                theme.semibold_face(theme.song_mock.info_mapper_font * scale),
-            );
+            if !self.set_laid || self.mapper.text != mapper_text {
+                self.mapper.text.clear();
+                self.mapper.text.push_str(mapper_text);
+                type_setter.lay_out_face(
+                    &mut self.mapper,
+                    theme.semibold_face(theme.song_mock.info_mapper_font * scale),
+                );
+            }
+            self.set_laid = true;
             self.diff_natural = self.diff.layout.width();
             self.diff_cut = f32::NAN;
-            self.natural[0] = self.name.layout.width();
-            self.natural[1] = self.artist.layout.width();
-            self.cut[..2].fill(f32::NAN);
         }
         if self.details_for != Some(snapshot.details) {
             self.details_for = Some(snapshot.details);
@@ -1141,7 +1168,18 @@ impl InfoPanel {
             let row = snapshot.list.sets.get(set)?.difficulties.get(difficulty)?;
             Some(row.key)
         });
+        let set_key = snapshot
+            .selected
+            .and_then(|(set, _)| Some(snapshot.list.sets.get(set)?.key));
         let motion = &mut self.motion;
+        if set_key != motion.set_shown {
+            motion.set_since = if motion.set_shown.is_some() {
+                now_ns
+            } else {
+                0
+            };
+            motion.set_shown = set_key;
+        }
         if key != motion.shown {
             // The first difficulty shows at once.
             motion.texts_since = if motion.shown.is_some() { now_ns } else { 0 };
@@ -1151,6 +1189,7 @@ impl InfoPanel {
             motion.scores_rows = None;
         }
         let texts = ease_out_quint(progress(motion.texts_since, now_ns, fade_ns));
+        let set_texts = ease_out_quint(progress(motion.set_since, now_ns, fade_ns));
         let channels = [outline.r, outline.g, outline.b, outline.a];
         let fractions = snapshot.details.map(|d| {
             [
@@ -1210,6 +1249,7 @@ impl InfoPanel {
             (move_ns, fade_ns),
         );
         let ink = |colour: Color| faded(colour, texts);
+        let set_ink = |colour: Color| faded(colour, set_texts);
         // `rect` fades the fill with the layer; the outline is the look's, faded here, so it
         // leaves with the screen.
         let m = &theme.song_mock;
@@ -1319,13 +1359,13 @@ impl InfoPanel {
             &self.name,
             parts.name.x,
             centre(&parts.name),
-            ink(theme.text),
+            set_ink(theme.text),
         );
         left(
             &self.artist,
             parts.artist.x,
             centre(&parts.artist),
-            ink(faded(theme.text, 0.75)),
+            set_ink(faded(theme.text, 0.75)),
         );
         // The star pill, the difficulty's name and, at the right end, "mapped by" and the
         // mapper (ADR-0210).
@@ -1341,12 +1381,12 @@ impl InfoPanel {
         let room = (mapper_x - by - x - 8.0 * scale).max(0.0);
         self.fit_diff(type_setter, theme, scale, room);
         left(&self.diff, x, meta_y, ink(theme.text));
-        left(&self.mapper, mapper_x, meta_y, ink(theme.text));
+        left(&self.mapper, mapper_x, meta_y, set_ink(theme.text));
         left(
             &self.mapped_by,
             mapper_x - by,
             meta_y,
-            ink(theme.song_hint_text),
+            set_ink(theme.song_hint_text),
         );
         let Some(details) = snapshot.details else {
             return;

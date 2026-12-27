@@ -1536,3 +1536,92 @@ fn the_chips_count_to_the_next_selection() {
     at(reading, 4_500 * MS);
     assert!(at(reading, 9_000 * MS).iter().all(String::is_empty));
 }
+
+/// Another difficulty of the same set fades in its own texts only: the set's title, artist
+/// and mapper stay as they are drawn; another set's fade in.
+#[test]
+fn another_difficulty_of_the_set_keeps_the_sets_texts() {
+    let mut rig = Rig::new();
+    let difficulty = |name: &str, key: u64| DifficultyRow {
+        key,
+        ..DifficultyRow::new(SearchSource {
+            difficulty: name,
+            ..SearchSource::default()
+        })
+    };
+    let set = |key: u64, title: &str| SetRow {
+        key,
+        artist: "Artist".into(),
+        title: title.into(),
+        creator: "mapper".into(),
+        best_rank: [0; 2],
+        difficulties: vec![
+            difficulty("Hard", key * 10),
+            difficulty("Insane", key * 10 + 1),
+        ],
+    };
+    let list = Arc::new(SongList {
+        sets: vec![set(1, "Title"), set(2, "Other")],
+    });
+    let filter = SongFilter::for_list(&list);
+    rig.screen.set_list(list, filter);
+    let ms = 1_000_000;
+    // Long after the start of the clock: a first selection shows at once.
+    let start = 60_000 * ms;
+    // The alpha each text is drawn with at `now`, after selecting `selection`.
+    let drawn = |rig: &mut Rig, selection: (usize, usize), now: u64| {
+        rig.screen.select(selection);
+        rig.screen.set_details(Some(details(None)));
+        let snapshot = rig.screen.snapshot();
+        let layout = SongSelectLayout::new(1280.0, 768.0, &rig.theme);
+        rig.panel
+            .refresh(&mut rig.type_setter, &rig.theme, &layout, &snapshot);
+        let mut alphas = Vec::new();
+        rig.panel.push(
+            &mut rig.type_setter,
+            &layout,
+            &rig.theme,
+            &snapshot,
+            1.0,
+            now,
+            &mut |_, _, _| {},
+            &mut |line, _, _, colour| alphas.push((line.text.clone(), colour.a)),
+        );
+        alphas
+    };
+    let alpha = |alphas: &[(String, f32)], text: &str| {
+        alphas
+            .iter()
+            .find(|(t, _)| t == text)
+            .map(|&(_, a)| a)
+            .unwrap_or_else(|| panic!("{text} not drawn: {alphas:?}"))
+    };
+    let first = drawn(&mut rig, (0, 0), start + 10 * ms);
+    assert_eq!(alpha(&first, "Title"), 1.0, "the first shows at once");
+    let width = rig.panel.name.layout.width();
+    // A frame after another difficulty of the set: its name fades in, the set's do not.
+    let same_set = drawn(&mut rig, (0, 1), start + 20 * ms);
+    let later = drawn(&mut rig, (0, 1), start + 21 * ms);
+    for text in ["Title", "Artist", "mapper", "mapped by"] {
+        assert_eq!(alpha(&same_set, text), alpha(&first, text), "{text}");
+        assert_eq!(alpha(&later, text), alpha(&first, text), "{text}");
+    }
+    let diff = alpha(&later, "Insane");
+    assert!(
+        diff < alpha(&first, "Hard"),
+        "the difficulty's name fades in: {diff}"
+    );
+    assert_eq!(
+        rig.panel.name.layout.width(),
+        width,
+        "the title is not laid out anew"
+    );
+    // Another set: its title fades in too.
+    let _ = drawn(&mut rig, (1, 0), start + 30 * ms);
+    let other = drawn(&mut rig, (1, 0), start + 31 * ms);
+    let title = alpha(&other, "Other");
+    assert!(
+        title < alpha(&first, "Title"),
+        "another set's title fades in: {title}"
+    );
+}

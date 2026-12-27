@@ -1,5 +1,7 @@
 //! The notification centre (ADR-0210), including the history of every transient toast.
 
+use std::collections::VecDeque;
+
 use slam_ui::i18n::FluentArgs;
 use slam_ui::notifications::{
     NotificationAction, NotificationContent, NotificationGroup, NotificationItem, NotificationKind,
@@ -24,6 +26,12 @@ pub(super) struct NotificationSide {
     pub(super) content: Option<Arc<NotificationContent>>,
     prepared: Option<PreparedFor>,
     imports: (u32, u32), // finished, submitted
+    /// The folders of the imported sets by the id of their notice: a press on one leads
+    /// to its set. The newest [`IMPORTED_MAPS`].
+    imported_maps: VecDeque<(u64, PathBuf)>,
+    /// The key of the set a press asked for that the list does not have yet: it is
+    /// selected when a list brings it.
+    pub(super) wanted_set: Option<u64>,
     clock_at_ns: u64,
     local_day: Option<i64>,
 }
@@ -38,7 +46,26 @@ struct PreparedFor {
     assoc_offer: bool,
 }
 
+/// How many imported sets a press on their notice still leads to.
+const IMPORTED_MAPS: usize = 64;
+
 impl NotificationSide {
+    /// Remembers that the notice `id` tells of the set imported into `dir`.
+    pub(super) fn note_imported_map(&mut self, id: u64, dir: PathBuf) {
+        if self.imported_maps.len() == IMPORTED_MAPS {
+            self.imported_maps.pop_front();
+        }
+        self.imported_maps.push_back((id, dir));
+    }
+
+    /// The folder of the set the notice `id` tells of, if it is one.
+    fn imported_map(&self, id: u64) -> Option<&PathBuf> {
+        self.imported_maps
+            .iter()
+            .find(|(of, _)| *of == id)
+            .map(|(_, dir)| dir)
+    }
+
     pub(super) fn invalidate(&mut self) {
         self.prepared = None;
     }
@@ -215,6 +242,9 @@ impl ShellState {
     /// Only the latest offer of a given type can still be actionable. File actions retain
     /// their target on each record, so clicking an older replay cannot reveal the latest.
     fn notice_action_key(&self, record: &Record) -> Option<&'static str> {
+        if self.notifications.imported_map(record.id).is_some() {
+            return Some("notification-go-to-map");
+        }
         if record.path.is_some() {
             return Some("toast-show-in-folder");
         }
@@ -249,7 +279,7 @@ impl ShellState {
         }
     }
 
-    pub(super) fn answer_notice(&mut self, id: u64, run_action: bool) {
+    pub(super) fn answer_notice(&mut self, id: u64, run_action: bool, now_ns: u64) {
         let Some(record) = self.notifications.history.get(id) else {
             return;
         };
@@ -257,7 +287,9 @@ impl ShellState {
         let variant = record.variant;
         let mut answered = false;
         if key.is_some() {
-            if let Some(path) = &record.path {
+            if let Some(dir) = self.notifications.imported_map(id).cloned() {
+                self.go_to_imported_set(&dir, now_ns);
+            } else if let Some(path) = &record.path {
                 crate::reveal::reveal(path.clone());
             } else {
                 answered = match variant {
@@ -557,11 +589,11 @@ impl ShellState {
             }
             NotificationAction::Open(id) => {
                 self.ui_sounds.push(MenuSound::ClickSoft);
-                self.answer_notice(id, false);
+                self.answer_notice(id, false, now_ns);
             }
             NotificationAction::Action(id) => {
                 self.ui_sounds.push(MenuSound::Click);
-                self.answer_notice(id, true);
+                self.answer_notice(id, true, now_ns);
             }
             NotificationAction::Filter(filter) => {
                 if self
