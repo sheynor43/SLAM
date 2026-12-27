@@ -21,6 +21,9 @@ pub const UNITS_PER_LAZER: f32 = 480.0 / 768.0;
 /// lazer's shear of its panels: the top leans right by a fifth of the height.
 pub const SHEAR: f32 = 0.2;
 
+/// lazer's toolbar over its results screen, in its pixels (`Toolbar.HEIGHT`).
+pub const TOOLBAR: f32 = 40.0;
+
 /// lazer's corner radius of its sheared panels (`ShearedButton.CORNER_RADIUS`).
 pub const CORNER_RADIUS: f32 = 7.0;
 

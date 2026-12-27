@@ -127,7 +127,8 @@ pub fn render_results_layouts(
         let mut frames = Vec::new();
         for language in ["ru", "en"] {
             for (name, which) in [
-                ("layouts", Which::Screen),
+                ("layouts", Which::Screen(false)),
+                ("layouts-lazer", Which::Screen(true)),
                 ("editor", Which::Editor(false)),
                 ("own-screen", Which::Results(false)),
                 ("argon-editor", Which::Editor(true)),
@@ -153,7 +154,8 @@ pub fn render_results_layouts(
 
 #[derive(Clone, Copy)]
 enum Which {
-    Screen,
+    /// With "As in lazer" selected (lazer's Argon panels) or the own one.
+    Screen(bool),
     /// With lazer's Argon panels (ADR-0307) or the own section.
     Editor(bool),
     Results(bool),
@@ -217,7 +219,7 @@ fn shoot(
     let sticker = own.len() - 1;
     let argon: Arc<[LayoutElement]> = slam_ui::results::argon::builtin_argon_section().into();
     let mut drawing = match which {
-        Which::Screen => {
+        Which::Screen(lazer) => {
             let row = |name: String, note: &str, badge, builtin| LayoutRow {
                 name,
                 note: text(note),
@@ -255,14 +257,20 @@ fn shoot(
             ]
             .into();
             let mut screen = HudScreen::new(0);
-            screen.set_rows(rows, Some(3), 3);
+            let selected = if lazer { 1 } else { 3 };
+            screen.set_rows(rows, Some(3), selected);
             screen.set_picture(Picture::Ready, 0);
             screen.set_results(true);
             Drawing::Screen {
                 view: Box::new(views.hud_layouts),
                 frame: Box::new(screen.frame()),
-                pictures: vec![Arc::clone(&slam), Arc::clone(&slam), slam, Arc::clone(&own)],
-                selected: 3,
+                pictures: vec![
+                    Arc::clone(&slam),
+                    Arc::clone(&argon),
+                    slam,
+                    Arc::clone(&own),
+                ],
+                selected,
             }
         }
         Which::Editor(lazer) => {

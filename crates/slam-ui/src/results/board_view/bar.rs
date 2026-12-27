@@ -18,11 +18,16 @@ impl BoardView {
         detail: Option<&ResultsDetail>,
         motion: &BoardMotion,
         notice: f32,
+        lazer: bool,
     ) {
         let s = pen.s;
         let (bar, buttons) = footer_geometry(size, s);
         let t = *pen.theme;
         let hover = &motion.bar_hover;
+        if lazer {
+            self.push_lazer_bar(pen, bar, &buttons, detail, motion);
+            return;
+        }
         // The song select's footer (ADR-0175, ADR-0249): the bar in the screen's darkest
         // fill with its shadow above; Back a chevron and its word with a fill only under the
         // pointer, the others flat buttons with their key hint where they have one.
@@ -115,6 +120,65 @@ impl BoardView {
             pen.panel(&r, t.widget_popup_fill, 8.0);
             pen.left(&self.notice, r.x + 12.0 * s, r.y + h / 2.0, t.text);
             pen.alpha = alpha;
+        }
+    }
+
+    /// lazer's footer (ADR-0310): its dark bar, the buttons leaning, Back in its pink,
+    /// Retry in blue and the replay in green, at SLAM's places so the clicks stay.
+    fn push_lazer_bar(
+        &self,
+        pen: &mut Pen<'_>,
+        bar: Rect,
+        buttons: &[Rect; BarButton::COUNT],
+        detail: Option<&ResultsDetail>,
+        motion: &BoardMotion,
+    ) {
+        use super::argon::colours;
+        let s = pen.s;
+        pen.rect(&bar, colours::BACKGROUND5, 0.0);
+        let exportable = detail.is_some_and(|d| d.replay_saved);
+        for button in BarButton::ALL {
+            let i = button as usize;
+            let r = buttons[i];
+            let enabled = match button {
+                BarButton::Replay => false,
+                BarButton::Export => exportable,
+                _ => true,
+            };
+            let hot = if enabled {
+                motion.bar_hover[i].max(motion.bar_press[i])
+            } else {
+                0.0
+            };
+            let base = match button {
+                BarButton::Back => colours::BACK,
+                BarButton::Retry => colours::RETRY,
+                BarButton::Replay => colours::REPLAY,
+                BarButton::Export => colours::BACKGROUND3,
+            };
+            let lift = Color {
+                r: base.r + (1.0 - base.r) * 0.18 * hot,
+                g: base.g + (1.0 - base.g) * 0.18 * hot,
+                b: base.b + (1.0 - base.b) * 0.18 * hot,
+                a: if enabled { 1.0 } else { 0.45 },
+            };
+            pen.slant(&r, lift, 10.0, crate::results::argon::SHEAR, true);
+            let ink = if enabled {
+                Color::WHITE
+            } else {
+                faded(Color::WHITE, 0.55)
+            };
+            let cy = r.y + r.height / 2.0;
+            let label = &self.buttons[i];
+            if button == BarButton::Back {
+                let side = r.height * 0.42;
+                let total = side + 6.0 * s + label.layout.width();
+                let x = r.x + (r.width - total) / 2.0;
+                pen.icon(Icon::ChevronLeft, [x + side / 2.0, cy], side, ink);
+                pen.left(label, x + side + 6.0 * s, cy, ink);
+            } else {
+                pen.centred(label, [r.x + r.width / 2.0, cy], ink);
+            }
         }
     }
 }

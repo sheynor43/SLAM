@@ -92,8 +92,8 @@ pub struct BoardLabels {
     pub reasons: [String; MissReason::COUNT],
     /// The judgements' names, in [`StatKind::ALL`] order: lazer's Argon grid (ADR-0307).
     pub stat_names: [String; StatKind::COUNT],
-    /// The Argon grid's combo, the score's tags, and when the play was (ADR-0307).
-    pub argon_combo: String,
+    /// The Argon grid's mods, the score's tags, and when the play was (ADR-0307).
+    pub argon_mods: String,
     pub argon_best: String,
     pub argon_perfect: String,
     pub argon_achieved: String,
@@ -995,7 +995,9 @@ impl BoardView {
                 Part::Pp => self.push_pp(&mut pen, &own, entrance),
                 Part::Details => self.push_details(&mut pen, &own),
                 Part::Card(card) => self.push_card(&mut pen, card, &own, data, detail, motion),
-                Part::Footer => self.push_bar(&mut pen, placed.size, detail, motion, notice),
+                Part::Footer => {
+                    self.push_bar(&mut pen, placed.size, detail, motion, notice, layout.lazer)
+                }
                 Part::Argon(panel) => self.push_argon(&mut pen, panel, &own, data, entrance),
             }
             let [nx, ny] = if nudged { nudge } else { [0.0, 0.0] };

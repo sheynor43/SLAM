@@ -241,6 +241,35 @@ impl Pen<'_> {
         audit::note(|| audit::Item::Rect(*r));
     }
 
+    /// A rounded rectangle leaning by `shear`, without a shadow: an outline `outline`
+    /// pixels wide inside its edge (0 fills), and a gradient from `colour` to the other end
+    /// when given (ADR-0310). `radius` in reference units.
+    pub fn slant_with(
+        &mut self,
+        r: &Rect,
+        colour: Color,
+        radius: f32,
+        shear: f32,
+        outline: f32,
+        gradient: Option<Gradient>,
+    ) {
+        if r.width <= 0.0 || r.height <= 0.0 {
+            return;
+        }
+        let gradient = gradient.map(|g| match g {
+            Gradient::Horizontal(c) => Gradient::Horizontal(faded(c, self.alpha)),
+            Gradient::Vertical(c) => Gradient::Vertical(faded(c, self.alpha)),
+        });
+        let shape = Shape {
+            radius: (radius * self.s).min(r.width.min(r.height) / 2.0),
+            skew: shear.atan(),
+            outline,
+            gradient,
+            ..self.shape([r.x, r.y], [r.width, r.height], colour)
+        };
+        self.shapes.push_shape(&shape);
+    }
+
     /// A ring of `stroke` pixels inside the circle of `radius` pixels about `centre`.
     pub fn ring(&mut self, centre: [f32; 2], radius: f32, stroke: f32, colour: Color) {
         let shape = Shape {
