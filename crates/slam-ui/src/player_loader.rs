@@ -1066,6 +1066,9 @@ pub struct LoaderCard {
     /// The mods' columns in the mod select, as indices into [`Theme::mod_column_tints`]
     /// (none past them: the accent).
     pub mod_kinds: [u8; CARD_MODS],
+    /// The setting each mod shows after its acronym, as on the song select's pills: a
+    /// custom speed ("DT 1.20x"), Difficulty Adjust's approach rate.
+    pub mod_details: [crate::song_select::mod_select::TileDetail; CARD_MODS],
     pub offset: LoaderOffset,
 }
 
@@ -1218,9 +1221,15 @@ impl PlayerLoaderView {
             crate::song_select::info_panel::push_difficulty(&mut line.text, value);
         }
         self.mod_count = 0;
-        for (line, acronym) in self.mods.iter_mut().zip(card.mods.iter()) {
+        for ((line, acronym), detail) in self
+            .mods
+            .iter_mut()
+            .zip(card.mods.iter())
+            .zip(card.mod_details)
+        {
             line.text.clear();
             line.text.push_str(acronym);
+            crate::song_select::view::push_detail(&mut line.text, detail);
             self.mod_count += 1;
         }
         self.mod_kinds = card.mod_kinds;

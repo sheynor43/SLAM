@@ -458,6 +458,7 @@ fn shot_preview(
         slam_osu::RulesProfile::Lazer,
         prepared.sounds,
         None,
+        None,
         miss_ms,
         1,
         &std::sync::atomic::AtomicU64::new(1),

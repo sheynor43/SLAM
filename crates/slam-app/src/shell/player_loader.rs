@@ -141,6 +141,10 @@ impl ShellState {
         let shown = adjusted_display_difficulty(base, &self.selected_mods);
         let columns = mod_columns(self.rules);
         let mods = ScoreMods::from_acronyms(self.selected_mods.mods().iter().map(|m| m.acronym()));
+        let mut mod_details = [slam_ui::song_select::mod_select::TileDetail::None; CARD_MODS];
+        for (detail, m) in mod_details.iter_mut().zip(self.selected_mods.mods()) {
+            *detail = super::mod_choice::tile_detail(m);
+        }
         let mut mod_kinds = [u8::MAX; CARD_MODS];
         for (kind, acronym) in mod_kinds.iter_mut().zip(mods.iter()) {
             if let Some(column) = columns.iter().position(|c| c.contains(&acronym)) {
@@ -169,6 +173,7 @@ impl ShellState {
             ],
             mods,
             mod_kinds,
+            mod_details,
             offset: offset_texts,
         };
         let quick = quick_rows(&self.rows, &self.settings, offset);
