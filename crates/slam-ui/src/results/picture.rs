@@ -36,6 +36,9 @@ pub struct Sample {
 pub struct BoardPicture {
     view: BoardView,
     theme: Theme,
+    /// The built-in layout "SLAM"'s section, as the store gives it: drawn as the results
+    /// screen draws that layout, laid out for the window (ADR-0313).
+    builtin: Vec<LayoutElement>,
 }
 
 impl std::fmt::Debug for BoardPicture {
@@ -49,6 +52,7 @@ impl BoardPicture {
         BoardPicture {
             view: BoardView::new(registry, theme, labels),
             theme,
+            builtin: super::parts::builtin_section(1920.0, 1080.0, &Theme::default()),
         }
     }
 
@@ -75,9 +79,11 @@ impl BoardPicture {
 
     /// The parts of `section` in a window the size of `rect`.
     /// A section of stable's components, drawn here when the skin has no panel, shows
-    /// SLAM's parts, as the results screen does then (ADR-0303).
+    /// SLAM's parts, as the results screen does then (ADR-0303). The built-in "SLAM" is
+    /// laid out for the window as the results screen lays it out, whatever the interface's
+    /// scale and the window's shape (ADR-0313).
     pub fn layout(&self, section: &[LayoutElement], rect: &Rect) -> BoardLayout {
-        if super::legacy::is_stable_section(section) {
+        if super::legacy::is_stable_section(section) || section == self.builtin.as_slice() {
             return BoardLayout::new(rect.width, rect.height, &self.theme);
         }
         BoardLayout::from_section(section, rect.width, rect.height, &self.theme)

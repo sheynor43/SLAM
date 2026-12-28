@@ -62,3 +62,43 @@ fn the_boxes_stay_in_their_rectangle() {
         );
     }
 }
+
+#[test]
+fn the_built_in_slam_is_laid_out_for_the_window_at_any_interface_scale() {
+    // At a smaller interface scale and in a wider window, the built-in layout fills the
+    // picture as the results screen does, not a corner of it (ADR-0313).
+    let theme = Theme {
+        ui_scale: 0.8,
+        ..Theme::default()
+    };
+    let picture = BoardPicture::new(
+        Arc::new(FontRegistry::with_builtin()),
+        theme,
+        BoardLabels::default(),
+    );
+    let section = builtin_section(1920.0, 1080.0, &Theme::default());
+    let rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 1235.0,
+        height: 660.0,
+    };
+    let laid = picture.layout(&section, &rect);
+    let screen = BoardLayout::new(rect.width, rect.height, &theme);
+    let boxes = |layout: &BoardLayout| -> Vec<[f32; 2]> {
+        layout
+            .parts()
+            .iter()
+            .map(|p| p.map.apply([p.size[0], p.size[1]]))
+            .collect()
+    };
+    assert_eq!(boxes(&laid), boxes(&screen));
+    // Its rightmost card ends near the picture's right edge.
+    let right = boxes(&laid).iter().map(|p| p[0]).fold(0.0_f32, f32::max);
+    assert!(right > rect.width * 0.9, "{right}");
+    // A layout of the player's own keeps its places.
+    let mut own = section.clone();
+    own[0].position[0] += 10.0;
+    let own_laid = picture.layout(&own, &rect);
+    assert_ne!(boxes(&own_laid), boxes(&screen));
+}

@@ -187,7 +187,16 @@ pub fn render_stable_layouts(
     let extent = Extent::new(size.0, size.1);
     let dir = std::env::temp_dir().join(format!("slam-stable-shots-{}", std::process::id()));
     write_skin(&dir)?;
+    // A skin with none of stable's results images: SLAM's own panel stands in (ADR-0313).
+    let bare = std::env::temp_dir().join(format!("slam-stable-bare-{}", std::process::id()));
+    std::fs::create_dir_all(&bare).map_err(|e| e.to_string())?;
+    std::fs::write(
+        bare.join("skin.ini"),
+        "[General]\nName: bare\nVersion: 2.0\n",
+    )
+    .map_err(|e| e.to_string())?;
     let skin_dir = dir.clone();
+    let bare_dir = bare.clone();
     let result = with_headless_gl(size, move |device| {
         let driver = device.driver_info();
         if !any_renderer && !driver.contains(REFERENCE_RENDERER) {
@@ -196,16 +205,18 @@ pub fn render_stable_layouts(
         let mut gpu = Gpu::new(device)?;
         let mut frames = Vec::new();
         for language in ["ru", "en"] {
-            for (name, which) in [
-                ("stable-layouts", Which::Screen),
-                ("stable-editor", Which::Editor),
-                ("stable-screen", Which::Results),
+            for (name, which, skin) in [
+                ("stable-layouts", Which::Screen, &dir),
+                ("stable-editor", Which::Editor, &dir),
+                ("stable-screen", Which::Results, &dir),
+                ("bare-layouts", Which::Screen, &bare),
+                ("bare-editor", Which::Editor, &bare),
             ] {
                 let name = format!("{name}-{language}");
                 if !super::settings::wanted(&name) {
                     continue;
                 }
-                match shoot(device, &mut gpu, extent, language, which, &dir) {
+                match shoot(device, &mut gpu, extent, language, which, skin) {
                     Ok(frame) => frames.push((name, frame)),
                     Err(e) => {
                         gpu.destroy(device);
@@ -218,6 +229,7 @@ pub fn render_stable_layouts(
         Ok(frames)
     });
     let _ = std::fs::remove_dir_all(&skin_dir);
+    let _ = std::fs::remove_dir_all(&bare_dir);
     result
 }
 

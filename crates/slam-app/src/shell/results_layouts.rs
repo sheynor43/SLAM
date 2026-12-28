@@ -245,6 +245,16 @@ fn section_images(
 }
 
 impl ShellState {
+    /// The skin the results layouts are shown and edited with: the menu's, whose
+    /// "Like lazer" the preview reads, with the profile a play takes (ADR-0313).
+    pub(super) fn results_skin_ref(&mut self) -> SkinRef {
+        let dir = self.menu_skin().map(|dir| dir.to_path_buf());
+        let settings = self.editing.as_ref().unwrap_or(&self.settings);
+        SkinRef {
+            dir,
+            profile: super::live::skin_profile(settings),
+        }
+    }
     /// A shell whose results layouts thread is `link`, on `store` (ADR-0301); asks it for
     /// the list at once.
     /// A shell whose results layouts' own images come through `link` (ADR-0302).
@@ -451,13 +461,12 @@ impl ShellState {
             }
             ScreenEvent::Edit(i) => {
                 let id = side.entries.get(i)?.id.clone();
-                let skin = self.skin_ref();
-                self.editor.opening = Some((id.clone(), skin));
+                let skin = self.results_skin_ref();
+                self.editor.opening = Some((id.clone(), skin.clone()));
                 self.editor.opening_results = true;
-                self.results_layouts.send(Request::Open {
-                    id,
-                    skin: Default::default(),
-                });
+                // "Like lazer" is read from the skin the preview shows, so the editor opens
+                // on the same screen (ADR-0313).
+                self.results_layouts.send(Request::Open { id, skin });
             }
             ScreenEvent::Activate(i) => {
                 let id = side.entries.get(i)?.id.as_str().to_owned();

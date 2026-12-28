@@ -53,6 +53,57 @@ fn without_a_panel_there_is_no_stable_screen() {
 }
 
 #[test]
+fn the_default_panel_stands_in_with_the_users_settings() {
+    // SLAM's default skin has its own panel: a skin without one is drawn on it, with its
+    // own version and fonts (ADR-0313).
+    let default = TempDir::new("d-default")
+        .ini("[General]\nVersion: 2.7\n")
+        .with("ranking-panel@2x.png")
+        .with("score-0.png");
+    let user = TempDir::new("d-user")
+        .ini("[General]\nVersion: 1\n[Fonts]\nScorePrefix: num\n")
+        .with("num-0.png");
+    let files = ranking_files(&chain(Some(&user), &default)).unwrap();
+    assert!(!files.own_panel);
+    assert!(!files.modern);
+    assert_eq!(
+        name(&files.images.score_font[0]).as_deref(),
+        Some("num-0.png")
+    );
+    let user = TempDir::new("e-user").with("ranking-panel.png");
+    let files = ranking_files(&chain(Some(&user), &default)).unwrap();
+    assert!(files.own_panel);
+}
+
+#[test]
+fn only_like_stable_draws_on_the_default_panel() {
+    use slam_ui::results::choice::ResultsChoice;
+    let drawn = |choice, present| {
+        RankingSkin {
+            loaded: true,
+            drawable: true,
+            present,
+            choice,
+            ..RankingSkin::default()
+        }
+        .stable()
+    };
+    assert!(drawn(ResultsChoice::Stable, false));
+    assert!(!drawn(ResultsChoice::Skin, false));
+    assert!(!drawn(ResultsChoice::FromStyle, false));
+    assert!(!drawn(ResultsChoice::Slam, false));
+    assert!(drawn(ResultsChoice::Skin, true));
+    assert!(!drawn(ResultsChoice::Slam, true));
+    // Nothing read, nothing drawn.
+    let unread = RankingSkin {
+        loaded: true,
+        choice: ResultsChoice::Stable,
+        ..RankingSkin::default()
+    };
+    assert!(!unread.stable());
+}
+
+#[test]
 fn the_panels_skin_gives_the_images_and_the_settings() {
     let default = TempDir::new("b-default")
         .with("score-0.png")
@@ -248,6 +299,7 @@ fn the_slam_results_layout_turns_the_stable_look_off_even_with_a_panel() {
     let mut skin = RankingSkin {
         loaded: true,
         present: true,
+        drawable: true,
         choice: ResultsChoice::Stable,
         ..RankingSkin::default()
     };

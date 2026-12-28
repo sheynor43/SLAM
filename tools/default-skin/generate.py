@@ -223,6 +223,30 @@ def ranks():
             put(f"ranking-{name}{suffix}", w, h, f'<g transform="translate({c} {cy})">{out}</g>', defs)
 
 
+def ranking():
+    """Stable's results screen: the panel the score and the counts sit on, its labels, the title,
+    the retry button, the health graph's plate and the full combo's banner. The panel's rows are
+    where stable puts the score, the three rows of hits and the combo and accuracy (ADR-0313)."""
+    w, h = 1244, 1010
+    # One unit of stable's 640x480 design is 1010/317 pixels of the panel.
+    u = h / 317
+    rows = "".join(f'<path d="M24 {y * u:.0f}H{w - 60}" stroke="{PALE}" stroke-opacity=".16" stroke-width="3"/>' for y in (129, 189, 243))
+    body = (f'<path d="M0 0H{w - 28}Q{w} 0 {w - 6} 28L{w - 54} {h - 28}Q{w - 60} {h} {w - 88} {h}H0Z" fill="{DARK}" fill-opacity=".78"/>'
+            f'<path d="M0 0H{w - 28}Q{w} 0 {w - 6} 28L{w - 22} {70 * u:.0f}H0Z" fill="{VIOLET}" fill-opacity=".14"/>'
+            f'<path d="M0 {70 * u:.0f}H{w - 22}" stroke="{VIOLET}" stroke-width="6" stroke-opacity=".8"/>'
+            f'{rows}<path d="M{205 * u:.0f} {78 * u:.0f}V{240 * u:.0f}" stroke="{PALE}" stroke-opacity=".16" stroke-width="3"/>')
+    put("ranking-panel", w, h, body)
+    for name, word, lw, lh, size in (("maxcombo", "MAX COMBO", 324, 100, 44), ("accuracy", "ACCURACY", 384, 116, 56)):
+        put(f"ranking-{name}", lw, lh, slant(14, text(word, lw / 2 - 14, lh * .72, size, 800, PALE, 'letter-spacing="2"'), 6))
+    word = slant(300, text("RESULTS", 0, 122, 132, 900, "%s"))
+    put("ranking-title", 600, 160, glow(word % VIOLET, 14, .8) + word % "#fff")
+    put("ranking-retry", 760, 190, f'<path d="M40 0H760L720 190H0Z" fill="{VIOLET}" fill-opacity=".9"/>' + slant(380, text("RETRY", 0, 128, 104, 800, "#fff")))
+    grid = "".join(f'<path d="M20 {y}H594" stroke="{PALE}" stroke-opacity=".12" stroke-width="2"/>' for y in (68, 137, 206))
+    put("ranking-graph", 614, 274, f'<rect x="0" y="0" width="614" height="274" rx="18" fill="{DARK}" fill-opacity=".7"/>{grid}')
+    word = slant(311, text("PERFECT", 0, 128, 120, 900, "%s"))
+    put("ranking-perfect", 622, 176, glow(word % "#ffcf4a", 14, .9) + word % "url(#p)", '<linearGradient id="p" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff6d8"/><stop offset="1" stop-color="#ffcf4a"/></linearGradient>')
+
+
 SETTINGS = """[General]
 Name: SLAM
 Author: SLAM
@@ -240,7 +264,7 @@ SliderTrackOverride: 18,12,30
 """
 
 if __name__ == "__main__":
-    for part in (objects, numbers, judgements, spinner, hud, menus, ranks):
+    for part in (objects, numbers, judgements, spinner, hud, menus, ranks, ranking):
         part()
     with open(os.path.join(OUT, "skin.ini"), "w") as ini:
         ini.write(SETTINGS)

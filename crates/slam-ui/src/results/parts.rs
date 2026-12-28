@@ -342,13 +342,14 @@ impl Placement {
     /// The map from the part's own pixels of `size` to the window's, as
     /// [`LayoutElement::transform`] at the interface scale `k`.
     /// `top` window pixels at the top are not the screen's: lazer's toolbar (ADR-0311).
-    fn transform(&self, width: f32, height: f32, size: [f32; 2], k: f32, top: f32) -> Affine {
+    fn transform(&self, width: f32, height: f32, size: [f32; 2], k: f32, band: [f32; 2]) -> Affine {
         let unit = unit(width, height);
         let anchor = self.anchor.fraction();
         let origin = self.origin.fraction();
+        let [top, bottom] = band;
         let at = [
             anchor[0] * width + self.position[0] * k * unit,
-            top + anchor[1] * (height - top) + self.position[1] * k * unit,
+            top + anchor[1] * (height - top - bottom) + self.position[1] * k * unit,
         ];
         let pivot = [origin[0] * size[0], origin[1] * size[1]];
         let rotation = if self.part.can_rotate() {
@@ -428,6 +429,9 @@ pub struct BoardLayout {
     pub lazer: bool,
     /// The window pixels at the top its parts are placed under.
     top: f32,
+    /// The window pixels at the bottom its parts are placed over: lazer's screen footer
+    /// (ADR-0313). The footer itself stands on the window's bottom.
+    bottom: f32,
 }
 
 /// Window pixels per screen unit at the interface scale: the 640×480 screen fitted in the
@@ -459,8 +463,10 @@ impl BoardLayout {
         if argon::is_argon_section(section) {
             // lazer's results screen is under its toolbar, 40 of its pixels high.
             layout.lazer = true;
-            layout.top =
-                argon::TOOLBAR * argon::UNITS_PER_LAZER * unit(width, height) * theme.ui_scale;
+            let lazer_pixel = argon::UNITS_PER_LAZER * unit(width, height) * theme.ui_scale;
+            layout.top = argon::TOOLBAR * lazer_pixel;
+            // ...and over its screen footer, which its screen's content leaves room for.
+            layout.bottom = argon::FOOTER * lazer_pixel;
         }
         let mut images = 0;
         for (i, e) in section.iter().enumerate() {
@@ -494,6 +500,7 @@ impl BoardLayout {
             size: [width, height],
             lazer: false,
             top: 0.0,
+            bottom: 0.0,
         }
     }
 
@@ -529,7 +536,12 @@ impl BoardLayout {
             },
             side(1),
         ];
-        let map = p.transform(width, height, size, k, self.top);
+        let bottom = if part == Part::Footer {
+            0.0
+        } else {
+            self.bottom
+        };
+        let map = p.transform(width, height, size, k, [self.top, bottom]);
         self.parts[self.len] = PlacedPart {
             part,
             size,

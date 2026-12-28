@@ -1518,8 +1518,9 @@ pub(super) fn load_ranking_skin(
     };
     let (mut requests, mut uploads) = texture_loader(&config).map_err(|e| e.to_string())?;
     let skin = load_chain(&mut requests, &chain);
-    if !skin.present {
-        return Err(format!("{}: the skin has no ranking-panel", dir.display()));
+    // SLAM's default panel stands in for a skin without one (ADR-0313).
+    if !skin.drawable {
+        return Err(format!("{}: no ranking-panel to draw on", dir.display()));
     }
     let deadline = Instant::now() + super::LOAD_TIMEOUT;
     loop {
