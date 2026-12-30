@@ -522,7 +522,20 @@ impl BoardView {
     fn push_argon_beatmap(&self, pen: &mut Pen<'_>, r: &Rect, a: f32) {
         let g = &self.argon;
         let h = 150.0;
-        pen.slant(r, faded(colours::BACKGROUND3, 0.9), RADIUS, SHEAR, true);
+        // lazer shears this panel about its top-left corner, not its middle: its fill
+        // leans left of the box by half its height's lean (ADR-0313). Its texts stand where
+        // lazer's do.
+        let back = |r: &Rect, height: f32| Rect {
+            x: r.x - height * SHEAR / 2.0 * a,
+            ..*r
+        };
+        pen.slant(
+            &back(r, h),
+            faded(colours::BACKGROUND3, 0.9),
+            RADIUS,
+            SHEAR,
+            true,
+        );
         let x = |lx: f32, ly: f32| r.x + (lx + lean(ly, h)) * a;
         let y = |ly: f32| r.y + ly * a;
         let pad = 15.0;
@@ -539,7 +552,7 @@ impl BoardView {
             width: r.width,
             height: 40.0 * a,
         };
-        pen.slant(&strip, colours::BACKGROUND5, RADIUS, SHEAR, false);
+        pen.slant(&back(&strip, h), colours::BACKGROUND5, RADIUS, SHEAR, false);
         let mid = y(130.0);
         let mut cx = x(pad + 12.0, 130.0);
         // The ruleset's mark, the difficulty and its mapper are in the stars' own text
@@ -578,7 +591,7 @@ impl BoardView {
             pen.centred_cap(&g.stars, [text_x + g.stars.layout.width() / 2.0, mid], ink);
             cx += pill.width + 5.0 * a;
         }
-        let right = strip.x + strip.width - pad * a;
+        let right = back(&strip, h).x + strip.width - pad * a;
         let text = |pen: &mut Pen<'_>, line: &Line, cx: &mut f32| {
             if line.text.is_empty() || *cx + line.layout.width() > right {
                 return false;
@@ -612,10 +625,22 @@ impl BoardView {
     fn push_argon_player(&self, pen: &mut Pen<'_>, r: &Rect, a: f32) {
         let g = &self.argon;
         let h = 60.0;
-        pen.slant(r, colours::BACKGROUND4, RADIUS, SHEAR, true);
+        // Sheared about its top-left corner, as lazer's: the fill and the picture lean left of
+        // the box by half the height's lean (ADR-0313).
+        let lean_left = h * SHEAR / 2.0 * a;
+        pen.slant(
+            &Rect {
+                x: r.x - lean_left,
+                ..*r
+            },
+            colours::BACKGROUND4,
+            RADIUS,
+            SHEAR,
+            true,
+        );
         // The picture after the rank's column (150 wide at least): the name's first letter.
         let picture = Rect {
-            x: r.x + 150.0 * a,
+            x: r.x + 150.0 * a - lean_left,
             y: r.y,
             width: 60.0 * a,
             height: 60.0 * a,
