@@ -829,7 +829,8 @@ impl BoardView {
         }
         // The bar's labels are the song select footer's (ADR-0249).
         // The theme's footer size is in 768-high units: the board works in 1080p pixels.
-        let footer = self.theme.song_mock.button_font * 1080.0 / 768.0;
+        let footer =
+            self.theme.song_mock.button_font * 1080.0 / 768.0 * crate::theme::SONG_SELECT_SCALE;
         for line in &mut self.buttons {
             let f = face(footer * s, semi);
             self.ts.lay_out_face(line, f);
@@ -949,6 +950,8 @@ impl BoardView {
                     [left.dx * window[0], left.dy * window[1]],
                 );
                 let map = shift.then_after(&map);
+                pen.shapes.grade_from(first.0, &image.grade);
+                pen.text.grade_from(first.1, &image.grade);
                 pen.shapes.transform_from(first.0, &map, [1.0; 4]);
                 pen.text.transform_from(first.1, &map, [1.0; 4]);
             }
@@ -1009,6 +1012,9 @@ impl BoardView {
             );
             let lift = Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, rise]);
             let map = shift.then_after(&placed.map.then_after(&lift));
+            // The element's own colours (ADR-0313).
+            pen.shapes.grade_from(first.0, &placed.grade);
+            pen.text.grade_from(first.1, &placed.grade);
             pen.shapes.transform_from(first.0, &map, [1.0; 4]);
             pen.text.transform_from(first.1, &map, [1.0; 4]);
             super::pen::audit::place_from(noted, &map);

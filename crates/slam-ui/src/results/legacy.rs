@@ -264,12 +264,15 @@ pub fn builtin_stable_section(modern: bool) -> Vec<LayoutElement> {
 pub struct Placed {
     pub map: Affine,
     pub alpha: f32,
+    /// The element's own colours (ADR-0313).
+    pub grade: slam_render::grade::Grade,
 }
 
 impl Placed {
     pub const IDENTITY: Placed = Placed {
         map: Affine::IDENTITY,
         alpha: 1.0,
+        grade: slam_render::grade::Grade::NONE,
     };
 
     /// `rect` mapped, as its bounding box.
@@ -350,6 +353,7 @@ impl LegacyLayout {
             layout.placed[l.index()] = Some(Placed {
                 map: element_map(e, d, block, width, height, unit),
                 alpha: (e.alpha / d.alpha.max(1e-3)).clamp(0.0, 1.0),
+                grade: super::grade::grade_of(e),
             });
         }
         layout

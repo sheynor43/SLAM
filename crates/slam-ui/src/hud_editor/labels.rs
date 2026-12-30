@@ -214,6 +214,11 @@ pub(crate) const KEYS: &[&str] = &[
     "hud-editor-setting-card",
     "hud-editor-setting-width",
     "hud-editor-setting-height",
+    "hud-editor-setting-brightness",
+    "hud-editor-setting-contrast",
+    "hud-editor-setting-saturation",
+    "hud-editor-setting-hue",
+    "hud-editor-setting-tint",
 ];
 
 /// The texts of the screen; build them again when the language changes.

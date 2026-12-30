@@ -8,6 +8,7 @@ pub mod d3d11;
 #[cfg(any(test, feature = "fake-device"))]
 pub mod fake_device;
 pub mod gl;
+pub mod grade;
 pub mod hal;
 pub mod image;
 pub mod shape;

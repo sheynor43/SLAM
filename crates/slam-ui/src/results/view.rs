@@ -643,6 +643,9 @@ impl ResultsView {
             if placed == Placed::IDENTITY {
                 return;
             }
+            // The element's own colours (ADR-0313).
+            shapes.grade_from(first.0, &placed.grade);
+            text.grade_from(first.1, &placed.grade);
             let to = Affine::about([0.0, 0.0], 1.0, 0.0, [shift, dy]);
             let back = Affine::about([0.0, 0.0], 1.0, 0.0, [-shift, -dy]);
             let map = to.then_after(&placed.map).then_after(&back);

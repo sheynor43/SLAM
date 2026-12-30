@@ -7,6 +7,7 @@
 //! The built-in layout "SLAM" ([`builtin_section`]) puts the parts where screen B has them
 //! (ADR-0248) for the window it is made for.
 
+use slam_render::grade::Grade;
 use slam_render::sprite::Affine;
 
 use super::argon::{self, ArgonPanel, PANEL_COUNT};
@@ -209,6 +210,8 @@ pub struct PlacedPart {
     /// The index of its element in the section it was placed from; `None` for the built-in
     /// layout.
     pub element: Option<usize>,
+    /// Its element's own colours (ADR-0313).
+    pub grade: Grade,
 }
 
 impl PlacedPart {
@@ -287,6 +290,8 @@ struct Placement {
     /// Screen units; the part's own without it.
     size: [Option<f32>; 2],
     card: Option<bool>,
+    /// Its own colours (ADR-0313).
+    grade: Grade,
 }
 
 impl Placement {
@@ -317,6 +322,7 @@ impl Placement {
                 .properties
                 .get(CARD_PROPERTY)
                 .and_then(serde_json::Value::as_bool),
+            grade: super::grade::grade_of(e),
         })
     }
 
@@ -491,6 +497,7 @@ impl BoardLayout {
             alpha: 0.0,
             card: false,
             element: None,
+            grade: Grade::NONE,
         };
         BoardLayout {
             scale: unit(width, height) / MOCKUP_PER_UNIT,
@@ -550,6 +557,7 @@ impl BoardLayout {
             alpha: p.alpha.clamp(0.0, 1.0),
             card: p.card.unwrap_or(part.carded()),
             element,
+            grade: p.grade,
         };
         self.len += 1;
     }
@@ -688,6 +696,7 @@ fn placement_at(
             _ => [Some(units(rect.width)), Some(units(rect.height))],
         },
         card: None,
+        grade: Grade::NONE,
     }
 }
 
@@ -717,6 +726,7 @@ fn builtin_placements(width: f32, height: f32, theme: &Theme) -> [Placement; 13]
         let h = part.mockup_size()[1] * s;
         let p = Placement {
             card: Some(false),
+            grade: Grade::NONE,
             ..at(part, x0, y, c.left_w, h)
         };
         y += h;
@@ -775,6 +785,7 @@ pub fn new_element(part: Part) -> LayoutElement {
             [None; 2]
         },
         card: None,
+        grade: Grade::NONE,
     };
     if part == Part::Footer {
         p.anchor = Anchor::BottomCentre;

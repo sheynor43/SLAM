@@ -1318,18 +1318,82 @@ const PART_HEIGHT: Setting = part_side(
     crate::results::parts::HEIGHT_PROPERTY,
     "hud-editor-setting-height",
 );
-const PART: [Setting; 3] = [PART_CARD, PART_WIDTH, PART_HEIGHT];
-const PART_SIZE: [Setting; 2] = [PART_WIDTH, PART_HEIGHT];
-const FOOTER: [Setting; 1] = [setting(
-    crate::results::parts::HEIGHT_PROPERTY,
-    "hud-editor-setting-height",
-    Control::Number {
-        min: 10.0,
-        max: 120.0,
-        step: 1.0,
-        default: 28.444,
-    },
-)];
+/// A results element's own colours (ADR-0313), under names lazer does not read.
+const fn grade(
+    key: &'static str,
+    label: &'static str,
+    min: f64,
+    max: f64,
+    default: f64,
+    step: f64,
+) -> Setting {
+    setting(
+        key,
+        label,
+        Control::Number {
+            min,
+            max,
+            step,
+            default,
+        },
+    )
+}
+const GRADE: [Setting; 5] = [
+    grade(
+        crate::results::grade::BRIGHTNESS,
+        "hud-editor-setting-brightness",
+        -1.0,
+        1.0,
+        0.0,
+        0.01,
+    ),
+    grade(
+        crate::results::grade::CONTRAST,
+        "hud-editor-setting-contrast",
+        0.0,
+        2.0,
+        1.0,
+        0.01,
+    ),
+    grade(
+        crate::results::grade::SATURATION,
+        "hud-editor-setting-saturation",
+        0.0,
+        2.0,
+        1.0,
+        0.01,
+    ),
+    grade(
+        crate::results::grade::HUE,
+        "hud-editor-setting-hue",
+        -180.0,
+        180.0,
+        0.0,
+        1.0,
+    ),
+    setting(
+        crate::results::grade::TINT,
+        "hud-editor-setting-tint",
+        Control::Colour(None),
+    ),
+];
+const PART: [Setting; 8] = with([PART_CARD, PART_WIDTH, PART_HEIGHT], GRADE);
+const PART_SIZE: [Setting; 7] = with([PART_WIDTH, PART_HEIGHT], GRADE);
+/// The bar's height in screen units: the song select's footer, 64 mockup pixels at its
+/// scale (ADR-0313).
+const FOOTER: [Setting; 6] = with(
+    [setting(
+        crate::results::parts::HEIGHT_PROPERTY,
+        "hud-editor-setting-height",
+        Control::Number {
+            min: 10.0,
+            max: 120.0,
+            step: 1.0,
+            default: crate::results::board::FOOTER_HEIGHT as f64 / 2.25,
+        },
+    )],
+    GRADE,
+);
 const FONT_ONLY: [Setting; 1] = [FONT];
 const TEXT_ALL: [Setting; 7] = with(TEXT, OUTLINE);
 const ATTRIBUTE_ALL: [Setting; 8] = with(ATTRIBUTE, OUTLINE);
@@ -1356,6 +1420,8 @@ pub(crate) fn settings_of(element: &LayoutElement) -> &'static [Setting] {
         (_, "results_card") => &PART_SIZE,
         (_, "results_footer") => &FOOTER,
         (Is::Kind(k), _) if k.starts_with("results_") => &PART,
+        // lazer's results panels and stable's components: their own colours only.
+        _ if matches!(component.group, Group::Argon | Group::Stable) => &GRADE,
         (_, "TextElement") => &TEXT_ALL,
         (_, "BeatmapAttributeText") => &ATTRIBUTE_ALL,
         (_, "JudgementCounterDisplay") => &JUDGEMENTS_ALL,

@@ -343,75 +343,106 @@ impl ArgonLines {
     }
 }
 
-/// lazer's colours of its results panels: `OverlayColourProvider`'s backgrounds and text,
-/// the score's gradient and the tags'.
-// Ported from osu!lazer 2026.1223.1-lazer: osu.Game/Overlays/OverlayColourProvider.cs,
-// osu.Game/Screens/RankingV2/Argon/ArgonTotalScorePanel.cs, osu.Game/Graphics/OsuColour.cs
+/// The colours of the results panels in lazer's shapes: SLAM's colour scheme in the places
+/// lazer's `OverlayColourProvider` has its own (ADR-0313). Backgrounds are the scheme's
+/// steps, the score's gradient runs to its light shade, the judgements and the ranks are
+/// screen B's.
 pub(super) mod colours {
     use slam_render::Color;
 
-    const fn hex(rgb: u32) -> Color {
-        Color::rgb(
-            ((rgb >> 16) & 0xff) as f32 / 255.0,
-            ((rgb >> 8) & 0xff) as f32 / 255.0,
-            (rgb & 0xff) as f32 / 255.0,
-        )
-    }
+    use crate::results::{Rank, board};
+    use crate::theme::Theme;
 
-    pub const BACKGROUND3: Color = hex(0x394246);
-    pub const BACKGROUND4: Color = hex(0x2e3538);
-    pub const BACKGROUND5: Color = hex(0x22282a);
-    pub const CONTENT1: Color = hex(0xebf3f7);
-    pub const CONTENT2: Color = hex(0xdbe9f0);
-    /// The score's and the values' gradient, white at the top to this at the bottom.
-    pub const TEXT_BOTTOM: Color = hex(0xb2e5fe);
-    pub const BEST_TOP: Color = hex(0xffe7a8);
-    pub const BEST_BOTTOM: Color = hex(0xffb800);
-    pub const PERFECT_LEFT: Color = hex(0x00ffaa);
-    pub const PERFECT_RIGHT: Color = hex(0x7cf6ff);
-    pub const GREAT: Color = hex(0x66ccff);
-    pub const OK: Color = hex(0xb3d944);
-    pub const MEH: Color = hex(0xffcc22);
-    pub const MISS: Color = hex(0xff6666);
-    pub const BACK: Color = hex(0xd8329a);
-    pub const RETRY: Color = hex(0x2299bb);
-    pub const REPLAY: Color = hex(0x88b300);
-
-    /// The graded rings' colour of a rank (`OsuColour.ForRank`).
-    pub fn ring(rank: crate::results::Rank) -> Color {
-        use crate::results::Rank;
-        match rank {
-            Rank::X | Rank::XH => hex(0xde31ae),
-            Rank::S | Rank::SH => hex(0x02b5c3),
-            Rank::A => hex(0x88da20),
-            Rank::B => hex(0xe3b130),
-            Rank::C => hex(0xff8e5d),
-            Rank::D | Rank::F => hex(0xff5a5a),
-        }
-    }
-
-    /// The rank's own colour, of its letter and its card's glow (`OsuColour.ForRankClassic`).
-    pub fn classic(rank: crate::results::Rank) -> Color {
-        use crate::results::Rank;
-        match rank {
-            Rank::XH => hex(0xb6b6b6),
-            Rank::X => hex(0xffac12),
-            Rank::SH => hex(0x848484),
-            Rank::S => hex(0xff7930),
-            Rank::A => hex(0x66d80c),
-            Rank::B => hex(0x0367ee),
-            Rank::C => hex(0xff8e5d),
-            Rank::D | Rank::F => hex(0xff5a5a),
-        }
-    }
-
-    /// The values' gradient taken at its middle, for a text in one colour.
-    pub fn text() -> Color {
+    /// `a` moved `k` of the way to `b`.
+    fn mix(a: Color, b: Color, k: f32) -> Color {
         Color {
-            r: (1.0 + TEXT_BOTTOM.r) / 2.0,
-            g: (1.0 + TEXT_BOTTOM.g) / 2.0,
-            b: (1.0 + TEXT_BOTTOM.b) / 2.0,
-            a: 1.0,
+            r: a.r + (b.r - a.r) * k,
+            g: a.g + (b.g - a.g) * k,
+            b: a.b + (b.b - a.b) * k,
+            a: a.a + (b.a - a.a) * k,
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    pub struct Ink {
+        /// Screen B's colours of D, C, B, A, S and the silver ranks.
+        ranks: [Color; 6],
+        /// The lightest panel fill, lazer's `Background3`.
+        pub background3: Color,
+        pub background4: Color,
+        /// The darkest, lazer's `Background5`.
+        pub background5: Color,
+        pub content1: Color,
+        pub content2: Color,
+        /// The score's and the values' gradient, white at the top to this at the bottom.
+        pub text_bottom: Color,
+        pub best_top: Color,
+        pub best_bottom: Color,
+        pub perfect_left: Color,
+        pub perfect_right: Color,
+        pub great: Color,
+        pub ok: Color,
+        pub meh: Color,
+        pub miss: Color,
+        pub back: Color,
+        pub retry: Color,
+        pub replay: Color,
+        pub export: Color,
+    }
+
+    impl Ink {
+        pub fn of(t: &Theme) -> Ink {
+            let rank = |r| board::rank_colour(r, t);
+            Ink {
+                ranks: [
+                    rank(Rank::D),
+                    rank(Rank::C),
+                    rank(Rank::B),
+                    rank(Rank::A),
+                    rank(Rank::S),
+                    rank(Rank::SH),
+                ],
+                background3: t.bg[3],
+                background4: t.bg[2],
+                background5: t.bg[1],
+                content1: t.text,
+                content2: mix(t.text, t.bg[4], 0.22),
+                text_bottom: t.primary_light,
+                best_top: mix(t.warning, Color::WHITE, 0.45),
+                best_bottom: t.warning,
+                perfect_left: t.success,
+                perfect_right: t.info,
+                great: board::GREAT,
+                ok: board::OK,
+                meh: board::MEH,
+                miss: board::MISS,
+                back: t.bg[4],
+                retry: t.primary,
+                replay: t.success,
+                export: t.bg[3],
+            }
+        }
+
+        /// The graded rings' colour of a rank: screen B's.
+        pub fn ring(&self, rank: Rank) -> Color {
+            self.classic(rank)
+        }
+
+        /// The rank's own colour, of its letter and its card's glow: screen B's.
+        pub fn classic(&self, rank: Rank) -> Color {
+            self.ranks[match rank {
+                Rank::F | Rank::D => 0,
+                Rank::C => 1,
+                Rank::B => 2,
+                Rank::A => 3,
+                Rank::S | Rank::X => 4,
+                Rank::SH | Rank::XH => 5,
+            }]
+        }
+
+        /// The values' gradient taken at its middle, for a text in one colour.
+        pub fn text(&self) -> Color {
+            mix(Color::WHITE, self.text_bottom, 0.5)
         }
     }
 }
@@ -470,20 +501,15 @@ impl BoardView {
         data: &ResultsData,
         entrance: &Entrance,
     ) {
+        let ink = colours::Ink::of(pen.theme);
         let g = &self.argon;
-        let classic = colours::classic(data.rank);
+        let classic = ink.classic(data.rank);
         let back = Rect {
             width: r.width * 1.2,
             ..*r
         };
         let radius = RADIUS * 4.0;
-        pen.slant(
-            &back,
-            faded(colours::BACKGROUND5, 0.96),
-            radius,
-            SHEAR,
-            true,
-        );
+        pen.slant(&back, faded(ink.background5, 0.96), radius, SHEAR, true);
         pen.slant_with(
             &back,
             faded(classic, 0.0),
@@ -510,7 +536,7 @@ impl BoardView {
                 stroke,
                 from as f32,
                 end as f32,
-                colours::ring(rank),
+                ink.ring(rank),
                 true,
             );
         }
@@ -520,6 +546,7 @@ impl BoardView {
     /// The title and the artist over the strip with the stars, the difficulty and its
     /// mapper.
     fn push_argon_beatmap(&self, pen: &mut Pen<'_>, r: &Rect, a: f32) {
+        let ink = colours::Ink::of(pen.theme);
         let g = &self.argon;
         let h = 150.0;
         // lazer shears this panel about its top-left corner, not its middle: its fill
@@ -531,7 +558,7 @@ impl BoardView {
         };
         pen.slant(
             &back(r, h),
-            faded(colours::BACKGROUND3, 0.9),
+            faded(ink.background3, 0.9),
             RADIUS,
             SHEAR,
             true,
@@ -552,14 +579,14 @@ impl BoardView {
             width: r.width,
             height: 40.0 * a,
         };
-        pen.slant(&back(&strip, h), colours::BACKGROUND5, RADIUS, SHEAR, false);
+        pen.slant(&back(&strip, h), ink.background5, RADIUS, SHEAR, false);
         let mid = y(130.0);
         let mut cx = x(pad + 12.0, 130.0);
         // The ruleset's mark, the difficulty and its mapper are in the stars' own text
         // colour, as lazer colours them.
         let tint = g
             .star_value
-            .map_or(colours::CONTENT2, crate::star_colour::for_stars);
+            .map_or(ink.content2, crate::star_colour::for_stars);
         // The ruleset's mark: a ring in the stars' colour, 24 across.
         let icon = 12.0 * a;
         pen.ring([cx + icon, mid], icon - 1.5 * a, 3.0 * a, tint);
@@ -623,6 +650,7 @@ impl BoardView {
     /// The player's picture, their name and when they played. SLAM has no global rank or
     /// cover, so the rank's column stays empty and the cover is the panel's fill.
     fn push_argon_player(&self, pen: &mut Pen<'_>, r: &Rect, a: f32) {
+        let ink = colours::Ink::of(pen.theme);
         let g = &self.argon;
         let h = 60.0;
         // Sheared about its top-left corner, as lazer's: the fill and the picture lean left of
@@ -633,7 +661,7 @@ impl BoardView {
                 x: r.x - lean_left,
                 ..*r
             },
-            colours::BACKGROUND4,
+            ink.background4,
             RADIUS,
             SHEAR,
             true,
@@ -645,21 +673,22 @@ impl BoardView {
             width: 60.0 * a,
             height: 60.0 * a,
         };
-        pen.slant(&picture, colours::BACKGROUND3, RADIUS, SHEAR, false);
-        pen.centred_cap(&g.initial, picture.centre(), colours::CONTENT2);
+        pen.slant(&picture, ink.background3, RADIUS, SHEAR, false);
+        pen.centred_cap(&g.initial, picture.centre(), ink.content2);
         // The name and the date upright from one point, on lazer's baselines.
         let tx = r.x + (216.0 + lean(30.0, h)) * a;
         let on = |line: &Line, base: f32| [tx, r.y + base * a - Pen::baseline(line)];
         pen.line(&g.player, on(&g.player, 27.75), Color::WHITE);
-        pen.line(&g.achieved, on(&g.achieved, 48.75), colours::CONTENT2);
+        pen.line(&g.achieved, on(&g.achieved, 48.75), ink.content2);
     }
 
     /// The total score at the right, the full combo's mark after it and the personal
     /// best's tag on the top edge.
     fn push_argon_score(&self, pen: &mut Pen<'_>, r: &Rect, a: f32, data: &ResultsData) {
+        let ink = colours::Ink::of(pen.theme);
         let g = &self.argon;
         let h = 115.0;
-        pen.slant(r, faded(colours::BACKGROUND5, 0.98), RADIUS, SHEAR, true);
+        pen.slant(r, faded(ink.background5, 0.98), RADIUS, SHEAR, true);
         let x = |lx: f32, ly: f32| r.x + (lx + lean(ly, h)) * a;
         // The digits end 30 of padding, the mark's 65 and 20 between off the right edge, their
         // caps centred on the middle; a score of more than 7 digits is set smaller.
@@ -684,7 +713,7 @@ impl BoardView {
                 usize::from(b.wrapping_sub(b'0'))
             };
             if let Some(digit) = g.digits.get(index) {
-                pen.centred_cap(digit, [cx + w / 2.0, mid], colours::text());
+                pen.centred_cap(digit, [cx + w / 2.0, mid], ink.text());
             }
         }
         if data.full_combo() {
@@ -699,10 +728,10 @@ impl BoardView {
                     width: side,
                     height: side,
                 },
-                faded(colours::PERFECT_LEFT, 0.35),
-                Some(Gradient::Horizontal(faded(colours::PERFECT_RIGHT, 0.35))),
+                faded(ink.perfect_left, 0.35),
+                Some(Gradient::Horizontal(faded(ink.perfect_right, 0.35))),
             );
-            pen.centred_cap(&g.perfect, centre, colours::PERFECT_LEFT);
+            pen.centred_cap(&g.perfect, centre, ink.perfect_left);
         }
         if g.is_best {
             let chip = Pen::chip_rect(&g.best, 0.0, 0.0, 12.0 * a);
@@ -713,13 +742,13 @@ impl BoardView {
             };
             pen.slant_with(
                 &at,
-                colours::BEST_TOP,
+                ink.best_top,
                 RADIUS,
                 SHEAR,
                 0.0,
-                Some(Gradient::Vertical(colours::BEST_BOTTOM)),
+                Some(Gradient::Vertical(ink.best_bottom)),
             );
-            pen.centred_cap(&g.best, at.centre(), colours::BACKGROUND5);
+            pen.centred_cap(&g.best, at.centre(), ink.background5);
         }
     }
 
@@ -727,6 +756,7 @@ impl BoardView {
     /// colours; the other results the play had; the mods. The cells lean, the rows step
     /// left as they go down.
     fn push_argon_statistics(&self, pen: &mut Pen<'_>, r: &Rect, a: f32, data: &ResultsData) {
+        let ink = colours::Ink::of(pen.theme);
         let g = &self.argon;
         let width = 610.0;
         let gap = 5.0;
@@ -739,11 +769,11 @@ impl BoardView {
             + if g.extra_count > 0 { 59.0 } else { 0.0 }
             + if g.mod_count > 0 { 80.0 } else { 0.0 };
         let accents_top = [
-            (data.accuracy >= 1.0).then_some(colours::PERFECT_LEFT),
-            data.full_combo().then_some(colours::PERFECT_LEFT),
+            (data.accuracy >= 1.0).then_some(ink.perfect_left),
+            data.full_combo().then_some(ink.perfect_left),
             None,
         ];
-        let accents_basic = [colours::GREAT, colours::OK, colours::MEH, colours::MISS].map(Some);
+        let accents_basic = [ink.great, ink.ok, ink.meh, ink.miss].map(Some);
         // A row's cells are as high as lazer's: the value's size, the caption's (12 under
         // it) and 5 of padding over and under.
         let row =
@@ -762,11 +792,11 @@ impl BoardView {
                         height: height * a,
                     };
                     let accent = accents.get(i).copied().flatten();
-                    pen.slant(&rect, colours::BACKGROUND5, RADIUS, SHEAR, true);
+                    pen.slant(&rect, ink.background5, RADIUS, SHEAR, true);
                     if let Some(accent) = accent {
                         pen.slant_with(&rect, accent, RADIUS, SHEAR, 2.0 * a, None);
                     }
-                    let ink = accent.unwrap_or(colours::text());
+                    let value_ink = accent.unwrap_or(ink.text());
                     // The texts stand upright, all from the cell's left edge where its top
                     // padding ends, 7 in: the caption's box under the top's 5, the value's
                     // box 3 into it (lazer's `StatisticsCell`), each at Torus's baseline.
@@ -775,14 +805,14 @@ impl BoardView {
                     pen.line(
                         &cell.caption,
                         [tx, rect.y + caption_base * a - Pen::baseline(&cell.caption)],
-                        accent.unwrap_or(colours::CONTENT1),
+                        accent.unwrap_or(ink.content1),
                     );
                     let value_top = 5.0 + (size - 12.0) - 3.0;
                     let value_base = rect.y + (value_top + TORUS_BASELINE * size) * a;
                     pen.line(
                         &cell.value,
                         [tx, value_base - Pen::baseline(&cell.value)],
-                        ink,
+                        value_ink,
                     );
                     if !cell.max.text.is_empty() {
                         // Its box's bottom 2 over the value's.
@@ -795,7 +825,7 @@ impl BoardView {
                                 tx + cell.value.layout.width() + 3.0 * a,
                                 max_base - Pen::baseline(&cell.max),
                             ],
-                            ink,
+                            value_ink,
                         );
                     }
                 }
@@ -826,7 +856,7 @@ impl BoardView {
                 width: (inner + height * SHEAR) * a,
                 height: height * a,
             };
-            pen.slant(&rect, colours::BACKGROUND5, RADIUS, SHEAR, true);
+            pen.slant(&rect, ink.background5, RADIUS, SHEAR, true);
             // The caption as a cell's, from the top padding's corner, 7 in; the mods' row
             // under it, lazer's 0.8 of their 40.
             let tx = rect.x + (7.0 + lean(5.0, height)) * a;
@@ -834,7 +864,7 @@ impl BoardView {
             pen.line(
                 &g.mods_caption,
                 [tx, base - Pen::baseline(&g.mods_caption)],
-                colours::CONTENT1,
+                ink.content1,
             );
             let mid = rect.y + 44.0 * a;
             let mut cx = tx;

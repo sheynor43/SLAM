@@ -183,6 +183,16 @@ impl SpriteBatch {
         &self.batches
     }
 
+    /// Grades the colours of the items from the `first`-th on (ADR-0313).
+    pub fn grade_from(&mut self, first: usize, grade: &crate::grade::Grade) {
+        if grade.is_none() {
+            return;
+        }
+        for vertex in self.vertices.iter_mut().skip(first * 4) {
+            vertex.colour = grade.apply(vertex.colour);
+        }
+    }
+
     /// Moves the sprites from the `first`-th on by `map` and multiplies their colours by
     /// `tint` ([`tint_srgb`]): a layer placed, tinted and faded after it was recorded.
     pub fn transform_from(&mut self, first: usize, map: &Affine, tint: [f32; 4]) {
