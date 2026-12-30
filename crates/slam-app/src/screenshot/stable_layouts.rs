@@ -210,6 +210,7 @@ pub fn render_stable_layouts(
                 ("stable-editor", Which::Editor, &dir),
                 ("stable-screen", Which::Results(false), &dir),
                 ("stable-statistics", Which::Results(true), &dir),
+                ("mixed-screen", Which::Mixed, &dir),
                 ("bare-layouts", Which::Screen, &bare),
                 ("bare-editor", Which::Editor, &bare),
             ] {
@@ -240,6 +241,8 @@ enum Which {
     Editor,
     /// Scrolled down to its details or not.
     Results(bool),
+    /// lazer's panels with stable's rank and its overlay under them (ADR-0313).
+    Mixed,
 }
 
 enum Drawing {
@@ -254,6 +257,10 @@ enum Drawing {
         section: Arc<[LayoutElement]>,
     },
     Results {
+        view: Box<ResultsView>,
+        snapshot: Box<ResultsSnapshot>,
+    },
+    Mixed {
         view: Box<ResultsView>,
         snapshot: Box<ResultsSnapshot>,
     },
@@ -401,6 +408,37 @@ fn shoot(
                 snapshot: Box::new(snapshot),
             }
         }
+        Which::Mixed => {
+            let mut view = views.results;
+            let sample = super::results::sample();
+            let snapshot = Results::new(sample.data)
+                .snapshot()
+                .settled(Some(Arc::new(sample.detail)));
+            let mut section = slam_ui::results::argon::builtin_argon_section();
+            // lazer's rank panel out; stable's letter and its turning overlay in its place.
+            section.retain(|e| {
+                slam_ui::results::parts::Part::of(&e.component)
+                    != Some(slam_ui::results::parts::Part::Argon(
+                        slam_ui::results::argon::ArgonPanel::Rank,
+                    ))
+            });
+            section.extend(
+                own.iter()
+                    .filter(|e| {
+                        matches!(
+                            legacy::components(std::slice::from_ref(e)).next().flatten(),
+                            Some(legacy::Legacy::Grade | legacy::Legacy::Overlay)
+                        )
+                    })
+                    .cloned(),
+            );
+            let section: Arc<[LayoutElement]> = section.into();
+            view.set_section(Some(&section));
+            Drawing::Mixed {
+                view: Box::new(view),
+                snapshot: Box::new(snapshot),
+            }
+        }
     };
     let mut state = State {
         skin,
@@ -503,6 +541,37 @@ impl State {
                     Some(painter),
                     NOW_NS,
                 )
+            }
+            Drawing::Mixed { view, snapshot } => {
+                let pose = Pose {
+                    opacity: 1.0,
+                    offset: 0.0,
+                    scale: 1.0,
+                    stage: Stage::Rest,
+                };
+                view.push_legacy(
+                    &mut self.shapes,
+                    &mut self.text,
+                    &mut self.glyphs,
+                    width,
+                    height,
+                    snapshot,
+                    pose,
+                    white,
+                    skin,
+                );
+                view.push(
+                    &mut self.shapes,
+                    &mut self.text,
+                    &mut self.glyphs,
+                    width,
+                    height,
+                    snapshot,
+                    pose,
+                    white,
+                    NOW_NS,
+                );
+                None
             }
             Drawing::Results { view, snapshot } => {
                 view.push_stable(

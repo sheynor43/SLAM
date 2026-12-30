@@ -17,7 +17,7 @@ fn stable_layouts_frames() {
         let frames = render_stable_layouts((width, height), false)
             .unwrap_or_else(|e| panic!("stable layouts: {e}"));
         let some = std::env::var("SLAM_SHOTS").is_ok_and(|v| !v.is_empty());
-        assert!(some || frames.len() == 12);
+        assert!(some || frames.len() == 14);
         for (name, frame) in &frames {
             frame
                 .write_png(&out.join(format!("{name}-{width}x{height}.png")))
