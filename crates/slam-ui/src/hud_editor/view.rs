@@ -220,7 +220,7 @@ impl EditorView {
         draw.layer(&mut pen, Layer::Under, EditorPart::Middle);
         draw.play(&mut pen, &self.times);
         draw.layer(&mut pen, Layer::Left, EditorPart::Left);
-        draw.thumbnails(&mut pen, draw_picture.as_mut().map(|d| &mut **d));
+        draw.thumbnails(&mut pen, draw_picture);
         draw.layer(&mut pen, Layer::Right, EditorPart::Right);
         draw.layer(&mut pen, Layer::Top, EditorPart::TopBar);
 
@@ -253,11 +253,15 @@ impl EditorView {
     }
 }
 
-/// The results components' pictures of a frame's list, drawn after it by the painter:
-/// the list's index, the box, the opacity and the list's visible part. Fixed size, no heap.
+/// A results component's picture in the list: its index, its box, the opacity, the list's
+/// visible part and the shift of the list's entrance.
+type Thumbnail = (u8, Rect, f32, Option<Rect>, [f32; 2]);
+
+/// The results components' pictures of a frame's list, drawn after it by the painter.
+/// Fixed size, no heap.
 #[derive(Default)]
 struct Thumbnails {
-    items: [(u8, Rect, f32, Option<Rect>, [f32; 2]); 32],
+    items: [Thumbnail; 32],
     len: usize,
 }
 

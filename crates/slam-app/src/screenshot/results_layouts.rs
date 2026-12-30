@@ -73,8 +73,8 @@ fn sticker_image() -> slam_render::image::Image {
 }
 
 /// The player's own layout of the frames: SLAM's parts with the left column moved to the
-/// right edge, the cards to the left, the misses card turned a little, and a picture of
-/// the player's own over the column's corner.
+/// right edge, the cards to the left, the misses card turned a little, the timing card in
+/// colours of its own, and a picture of the player's own over the column's corner.
 pub fn own_section(theme: &Theme) -> Vec<LayoutElement> {
     // Screen units of 1080 / 480 pixels: the column is 600 px wide, 40 px from the edge;
     // the cards start 18 px after it.
@@ -92,6 +92,12 @@ pub fn own_section(theme: &Theme) -> Vec<LayoutElement> {
                 e.position[0] -= cards;
                 if card == Card::Misses {
                     e.rotation = -3.0;
+                }
+                // The timing card in colours of its own (ADR-0313).
+                if card == Card::Timing {
+                    use slam_ui::results::grade::{HUE, SATURATION};
+                    e.properties.insert(HUE.into(), 150.0.into());
+                    e.properties.insert(SATURATION.into(), 1.3.into());
                 }
             }
             _ => e.position[0] += column,
