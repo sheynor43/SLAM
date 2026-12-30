@@ -460,6 +460,18 @@ impl Build<'_> {
         line
     }
 
+    /// A text of `size` mockup pixels on one line, cut with "…" at `width` window pixels.
+    pub(crate) fn line_cut(&mut self, content: &str, size: f32, weight: u16, width: f32) -> Line {
+        let face = Face {
+            size: text(size) * self.s,
+            weight,
+            width: slam_text::NORMAL_WIDTH,
+        };
+        let mut line = Line::new(content);
+        self.ts.lay_out_ellipsis(&mut line, face, width.max(1.0), 1);
+        line
+    }
+
     /// Puts `line` with its top left at `at`; returns its height.
     pub(crate) fn put(&mut self, line: Line, at: [f32; 2], colour: Color) -> f32 {
         let (w, h) = (line.layout.width(), line.layout.height());

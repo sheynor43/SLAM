@@ -115,7 +115,8 @@ pub(super) fn top(b: &mut Build<'_>, layout: &mut EditorLayout, snapshot: &Snaps
     b.centred(line, save, Color::WHITE);
     let mut right = save.x - 16.0 * s;
     if let Some(name) = snapshot.skins.get(snapshot.skin) {
-        let line = b.line(name, 14.5, 600, 210.0 * s);
+        // A long skin name stays on one line, cut with "…" (ADR-0313).
+        let line = b.line_cut(name, 14.5, 600, 210.0 * s);
         let w = (line.layout.width() + 46.0 * s).max(150.0 * s);
         let mut r = control(right - w, w);
         r.height = r.height.max(line.layout.height() + 8.0 * s);
@@ -135,7 +136,7 @@ pub(super) fn top(b: &mut Build<'_>, layout: &mut EditorLayout, snapshot: &Snaps
 
     // The name, with what is wrong under it.
     let room = (right - x).max(40.0 * s);
-    let title = b.line(&snapshot.title, 15.0, 700, room);
+    let title = b.line_cut(&snapshot.title, 15.0, 700, room);
     let status = match snapshot.problem {
         Some(p) if snapshot.dialog.is_none() => Some((b.problem(p), t.error)),
         _ => snapshot

@@ -684,6 +684,11 @@ impl ShellState {
                     if Row::ALL.get(row) == Some(&Row::OffsetPerDevice) {
                         self.refresh_offset_device();
                     }
+                    // The layouts screen under the panel shows the layout picked here as
+                    // the active one at once (ADR-0313).
+                    if Row::ALL.get(row) == Some(&Row::ResultsLayout) {
+                        self.show_results_rows(None, now_ns);
+                    }
                 }
             }
             Some(SettingsAction::Slot { row, slot }) if otd::OtdRow::at(row).is_some() => {
