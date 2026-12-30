@@ -65,6 +65,9 @@ pub struct ResultsLabels {
     pub browser: BrowserLabels,
 }
 
+/// How long lazer's results overlay takes to turn once (`LegacyRankingBackgroundOverlay`).
+const OVERLAY_TURN_NS: u64 = 20_000_000_000;
+
 impl std::fmt::Debug for ResultsLabels {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ResultsLabels")
@@ -745,13 +748,21 @@ impl ResultsView {
                     });
                     let dy = if part == Part::Title { 0.0 } else { -scrolled };
                     let at = [placed.x + shift, placed.y + dy];
+                    // The overlay turns once in 20 s, as lazer's does (ADR-0313).
+                    let turn = if part == Part::Overlay {
+                        (now % OVERLAY_TURN_NS) as f32 / OVERLAY_TURN_NS as f32
+                            * std::f32::consts::TAU
+                    } else {
+                        0.0
+                    };
                     place(shapes, text, legacy::of_part(part), dy, &mut |shapes, _| {
-                        let mut quad = Sprite::new(
-                            sprite.texture,
-                            sprite.uv,
-                            at,
-                            [placed.width, placed.height],
-                        );
+                        let size = [placed.width, placed.height];
+                        let mut quad = Sprite::new(sprite.texture, sprite.uv, at, size);
+                        if turn != 0.0 {
+                            quad.origin = [size[0] / 2.0, size[1] / 2.0];
+                            quad.position = [at[0] + size[0] / 2.0, at[1] + size[1] / 2.0];
+                            quad.rotation = turn;
+                        }
                         quad.colour = tint_of(p);
                         shapes.push(&quad);
                     });

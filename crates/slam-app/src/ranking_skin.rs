@@ -27,7 +27,7 @@ use slam_ui::results::stable::{
 use crate::menu_cursor::{CursorShown, SkinImage, menu_chain, reached};
 
 /// Images of the screen: the loader holds this many at most.
-pub const MAX_RANKING_TEXTURES: u32 = 64;
+pub const MAX_RANKING_TEXTURES: u32 = 72;
 
 const RING: usize = 160;
 const PARK: Duration = Duration::from_millis(100);
@@ -153,6 +153,7 @@ pub fn ranking_files(skins: &SkinChain) -> Option<RankingFiles> {
             back: first_frame("menu-back"),
             retry: file("ranking-retry"),
             graph: file("ranking-graph"),
+            overlay: file("ranking-background-overlay"),
         },
     })
 }

@@ -695,6 +695,7 @@ pub const ELEMENTS: &[ElementDef] = &[
             t("ranking-maxcombo"),
             t("ranking-accuracy"),
             t("ranking-retry"),
+            t("ranking-background-overlay"),
             anim("ranking-perfect"),
         ],
         samples: &[],

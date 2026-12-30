@@ -32,6 +32,8 @@ pub(crate) const KEYS: &[&str] = &[
     "hud-editor-component-unknown",
     "hud-editor-component-spectators",
     "hud-editor-component-team-flag",
+    "hud-editor-component-stable-replay",
+    "hud-editor-component-stable-online",
     "hud-editor-undrawn-plate",
     "hud-editor-snap",
     "hud-editor-aspect-window",

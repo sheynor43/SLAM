@@ -35,7 +35,7 @@ pub const TITLE_SPRITE: &str = "ranking-title";
 /// A component of the stable look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Legacy {
-    /// The overlay behind the rank letter. Kept, not drawn (SLAM's stable look has none).
+    /// The overlay turning behind the rank letter (ADR-0313).
     Overlay,
     /// The panel with the score, the hit counts, max combo and accuracy.
     Panel,
@@ -47,7 +47,8 @@ pub enum Legacy {
     Mods,
     /// `ranking-retry`.
     Retry,
-    /// `ranking-replay`. Kept, not drawn yet.
+    /// `ranking-replay`. Kept, not drawn: lazer hides it while the replay cannot be
+    /// watched, and SLAM's results cannot play it yet.
     Replay,
     /// The online ranking button. Kept, not drawn (SLAM has no online ranking).
     Online,
@@ -425,6 +426,7 @@ pub fn of_part(part: super::stable::Part) -> Legacy {
         | Part::Score(_)
         | Part::Combo(_) => Legacy::Panel,
         Part::Title => Legacy::Title,
+        Part::Overlay => Legacy::Overlay,
         Part::Grade => Legacy::Grade,
         Part::Perfect => Legacy::Perfect,
         Part::Mod(_) => Legacy::Mods,

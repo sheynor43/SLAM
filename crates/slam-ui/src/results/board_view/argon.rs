@@ -24,6 +24,9 @@ use crate::theme::{Theme, faded};
 /// Mockup pixels per lazer pixel: 1080 / 768.
 pub(super) const MOCKUP_PER_LAZER: f32 = 1080.0 / 768.0;
 
+/// How high SLAM's text is set against lazer's size for it: Torus's capitals are 0.6 of
+/// its size, SLAM's 0.72 (measured on lazer's results screen and SLAM's, ADR-0313).
+const TORUS_CAPS: f32 = 0.84;
 /// Where lazer's Torus puts its baseline in a text's box, in sizes from the top: measured
 /// on lazer's results screen (ADR-0313).
 const TORUS_BASELINE: f32 = 0.88;
@@ -282,8 +285,10 @@ impl ArgonLines {
     pub(super) fn lay_out(&mut self, ts: &mut Typesetter, s: f32, theme: &Theme) {
         let a = s * MOCKUP_PER_LAZER;
         let regular = theme.font_weight;
-        let f = |size: f32, weight: u16| face(size * a, weight);
-        ts.lay_out_ellipsis(&mut self.title, f(36.0, 700), 520.0 * a, 1);
+        // lazer's sizes, set smaller so that SLAM's taller capitals stand as high as
+        // Torus's (ADR-0313).
+        let f = |size: f32, weight: u16| face(size * TORUS_CAPS * a, weight);
+        ts.lay_out_ellipsis(&mut self.title, f(36.0, 600), 520.0 * a, 1);
         ts.lay_out_ellipsis(&mut self.artist, f(24.0, 600), 520.0 * a, 1);
         // lazer's star rating pill is 1.2 times its own size: its rating 14 bold.
         ts.lay_out_face(&mut self.stars, f(14.0 * 1.2, 700));
@@ -296,8 +301,9 @@ impl ArgonLines {
         ts.lay_out_face(&mut self.initial, f(28.0, 800));
         ts.lay_out_face(&mut self.best, f(15.0, 800));
         ts.lay_out_face(&mut self.perfect, f(16.0, 800));
-        ts.lay_out_face(&mut self.rank, f(330.0, 800));
-        ts.lay_out_face(&mut self.mods_caption, f(13.0, 700));
+        // lazer's letter is an image two thirds of the rings' 460: its capital 280 high.
+        ts.lay_out_face(&mut self.rank, face(390.0 * a, 800));
+        ts.lay_out_face(&mut self.mods_caption, f(16.0, 700));
         // A cell's caption is 12 under its value's size (lazer's `StatisticsCell`).
         // The room a caption has in the narrowest cell of its row; a longer one is set
         // smaller to fit, as a long translation would otherwise run out of its cell.
@@ -318,12 +324,12 @@ impl ArgonLines {
             }
         }
         for line in &mut self.mods {
-            ts.lay_out_face(line, f(14.0, 700));
+            ts.lay_out_face(line, f(18.0, 700));
         }
         // lazer's Torus Light at 120 has digits 60 apart; SLAM's light face at 90 has
         // lazer's cap height and fits that cell.
         for digit in &mut self.digits {
-            ts.lay_out_face(digit, f(90.0, 300));
+            ts.lay_out_face(digit, face(90.0 * a, 300));
         }
     }
 
@@ -519,10 +525,13 @@ impl BoardView {
         pen.slant(r, faded(colours::BACKGROUND3, 0.9), RADIUS, SHEAR, true);
         let x = |lx: f32, ly: f32| r.x + (lx + lean(ly, h)) * a;
         let y = |ly: f32| r.y + ly * a;
-        // lazer's text padding: 8 and a corner's radius.
         let pad = 15.0;
-        pen.left(&g.title, x(pad, 52.0), y(52.0), Color::WHITE);
-        pen.left(&g.artist, x(pad, 88.0), y(88.0), Color::WHITE);
+        // The title and the artist stand upright one over the other, from one point, on
+        // the baselines lazer's flow puts them at (measured on its results screen).
+        let tx = r.x + 15.4 * a;
+        let on = |line: &Line, base: f32| [tx, y(base) - Pen::baseline(line)];
+        pen.line(&g.title, on(&g.title, 72.0), Color::WHITE);
+        pen.line(&g.artist, on(&g.artist, 97.5), Color::WHITE);
         // The strip along the bottom, 40 high, leaning with the panel.
         let strip = Rect {
             x: r.x + lean(130.0, h) * a,
@@ -613,14 +622,11 @@ impl BoardView {
         };
         pen.slant(&picture, colours::BACKGROUND3, RADIUS, SHEAR, false);
         pen.centred_cap(&g.initial, picture.centre(), colours::CONTENT2);
-        let x = |lx: f32, ly: f32| r.x + (lx + lean(ly, h)) * a;
-        pen.left(&g.player, x(222.0, 19.0), r.y + 19.0 * a, Color::WHITE);
-        pen.left(
-            &g.achieved,
-            x(222.0, 42.0),
-            r.y + 42.0 * a,
-            colours::CONTENT2,
-        );
+        // The name and the date upright from one point, on lazer's baselines.
+        let tx = r.x + (216.0 + lean(30.0, h)) * a;
+        let on = |line: &Line, base: f32| [tx, r.y + base * a - Pen::baseline(line)];
+        pen.line(&g.player, on(&g.player, 27.75), Color::WHITE);
+        pen.line(&g.achieved, on(&g.achieved, 48.75), colours::CONTENT2);
     }
 
     /// The total score at the right, the full combo's mark after it and the personal
@@ -697,9 +703,16 @@ impl BoardView {
     /// left as they go down.
     fn push_argon_statistics(&self, pen: &mut Pen<'_>, r: &Rect, a: f32, data: &ResultsData) {
         let g = &self.argon;
-        let h = 296.0;
         let width = 610.0;
         let gap = 5.0;
+        // The grid leans about its own bottom, as high as its rows: accuracy, combo and pp
+        // (70) and the judgements (62), each with 5 under it; the third row's margin of 10
+        // even when it is empty, the row (54 and 5) when it is not; the mods (10 and 70).
+        let h = 75.0
+            + 67.0
+            + 10.0
+            + if g.extra_count > 0 { 59.0 } else { 0.0 }
+            + if g.mod_count > 0 { 80.0 } else { 0.0 };
         let accents_top = [
             (data.accuracy >= 1.0).then_some(colours::PERFECT_LEFT),
             data.full_combo().then_some(colours::PERFECT_LEFT),
@@ -767,8 +780,9 @@ impl BoardView {
         y += 70.0 + gap;
         row(pen, &g.basic, &accents_basic, y, 32.0);
         y += 62.0 + gap;
+        // The third row's margin stands even when it shows nothing, as lazer's does.
+        y += 10.0;
         if g.extra_count > 0 {
-            y += 10.0;
             row(pen, &g.extra[..g.extra_count], &[], y, 28.0);
             y += 54.0 + gap;
         }
@@ -780,7 +794,7 @@ impl BoardView {
                 .iter()
                 .map(|l| l.layout.width() / a + 22.0 + 6.0)
                 .sum();
-            let inner = pills.max(g.mods_caption.layout.width() / a) + 2.0 * 12.0;
+            let inner = pills.max(g.mods_caption.layout.width() / a) + 2.0 * 7.0;
             let rect = Rect {
                 x: r.x + shift * a,
                 y: r.y + y * a,
@@ -788,29 +802,31 @@ impl BoardView {
                 height: height * a,
             };
             pen.slant(&rect, colours::BACKGROUND5, RADIUS, SHEAR, true);
-            let edge = |ly: f32| rect.x + (12.0 + height * SHEAR / 2.0 + lean(ly, height)) * a;
-            pen.left(
+            // The caption as a cell's, from the top padding's corner, 7 in; the mods' row
+            // under it, lazer's 0.8 of their 40.
+            let tx = rect.x + (7.0 + lean(5.0, height)) * a;
+            let base = rect.y + (5.0 + TORUS_BASELINE * 16.0) * a;
+            pen.line(
                 &g.mods_caption,
-                edge(16.0),
-                rect.y + 16.0 * a,
+                [tx, base - Pen::baseline(&g.mods_caption)],
                 colours::CONTENT1,
             );
             let mid = rect.y + 44.0 * a;
-            let mut cx = edge(44.0);
+            let mut cx = tx;
             for i in 0..g.mod_count {
                 let line = &g.mods[i];
                 let kind = usize::from(g.mod_kinds[i]);
                 let w = line.layout.width() + 22.0 * a;
                 let pill = Rect {
                     x: cx,
-                    y: mid - 13.0 * a,
+                    y: mid - 16.0 * a,
                     width: w,
-                    height: 26.0 * a,
+                    height: 32.0 * a,
                 };
                 pen.slant(
                     &pill,
                     crate::mod_sign::plate(pen.theme, kind),
-                    crate::mod_sign::radius(26.0),
+                    crate::mod_sign::radius(32.0),
                     SHEAR,
                     false,
                 );

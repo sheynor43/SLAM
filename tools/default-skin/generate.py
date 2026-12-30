@@ -243,6 +243,11 @@ def ranking():
     put("ranking-retry", 760, 190, f'<path d="M40 0H760L720 190H0Z" fill="{VIOLET}" fill-opacity=".9"/>' + slant(380, text("RETRY", 0, 128, 104, 800, "#fff")))
     grid = "".join(f'<path d="M20 {y}H594" stroke="{PALE}" stroke-opacity=".12" stroke-width="2"/>' for y in (68, 137, 206))
     put("ranking-graph", 614, 274, f'<rect x="0" y="0" width="614" height="274" rx="18" fill="{DARK}" fill-opacity=".7"/>{grid}')
+    # The overlay turning behind the letter: soft rays round a faint ring.
+    c = 450
+    rays = "".join(f'<path d="M{c} {c}L{c + polar(440, a - 4)[0]:.1f} {c + polar(440, a - 4)[1]:.1f}L{c + polar(440, a + 4)[0]:.1f} {c + polar(440, a + 4)[1]:.1f}Z" fill="url(#r)"/>' for a in range(0, 360, 20))
+    put("ranking-background-overlay", 900, 900, rays + ring(c, 300, 6, PALE, .25),
+        f'<radialGradient id="r" cx="{c}" cy="{c}" r="440" gradientUnits="userSpaceOnUse"><stop offset=".3" stop-color="{LIGHT}" stop-opacity=".45"/><stop offset="1" stop-color="{VIOLET}" stop-opacity="0"/></radialGradient>')
     word = slant(311, text("PERFECT", 0, 128, 120, 900, "%s"))
     put("ranking-perfect", 622, 176, glow(word % "#ffcf4a", 14, .9) + word % "url(#p)", '<linearGradient id="p" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff6d8"/><stop offset="1" stop-color="#ffcf4a"/></linearGradient>')
 

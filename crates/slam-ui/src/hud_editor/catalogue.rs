@@ -117,7 +117,7 @@ macro_rules! component {
 
 /// Every component that can be added, in the list's order. A kind with styles has its plain
 /// one before the styled.
-pub const CATALOGUE: [Component; 68] = [
+pub const CATALOGUE: [Component; 69] = [
     component!(
         Is::Kind("score"),
         Counters,
@@ -588,6 +588,13 @@ pub const CATALOGUE: [Component; 68] = [
         "stable-retry",
         Sample::Box
     ),
+    component!(
+        Is::Class("osu.Game.Screens.RankingV2.Legacy.LegacyRankingBackgroundOverlay"),
+        Stable,
+        "stable-overlay",
+        "stable-overlay",
+        Sample::Pie
+    ),
 ];
 
 fn style(e: &LayoutElement) -> &str {
@@ -631,6 +638,10 @@ fn undrawn_name_key(element: &LayoutElement) -> &'static str {
     match short(element.component.as_str()) {
         "SpectatorList" => "hud-editor-component-spectators",
         "PlayerTeamFlag" => "hud-editor-component-team-flag",
+        // stable's replay button lazer hides while the replay cannot be watched, and its
+        // online ranking, which SLAM has none of (ADR-0313).
+        "LegacyRankingWatchReplayButton" => "hud-editor-component-stable-replay",
+        "LegacyOnlineRankingButton" => "hud-editor-component-stable-online",
         _ => "hud-editor-component-unknown",
     }
 }
