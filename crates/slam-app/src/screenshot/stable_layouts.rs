@@ -208,7 +208,8 @@ pub fn render_stable_layouts(
             for (name, which, skin) in [
                 ("stable-layouts", Which::Screen, &dir),
                 ("stable-editor", Which::Editor, &dir),
-                ("stable-screen", Which::Results, &dir),
+                ("stable-screen", Which::Results(false), &dir),
+                ("stable-statistics", Which::Results(true), &dir),
                 ("bare-layouts", Which::Screen, &bare),
                 ("bare-editor", Which::Editor, &bare),
             ] {
@@ -237,7 +238,8 @@ pub fn render_stable_layouts(
 enum Which {
     Screen,
     Editor,
-    Results,
+    /// Scrolled down to its details or not.
+    Results(bool),
 }
 
 enum Drawing {
@@ -385,12 +387,13 @@ fn shoot(
                 section: Arc::clone(&own),
             }
         }
-        Which::Results => {
+        Which::Results(scrolled) => {
             let mut view = views.results;
             let sample = super::results::sample();
             let snapshot = Results::new(sample.data)
                 .snapshot()
-                .settled(Some(Arc::new(sample.detail)));
+                .settled(Some(Arc::new(sample.detail)))
+                .scrolled(if scrolled { 1.0 } else { 0.0 });
             view.set_section(Some(&own));
             Drawing::Results {
                 view: Box::new(view),

@@ -1188,12 +1188,29 @@ impl Results {
                     }
                     None => {}
                 }
+                // The cards move with the scroll: only the bar stays where it is.
+                if self.target > 0.0 && board.lazer {
+                    return None;
+                }
                 let count = self.misses().len().min(board::MISS_ROWS);
                 let row = board.miss_row_at(x, y, count);
                 let browse = !self.misses().is_empty() && board.browse_at(x, y);
                 if row.is_some() || browse {
                     self.browser = Some(misses::MissBrowser::open(row.unwrap_or(0), now_ns));
                 }
+                None
+            }
+            // lazer's screen scrolls to its statistics page (ADR-0313).
+            ResultsInput::Scroll { delta } if board.lazer => {
+                self.scroll_to(self.target + delta * SCROLL_LINE, now_ns);
+                None
+            }
+            ResultsInput::Page { delta } if board.lazer => {
+                self.scroll_to(self.target + delta, now_ns);
+                None
+            }
+            ResultsInput::Edge { bottom } if board.lazer => {
+                self.scroll_to(if bottom { 1.0 } else { 0.0 }, now_ns);
                 None
             }
             ResultsInput::Step { .. }

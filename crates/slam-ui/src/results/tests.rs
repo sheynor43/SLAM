@@ -124,7 +124,7 @@ fn stat(value: u32, maximum: u32) -> ResultsStat {
     ResultsStat { value, maximum }
 }
 
-fn data(stats: [ResultsStat; StatKind::COUNT]) -> ResultsData {
+pub(super) fn data(stats: [ResultsStat; StatKind::COUNT]) -> ResultsData {
     ResultsData {
         id: 1,
         title: "artist - title [diff]".to_owned(),

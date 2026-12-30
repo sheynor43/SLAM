@@ -655,7 +655,7 @@ impl ResultsView {
         };
 
         // The scrolled content, under the bar.
-        self.push_details(
+        let details = self.push_details(
             shapes,
             text,
             glyphs,
@@ -665,6 +665,33 @@ impl ResultsView {
             white,
             &pl.background,
         );
+        // SLAM's statistics under the details: the timing, the hit error over time and the
+        // health, made smaller where the window has no room for them (ADR-0313).
+        if let Some(panel) = details
+            && scrolled > 0.0
+        {
+            let Frame { height, .. } = self.frame;
+            let margin = self.theme.results_margin * self.layout.scale;
+            let top = panel.y + panel.height + margin;
+            let room = height + geometry.scroll_area - scrolled - top - margin;
+            let s = (height / 1080.0 * self.theme.ui_scale)
+                .min(room / crate::results::board::statistics_row_height());
+            if s > 0.2 {
+                let items = crate::results::board::statistics_row(panel.width, s);
+                self.board.push_statistics(
+                    shapes,
+                    text,
+                    glyphs,
+                    white,
+                    data,
+                    snapshot.detail.as_deref(),
+                    s,
+                    [panel.x, top],
+                    &items,
+                    pose.opacity,
+                );
+            }
+        }
         if let (Some(graph), Some(slot)) = (&skin.images.graph, graph_slot)
             && pl.graph.visible
         {
@@ -884,10 +911,10 @@ impl ResultsView {
         pose: Pose,
         white: AtlasRegion,
         background: &SlotPlacement,
-    ) {
+    ) -> Option<Rect> {
         let Frame { width, .. } = self.frame;
         if self.details.is_empty() && self.grid.is_empty() {
-            return;
+            return None;
         }
         let theme = &self.theme;
         let scale = self.layout.scale;
@@ -965,6 +992,7 @@ impl ResultsView {
             }
             y += metrics.pitch;
         }
+        Some(panel)
     }
 
     /// Asks `glyphs` for every glyph of the texts laid out so far. Returns how many are
@@ -1070,6 +1098,7 @@ impl ResultsView {
                 bar_press: snapshot.bar_press(now),
                 miss_hover: snapshot.miss_hover_amount(now),
                 detail_fade: snapshot.detail_fade(now),
+                scroll: snapshot.scroll_at(now).clamp(0.0, 1.0),
             },
             if browsing { 0.0 } else { snapshot.notice(now) },
             opacity,

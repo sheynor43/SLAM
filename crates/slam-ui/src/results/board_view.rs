@@ -16,7 +16,7 @@ use slam_render::sprite::Affine;
 
 use super::board::{
     self, BarButton, BoardLayout, Card, Drift, Entrance, HISTOGRAM_BINS, LOCAL_ROWS, MISS_ROWS,
-    Part, ResultsDetail, ResultsHeader,
+    Part, ResultsDetail, ResultsHeader, statistics_page,
 };
 use super::images::ImageFrames;
 use super::misses::{MissReason, facts};
@@ -133,6 +133,8 @@ pub struct BoardMotion {
     pub bar_press: [f32; BarButton::COUNT],
     pub miss_hover: [f32; super::board::MISS_ROWS],
     pub detail_fade: f32,
+    /// How far lazer's statistics page is scrolled in, 0 to 1 (ADR-0313).
+    pub scroll: f32,
 }
 
 impl Default for BoardMotion {
@@ -142,6 +144,7 @@ impl Default for BoardMotion {
             bar_press: [0.0; BarButton::COUNT],
             miss_hover: [0.0; super::board::MISS_ROWS],
             detail_fade: 1.0,
+            scroll: 0.0,
         }
     }
 }
@@ -918,6 +921,7 @@ impl BoardView {
             .shake(data.rank, theme.animations)
             .map(|d| d * s);
         let left = results_part(stage, ResultsPart::Left, Card::COUNT);
+        let scrolled = layout.scrolled(motion.scroll);
         let push_images = |pen: &mut Pen<'_>, before: usize| {
             for image in layout.images().filter(|i| i.before == before) {
                 let Some(frame) = images.get(image.element) else {
@@ -947,7 +951,7 @@ impl BoardView {
                     [0.0, 0.0],
                     1.0,
                     0.0,
-                    [left.dx * window[0], left.dy * window[1]],
+                    [left.dx * window[0], left.dy * window[1] - scrolled],
                 );
                 let map = shift.then_after(&map);
                 pen.shapes.grade_from(first.0, &image.grade);
@@ -956,6 +960,16 @@ impl BoardView {
                 pen.text.transform_from(first.1, &map, [1.0; 4]);
             }
         };
+        // lazer's statistics page under its results (ADR-0313): the screen scrolls up by
+        // as much as the room between its toolbar and its footer, the page comes up after
+        // it, and the footer stays.
+        if layout.lazer && motion.scroll > 0.0 {
+            let page_top = layout.page_top(motion.scroll);
+            let left_in = results_part(stage, ResultsPart::Left, Card::COUNT);
+            pen.alpha = opacity * left_in.opacity;
+            let items = statistics_page(window[0], s);
+            self.push_page(&mut pen, &items, [0.0, page_top], data, detail, entrance, motion);
+        }
         for (index, placed) in layout.parts().iter().enumerate() {
             push_images(&mut pen, index);
             let own = placed.own();
@@ -1003,7 +1017,10 @@ impl BoardView {
                 }
                 Part::Argon(panel) => self.push_argon(&mut pen, panel, &own, data, entrance),
             }
-            let [nx, ny] = if nudged { nudge } else { [0.0, 0.0] };
+            let [nx, mut ny] = if nudged { nudge } else { [0.0, 0.0] };
+            if placed.part != Part::Footer {
+                ny -= scrolled;
+            }
             let shift = Affine::about(
                 [0.0, 0.0],
                 1.0,
@@ -1020,6 +1037,102 @@ impl BoardView {
             super::pen::audit::place_from(noted, &map);
         }
         push_images(&mut pen, layout.parts().len());
+    }
+}
+
+impl BoardView {
+    /// Draws `items`, parts of SLAM's screen at their places in a page whose top left is
+    /// `origin` in the window, each on its card: lazer's statistics page and stable's
+    /// statistics under its details (ADR-0313). The performance's card holds the details
+    /// under it, as on screen B's left.
+    #[allow(clippy::too_many_arguments)]
+    fn push_page(
+        &self,
+        pen: &mut Pen<'_>,
+        items: &[(Part, crate::menu::Rect)],
+        origin: [f32; 2],
+        data: &ResultsData,
+        detail: Option<&ResultsDetail>,
+        entrance: &Entrance,
+        motion: &BoardMotion,
+    ) {
+        let s = pen.s;
+        let pane = faded(pen.theme.bg[0], 0.9);
+        for &(part, own) in items {
+            let first = (pen.shapes.len(), pen.text.len());
+            let noted = super::pen::audit::len();
+            let local = crate::menu::Rect {
+                x: 0.0,
+                y: 0.0,
+                ..own
+            };
+            match part {
+                Part::Pp => {
+                    let inset = super::parts::PAGE_INSET * s;
+                    let details = Part::Details.mockup_size()[1] * s;
+                    let card = crate::menu::Rect {
+                        y: -inset,
+                        height: inset + local.height + details,
+                        ..local
+                    };
+                    pen.panel(&card, pane, 18.0);
+                }
+                Part::Details => {}
+                _ => pen.panel(&local, pane, 18.0),
+            }
+            match part {
+                Part::Pp => self.push_pp(pen, &local, entrance),
+                Part::Details => self.push_details(pen, &local),
+                Part::Card(card) => self.push_card(pen, card, &local, data, detail, motion),
+                _ => {}
+            }
+            let map = Affine::about(
+                [0.0, 0.0],
+                1.0,
+                0.0,
+                [origin[0] + own.x, origin[1] + own.y],
+            );
+            pen.shapes.transform_from(first.0, &map, [1.0; 4]);
+            pen.text.transform_from(first.1, &map, [1.0; 4]);
+            super::pen::audit::place_from(noted, &map);
+        }
+    }
+
+    /// Stable's statistics under its details (ADR-0313): `items` of screen B, at `s` pixels
+    /// per mockup pixel, from `origin` in the window, at `opacity`. Allocation-free once the
+    /// data's texts are laid out.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_statistics(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        white: AtlasRegion,
+        data: &ResultsData,
+        detail: Option<&ResultsDetail>,
+        s: f32,
+        origin: [f32; 2],
+        items: &[(Part, crate::menu::Rect)],
+        opacity: f32,
+    ) {
+        if opacity <= 0.0 {
+            return;
+        }
+        self.prepare(data, &data.header, detail, s, left::title_box([0.0; 2], s));
+        self.count(data, detail, 1.0, s);
+        let theme = self.theme;
+        let mut pen = Pen {
+            shapes,
+            text,
+            glyphs,
+            white,
+            theme: &theme,
+            s,
+            alpha: opacity,
+            clip: None,
+        };
+        let motion = BoardMotion::default();
+        self.push_page(&mut pen, items, origin, data, detail, &Entrance::DONE, &motion);
     }
 }
 

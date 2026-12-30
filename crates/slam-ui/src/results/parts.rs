@@ -400,6 +400,80 @@ pub fn footer_geometry(size: [f32; 2], s: f32) -> (Rect, [Rect; BarButton::COUNT
     (bar, buttons)
 }
 
+/// How far under its card's top the performance's part stands on the statistics page:
+/// its title then lines up with the cards' (mockup pixels).
+pub const PAGE_INSET: f32 = 17.0;
+
+/// How many parts lazer's statistics page under the results has (ADR-0313).
+pub const STATISTICS_PARTS: usize = 7;
+
+/// lazer's statistics page under its results (ADR-0313), in SLAM's cards: where each part
+/// goes on a page `width` pixels wide whose top is at 0, at `s` pixels per mockup pixel.
+/// Three columns: the judgements and the health, the timing and the hit error over time,
+/// the performance and the details on one card, and the local scores.
+pub fn statistics_page(width: f32, s: f32) -> [(Part, Rect); STATISTICS_PARTS] {
+    let (margin, gap) = (40.0 * s, 18.0 * s);
+    let column = ((width - 2.0 * margin - 2.0 * gap) / 3.0).max(0.0);
+    let mut tops = [margin; 3];
+    let mut at = |i: usize, part: Part| {
+        let height = part.mockup_size()[1] * s;
+        // The performance's title stands as low on its card as the cards' titles do.
+        if part == Part::Pp {
+            tops[i] += PAGE_INSET * s;
+        }
+        let r = Rect {
+            x: margin + i as f32 * (column + gap),
+            y: tops[i],
+            width: column,
+            height,
+        };
+        // The performance and the details share one card, as on screen B's left.
+        tops[i] += height + if part == Part::Pp { 0.0 } else { gap };
+        (part, r)
+    };
+    [
+        at(0, Part::Card(Card::Judgements)),
+        at(0, Part::Card(Card::Health)),
+        at(1, Part::Card(Card::Timing)),
+        at(1, Part::Card(Card::HitError)),
+        at(2, Part::Pp),
+        at(2, Part::Details),
+        at(2, Part::Card(Card::Local)),
+    ]
+}
+
+/// Stable's statistics under its details (ADR-0313): the timing, the hit error over time
+/// and the health side by side across `width` pixels from 0, at `s` pixels per mockup
+/// pixel.
+pub fn statistics_row(width: f32, s: f32) -> [(Part, Rect); 3] {
+    let gap = 18.0 * s;
+    let column = ((width - 2.0 * gap) / 3.0).max(0.0);
+    let parts = [
+        Part::Card(Card::Timing),
+        Part::Card(Card::HitError),
+        Part::Card(Card::Health),
+    ];
+    std::array::from_fn(|i| {
+        let part = parts[i];
+        (
+            part,
+            Rect {
+                x: i as f32 * (column + gap),
+                y: 0.0,
+                width: column,
+                height: part.mockup_size()[1] * s,
+            },
+        )
+    })
+}
+
+/// The tallest part of [`statistics_row`] in mockup pixels.
+pub fn statistics_row_height() -> f32 {
+    card_height(Card::Timing)
+        .max(card_height(Card::HitError))
+        .max(card_height(Card::Health))
+}
+
 /// The misses card's rows and its button in its own pixels at `s`.
 pub fn misses_geometry(size: [f32; 2], s: f32) -> ([Rect; MISS_ROWS], Rect) {
     let pad_x = 22.0 * s;
@@ -434,10 +508,10 @@ pub struct BoardLayout {
     /// the footer is lazer's (ADR-0311).
     pub lazer: bool,
     /// The window pixels at the top its parts are placed under.
-    top: f32,
+    pub(crate) top: f32,
     /// The window pixels at the bottom its parts are placed over: lazer's screen footer
     /// (ADR-0313). The footer itself stands on the window's bottom.
-    bottom: f32,
+    pub(crate) bottom: f32,
 }
 
 /// Window pixels per screen unit at the interface scale: the 640×480 screen fitted in the
@@ -560,6 +634,25 @@ impl BoardLayout {
             grade: p.grade,
         };
         self.len += 1;
+    }
+
+    /// How far the screen is scrolled up, in window pixels, with lazer's statistics page
+    /// `scroll` (0 to 1) of the way in: by the room between its toolbar and its footer.
+    /// Only lazer's screen scrolls (ADR-0313).
+    pub fn scrolled(&self, scroll: f32) -> f32 {
+        match self.lazer {
+            true => self.page_span() * scroll.clamp(0.0, 1.0),
+            false => 0.0,
+        }
+    }
+
+    /// The top of lazer's statistics page in the window at `scroll`.
+    pub fn page_top(&self, scroll: f32) -> f32 {
+        self.top + self.page_span() - self.scrolled(scroll)
+    }
+
+    fn page_span(&self) -> f32 {
+        (self.size[1] - self.top - self.bottom).max(0.0)
     }
 
     /// The placed parts in drawing order.

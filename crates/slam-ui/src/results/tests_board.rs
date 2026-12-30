@@ -492,3 +492,38 @@ fn a_saved_score_opened_from_the_list_leaves_on_the_first_back() {
         Some(super::ResultsAction::Back)
     );
 }
+
+#[test]
+fn lazers_screen_scrolls_to_its_statistics_page_and_slams_does_not() {
+    // lazer's results have a statistics page under them; the wheel brings it up by the room
+    // between the toolbar and the footer, which stays (ADR-0313).
+    let theme = Theme::default();
+    let argon = super::argon::builtin_argon_section();
+    let board = BoardLayout::from_section(&argon, 1920.0, 1080.0, &theme);
+    assert!(board.lazer);
+    let span = 1080.0 - board.top - board.bottom;
+    assert!(close(board.scrolled(1.0), span) && close(board.page_top(1.0), board.top));
+    assert!(close(board.page_top(0.0), 1080.0 - board.bottom));
+    let mut layout = ResultsLayout::new(1920.0, 1080.0, &theme);
+    layout.board = Some(board);
+    let mut screen = Results::new(super::tests::data(
+        [super::ResultsStat::default(); super::StatKind::COUNT],
+    ));
+    screen.input(ResultsInput::Scroll { delta: 2.0 }, &layout, 0);
+    assert!(screen.snapshot().scroll_target() > 0.0);
+    screen.input(ResultsInput::Edge { bottom: true }, &layout, 0);
+    assert_eq!(screen.snapshot().scroll_target(), 1.0);
+    // The page's parts stand in three columns inside the window.
+    for (_, r) in statistics_page(1920.0, 1.0) {
+        assert!(r.x >= 0.0 && r.x + r.width <= 1920.0 && r.y + r.height <= span);
+    }
+    let slam = BoardLayout::new(1920.0, 1080.0, &theme);
+    assert_eq!(slam.scrolled(1.0), 0.0);
+    let mut layout = ResultsLayout::new(1920.0, 1080.0, &theme);
+    layout.board = Some(slam);
+    let mut screen = Results::new(super::tests::data(
+        [super::ResultsStat::default(); super::StatKind::COUNT],
+    ));
+    screen.input(ResultsInput::Edge { bottom: true }, &layout, 0);
+    assert_eq!(screen.snapshot().scroll_target(), 0.0);
+}

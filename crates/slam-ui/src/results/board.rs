@@ -464,7 +464,9 @@ pub fn toolbar_band(height: f32, theme: &Theme) -> f32 {
     }
 }
 
-pub use super::parts::{BoardLayout, Part, PlacedPart};
+pub use super::parts::{
+    BoardLayout, Part, PlacedPart, statistics_page, statistics_row, statistics_row_height,
+};
 
 /// The detail a screen shows: none yet, or built.
 pub type SharedDetail = Option<Arc<ResultsDetail>>;

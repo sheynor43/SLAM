@@ -130,9 +130,10 @@ pub fn render_results_layouts(
                 ("layouts", Which::Screen(false)),
                 ("layouts-lazer", Which::Screen(true)),
                 ("editor", Which::Editor(false)),
-                ("own-screen", Which::Results(false)),
+                ("own-screen", Which::Results(false, false)),
                 ("argon-editor", Which::Editor(true)),
-                ("argon-screen", Which::Results(true)),
+                ("argon-screen", Which::Results(true, false)),
+                ("argon-statistics", Which::Results(true, true)),
             ] {
                 let name = format!("{name}-{language}");
                 if !super::settings::wanted(&name) {
@@ -158,7 +159,8 @@ enum Which {
     Screen(bool),
     /// With lazer's Argon panels (ADR-0307) or the own section.
     Editor(bool),
-    Results(bool),
+    /// lazer's or the own section, with lazer's statistics page scrolled in.
+    Results(bool, bool),
 }
 
 enum Drawing {
@@ -359,13 +361,14 @@ fn shoot(
                 board: own,
             }
         }
-        Which::Results(lazer) => {
+        Which::Results(lazer, scrolled) => {
             let mut view = views.results;
             view.set_section(Some(if lazer { &argon } else { &own }));
             let sample = super::results::sample();
             let snapshot = Results::new(sample.data)
                 .snapshot()
-                .settled(Some(Arc::new(sample.detail)));
+                .settled(Some(Arc::new(sample.detail)))
+                .scrolled(if scrolled { 1.0 } else { 0.0 });
             Drawing::Results {
                 view: Box::new(view),
                 snapshot: Box::new(snapshot),
