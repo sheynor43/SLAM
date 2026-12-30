@@ -35,6 +35,9 @@ pub struct Sample {
 /// Draws a layout's results screen into a rectangle.
 pub struct BoardPicture {
     view: BoardView,
+    /// The editor's pictures of the components (ADR-0313): a view of their own, so that the
+    /// canvas's texts are not laid out again for them.
+    thumbnails: BoardView,
     theme: Theme,
     /// The built-in layout "SLAM"'s section, as the store gives it: drawn as the results
     /// screen draws that layout, laid out for the window (ADR-0313).
@@ -50,6 +53,7 @@ impl std::fmt::Debug for BoardPicture {
 impl BoardPicture {
     pub fn new(registry: Arc<FontRegistry>, theme: Theme, labels: BoardLabels) -> BoardPicture {
         BoardPicture {
+            thumbnails: BoardView::new(Arc::clone(&registry), theme, labels.clone()),
             view: BoardView::new(registry, theme, labels),
             theme,
             builtin: super::parts::builtin_section(1920.0, 1080.0, &Theme::default()),
@@ -59,22 +63,52 @@ impl BoardPicture {
     pub fn set_theme(&mut self, theme: Theme) {
         self.theme = theme;
         self.view.set_theme(theme);
+        self.thumbnails.set_theme(theme);
     }
 
     /// Takes another interface scale (ADR-0230). Nothing when it is the one in force.
     pub fn set_ui_scale(&mut self, ui_scale: f32) {
         if self.theme.set_ui_scale(ui_scale) {
             self.view.set_theme(self.theme);
+            self.thumbnails.set_theme(self.theme);
         }
     }
 
     pub fn set_labels(&mut self, labels: BoardLabels) {
+        self.thumbnails.set_labels(labels.clone());
         self.view.set_labels(labels);
     }
 
     /// Starts the glyphs the picture still needs and returns how many are pending.
     pub fn request_glyphs(&self, glyphs: &mut GlyphCache) -> usize {
-        self.view.request_glyphs(glyphs)
+        self.view.request_glyphs(glyphs) + self.thumbnails.request_glyphs(glyphs)
+    }
+
+    /// The editor's picture of `part` showing `sample`, fitted into `rect` (ADR-0313).
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_thumbnail(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        white: AtlasRegion,
+        rect: &Rect,
+        part: Part,
+        sample: &Sample,
+        alpha: f32,
+    ) {
+        self.thumbnails.push_thumbnail(
+            shapes,
+            text,
+            glyphs,
+            white,
+            part,
+            rect,
+            &sample.data,
+            &sample.data.header,
+            Some(&sample.detail),
+            alpha,
+        );
     }
 
     /// The parts of `section` in a window the size of `rect`.
@@ -244,6 +278,12 @@ mod tests;
 pub struct StablePicture {
     view: Box<super::view::ResultsView>,
     snapshot: Option<super::ResultsSnapshot>,
+    /// The editor's pictures of the components (ADR-0313), on a view of their own so that
+    /// the canvas's is not laid out again for them.
+    thumbnails: Option<Box<StablePicture>>,
+    /// The play the components' pictures show: the sample, at full combo, so that the
+    /// perfect banner shows too.
+    full_combo: Option<Box<Sample>>,
 }
 
 impl std::fmt::Debug for StablePicture {
@@ -257,7 +297,15 @@ impl StablePicture {
         StablePicture {
             view,
             snapshot: None,
+            thumbnails: None,
+            full_combo: None,
         }
+    }
+
+    /// Draws the editor's pictures of the components on `view`.
+    pub fn with_thumbnails(mut self, view: Box<super::view::ResultsView>) -> StablePicture {
+        self.thumbnails = Some(Box::new(StablePicture::new(view)));
+        self
     }
 
     /// The view the picture draws with, for its theme, scale and labels.
@@ -286,6 +334,105 @@ impl StablePicture {
         images: &ImageFrames,
         alpha: f32,
     ) {
+        self.push_look(
+            shapes, text, glyphs, white, rect, section, skin, sample, images, alpha, false,
+        );
+    }
+
+    /// Only the stable components of `section`, which has SLAM's or lazer's parts too, for
+    /// a [`BoardPicture`] to draw them over (ADR-0313).
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_components(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        white: AtlasRegion,
+        rect: &Rect,
+        section: &Arc<[LayoutElement]>,
+        skin: &super::stable::StableSkin,
+        sample: &Sample,
+        alpha: f32,
+    ) {
+        let images = ImageFrames::default();
+        self.push_look(
+            shapes, text, glyphs, white, rect, section, skin, sample, &images, alpha, true,
+        );
+    }
+
+    /// The editor's picture of stable's component `section` (one element of it) in `skin`'s
+    /// look, fitted into `rect` (ADR-0313): drawn on a window of one size whatever the
+    /// card's, around the box the component has there.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_thumbnail(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        white: AtlasRegion,
+        rect: &Rect,
+        section: &Arc<[LayoutElement]>,
+        skin: &super::stable::StableSkin,
+        sample: &Sample,
+        alpha: f32,
+    ) {
+        const WINDOW: [f32; 2] = [1280.0, 720.0];
+        let Some(picture) = self.thumbnails.as_deref_mut() else {
+            return;
+        };
+        let sample = self.full_combo.get_or_insert_with(|| {
+            let mut full = sample.clone();
+            full.data.combo = full.data.max_combo;
+            Box::new(full)
+        });
+        let Some(legacy) = super::legacy::components(section).next().flatten() else {
+            return;
+        };
+        let blocks = super::legacy::blocks(skin, &sample.data, WINDOW[0], WINDOW[1]);
+        let Some(block) = blocks.0[legacy.index()].filter(|b| b.width > 0.0 && b.height > 0.0)
+        else {
+            return;
+        };
+        let window = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: WINDOW[0],
+            height: WINDOW[1],
+        };
+        let first = (shapes.len(), text.len());
+        picture.push_components(
+            shapes, text, glyphs, white, &window, section, skin, sample, alpha,
+        );
+        let k = (rect.width * 0.9 / block.width).min(rect.height * 0.86 / block.height);
+        let at = [
+            rect.x + (rect.width - block.width * k) / 2.0 - block.x * k,
+            rect.y + (rect.height - block.height * k) / 2.0 - block.y * k,
+        ];
+        let map = Affine::about([0.0, 0.0], k, 0.0, at);
+        shapes.transform_from(first.0, &map, [1.0; 4]);
+        text.transform_from(first.1, &map, [1.0; 4]);
+        let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
+        shapes.clip_x_from(first.0, rect.x, right);
+        shapes.clip_y_from(first.0, rect.y, bottom);
+        text.clip_x_from(first.1, rect.x, right);
+        text.clip_y_from(first.1, rect.y, bottom);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_look(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        white: AtlasRegion,
+        rect: &Rect,
+        section: &Arc<[LayoutElement]>,
+        skin: &super::stable::StableSkin,
+        sample: &Sample,
+        images: &ImageFrames,
+        alpha: f32,
+        components: bool,
+    ) {
         if alpha <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 {
             return;
         }
@@ -300,7 +447,12 @@ impl StablePicture {
             opacity: alpha,
             ..crate::screen::Pose::SHOWN
         };
-        self.view.push_stable(
+        let draw = match components {
+            true => super::view::ResultsView::push_legacy,
+            false => super::view::ResultsView::push_stable,
+        };
+        draw(
+            &mut self.view,
             shapes,
             text,
             glyphs,
@@ -320,4 +472,35 @@ impl StablePicture {
         text.clip_x_from(first.1, rect.x, right);
         text.clip_y_from(first.1, rect.y, bottom);
     }
+}
+
+/// What the editor's card of a results component shows (ADR-0313): a part of SLAM's or
+/// lazer's screen, or stable's component as a section of its own.
+#[derive(Debug)]
+pub enum Thumbnail {
+    Part(Part),
+    Stable(Arc<[LayoutElement]>),
+}
+
+/// The picture of the editor's component `index` ([`crate::hud_editor::CATALOGUE`]); `None`
+/// for one of the HUD's. Built once.
+pub fn thumbnail(index: usize) -> Option<&'static Thumbnail> {
+    static ALL: std::sync::OnceLock<Vec<Option<Thumbnail>>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        crate::hud_editor::CATALOGUE
+            .iter()
+            .map(|c| {
+                if !c.group.results_only() {
+                    return None;
+                }
+                let e = c.element();
+                if let Some(part) = Part::of(&e.component) {
+                    return Some(Thumbnail::Part(part));
+                }
+                super::legacy::is_legacy(&e).then(|| Thumbnail::Stable(vec![e].into()))
+            })
+            .collect()
+    })
+    .get(index)?
+    .as_ref()
 }

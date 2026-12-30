@@ -368,6 +368,7 @@ fn shoot(
                 0,
             );
             screen.set_picture_ready(true, 0);
+            screen.set_thumbnails(true);
             let layout = EditorLayout::new(width, height, &theme, &mut measure, &screen.frame());
             screen.poll(&layout, 1);
             // The components' boxes, as the shell gives them: on the skin's own sprites.
@@ -475,10 +476,17 @@ impl State {
                                  glyphs: &mut GlyphCache,
                                  rect: Rect,
                                  alpha: f32,
-                                 _: Option<usize>| {
-                    picture.push(
-                        shapes, text, glyphs, white, &rect, section, skin, sample, &none, alpha,
-                    );
+                                 component: Option<usize>| {
+                    use slam_ui::results::picture::{Thumbnail, thumbnail};
+                    match component.map(thumbnail) {
+                        Some(Some(Thumbnail::Stable(one))) => picture.push_thumbnail(
+                            shapes, text, glyphs, white, &rect, one, skin, sample, alpha,
+                        ),
+                        Some(_) => {}
+                        None => picture.push(
+                            shapes, text, glyphs, white, &rect, section, skin, sample, &none, alpha,
+                        ),
+                    }
                 };
                 let painter: &mut Painter<'_> = &mut paint;
                 view.push(

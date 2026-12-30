@@ -165,8 +165,18 @@ pub fn is_legacy(e: &LayoutElement) -> bool {
 }
 
 /// Whether `section` is built of the stable look's components: it has one of lazer's own
-/// Legacy results components.
+/// Legacy results components and none of SLAM's or lazer's other parts.
 pub fn is_stable_section(section: &[LayoutElement]) -> bool {
+    has_legacy(section)
+        && !section
+            .iter()
+            .any(|e| super::parts::Part::of(&e.component).is_some())
+}
+
+/// Whether `section` has any of stable's components: alone they make stable's look, beside
+/// SLAM's or lazer's parts they are drawn under them, as lazer mixes its components
+/// (ADR-0313).
+pub fn has_legacy(section: &[LayoutElement]) -> bool {
     section.iter().any(is_legacy)
 }
 

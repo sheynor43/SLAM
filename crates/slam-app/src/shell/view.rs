@@ -1218,6 +1218,26 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                 ));
                                 layer_from = (self.shapes.len(), self.text.len());
                             }
+                            // stable's components under SLAM's or lazer's parts (ADR-0313).
+                            if snapshot
+                                .results_section
+                                .as_deref()
+                                .is_some_and(slam_ui::results::legacy::has_legacy)
+                                && let Some(skin) = stable_look(&self.ranking, &snapshot.ranking)
+                            {
+                                self.results.set_time(info.wait.woke_ns);
+                                self.results.push_legacy(
+                                    &mut self.shapes,
+                                    &mut self.text,
+                                    &mut self.glyphs,
+                                    width,
+                                    height,
+                                    results,
+                                    layer.pose,
+                                    r.white,
+                                    &skin,
+                                );
+                            }
                             // The miss browser over the screen's texts (ADR-0248).
                             if let Some((shapes_at, text_at)) = self.results.push(
                                 &mut self.shapes,
@@ -1470,6 +1490,14 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                             sample, &frames, alpha,
                                         );
                                     } else {
+                                        if let Some(skin) = stable_skin.as_ref().filter(|_| {
+                                            slam_ui::results::legacy::has_legacy(section)
+                                        }) {
+                                            stable_picture.push_components(
+                                                shapes, text, glyphs, white, &rect, section, skin,
+                                                sample, alpha,
+                                            );
+                                        }
                                         board.push(
                                             shapes, text, glyphs, white, &rect, section, sample,
                                             &frames, alpha,
@@ -1539,7 +1567,29 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                      glyphs: &mut GlyphCache,
                                      rect: slam_ui::menu::Rect,
                                      alpha: f32,
-                                     _: Option<usize>| {
+                                     component: Option<usize>| {
+                        // A component's card in the list, as the screen draws it (ADR-0313).
+                        if let Some(index) = component {
+                            let sample = sample.get_or_insert_with(|| {
+                                Box::new(crate::screenshot::results::sample())
+                            });
+                            use slam_ui::results::picture::{Thumbnail, thumbnail};
+                            match thumbnail(index) {
+                                Some(Thumbnail::Part(part)) => picture.push_thumbnail(
+                                    shapes, text, glyphs, white, &rect, *part, sample, alpha,
+                                ),
+                                Some(Thumbnail::Stable(section)) => {
+                                    if let Some(skin) = &stable_skin {
+                                        stable_picture.push_thumbnail(
+                                            shapes, text, glyphs, white, &rect, section, skin,
+                                            sample, alpha,
+                                        );
+                                    }
+                                }
+                                None => {}
+                            }
+                            return;
+                        }
                         if let Some(section) = board {
                             let sample = sample.get_or_insert_with(|| {
                                 Box::new(crate::screenshot::results::sample())
@@ -1553,6 +1603,16 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                     &frames, alpha,
                                 );
                             } else {
+                                // stable's components under SLAM's or lazer's parts (ADR-0313).
+                                if let Some(skin) = stable_skin
+                                    .as_ref()
+                                    .filter(|_| slam_ui::results::legacy::has_legacy(section))
+                                {
+                                    stable_picture.push_components(
+                                        shapes, text, glyphs, white, &rect, section, skin, sample,
+                                        alpha,
+                                    );
+                                }
                                 picture.push(
                                     shapes, text, glyphs, white, &rect, section, sample, &frames,
                                     alpha,

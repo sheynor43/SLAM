@@ -376,7 +376,8 @@ impl ShellState {
         // when it is open, counts: it is what the settings show (ADR-0313).
         let live = self.live_settings();
         let keeps = !live.results.is_own()
-            && ResultsChoice::from_id(id).is_some_and(|choice| live.results.choice().shown() == choice);
+            && ResultsChoice::from_id(id)
+                .is_some_and(|choice| live.results.choice().shown() == choice);
         let changed = live.results.layout != id || self.settings.results.layout != id;
         if changed && !keeps {
             self.settings.results.layout = id.to_owned();

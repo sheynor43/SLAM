@@ -65,8 +65,9 @@ impl EditorKind {
     pub fn groups(self) -> &'static [Group] {
         match self {
             EditorKind::Hud => &Group::ALL,
-            // Of the shapes, the player's own images (ADR-0302).
-            EditorKind::Results => &[Group::Results, Group::Argon, Group::Shapes],
+            // Of the shapes, the player's own images (ADR-0302); stable's components are
+            // drawn under SLAM's and lazer's parts, as lazer mixes them (ADR-0313).
+            EditorKind::Results => &[Group::Results, Group::Argon, Group::Stable, Group::Shapes],
             EditorKind::Stable => &[Group::Stable, Group::Shapes],
         }
     }
@@ -75,7 +76,7 @@ impl EditorKind {
     pub fn offers(self, component: &Component) -> bool {
         match self {
             EditorKind::Hud => !component.group.results_only(),
-            EditorKind::Results => component.group.on_results() || component.on_results(),
+            EditorKind::Results => component.group.results_only() || component.on_results(),
             EditorKind::Stable => component.group == Group::Stable || component.on_results(),
         }
     }
@@ -546,6 +547,8 @@ pub(crate) struct State {
     pub picked: Option<Picked>,
     /// The components with a picture, a bit each.
     pub components: u64,
+    /// The results components are drawn by the picture's painter (ADR-0313).
+    pub thumbnails: bool,
 }
 
 impl State {
@@ -587,6 +590,7 @@ pub(crate) struct Snapshot {
     pub drop_at: Option<usize>,
     pub picked: Option<Picked>,
     pub components: u64,
+    pub thumbnails: bool,
     pub skins: Arc<[Box<str>]>,
     pub skin: usize,
     /// The images of the shown skin.
@@ -760,6 +764,7 @@ impl EditorScreen {
             drop_at: None,
             picked: None,
             components: 0,
+            thumbnails: false,
         };
         let frame = EditorFrame {
             revision: 1,
@@ -944,6 +949,15 @@ impl EditorScreen {
         self.publish();
     }
 
+    /// Whether the results components' cards show them as the screen draws them, by the
+    /// picture's painter (ADR-0313).
+    pub fn set_thumbnails(&mut self, thumbnails: bool) {
+        if self.state.thumbnails != thumbnails {
+            self.state.thumbnails = thumbnails;
+            self.publish();
+        }
+    }
+
     /// Which components have their picture in [`COMPONENTS_TEXTURE`], a bit each.
     pub fn set_components(&mut self, components: u64) {
         if self.state.components != components {
@@ -1102,6 +1116,7 @@ fn snapshot(state: &State) -> Snapshot {
         drop_at: state.drop_at,
         picked: state.picked,
         components: state.components,
+        thumbnails: state.thumbnails,
         skins: Arc::clone(&state.skins),
         skin: state.skin,
         images: Arc::clone(&state.images),

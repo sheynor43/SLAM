@@ -293,6 +293,7 @@ fn shoot(
                 0,
             );
             screen.set_picture_ready(true, 0);
+            screen.set_thumbnails(true);
             let layout = EditorLayout::new(width, height, &theme, &mut measure, &screen.frame());
             screen.poll(&layout, 1);
             let layout = EditorLayout::new(width, height, &theme, &mut measure, &screen.frame());
@@ -494,10 +495,17 @@ impl State {
                                  glyphs: &mut GlyphCache,
                                  rect: Rect,
                                  alpha: f32,
-                                 _: Option<usize>| {
-                    picture.push(
-                        shapes, text, glyphs, white, &rect, board, sample, images, alpha,
-                    );
+                                 component: Option<usize>| {
+                    use slam_ui::results::picture::{Thumbnail, thumbnail};
+                    match component.map(thumbnail) {
+                        Some(Some(Thumbnail::Part(part))) => picture.push_thumbnail(
+                            shapes, text, glyphs, white, &rect, *part, sample, alpha,
+                        ),
+                        Some(_) => {}
+                        None => picture.push(
+                            shapes, text, glyphs, white, &rect, board, sample, images, alpha,
+                        ),
+                    }
                 };
                 let painter: &mut Painter<'_> = &mut paint;
                 view.push(

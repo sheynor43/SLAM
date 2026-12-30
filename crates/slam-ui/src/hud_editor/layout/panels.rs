@@ -444,6 +444,9 @@ fn components(b: &mut Build<'_>, snapshot: &Snapshot, [x, mut y, w]: [f32; 3]) -
                     let [pw, ph] = COMPONENT.map(|side| side * s);
                     let at = rect(well.x, well.y + (h - ph) / 2.0, pw, ph);
                     b.push(at, Id::None, Paint::Component(i as u8));
+                } else if c.group.results_only() && snapshot.thumbnails {
+                    // The results screen's components as it draws them (ADR-0313).
+                    b.push(well, Id::None, Paint::Thumbnail(i as u8));
                 } else {
                     sample(b, c.sample, well);
                 }

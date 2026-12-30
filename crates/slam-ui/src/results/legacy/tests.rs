@@ -126,7 +126,7 @@ fn the_editor_boxes_sit_where_the_builtin_puts_the_components() {
 }
 
 #[test]
-fn the_stable_editor_offers_the_drawn_components_where_stable_has_them() {
+fn the_results_editors_offer_the_drawn_components_where_stable_has_them() {
     use crate::hud_editor::{CATALOGUE, EditorKind, Group};
     let builtin = builtin_stable_section(false);
     let offered: Vec<_> = CATALOGUE
@@ -137,7 +137,8 @@ fn the_stable_editor_offers_the_drawn_components_where_stable_has_them() {
     for component in offered {
         assert!(EditorKind::Stable.offers(component));
         assert!(!EditorKind::Hud.offers(component));
-        assert!(!EditorKind::Results.offers(component));
+        // lazer's results editor mixes them in under SLAM's and lazer's parts (ADR-0313).
+        assert!(EditorKind::Results.offers(component));
         let e = component.element();
         assert!(is_legacy(&e), "{e:?}");
         assert!(builtin.contains(&e), "{e:?}");
@@ -161,4 +162,16 @@ fn the_replay_and_the_online_ranking_have_names_though_not_drawn() {
     assert_eq!(key(Legacy::Replay), "hud-editor-component-stable-replay");
     assert_eq!(key(Legacy::Online), "hud-editor-component-stable-online");
     assert_eq!(key(Legacy::Overlay), "hud-editor-component-stable-overlay");
+}
+
+#[test]
+fn stable_components_beside_parts_are_drawn_under_them() {
+    // A section with one of stable's components and one of SLAM's parts is no stable
+    // section: SLAM's screen draws its parts over stable's components (ADR-0313).
+    let mut section = builtin_stable_section(false);
+    assert!(is_stable_section(&section) && has_legacy(&section));
+    section.push(crate::results::parts::new_element(
+        crate::results::parts::Part::Tiles,
+    ));
+    assert!(!is_stable_section(&section) && has_legacy(&section));
 }

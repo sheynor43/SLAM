@@ -102,3 +102,15 @@ fn the_built_in_slam_is_laid_out_for_the_window_at_any_interface_scale() {
     let own_laid = picture.layout(&own, &rect);
     assert_ne!(boxes(&own_laid), boxes(&screen));
 }
+
+#[test]
+fn every_results_component_has_a_picture_and_the_huds_have_none() {
+    // The editor's cards of the results screen's components show them as the screen draws
+    // them (ADR-0313).
+    for (i, c) in crate::hud_editor::CATALOGUE.iter().enumerate() {
+        match (c.group.results_only(), thumbnail(i)) {
+            (true, Some(_)) | (false, None) => {}
+            (results, shown) => panic!("{}: {results} {shown:?}", c.name_key),
+        }
+    }
+}

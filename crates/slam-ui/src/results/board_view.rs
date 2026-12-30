@@ -968,7 +968,15 @@ impl BoardView {
             let left_in = results_part(stage, ResultsPart::Left, Card::COUNT);
             pen.alpha = opacity * left_in.opacity;
             let items = statistics_page(window[0], s);
-            self.push_page(&mut pen, &items, [0.0, page_top], data, detail, entrance, motion);
+            self.push_page(
+                &mut pen,
+                &items,
+                [0.0, page_top],
+                data,
+                detail,
+                entrance,
+                motion,
+            );
         }
         for (index, placed) in layout.parts().iter().enumerate() {
             push_images(&mut pen, index);
@@ -1040,106 +1048,11 @@ impl BoardView {
     }
 }
 
-impl BoardView {
-    /// Draws `items`, parts of SLAM's screen at their places in a page whose top left is
-    /// `origin` in the window, each on its card: lazer's statistics page and stable's
-    /// statistics under its details (ADR-0313). The performance's card holds the details
-    /// under it, as on screen B's left.
-    #[allow(clippy::too_many_arguments)]
-    fn push_page(
-        &self,
-        pen: &mut Pen<'_>,
-        items: &[(Part, crate::menu::Rect)],
-        origin: [f32; 2],
-        data: &ResultsData,
-        detail: Option<&ResultsDetail>,
-        entrance: &Entrance,
-        motion: &BoardMotion,
-    ) {
-        let s = pen.s;
-        let pane = faded(pen.theme.bg[0], 0.9);
-        for &(part, own) in items {
-            let first = (pen.shapes.len(), pen.text.len());
-            let noted = super::pen::audit::len();
-            let local = crate::menu::Rect {
-                x: 0.0,
-                y: 0.0,
-                ..own
-            };
-            match part {
-                Part::Pp => {
-                    let inset = super::parts::PAGE_INSET * s;
-                    let details = Part::Details.mockup_size()[1] * s;
-                    let card = crate::menu::Rect {
-                        y: -inset,
-                        height: inset + local.height + details,
-                        ..local
-                    };
-                    pen.panel(&card, pane, 18.0);
-                }
-                Part::Details => {}
-                _ => pen.panel(&local, pane, 18.0),
-            }
-            match part {
-                Part::Pp => self.push_pp(pen, &local, entrance),
-                Part::Details => self.push_details(pen, &local),
-                Part::Card(card) => self.push_card(pen, card, &local, data, detail, motion),
-                _ => {}
-            }
-            let map = Affine::about(
-                [0.0, 0.0],
-                1.0,
-                0.0,
-                [origin[0] + own.x, origin[1] + own.y],
-            );
-            pen.shapes.transform_from(first.0, &map, [1.0; 4]);
-            pen.text.transform_from(first.1, &map, [1.0; 4]);
-            super::pen::audit::place_from(noted, &map);
-        }
-    }
-
-    /// Stable's statistics under its details (ADR-0313): `items` of screen B, at `s` pixels
-    /// per mockup pixel, from `origin` in the window, at `opacity`. Allocation-free once the
-    /// data's texts are laid out.
-    #[allow(clippy::too_many_arguments)]
-    pub fn push_statistics(
-        &mut self,
-        shapes: &mut ShapeBatch,
-        text: &mut SpriteBatch,
-        glyphs: &mut GlyphCache,
-        white: AtlasRegion,
-        data: &ResultsData,
-        detail: Option<&ResultsDetail>,
-        s: f32,
-        origin: [f32; 2],
-        items: &[(Part, crate::menu::Rect)],
-        opacity: f32,
-    ) {
-        if opacity <= 0.0 {
-            return;
-        }
-        self.prepare(data, &data.header, detail, s, left::title_box([0.0; 2], s));
-        self.count(data, detail, 1.0, s);
-        let theme = self.theme;
-        let mut pen = Pen {
-            shapes,
-            text,
-            glyphs,
-            white,
-            theme: &theme,
-            s,
-            alpha: opacity,
-            clip: None,
-        };
-        let motion = BoardMotion::default();
-        self.push_page(&mut pen, items, origin, data, detail, &Entrance::DONE, &motion);
-    }
-}
-
 mod argon;
 mod bar;
 mod cards;
 mod left;
+mod page;
 
 #[cfg(test)]
 mod tile_tests {

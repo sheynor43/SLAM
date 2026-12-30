@@ -332,6 +332,8 @@ impl ShellState {
             },
         };
         let mut screen = EditorScreen::new(start, now_ns);
+        // The results components' cards show them as the screen draws them (ADR-0313).
+        screen.set_thumbnails(results);
         let (skins, shown) = self.skin_choices();
         screen.set_skins(skins, shown);
         let clipboard = self.editor.clipboard.take();
@@ -1030,7 +1032,22 @@ impl ShellState {
             })
             .chain(image_boxes)
             .collect();
-        for (index, drawn) in drawn {
+        // stable's components beside the parts, measured as stable's look has them
+        // (ADR-0313).
+        let legacy: Vec<(usize, Drawn)> = match slam_ui::results::legacy::has_legacy(elements) {
+            true => {
+                use slam_ui::results::legacy as l;
+                let skin = l::nominal_skin(&self.ranking_art.unwrap_or_default(), false);
+                let data = crate::screenshot::results::sample().data;
+                let blocks = l::blocks(&skin, &data, canvas.width, canvas.height);
+                l::drawn(elements, &blocks, false, canvas.width, canvas.height)
+                    .into_iter()
+                    .map(|(index, size, origin)| (index, Drawn { size, origin }))
+                    .collect()
+            }
+            false => Vec::new(),
+        };
+        for (index, drawn) in drawn.into_iter().chain(legacy) {
             if index < 64 {
                 empty &= !(1 << index);
             }

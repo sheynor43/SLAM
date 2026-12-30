@@ -157,6 +157,8 @@ pub struct ResultsView {
     placement: ResultsPlacement,
     /// The data id the dynamic texts are for.
     holds: Option<u64>,
+    /// Drawing only stable's components, under SLAM's or lazer's parts (ADR-0313).
+    components_only: bool,
     ellipsis: f32,
     title: Line,
     /// The beatmap line in the stable look's top bar, and what it was laid out for.
@@ -231,6 +233,7 @@ impl ResultsView {
             layout: ResultsLayout::new(width, height, &theme),
             placement: ResultsPlacement::default(),
             holds: None,
+            components_only: false,
             ellipsis: 0.0,
             title: line(),
             stable_title: line(),
@@ -571,11 +574,7 @@ impl ResultsView {
             width: graph.size[0] / graph.density * f,
             height: graph.size[1] / graph.density * f,
         });
-        let legacy = match self
-            .section
-            .as_deref()
-            .filter(|s| legacy::is_stable_section(s))
-        {
+        let legacy = match self.section.as_deref().filter(|s| legacy::has_legacy(s)) {
             Some(section) => {
                 let mut blocks = Blocks::default();
                 stable::lay_out(
@@ -654,17 +653,21 @@ impl ResultsView {
             text.transform_from(first.1, &map, tint);
         };
 
-        // The scrolled content, under the bar.
-        let details = self.push_details(
-            shapes,
-            text,
-            glyphs,
-            &geometry,
-            scrolled,
-            pose,
-            white,
-            &pl.background,
-        );
+        // The scrolled content, under the bar; not under SLAM's or lazer's parts.
+        let details = if self.components_only {
+            None
+        } else {
+            self.push_details(
+                shapes,
+                text,
+                glyphs,
+                &geometry,
+                scrolled,
+                pose,
+                white,
+                &pl.background,
+            )
+        };
         // SLAM's statistics under the details: the timing, the hit error over time and the
         // health, made smaller where the window has no room for them (ADR-0313).
         if let Some(panel) = details
@@ -815,6 +818,7 @@ impl ResultsView {
         }
         if let Some(back) = &skin.images.back
             && pl.buttons.visible
+            && !self.components_only
         {
             let mut rect = geometry.back;
             rect.x += shift;
@@ -825,7 +829,7 @@ impl ResultsView {
         if let Some(section) = self
             .section
             .as_deref()
-            .filter(|s| legacy::is_stable_section(s))
+            .filter(|s| legacy::is_stable_section(s) && !self.components_only)
         {
             for (index, e) in section
                 .iter()
@@ -1172,6 +1176,50 @@ impl ResultsView {
             white,
             Some(skin),
         );
+    }
+
+    /// Only stable's components of a section that has SLAM's or lazer's parts too, in
+    /// `skin`'s look, for those parts to be drawn over (ADR-0313): no details, no Back and
+    /// no own images, which the parts' screen draws itself.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_legacy(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        width: f32,
+        height: f32,
+        snapshot: &ResultsSnapshot,
+        pose: Pose,
+        white: AtlasRegion,
+        skin: &StableSkin,
+    ) {
+        let (shown, lift) = match pose.stage {
+            crate::screen::Stage::Leave { .. } => (1.0, 0.0),
+            stage => crate::choreography::results_rise(stage),
+        };
+        if shown <= 0.0 {
+            return;
+        }
+        let pose = Pose {
+            opacity: pose.opacity * shown,
+            ..pose
+        };
+        let frame = Frame { width, height };
+        if frame != self.frame {
+            self.frame = frame;
+            self.lay_out();
+        }
+        self.prepare(&snapshot.data);
+        let from = (shapes.len(), text.len());
+        self.components_only = true;
+        self.push_art(shapes, text, glyphs, snapshot, pose, white, skin);
+        self.components_only = false;
+        if lift != 0.0 {
+            let map = Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, lift * height]);
+            shapes.transform_from(from.0, &map, [1.0; 4]);
+            text.transform_from(from.1, &map, [1.0; 4]);
+        }
     }
 
     /// [`push_inner`](Self::push_inner) with the storyboard from the play (ADR-0210): after

@@ -172,9 +172,10 @@ impl EditorView {
             now_ns,
             opacity,
             stage,
+            thumbnails: std::cell::RefCell::new(Thumbnails::default()),
         };
         let s = layout.s;
-        let draw_picture = picture;
+        let mut draw_picture = picture;
 
         pen.alpha = opacity * editor_part(stage, EditorPart::Backdrop).opacity;
         pen.rect(&rect(0.0, 0.0, width, height), theme.bg[0], 0.0);
@@ -198,7 +199,7 @@ impl EditorView {
             ));
             pen.alpha *= shown;
             let alpha = pen.alpha;
-            match draw_picture {
+            match draw_picture.as_mut() {
                 Some(draw) => draw(pen.shapes, pen.text, pen.glyphs, picture, alpha, None),
                 None => pen.image(&picture, PREVIEW_TEXTURE, UvRect::FULL, Color::WHITE, 0.0),
             }
@@ -219,6 +220,7 @@ impl EditorView {
         draw.layer(&mut pen, Layer::Under, EditorPart::Middle);
         draw.play(&mut pen, &self.times);
         draw.layer(&mut pen, Layer::Left, EditorPart::Left);
+        draw.thumbnails(&mut pen, draw_picture.as_mut().map(|d| &mut **d));
         draw.layer(&mut pen, Layer::Right, EditorPart::Right);
         draw.layer(&mut pen, Layer::Top, EditorPart::TopBar);
 
@@ -251,6 +253,14 @@ impl EditorView {
     }
 }
 
+/// The results components' pictures of a frame's list, drawn after it by the painter:
+/// the list's index, the box, the opacity and the list's visible part. Fixed size, no heap.
+#[derive(Default)]
+struct Thumbnails {
+    items: [(u8, Rect, f32, Option<Rect>, [f32; 2]); 32],
+    len: usize,
+}
+
 /// One frame's drawing.
 struct Draw<'a> {
     layout: &'a EditorLayout,
@@ -258,9 +268,39 @@ struct Draw<'a> {
     now_ns: u64,
     opacity: f32,
     stage: Stage,
+    thumbnails: std::cell::RefCell<Thumbnails>,
 }
 
 impl Draw<'_> {
+    /// The results components' pictures the list asked for, by `painter`; none without one.
+    fn thumbnails(&self, pen: &mut Pen<'_>, painter: Option<&mut Painter<'_>>) {
+        let mut list = self.thumbnails.borrow_mut();
+        let len = std::mem::take(&mut list.len);
+        let Some(painter) = painter else {
+            return;
+        };
+        for &(index, r, alpha, cut, shift) in &list.items[..len] {
+            let first = (pen.shapes.len(), pen.text.len());
+            painter(
+                pen.shapes,
+                pen.text,
+                pen.glyphs,
+                r,
+                alpha,
+                Some(usize::from(index)),
+            );
+            if let Some(v) = cut {
+                pen.shapes.clip_y_from(first.0, v.y, v.y + v.height);
+                pen.text.clip_y_from(first.1, v.y, v.y + v.height);
+            }
+            if shift != [0.0, 0.0] {
+                let map = Affine::about([0.0, 0.0], 1.0, 0.0, shift);
+                pen.shapes.transform_from(first.0, &map, [1.0; 4]);
+                pen.text.transform_from(first.1, &map, [1.0; 4]);
+            }
+        }
+    }
+
     fn layer(&self, pen: &mut Pen<'_>, layer: Layer, part: EditorPart) {
         let pose = editor_part(self.stage, part);
         if pose.opacity <= 0.0 {
@@ -318,6 +358,16 @@ impl Draw<'_> {
         match &item.paint {
             Paint::Area => {}
             Paint::Fill { colour, radius } => pen.rect(&r, *colour, *radius),
+            Paint::Thumbnail(index) => {
+                let mut list = self.thumbnails.borrow_mut();
+                let at = list.len;
+                if at < list.items.len() {
+                    let pose = editor_part(self.stage, EditorPart::Left);
+                    let shift = [pose.dx * self.layout.width, pose.dy * self.layout.height];
+                    list.items[at] = (*index, r, pen.alpha, cut, shift);
+                    list.len += 1;
+                }
+            }
             Paint::Component(index) => {
                 let index = usize::from(*index);
                 let columns = super::COMPONENT_COLUMNS;

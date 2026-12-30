@@ -167,7 +167,7 @@ impl Part {
     /// Whether it draws a card under itself unless told not to: all but the footer, which
     /// is a bar, and lazer's panels, which draw their own. The plain card is nothing but its
     /// card.
-    fn carded(self) -> bool {
+    pub(crate) fn carded(self) -> bool {
         !matches!(self, Part::Footer | Part::Argon(_))
     }
 
@@ -472,6 +472,11 @@ pub fn statistics_row_height() -> f32 {
     card_height(Card::Timing)
         .max(card_height(Card::HitError))
         .max(card_height(Card::Health))
+}
+
+/// Where the bar's last button ends, in its own pixels at `s`.
+pub fn footer_end(s: f32) -> f32 {
+    (FOOTER_PAD + FOOTER_WIDTHS.iter().sum::<f32>() + 3.0 * FOOTER_GAP + FOOTER_PAD) * s
 }
 
 /// The misses card's rows and its button in its own pixels at `s`.

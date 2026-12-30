@@ -64,6 +64,9 @@ pub(crate) enum Paint {
     Spectrum(Box<[Color]>),
     /// The picture of the component at this place of the list.
     Component(u8),
+    /// A results component at this place of the list, drawn as the screen draws it by the
+    /// picture's painter (ADR-0313).
+    Thumbnail(u8),
     /// A fill with a soft shadow.
     Panel {
         colour: Color,
