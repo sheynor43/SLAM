@@ -651,7 +651,10 @@ impl SettingsView {
             shapes.transform_from(first_shape, &coming, [1.0, 1.0, 1.0, fade_in]);
             text.transform_from(first_text, &coming, [1.0, 1.0, 1.0, fade_in]);
         }
-        let (open_row, help_tip) = (out.open_row, out.help_tip);
+        // With a list open no help pops up: the list is what the pointer is on, and a help
+        // mark under it would put its popup over the list.
+        let open_row = out.open_row;
+        let help_tip = out.help_tip.filter(|_| open_row.is_none());
         // What follows is drawn unclipped, over the list.
         let over = (shapes.len() as u32, text.len() as u32);
         let content = layout.content();

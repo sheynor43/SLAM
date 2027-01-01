@@ -278,6 +278,7 @@ fn the_reader_lists_the_scores_found_under_the_files_hash() {
                 max_combo: 2,
                 rank: "A".into(),
                 mods: vec!["HD".into()],
+                rates: Default::default(),
                 statistics: Default::default(),
                 maximum_statistics: Default::default(),
                 player: "Guest".into(),

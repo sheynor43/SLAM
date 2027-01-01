@@ -45,6 +45,9 @@ pub struct EditorSide {
     pub(super) opening: Option<(LayoutId, SkinRef)>,
     /// What is asked for is a results layout (ADR-0301).
     pub(super) opening_results: bool,
+    /// What is asked for replaces the open editor: the same layout of another skin, picked
+    /// in its list (ADR-0313).
+    pub(super) reopening: bool,
     /// Which layouts the open editor edits.
     pub(super) section: Section,
     /// The results section edited, for the canvas's picture.
@@ -53,6 +56,9 @@ pub struct EditorSide {
     id: Option<LayoutId>,
     /// The skin it was opened with, and is saved to whatever skin it is shown with.
     skin: SkinRef,
+    /// That skin's folder, shared: stable's look of the results editor is read from it
+    /// (ADR-0313). `None` for the default skin.
+    skin_dir: Option<Arc<std::path::Path>>,
     /// How many skins the screen's list has.
     skins: usize,
     measure: Option<Box<EditorMeasure>>,
@@ -262,7 +268,9 @@ impl ShellState {
         if self.editor.opening.take_if(asked).is_none() {
             return;
         }
-        if !matches!(self.stack.top(), AppScreen::HudLayouts(_)) {
+        let reopening = std::mem::take(&mut self.editor.reopening);
+        let replaces = reopening && matches!(self.stack.top(), AppScreen::HudEditor(_));
+        if !replaces && !matches!(self.stack.top(), AppScreen::HudLayouts(_)) {
             return;
         }
         let results = section == Section::Results;
@@ -324,6 +332,8 @@ impl ShellState {
             },
         };
         let mut screen = EditorScreen::new(start, now_ns);
+        // The results components' cards show them as the screen draws them (ADR-0313).
+        screen.set_thumbnails(results);
         let (skins, shown) = self.skin_choices();
         screen.set_skins(skins, shown);
         let clipboard = self.editor.clipboard.take();
@@ -339,18 +349,52 @@ impl ShellState {
         // The picture of the layouts screen flies to the canvas as it is.
         let ready = results || matches!(self.layouts.preview.stand(), Stand::Ready(_));
         screen.set_picture_ready(ready, 0);
+        let skin_dir = skin.dir.as_deref().map(Arc::from);
         self.editor = EditorSide {
             id: Some(id),
             section,
+            skin_dir,
             skin,
             skins: self.rows.skins().len(),
             measure: self.editor.measure.take(),
             clipboard,
             ..EditorSide::default()
         };
-        self.navigate_screens(Nav::Push(AppScreen::HudEditor(Box::new(screen))), now_ns);
+        let screen = AppScreen::HudEditor(Box::new(screen));
+        let nav = match replaces {
+            true => Nav::Replace(screen),
+            false => Nav::Push(screen),
+        };
+        self.navigate_screens(nav, now_ns);
         self.lay_out_editor();
         self.ask_images();
+    }
+
+    /// The skin stable's results look is read from: the open results editor's, the menu's
+    /// otherwise (ADR-0313).
+    pub(super) fn results_look_skin(&mut self) -> Option<Arc<std::path::Path>> {
+        if self.editor.section == Section::Results
+            && matches!(self.stack.top(), AppScreen::HudEditor(_))
+        {
+            return self.editor.skin_dir.clone();
+        }
+        self.menu_skin().cloned()
+    }
+
+    /// Whether the open editor edits a skin's own layout: lazer's "Like lazer" of the HUD or
+    /// of the results screen, read from whatever skin is shown.
+    fn edits_skin_layout(&self) -> bool {
+        let Some(id) = &self.editor.id else {
+            return false;
+        };
+        id.is_builtin()
+            && match self.editor.section {
+                Section::Hud => Builtin::from_id(id.as_str()) == Some(Builtin::Skin),
+                Section::Results => matches!(
+                    ResultsChoice::from_id(id.as_str()),
+                    Some(ResultsChoice::Skin | ResultsChoice::FromStyle)
+                ),
+            }
     }
 
     /// Sends `request` to the thread of the layouts the editor edits.
@@ -587,10 +631,28 @@ impl ShellState {
             EditorEvent::PreviewSkin(i) => {
                 self.show_with_skin(i);
                 let (skins, shown) = self.skin_choices();
-                if let AppScreen::HudEditor(screen) = self.stack.top_mut() {
-                    screen.set_skins(skins, shown);
-                }
+                let unchanged = match self.stack.top_mut() {
+                    AppScreen::HudEditor(screen) => {
+                        screen.set_skins(skins, shown);
+                        !screen.is_changed()
+                    }
+                    _ => false,
+                };
                 self.editor.of = None;
+                // Stable's look follows the skin shown (ADR-0313).
+                self.editor.skin_dir = self.skin_ref().dir.as_deref().map(Arc::from);
+                // A skin's own layout opens as the other skin has it, unless it has edits
+                // to keep (ADR-0313).
+                if unchanged
+                    && self.edits_skin_layout()
+                    && let Some(id) = self.editor.id.clone()
+                {
+                    let skin = self.skin_ref();
+                    self.editor.opening = Some((id.clone(), skin.clone()));
+                    self.editor.opening_results = self.editor.section == Section::Results;
+                    self.editor.reopening = true;
+                    self.send_edited(Request::Open { id, skin });
+                }
                 self.ask_images();
             }
             EditorEvent::PickImage => {
@@ -970,7 +1032,22 @@ impl ShellState {
             })
             .chain(image_boxes)
             .collect();
-        for (index, drawn) in drawn {
+        // stable's components beside the parts, measured as stable's look has them
+        // (ADR-0313).
+        let legacy: Vec<(usize, Drawn)> = match slam_ui::results::legacy::has_legacy(elements) {
+            true => {
+                use slam_ui::results::legacy as l;
+                let skin = l::nominal_skin(&self.ranking_art.unwrap_or_default(), false);
+                let data = crate::screenshot::results::sample().data;
+                let blocks = l::blocks(&skin, &data, canvas.width, canvas.height);
+                l::drawn(elements, &blocks, false, canvas.width, canvas.height)
+                    .into_iter()
+                    .map(|(index, size, origin)| (index, Drawn { size, origin }))
+                    .collect()
+            }
+            false => Vec::new(),
+        };
+        for (index, drawn) in drawn.into_iter().chain(legacy) {
             if index < 64 {
                 empty &= !(1 << index);
             }

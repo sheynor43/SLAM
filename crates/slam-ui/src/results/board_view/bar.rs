@@ -133,9 +133,9 @@ impl BoardView {
         detail: Option<&ResultsDetail>,
         motion: &BoardMotion,
     ) {
-        use super::argon::colours;
+        let ink = super::argon::colours::Ink::of(pen.theme);
         let s = pen.s;
-        pen.rect(&bar, colours::BACKGROUND5, 0.0);
+        pen.rect(&bar, ink.background5, 0.0);
         let exportable = detail.is_some_and(|d| d.replay_saved);
         for button in BarButton::ALL {
             let i = button as usize;
@@ -151,10 +151,10 @@ impl BoardView {
                 0.0
             };
             let base = match button {
-                BarButton::Back => colours::BACK,
-                BarButton::Retry => colours::RETRY,
-                BarButton::Replay => colours::REPLAY,
-                BarButton::Export => colours::BACKGROUND3,
+                BarButton::Back => ink.back,
+                BarButton::Retry => ink.retry,
+                BarButton::Replay => ink.replay,
+                BarButton::Export => ink.export,
             };
             let lift = Color {
                 r: base.r + (1.0 - base.r) * 0.18 * hot,
@@ -162,7 +162,8 @@ impl BoardView {
                 b: base.b + (1.0 - base.b) * 0.18 * hot,
                 a: if enabled { 1.0 } else { 0.45 },
             };
-            pen.slant(&r, lift, 10.0, crate::results::argon::SHEAR, true);
+            // Straight, as the song select's buttons are (ADR-0313).
+            pen.rect(&r, lift, FOOTER_RADIUS);
             let ink = if enabled {
                 Color::WHITE
             } else {

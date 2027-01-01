@@ -79,6 +79,8 @@ pub struct PlacedImage {
     scale: [f32; 2],
     rotation: f32,
     pub alpha: f32,
+    /// Its own colours (ADR-0313): on an image only the tint, brightness and contrast show.
+    pub grade: slam_render::grade::Grade,
 }
 
 impl PlacedImage {
@@ -94,6 +96,7 @@ impl PlacedImage {
             scale: e.scale,
             rotation: e.rotation,
             alpha: e.alpha.clamp(0.0, 1.0),
+            grade: super::grade::grade_of(e),
         })
     }
 

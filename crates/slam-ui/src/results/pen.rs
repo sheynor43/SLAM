@@ -270,6 +270,26 @@ impl Pen<'_> {
         self.shapes.push_shape(&shape);
     }
 
+    /// A five-pointed star filling the square `r`, its gradient from `colour` to the other
+    /// end when given: the star of a star rating's pill (ADR-0313).
+    pub fn star(&mut self, r: &Rect, colour: Color, gradient: Option<Gradient>) {
+        if r.width <= 0.0 || r.height <= 0.0 {
+            return;
+        }
+        let gradient = gradient.map(|g| match g {
+            Gradient::Horizontal(c) => Gradient::Horizontal(faded(c, self.alpha)),
+            Gradient::Vertical(c) => Gradient::Vertical(faded(c, self.alpha)),
+        });
+        let shape = Shape {
+            kind: slam_render::shape::ShapeKind::Star,
+            gradient,
+            ..self.shape([r.x, r.y], [r.width, r.height], colour)
+        };
+        let first = self.shapes.len();
+        self.shapes.push_shape(&shape);
+        self.cut(first);
+    }
+
     /// A ring of `stroke` pixels inside the circle of `radius` pixels about `centre`.
     pub fn ring(&mut self, centre: [f32; 2], radius: f32, stroke: f32, colour: Color) {
         let shape = Shape {

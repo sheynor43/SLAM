@@ -76,11 +76,11 @@ fn the_panels_are_where_and_as_big_as_lazer_has_them() {
         close(at[0], 20.0 * px) && close(at[1], top + 354.0 * px),
         "{at:?}"
     );
-    // The rank hangs off the right edge's middle under the toolbar, half the footer above
-    // it.
+    // The rank hangs off the right edge of the middle between the toolbar and lazer's
+    // screen footer, half that footer above it (ADR-0313).
     let (at, size, _) = window(Part::Argon(ArgonPanel::Rank));
     assert!(close(at[0] + size[0], 1920.0), "{at:?} {size:?}");
-    let middle = top + (1080.0 - top) / 2.0;
+    let middle = top + (1080.0 - top - FOOTER * px) / 2.0;
     assert!(
         close(at[1] + size[1] / 2.0, middle - 25.0 * px),
         "{at:?} {size:?}"

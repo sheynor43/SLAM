@@ -434,9 +434,8 @@ fn stable_picture(
     theme: Theme,
     labels: &slam_ui::results::ResultsLabels,
 ) -> Box<slam_ui::results::picture::StablePicture> {
-    Box::new(slam_ui::results::picture::StablePicture::new(Box::new(
-        ResultsView::new(Arc::clone(registry), theme, labels),
-    )))
+    let view = || Box::new(ResultsView::new(Arc::clone(registry), theme, labels));
+    Box::new(slam_ui::results::picture::StablePicture::new(view()).with_thumbnails(view()))
 }
 
 /// The volume overlay's texts in the localizer's language (ADR-0145).

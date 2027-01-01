@@ -124,6 +124,9 @@ pub struct StableImages<T> {
     pub retry: T,
     /// `ranking-graph`, under the health line.
     pub graph: T,
+    /// `ranking-background-overlay`, turning behind the letter (lazer's
+    /// `LegacyRankingBackgroundOverlay`, ADR-0313).
+    pub overlay: T,
 }
 
 impl<T: Default> Default for StableImages<T> {
@@ -142,6 +145,7 @@ impl<T: Default> Default for StableImages<T> {
             back: T::default(),
             retry: T::default(),
             graph: T::default(),
+            overlay: T::default(),
         }
     }
 }
@@ -158,6 +162,7 @@ impl<T> StableImages<T> {
             &self.back,
             &self.retry,
             &self.graph,
+            &self.overlay,
         ]
         .into_iter()
         .chain(&self.grades)
@@ -183,6 +188,7 @@ impl<T> StableImages<T> {
             back: f(&self.back),
             retry: f(&self.retry),
             graph: f(&self.graph),
+            overlay: f(&self.overlay),
         }
     }
 }
@@ -517,6 +523,8 @@ pub const SLOT_COUNT: usize = 5;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Panel,
+    /// The overlay turning behind the letter.
+    Overlay,
     Title,
     Grade,
     MaxComboLabel,
@@ -943,6 +951,26 @@ pub fn lay_out<'a>(
             sprite,
             [x, y - base[1] * scale * 0.5],
             [sprite.size[0] * scale, sprite.size[1] * scale],
+        ));
+    }
+
+    // The overlay behind the letter: at its own size on a screen 768 high, its middle
+    // where lazer's Legacy layout puts it, 60 left of the letter's (ADR-0313).
+    if let Some(sprite) = &images.overlay {
+        let f = height / STABLE_SCREEN_HEIGHT;
+        let size = [
+            sprite.size[0] / sprite.density * f,
+            sprite.size[1] / sprite.density * f,
+        ];
+        sink(sprite_item(
+            Part::Overlay,
+            Slot::Rank,
+            sprite,
+            [
+                rankings_width - m.ui(180.0),
+                m.ui(if modern { 200.0 } else { 170.0 }),
+            ],
+            size,
         ));
     }
 

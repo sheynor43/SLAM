@@ -337,7 +337,7 @@ fn images_map_and_iterate_every_slot() {
     let images: StableImages<u32> = StableImages::default();
     assert_eq!(
         images.iter().count(),
-        5 + 3 + GRADES + HITS + 2 * GLYPHS + MOD_COUNT
+        5 + 4 + GRADES + HITS + 2 * GLYPHS + MOD_COUNT
     );
     let mut n = 0;
     let numbered = images.map(|_| {
@@ -346,7 +346,7 @@ fn images_map_and_iterate_every_slot() {
     });
     assert_eq!(numbered.iter().count(), n as usize);
     assert!(numbered.iter().all(|v| *v > 0));
-    assert!(MOD_COUNT as u32 + (12 + 11) + 5 + 3 + (GRADES + HITS) as u32 <= 64);
+    assert!(MOD_COUNT as u32 + (12 + 11) + 5 + 4 + (GRADES + HITS) as u32 <= 72);
 }
 
 #[test]
@@ -370,4 +370,24 @@ fn details_block_keeps_its_pitch_when_it_fits_and_shrinks_when_not() {
     assert!((tight.height - 200.0).abs() < 1e-3);
     // Nothing but the heading: no rows, no gap.
     assert_eq!(details_metrics(0, 0, 30.0, 40.0, 10.0, 500.0).height, 60.0);
+}
+
+#[test]
+fn the_overlay_turns_behind_the_letter_left_of_it() {
+    // lazer's Legacy layout puts the overlay's middle 60 units left of the letter's, and it
+    // is drawn first (ADR-0313).
+    let mut skin = skin();
+    skin.images.overlay = Some(sprite(900.0, 900.0, 2.0));
+    let (items, _) = placed(&skin, &data(), 640.0, 480.0);
+    let overlay = of(&items, Part::Overlay)[0];
+    let grade = of(&items, Part::Grade)[0];
+    assert!(
+        near(grade.1[0] - overlay.1[0], 60.0),
+        "{overlay:?} {grade:?}"
+    );
+    assert!(near(overlay.1[1], grade.1[1]));
+    // At its own size on a screen 768 high: 450 at 768, 281.25 at 480.
+    assert!(near(overlay.2[0], 281.25), "{overlay:?}");
+    let first = |part| items.iter().position(|i| i.0 == part).unwrap();
+    assert!(first(Part::Overlay) < first(Part::Grade));
 }

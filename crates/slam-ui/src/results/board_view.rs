@@ -16,7 +16,7 @@ use slam_render::sprite::Affine;
 
 use super::board::{
     self, BarButton, BoardLayout, Card, Drift, Entrance, HISTOGRAM_BINS, LOCAL_ROWS, MISS_ROWS,
-    Part, ResultsDetail, ResultsHeader,
+    Part, ResultsDetail, ResultsHeader, statistics_page,
 };
 use super::images::ImageFrames;
 use super::misses::{MissReason, facts};
@@ -133,6 +133,8 @@ pub struct BoardMotion {
     pub bar_press: [f32; BarButton::COUNT],
     pub miss_hover: [f32; super::board::MISS_ROWS],
     pub detail_fade: f32,
+    /// How far lazer's statistics page is scrolled in, 0 to 1 (ADR-0313).
+    pub scroll: f32,
 }
 
 impl Default for BoardMotion {
@@ -142,6 +144,7 @@ impl Default for BoardMotion {
             bar_press: [0.0; BarButton::COUNT],
             miss_hover: [0.0; super::board::MISS_ROWS],
             detail_fade: 1.0,
+            scroll: 0.0,
         }
     }
 }
@@ -829,7 +832,8 @@ impl BoardView {
         }
         // The bar's labels are the song select footer's (ADR-0249).
         // The theme's footer size is in 768-high units: the board works in 1080p pixels.
-        let footer = self.theme.song_mock.button_font * 1080.0 / 768.0;
+        let footer =
+            self.theme.song_mock.button_font * 1080.0 / 768.0 * crate::theme::SONG_SELECT_SCALE;
         for line in &mut self.buttons {
             let f = face(footer * s, semi);
             self.ts.lay_out_face(line, f);
@@ -917,6 +921,7 @@ impl BoardView {
             .shake(data.rank, theme.animations)
             .map(|d| d * s);
         let left = results_part(stage, ResultsPart::Left, Card::COUNT);
+        let scrolled = layout.scrolled(motion.scroll);
         let push_images = |pen: &mut Pen<'_>, before: usize| {
             for image in layout.images().filter(|i| i.before == before) {
                 let Some(frame) = images.get(image.element) else {
@@ -946,14 +951,45 @@ impl BoardView {
                     [0.0, 0.0],
                     1.0,
                     0.0,
-                    [left.dx * window[0], left.dy * window[1]],
+                    [left.dx * window[0], left.dy * window[1] - scrolled],
                 );
                 let map = shift.then_after(&map);
+                pen.shapes.grade_from(first.0, &image.grade);
+                pen.text.grade_from(first.1, &image.grade);
                 pen.shapes.transform_from(first.0, &map, [1.0; 4]);
                 pen.text.transform_from(first.1, &map, [1.0; 4]);
             }
         };
-        for (index, placed) in layout.parts().iter().enumerate() {
+        // lazer's statistics page under its results (ADR-0313): the screen scrolls up by
+        // as much as the room between its toolbar and its footer, the page comes up after
+        // it, and the footer stays.
+        // Scrolled, what moves goes under the footer: the footer is drawn last and the texts,
+        // which are drawn over every shape, are cut at its top.
+        let scrolling = layout.lazer && motion.scroll > 0.0;
+        let footer_top = window[1] - layout.bottom;
+        if scrolling {
+            let page_top = layout.page_top(motion.scroll);
+            let left_in = results_part(stage, ResultsPart::Left, Card::COUNT);
+            pen.alpha = opacity * left_in.opacity;
+            let items = statistics_page(window[0], s);
+            let first = pen.text.len();
+            self.push_page(
+                &mut pen,
+                &items,
+                [0.0, page_top],
+                data,
+                detail,
+                entrance,
+                motion,
+            );
+            pen.text.clip_y_from(first, f32::MIN, footer_top);
+        }
+        let parts = layout.parts().iter().enumerate();
+        let moving = parts
+            .clone()
+            .filter(|(_, p)| !scrolling || p.part != Part::Footer);
+        let footer = parts.filter(|(_, p)| scrolling && p.part == Part::Footer);
+        for (index, placed) in moving.chain(footer) {
             push_images(&mut pen, index);
             let own = placed.own();
             // How the part comes in and goes: the left column on its own, the cards one after
@@ -1000,7 +1036,10 @@ impl BoardView {
                 }
                 Part::Argon(panel) => self.push_argon(&mut pen, panel, &own, data, entrance),
             }
-            let [nx, ny] = if nudged { nudge } else { [0.0, 0.0] };
+            let [nx, mut ny] = if nudged { nudge } else { [0.0, 0.0] };
+            if placed.part != Part::Footer {
+                ny -= scrolled;
+            }
             let shift = Affine::about(
                 [0.0, 0.0],
                 1.0,
@@ -1009,8 +1048,14 @@ impl BoardView {
             );
             let lift = Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, rise]);
             let map = shift.then_after(&placed.map.then_after(&lift));
+            // The element's own colours (ADR-0313).
+            pen.shapes.grade_from(first.0, &placed.grade);
+            pen.text.grade_from(first.1, &placed.grade);
             pen.shapes.transform_from(first.0, &map, [1.0; 4]);
             pen.text.transform_from(first.1, &map, [1.0; 4]);
+            if scrolling && placed.part != Part::Footer {
+                pen.text.clip_y_from(first.1, f32::MIN, footer_top);
+            }
             super::pen::audit::place_from(noted, &map);
         }
         push_images(&mut pen, layout.parts().len());
@@ -1021,6 +1066,7 @@ mod argon;
 mod bar;
 mod cards;
 mod left;
+mod page;
 
 #[cfg(test)]
 mod tile_tests {

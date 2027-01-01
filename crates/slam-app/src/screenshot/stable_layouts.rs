@@ -187,7 +187,16 @@ pub fn render_stable_layouts(
     let extent = Extent::new(size.0, size.1);
     let dir = std::env::temp_dir().join(format!("slam-stable-shots-{}", std::process::id()));
     write_skin(&dir)?;
+    // A skin with none of stable's results images: SLAM's own panel stands in (ADR-0313).
+    let bare = std::env::temp_dir().join(format!("slam-stable-bare-{}", std::process::id()));
+    std::fs::create_dir_all(&bare).map_err(|e| e.to_string())?;
+    std::fs::write(
+        bare.join("skin.ini"),
+        "[General]\nName: bare\nVersion: 2.0\n",
+    )
+    .map_err(|e| e.to_string())?;
     let skin_dir = dir.clone();
+    let bare_dir = bare.clone();
     let result = with_headless_gl(size, move |device| {
         let driver = device.driver_info();
         if !any_renderer && !driver.contains(REFERENCE_RENDERER) {
@@ -196,16 +205,20 @@ pub fn render_stable_layouts(
         let mut gpu = Gpu::new(device)?;
         let mut frames = Vec::new();
         for language in ["ru", "en"] {
-            for (name, which) in [
-                ("stable-layouts", Which::Screen),
-                ("stable-editor", Which::Editor),
-                ("stable-screen", Which::Results),
+            for (name, which, skin) in [
+                ("stable-layouts", Which::Screen, &dir),
+                ("stable-editor", Which::Editor, &dir),
+                ("stable-screen", Which::Results(false), &dir),
+                ("stable-statistics", Which::Results(true), &dir),
+                ("mixed-screen", Which::Mixed, &dir),
+                ("bare-layouts", Which::Screen, &bare),
+                ("bare-editor", Which::Editor, &bare),
             ] {
                 let name = format!("{name}-{language}");
                 if !super::settings::wanted(&name) {
                     continue;
                 }
-                match shoot(device, &mut gpu, extent, language, which, &dir) {
+                match shoot(device, &mut gpu, extent, language, which, skin) {
                     Ok(frame) => frames.push((name, frame)),
                     Err(e) => {
                         gpu.destroy(device);
@@ -218,6 +231,7 @@ pub fn render_stable_layouts(
         Ok(frames)
     });
     let _ = std::fs::remove_dir_all(&skin_dir);
+    let _ = std::fs::remove_dir_all(&bare_dir);
     result
 }
 
@@ -225,7 +239,10 @@ pub fn render_stable_layouts(
 enum Which {
     Screen,
     Editor,
-    Results,
+    /// Scrolled down to its details or not.
+    Results(bool),
+    /// lazer's panels with stable's rank and its overlay under them (ADR-0313).
+    Mixed,
 }
 
 enum Drawing {
@@ -240,6 +257,10 @@ enum Drawing {
         section: Arc<[LayoutElement]>,
     },
     Results {
+        view: Box<ResultsView>,
+        snapshot: Box<ResultsSnapshot>,
+    },
+    Mixed {
         view: Box<ResultsView>,
         snapshot: Box<ResultsSnapshot>,
     },
@@ -354,6 +375,7 @@ fn shoot(
                 0,
             );
             screen.set_picture_ready(true, 0);
+            screen.set_thumbnails(true);
             let layout = EditorLayout::new(width, height, &theme, &mut measure, &screen.frame());
             screen.poll(&layout, 1);
             // The components' boxes, as the shell gives them: on the skin's own sprites.
@@ -373,14 +395,46 @@ fn shoot(
                 section: Arc::clone(&own),
             }
         }
-        Which::Results => {
+        Which::Results(scrolled) => {
+            let mut view = views.results;
+            let sample = super::results::sample();
+            let snapshot = Results::new(sample.data)
+                .snapshot()
+                .settled(Some(Arc::new(sample.detail)))
+                .scrolled(if scrolled { 1.0 } else { 0.0 });
+            view.set_section(Some(&own));
+            Drawing::Results {
+                view: Box::new(view),
+                snapshot: Box::new(snapshot),
+            }
+        }
+        Which::Mixed => {
             let mut view = views.results;
             let sample = super::results::sample();
             let snapshot = Results::new(sample.data)
                 .snapshot()
                 .settled(Some(Arc::new(sample.detail)));
-            view.set_section(Some(&own));
-            Drawing::Results {
+            let mut section = slam_ui::results::argon::builtin_argon_section();
+            // lazer's rank panel out; stable's letter and its turning overlay in its place.
+            section.retain(|e| {
+                slam_ui::results::parts::Part::of(&e.component)
+                    != Some(slam_ui::results::parts::Part::Argon(
+                        slam_ui::results::argon::ArgonPanel::Rank,
+                    ))
+            });
+            section.extend(
+                own.iter()
+                    .filter(|e| {
+                        matches!(
+                            legacy::components(std::slice::from_ref(e)).next().flatten(),
+                            Some(legacy::Legacy::Grade | legacy::Legacy::Overlay)
+                        )
+                    })
+                    .cloned(),
+            );
+            let section: Arc<[LayoutElement]> = section.into();
+            view.set_section(Some(&section));
+            Drawing::Mixed {
                 view: Box::new(view),
                 snapshot: Box::new(snapshot),
             }
@@ -460,10 +514,17 @@ impl State {
                                  glyphs: &mut GlyphCache,
                                  rect: Rect,
                                  alpha: f32,
-                                 _: Option<usize>| {
-                    picture.push(
-                        shapes, text, glyphs, white, &rect, section, skin, sample, &none, alpha,
-                    );
+                                 component: Option<usize>| {
+                    use slam_ui::results::picture::{Thumbnail, thumbnail};
+                    match component.map(thumbnail) {
+                        Some(Some(Thumbnail::Stable(one))) => picture.push_thumbnail(
+                            shapes, text, glyphs, white, &rect, one, skin, sample, alpha,
+                        ),
+                        Some(_) => {}
+                        None => picture.push(
+                            shapes, text, glyphs, white, &rect, section, skin, sample, &none, alpha,
+                        ),
+                    }
                 };
                 let painter: &mut Painter<'_> = &mut paint;
                 view.push(
@@ -480,6 +541,37 @@ impl State {
                     Some(painter),
                     NOW_NS,
                 )
+            }
+            Drawing::Mixed { view, snapshot } => {
+                let pose = Pose {
+                    opacity: 1.0,
+                    offset: 0.0,
+                    scale: 1.0,
+                    stage: Stage::Rest,
+                };
+                view.push_legacy(
+                    &mut self.shapes,
+                    &mut self.text,
+                    &mut self.glyphs,
+                    width,
+                    height,
+                    snapshot,
+                    pose,
+                    white,
+                    skin,
+                );
+                view.push(
+                    &mut self.shapes,
+                    &mut self.text,
+                    &mut self.glyphs,
+                    width,
+                    height,
+                    snapshot,
+                    pose,
+                    white,
+                    NOW_NS,
+                );
+                None
             }
             Drawing::Results { view, snapshot } => {
                 view.push_stable(

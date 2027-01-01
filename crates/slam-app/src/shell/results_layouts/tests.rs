@@ -305,3 +305,20 @@ fn a_results_layout_is_exported_to_a_slamresults() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_settings_list_and_the_layouts_screen_pick_the_same_layout() {
+    // With the settings panel open over the screen, its list's pick is the active row, and
+    // a layout made active on the screen is its list's pick too (ADR-0313).
+    let (mut s, root) = shell("parallel");
+    let mut draft = s.settings.clone();
+    draft.results.layout = ResultsChoice::Stable.id().to_owned();
+    s.editing = Some(draft);
+    assert_eq!(s.results_rows().1, Some(0));
+    s.results_layouts_event(ScreenEvent::Activate(1));
+    let skin = ResultsChoice::Skin.id();
+    assert_eq!(s.settings.results.layout, skin);
+    assert_eq!(s.editing.as_ref().unwrap().results.layout, skin);
+    assert_eq!(s.results_rows().1, Some(1));
+    let _ = std::fs::remove_dir_all(root);
+}

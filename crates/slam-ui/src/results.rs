@@ -17,6 +17,7 @@ pub mod argon;
 pub mod board;
 pub mod board_view;
 pub mod choice;
+pub mod grade;
 pub mod images;
 pub mod legacy;
 pub mod misses;
@@ -568,6 +569,22 @@ pub struct ResultsLayout {
     pub board: Option<board::BoardLayout>,
     /// The miss browser's window.
     pub browser: misses::BrowserLayout,
+    /// The interface's scale, for stable's statistics page.
+    ui_scale: f32,
+    /// stable's statistics page, in stable's look (ADR-0313).
+    pub page: Option<StablePage>,
+}
+
+/// Where stable's statistics page is, unscrolled: for its misses under the pointer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StablePage {
+    /// Its top, window pixels, before the scroll.
+    pub top: f32,
+    /// The bar's bottom: the page is under it.
+    pub bar: f32,
+    pub width: f32,
+    /// Pixels per mockup pixel.
+    pub scale: f32,
 }
 
 impl ResultsLayout {
@@ -640,6 +657,8 @@ impl ResultsLayout {
             placement: ResultsPlacement::default(),
             board: Some(board::BoardLayout::new(width, height, theme)),
             browser: misses::BrowserLayout::new(width, height, theme),
+            ui_scale: theme.ui_scale,
+            page: None,
         }
     }
 
@@ -694,6 +713,12 @@ impl ResultsLayout {
         self.place_buttons(width, height);
         self.scroll_area = geometry.scroll_area;
         self.board = None;
+        self.page = Some(StablePage {
+            top: geometry.bar_height + geometry.scroll_area,
+            bar: geometry.bar_height,
+            width,
+            scale: parts::stable_page_scale(height, self.ui_scale, geometry.scroll_area),
+        });
         self
     }
 
@@ -1096,14 +1121,8 @@ impl Results {
         self.detail.as_deref().map_or(&[], |d| d.misses.as_slice())
     }
 
-    /// Applies `input` on the screen B (ADR-0248).
-    fn input_board(
-        &mut self,
-        input: ResultsInput,
-        layout: &ResultsLayout,
-        board: &board::BoardLayout,
-        now_ns: u64,
-    ) -> Option<ResultsAction> {
+    /// Gives `input` to the open miss browser; whether it took it.
+    fn input_browser(&mut self, input: ResultsInput, layout: &ResultsLayout, now_ns: u64) -> bool {
         // A closing browser lets the screen take the input again once it is gone.
         if self.browser.is_some_and(|b| {
             b.closing_since
@@ -1146,6 +1165,20 @@ impl Results {
                 }
             }
             self.browser = Some(browser);
+            return true;
+        }
+        false
+    }
+
+    /// Applies `input` on the screen B (ADR-0248).
+    fn input_board(
+        &mut self,
+        input: ResultsInput,
+        layout: &ResultsLayout,
+        board: &board::BoardLayout,
+        now_ns: u64,
+    ) -> Option<ResultsAction> {
+        if self.input_browser(input, layout, now_ns) {
             return None;
         }
         let press = matches!(
@@ -1187,12 +1220,38 @@ impl Results {
                     }
                     None => {}
                 }
+                // The cards move with the scroll: only the bar stays where it is, and the
+                // statistics page's misses open the browser (ADR-0313).
+                if self.target > 0.0 && board.lazer {
+                    let scroll = scroll_at(&self.scroll, &self.overscroll, &self.motion, now_ns);
+                    let at = [x, y - board.page_top(scroll)];
+                    let count = self.misses().len();
+                    if let Some(row) =
+                        board::statistics_miss_at(board.size[0], board.scale, at, count)
+                    {
+                        self.browser = Some(misses::MissBrowser::open(row.unwrap_or(0), now_ns));
+                    }
+                    return None;
+                }
                 let count = self.misses().len().min(board::MISS_ROWS);
                 let row = board.miss_row_at(x, y, count);
                 let browse = !self.misses().is_empty() && board.browse_at(x, y);
                 if row.is_some() || browse {
                     self.browser = Some(misses::MissBrowser::open(row.unwrap_or(0), now_ns));
                 }
+                None
+            }
+            // lazer's screen scrolls to its statistics page (ADR-0313).
+            ResultsInput::Scroll { delta } if board.lazer => {
+                self.scroll_to(self.target + delta * SCROLL_LINE, now_ns);
+                None
+            }
+            ResultsInput::Page { delta } if board.lazer => {
+                self.scroll_to(self.target + delta, now_ns);
+                None
+            }
+            ResultsInput::Edge { bottom } if board.lazer => {
+                self.scroll_to(if bottom { 1.0 } else { 0.0 }, now_ns);
                 None
             }
             ResultsInput::Step { .. }
@@ -1235,6 +1294,9 @@ impl Results {
         if let Some(board) = layout.board {
             return self.input_board(input, layout, &board, now_ns);
         }
+        if self.input_browser(input, layout, now_ns) {
+            return None;
+        }
         let scrolls = layout.scroll_area > 0.0;
         let input = match input {
             ResultsInput::Step { forward } => ResultsInput::Scroll {
@@ -1251,7 +1313,22 @@ impl Results {
             }
             ResultsInput::PointerPress { x, y } => {
                 self.point(x, y, layout, now_ns);
-                self.hovered.map(ResultsAction::from)
+                if let Some(action) = self.hovered.map(ResultsAction::from) {
+                    return Some(action);
+                }
+                // stable's statistics page: its misses open the browser (ADR-0313).
+                if let Some(page) = layout.page {
+                    let scroll = scroll_at(&self.scroll, &self.overscroll, &self.motion, now_ns);
+                    let top = page.top - scroll * layout.scroll_area;
+                    let count = self.misses().len();
+                    if y > page.bar
+                        && let Some(row) =
+                            board::statistics_miss_at(page.width, page.scale, [x, y - top], count)
+                    {
+                        self.browser = Some(misses::MissBrowser::open(row.unwrap_or(0), now_ns));
+                    }
+                }
+                None
             }
             ResultsInput::Scroll { delta } if scrolls => {
                 // Up at the top pulls the content past it, as stable does.

@@ -1,5 +1,6 @@
 //! «Как в stable» from lazer's Legacy components (ADR-0303) at 1920x1080 and 1280x720: the
-//! layouts screen, the editor and the results screen, written to
+//! layouts screen, the editor and the results screen, and a skin without its images on
+//! SLAM's own panel, written to
 //! `target/tmp/stable-layouts-shots` to be looked at. Nothing is compared. Its own test
 //! binary: SDL allows one window per process. Needs Mesa with llvmpipe.
 
@@ -16,7 +17,7 @@ fn stable_layouts_frames() {
         let frames = render_stable_layouts((width, height), false)
             .unwrap_or_else(|e| panic!("stable layouts: {e}"));
         let some = std::env::var("SLAM_SHOTS").is_ok_and(|v| !v.is_empty());
-        assert!(some || frames.len() == 6);
+        assert!(some || frames.len() == 14);
         for (name, frame) in &frames {
             frame
                 .write_png(&out.join(format!("{name}-{width}x{height}.png")))

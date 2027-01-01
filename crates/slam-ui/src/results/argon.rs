@@ -24,6 +24,10 @@ pub const SHEAR: f32 = 0.2;
 /// lazer's toolbar over its results screen, in its pixels (`Toolbar.HEIGHT`).
 pub const TOOLBAR: f32 = 40.0;
 
+/// lazer's screen footer under its results screen, in its pixels (`ScreenFooter.HEIGHT`):
+/// the screen's content is laid out over it (ADR-0313).
+pub const FOOTER: f32 = 50.0;
+
 /// lazer's corner radius of its sheared panels (`ShearedButton.CORNER_RADIUS`).
 pub const CORNER_RADIUS: f32 = 7.0;
 

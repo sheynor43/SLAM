@@ -65,6 +65,9 @@ pub struct ResultsLabels {
     pub browser: BrowserLabels,
 }
 
+/// How long lazer's results overlay takes to turn once (`LegacyRankingBackgroundOverlay`).
+const OVERLAY_TURN_NS: u64 = 20_000_000_000;
+
 impl std::fmt::Debug for ResultsLabels {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ResultsLabels")
@@ -154,6 +157,8 @@ pub struct ResultsView {
     placement: ResultsPlacement,
     /// The data id the dynamic texts are for.
     holds: Option<u64>,
+    /// Drawing only stable's components, under SLAM's or lazer's parts (ADR-0313).
+    components_only: bool,
     ellipsis: f32,
     title: Line,
     /// The beatmap line in the stable look's top bar, and what it was laid out for.
@@ -228,6 +233,7 @@ impl ResultsView {
             layout: ResultsLayout::new(width, height, &theme),
             placement: ResultsPlacement::default(),
             holds: None,
+            components_only: false,
             ellipsis: 0.0,
             title: line(),
             stable_title: line(),
@@ -568,11 +574,7 @@ impl ResultsView {
             width: graph.size[0] / graph.density * f,
             height: graph.size[1] / graph.density * f,
         });
-        let legacy = match self
-            .section
-            .as_deref()
-            .filter(|s| legacy::is_stable_section(s))
-        {
+        let legacy = match self.section.as_deref().filter(|s| legacy::has_legacy(s)) {
             Some(section) => {
                 let mut blocks = Blocks::default();
                 stable::lay_out(
@@ -640,6 +642,9 @@ impl ResultsView {
             if placed == Placed::IDENTITY {
                 return;
             }
+            // The element's own colours (ADR-0313).
+            shapes.grade_from(first.0, &placed.grade);
+            text.grade_from(first.1, &placed.grade);
             let to = Affine::about([0.0, 0.0], 1.0, 0.0, [shift, dy]);
             let back = Affine::about([0.0, 0.0], 1.0, 0.0, [-shift, -dy]);
             let map = to.then_after(&placed.map).then_after(&back);
@@ -648,17 +653,34 @@ impl ResultsView {
             text.transform_from(first.1, &map, tint);
         };
 
-        // The scrolled content, under the bar.
-        self.push_details(
-            shapes,
-            text,
-            glyphs,
-            &geometry,
-            scrolled,
-            pose,
-            white,
-            &pl.background,
-        );
+        // The scrolled page under the bar: SLAM's statistics cards with the misses, in place
+        // of the old details (ADR-0313); not under SLAM's or lazer's parts.
+        if !self.components_only && scrolled > 0.0 && pl.background.visible {
+            let Frame { height, .. } = self.frame;
+            let s = crate::results::parts::stable_page_scale(
+                height,
+                self.theme.ui_scale,
+                geometry.scroll_area,
+            );
+            let top = geometry.bar_height + geometry.scroll_area - scrolled;
+            let items = crate::results::board::statistics_page(width, s);
+            let first = text.len();
+            self.board.push_statistics(
+                shapes,
+                text,
+                glyphs,
+                white,
+                data,
+                snapshot.detail.as_deref(),
+                s,
+                [shift, top],
+                &items,
+                pose.opacity * pl.background.alpha,
+                snapshot.miss_hover_amount(now),
+            );
+            // Its texts go under the bar, over which every text would be drawn.
+            text.clip_y_from(first, geometry.bar_height, f32::MAX);
+        }
         if let (Some(graph), Some(slot)) = (&skin.images.graph, graph_slot)
             && pl.graph.visible
         {
@@ -745,13 +767,21 @@ impl ResultsView {
                     });
                     let dy = if part == Part::Title { 0.0 } else { -scrolled };
                     let at = [placed.x + shift, placed.y + dy];
+                    // The overlay turns once in 20 s, as lazer's does (ADR-0313).
+                    let turn = if part == Part::Overlay {
+                        (now % OVERLAY_TURN_NS) as f32 / OVERLAY_TURN_NS as f32
+                            * std::f32::consts::TAU
+                    } else {
+                        0.0
+                    };
                     place(shapes, text, legacy::of_part(part), dy, &mut |shapes, _| {
-                        let mut quad = Sprite::new(
-                            sprite.texture,
-                            sprite.uv,
-                            at,
-                            [placed.width, placed.height],
-                        );
+                        let size = [placed.width, placed.height];
+                        let mut quad = Sprite::new(sprite.texture, sprite.uv, at, size);
+                        if turn != 0.0 {
+                            quad.origin = [size[0] / 2.0, size[1] / 2.0];
+                            quad.position = [at[0] + size[0] / 2.0, at[1] + size[1] / 2.0];
+                            quad.rotation = turn;
+                        }
                         quad.colour = tint_of(p);
                         shapes.push(&quad);
                     });
@@ -774,6 +804,7 @@ impl ResultsView {
         }
         if let Some(back) = &skin.images.back
             && pl.buttons.visible
+            && !self.components_only
         {
             let mut rect = geometry.back;
             rect.x += shift;
@@ -784,7 +815,7 @@ impl ResultsView {
         if let Some(section) = self
             .section
             .as_deref()
-            .filter(|s| legacy::is_stable_section(s))
+            .filter(|s| legacy::is_stable_section(s) && !self.components_only)
         {
             for (index, e) in section
                 .iter()
@@ -854,103 +885,6 @@ impl ResultsView {
             }
         }
         maps
-    }
-
-    /// The details page under the first screen: a translucent plate with the heading, the
-    /// two-column grid of the play's numbers and the extra lines. Rows above the bar are
-    /// skipped (texts are drawn over the shapes).
-    #[allow(clippy::too_many_arguments)]
-    fn push_details(
-        &self,
-        shapes: &mut ShapeBatch,
-        text: &mut SpriteBatch,
-        glyphs: &mut GlyphCache,
-        geometry: &stable::Geometry,
-        scrolled: f32,
-        pose: Pose,
-        white: AtlasRegion,
-        background: &SlotPlacement,
-    ) {
-        let Frame { width, .. } = self.frame;
-        if self.details.is_empty() && self.grid.is_empty() {
-            return;
-        }
-        let theme = &self.theme;
-        let scale = self.layout.scale;
-        let shift = pose.offset * width;
-        let pad = theme.song_text_pad * scale * 1.5;
-        let margin = theme.results_margin * scale;
-        let heading = theme.results_title_size * scale;
-        let left = width * 0.05;
-        let left_rows = self.grid.iter().filter(|row| !row.right).count();
-        let right_rows = self.grid.len() - left_rows;
-        let top = geometry.bar_height + geometry.scroll_area - scrolled + margin;
-        let metrics = stable::details_metrics(
-            left_rows.max(right_rows),
-            self.details.len(),
-            theme.results_row_height * scale,
-            heading,
-            pad,
-            geometry.scroll_area - margin,
-        );
-        let panel = Rect {
-            x: left - pad + shift,
-            y: top,
-            width: width - 2.0 * (left - pad),
-            height: metrics.height,
-        };
-        if background.visible {
-            let colour = faded(theme.button_fill, pose.opacity * background.alpha);
-            crate::widgets::draw(shapes, white, &panel, colour, Look::Round, theme, scale);
-        }
-        let strong = faded(theme.text, pose.opacity);
-        let dim = faded(theme.disabled_text, pose.opacity);
-        let visible = |y: f32, line: &Line| y + line.layout.height() > geometry.bar_height;
-        let centred = |line: &Line, y: f32| y + (metrics.pitch - line.layout.height()) / 2.0;
-
-        let mut y = top + pad;
-        let at = [
-            left + shift,
-            y + (heading - self.details_title.layout.height()) / 2.0,
-        ];
-        if visible(at[1], &self.details_title) {
-            crate::text::push_text(text, &self.details_title.layout, at, strong, glyphs, theme);
-        }
-        y += heading;
-
-        let column = ((width - 2.0 * left) - theme.results_column_gap * scale) / 2.0;
-        let grid_top = y;
-        let mut next = [0_usize; 2];
-        for row in &self.grid {
-            let side = usize::from(row.right);
-            let row_y = grid_top + next[side] as f32 * metrics.pitch;
-            next[side] += 1;
-            let x = left + side as f32 * (column + theme.results_column_gap * scale) + shift;
-            let ly = centred(&row.label, row_y);
-            if visible(ly, &row.label) {
-                crate::text::push_text(text, &row.label.layout, [x, ly], dim, glyphs, theme);
-                let vx = x + column - row.value.layout.width();
-                crate::text::push_text(
-                    text,
-                    &row.value.layout,
-                    [vx, centred(&row.value, row_y)],
-                    strong,
-                    glyphs,
-                    theme,
-                );
-            }
-        }
-        y = grid_top + metrics.grid_rows as f32 * metrics.pitch;
-        if !self.grid.is_empty() && !self.details.is_empty() {
-            y += metrics.pitch * 0.5;
-        }
-        for line in &self.details {
-            let ly = centred(line, y);
-            if visible(ly, line) {
-                crate::text::push_text(text, &line.layout, [left + shift, ly], dim, glyphs, theme);
-            }
-            y += metrics.pitch;
-        }
     }
 
     /// Asks `glyphs` for every glyph of the texts laid out so far. Returns how many are
@@ -1056,6 +990,7 @@ impl ResultsView {
                 bar_press: snapshot.bar_press(now),
                 miss_hover: snapshot.miss_hover_amount(now),
                 detail_fade: snapshot.detail_fade(now),
+                scroll: snapshot.scroll_at(now).clamp(0.0, 1.0),
             },
             if browsing { 0.0 } else { snapshot.notice(now) },
             opacity,
@@ -1067,6 +1002,28 @@ impl ResultsView {
             shapes.transform_from(from.0, &map, [1.0; 4]);
             text.transform_from(from.1, &map, [1.0; 4]);
         }
+        self.push_browser(
+            shapes, text, glyphs, white, width, height, snapshot, opacity, pose,
+        )
+    }
+
+    /// The miss browser over the screen when it is open, a layer of its own: returns where it
+    /// starts in `shapes` and `text`, so that the screen's texts are drawn under it.
+    #[allow(clippy::too_many_arguments)]
+    fn push_browser(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        white: AtlasRegion,
+        width: f32,
+        height: f32,
+        snapshot: &ResultsSnapshot,
+        opacity: f32,
+        pose: Pose,
+    ) -> Option<(usize, usize)> {
+        let theme = self.theme;
+        let now = self.now_ns;
         let (Some(browser), Some(detail)) = (&snapshot.browser, snapshot.detail.as_deref()) else {
             return None;
         };
@@ -1117,7 +1074,7 @@ impl ResultsView {
         pose: Pose,
         white: AtlasRegion,
         skin: &StableSkin,
-    ) {
+    ) -> Option<(usize, usize)> {
         self.push_with(
             shapes,
             text,
@@ -1129,6 +1086,66 @@ impl ResultsView {
             white,
             Some(skin),
         );
+        // The miss browser opens from the statistics page's misses (ADR-0313).
+        let (shown, _) = match pose.stage {
+            crate::screen::Stage::Leave { .. } => (1.0, 0.0),
+            stage => crate::choreography::results_rise(stage),
+        };
+        self.push_browser(
+            shapes,
+            text,
+            glyphs,
+            white,
+            width,
+            height,
+            snapshot,
+            pose.opacity * shown,
+            pose,
+        )
+    }
+
+    /// Only stable's components of a section that has SLAM's or lazer's parts too, in
+    /// `skin`'s look, for those parts to be drawn over (ADR-0313): no details, no Back and
+    /// no own images, which the parts' screen draws itself.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_legacy(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        width: f32,
+        height: f32,
+        snapshot: &ResultsSnapshot,
+        pose: Pose,
+        white: AtlasRegion,
+        skin: &StableSkin,
+    ) {
+        let (shown, lift) = match pose.stage {
+            crate::screen::Stage::Leave { .. } => (1.0, 0.0),
+            stage => crate::choreography::results_rise(stage),
+        };
+        if shown <= 0.0 {
+            return;
+        }
+        let pose = Pose {
+            opacity: pose.opacity * shown,
+            ..pose
+        };
+        let frame = Frame { width, height };
+        if frame != self.frame {
+            self.frame = frame;
+            self.lay_out();
+        }
+        self.prepare(&snapshot.data);
+        let from = (shapes.len(), text.len());
+        self.components_only = true;
+        self.push_art(shapes, text, glyphs, snapshot, pose, white, skin);
+        self.components_only = false;
+        if lift != 0.0 {
+            let map = Affine::about([0.0, 0.0], 1.0, 0.0, [0.0, lift * height]);
+            shapes.transform_from(from.0, &map, [1.0; 4]);
+            text.transform_from(from.1, &map, [1.0; 4]);
+        }
     }
 
     /// [`push_inner`](Self::push_inner) with the storyboard from the play (ADR-0210): after

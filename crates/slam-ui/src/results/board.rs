@@ -16,7 +16,7 @@ use super::misses::MissEntry;
 use super::rank_drop::RankDrop;
 use crate::anim::{ease_out_cubic, progress};
 use crate::choreography::spring;
-use crate::theme::Theme;
+use crate::theme::{SONG_SELECT_SCALE, Theme};
 
 /// Judgement colours of the screen (ADR-0248): 300, 100, 50 and miss.
 pub const GREAT: Color = Color::rgb(0x6c as f32 / 255.0, 0xc4 as f32 / 255.0, 1.0);
@@ -290,13 +290,20 @@ pub fn write_clock(out: &mut impl std::fmt::Write, ms: f64, millis: bool) -> std
 /// The bottom bar's sizes, the song select footer's in 1080p pixels (ADR-0175, ADR-0249):
 /// height, button height, margin, gap, and the widths of Back, Retry, Watch replay and
 /// Export (room for the Russian labels at the footer's text size).
-pub const FOOTER_HEIGHT: f32 = 64.0;
-pub const FOOTER_BUTTON: f32 = 42.0;
-pub const FOOTER_PAD: f32 = 22.0;
-pub const FOOTER_GAP: f32 = 10.0;
-pub const FOOTER_WIDTHS: [f32; BarButton::COUNT] = [86.0, 130.0, 170.0, 130.0];
+/// The song select is [`SONG_SELECT_SCALE`] larger than its mockup, and so is the bar, so
+/// that its buttons are the song select's own size (ADR-0313).
+pub const FOOTER_HEIGHT: f32 = 64.0 * SONG_SELECT_SCALE;
+pub const FOOTER_BUTTON: f32 = 42.0 * SONG_SELECT_SCALE;
+pub const FOOTER_PAD: f32 = 22.0 * SONG_SELECT_SCALE;
+pub const FOOTER_GAP: f32 = 10.0 * SONG_SELECT_SCALE;
+pub const FOOTER_WIDTHS: [f32; BarButton::COUNT] = [
+    86.0 * SONG_SELECT_SCALE,
+    130.0 * SONG_SELECT_SCALE,
+    170.0 * SONG_SELECT_SCALE,
+    130.0 * SONG_SELECT_SCALE,
+];
 /// The footer's corner radius, 1080p pixels.
-pub const FOOTER_RADIUS: f32 = 10.0;
+pub const FOOTER_RADIUS: f32 = 10.0 * SONG_SELECT_SCALE;
 
 /// How much quicker the cards rise on a saved score opened from the list (ADR-0249).
 const VIEWED_PACE: f32 = 0.6;
@@ -457,7 +464,9 @@ pub fn toolbar_band(height: f32, theme: &Theme) -> f32 {
     }
 }
 
-pub use super::parts::{BoardLayout, Part, PlacedPart};
+pub use super::parts::{
+    BoardLayout, Part, PlacedPart, statistics_miss_at, statistics_page, statistics_page_height,
+};
 
 /// The detail a screen shows: none yet, or built.
 pub type SharedDetail = Option<Arc<ResultsDetail>>;

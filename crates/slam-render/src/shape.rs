@@ -465,6 +465,16 @@ impl ShapeBatch {
         }
     }
 
+    /// Grades the colours of the items from the `first`-th on (ADR-0313).
+    pub fn grade_from(&mut self, first: usize, grade: &crate::grade::Grade) {
+        if grade.is_none() {
+            return;
+        }
+        for v in self.vertices.iter_mut().skip(first * 4) {
+            v.colour = grade.apply(v.colour);
+        }
+    }
+
     /// Moves the quads from the `first`-th on by `map` and multiplies their colours by
     /// `tint`, as [`SpriteBatch::transform_from`](crate::sprite::SpriteBatch::transform_from)
     /// does for sprites: a layer turned, moved or faded after it was recorded. Only the

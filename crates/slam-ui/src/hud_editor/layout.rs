@@ -64,6 +64,9 @@ pub(crate) enum Paint {
     Spectrum(Box<[Color]>),
     /// The picture of the component at this place of the list.
     Component(u8),
+    /// A results component at this place of the list, drawn as the screen draws it by the
+    /// picture's painter (ADR-0313).
+    Thumbnail(u8),
     /// A fill with a soft shadow.
     Panel {
         colour: Color,
@@ -457,6 +460,18 @@ impl Build<'_> {
         };
         let mut line = Line::new(content);
         self.ts.lay_out_wrapped(&mut line, face, width.max(1.0));
+        line
+    }
+
+    /// A text of `size` mockup pixels on one line, cut with "…" at `width` window pixels.
+    pub(crate) fn line_cut(&mut self, content: &str, size: f32, weight: u16, width: f32) -> Line {
+        let face = Face {
+            size: text(size) * self.s,
+            weight,
+            width: slam_text::NORMAL_WIDTH,
+        };
+        let mut line = Line::new(content);
+        self.ts.lay_out_ellipsis(&mut line, face, width.max(1.0), 1);
         line
     }
 

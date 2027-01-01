@@ -245,6 +245,16 @@ fn section_images(
 }
 
 impl ShellState {
+    /// The skin the results layouts are shown and edited with: the menu's, whose
+    /// "Like lazer" the preview reads, with the profile a play takes (ADR-0313).
+    pub(super) fn results_skin_ref(&mut self) -> SkinRef {
+        let dir = self.menu_skin().map(|dir| dir.to_path_buf());
+        let settings = self.editing.as_ref().unwrap_or(&self.settings);
+        SkinRef {
+            dir,
+            profile: super::live::skin_profile(settings),
+        }
+    }
     /// A shell whose results layouts thread is `link`, on `store` (ADR-0301); asks it for
     /// the list at once.
     /// A shell whose results layouts' own images come through `link` (ADR-0302).
@@ -303,9 +313,12 @@ impl ShellState {
                 builtin: e.builtin,
             })
             .collect();
-        let shown = self.settings.results.choice().shown();
-        let id = match self.settings.results.is_own() {
-            true => self.settings.results.layout.as_str(),
+        // The panel's draft when it is open: what the settings' list shows is the active
+        // one here too (ADR-0313).
+        let settings = self.live_settings();
+        let shown = settings.results.choice().shown();
+        let id = match settings.results.is_own() {
+            true => settings.results.layout.as_str(),
             false => shown.id(),
         };
         let entries = &self.results_layouts.entries;
@@ -338,7 +351,7 @@ impl ShellState {
     }
 
     /// Puts the last list on the open screen, with row `selected`, or the one selected now.
-    fn show_results_rows(&mut self, selected: Option<usize>, now_ns: u64) {
+    pub(super) fn show_results_rows(&mut self, selected: Option<usize>, now_ns: u64) {
         if !self.results_layouts.shown {
             return;
         }
@@ -359,11 +372,14 @@ impl ShellState {
 
     /// Makes `id` the results layout of the settings and saves them.
     fn set_results_layout(&mut self, id: &str) {
-        // The old setting's choice stays as it is while the same is shown.
-        let keeps = !self.settings.results.is_own()
+        // The old setting's choice stays as it is while the same is shown. The panel's draft,
+        // when it is open, counts: it is what the settings show (ADR-0313).
+        let live = self.live_settings();
+        let keeps = !live.results.is_own()
             && ResultsChoice::from_id(id)
-                .is_some_and(|choice| self.settings.results.choice().shown() == choice);
-        if self.settings.results.layout != id && !keeps {
+                .is_some_and(|choice| live.results.choice().shown() == choice);
+        let changed = live.results.layout != id || self.settings.results.layout != id;
+        if changed && !keeps {
             self.settings.results.layout = id.to_owned();
             if let Some(editing) = &mut self.editing {
                 editing.results.layout = id.to_owned();
@@ -451,13 +467,12 @@ impl ShellState {
             }
             ScreenEvent::Edit(i) => {
                 let id = side.entries.get(i)?.id.clone();
-                let skin = self.skin_ref();
-                self.editor.opening = Some((id.clone(), skin));
+                let skin = self.results_skin_ref();
+                self.editor.opening = Some((id.clone(), skin.clone()));
                 self.editor.opening_results = true;
-                self.results_layouts.send(Request::Open {
-                    id,
-                    skin: Default::default(),
-                });
+                // "Like lazer" is read from the skin the preview shows, so the editor opens
+                // on the same screen (ADR-0313).
+                self.results_layouts.send(Request::Open { id, skin });
             }
             ScreenEvent::Activate(i) => {
                 let id = side.entries.get(i)?.id.as_str().to_owned();

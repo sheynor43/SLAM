@@ -73,8 +73,8 @@ fn sticker_image() -> slam_render::image::Image {
 }
 
 /// The player's own layout of the frames: SLAM's parts with the left column moved to the
-/// right edge, the cards to the left, the misses card turned a little, and a picture of
-/// the player's own over the column's corner.
+/// right edge, the cards to the left, the misses card turned a little, the timing card in
+/// colours of its own, and a picture of the player's own over the column's corner.
 pub fn own_section(theme: &Theme) -> Vec<LayoutElement> {
     // Screen units of 1080 / 480 pixels: the column is 600 px wide, 40 px from the edge;
     // the cards start 18 px after it.
@@ -92,6 +92,12 @@ pub fn own_section(theme: &Theme) -> Vec<LayoutElement> {
                 e.position[0] -= cards;
                 if card == Card::Misses {
                     e.rotation = -3.0;
+                }
+                // The timing card in colours of its own (ADR-0313).
+                if card == Card::Timing {
+                    use slam_ui::results::grade::{HUE, SATURATION};
+                    e.properties.insert(HUE.into(), 150.0.into());
+                    e.properties.insert(SATURATION.into(), 1.3.into());
                 }
             }
             _ => e.position[0] += column,
@@ -130,9 +136,11 @@ pub fn render_results_layouts(
                 ("layouts", Which::Screen(false)),
                 ("layouts-lazer", Which::Screen(true)),
                 ("editor", Which::Editor(false)),
-                ("own-screen", Which::Results(false)),
+                ("own-screen", Which::Results(false, 0.0)),
                 ("argon-editor", Which::Editor(true)),
-                ("argon-screen", Which::Results(true)),
+                ("argon-screen", Which::Results(true, 0.0)),
+                ("argon-scrolling", Which::Results(true, 0.55)),
+                ("argon-statistics", Which::Results(true, 1.0)),
             ] {
                 let name = format!("{name}-{language}");
                 if !super::settings::wanted(&name) {
@@ -158,7 +166,8 @@ enum Which {
     Screen(bool),
     /// With lazer's Argon panels (ADR-0307) or the own section.
     Editor(bool),
-    Results(bool),
+    /// lazer's or the own section, with lazer's statistics page scrolled in this far.
+    Results(bool, f32),
 }
 
 enum Drawing {
@@ -291,6 +300,7 @@ fn shoot(
                 0,
             );
             screen.set_picture_ready(true, 0);
+            screen.set_thumbnails(true);
             let layout = EditorLayout::new(width, height, &theme, &mut measure, &screen.frame());
             screen.poll(&layout, 1);
             let layout = EditorLayout::new(width, height, &theme, &mut measure, &screen.frame());
@@ -359,13 +369,14 @@ fn shoot(
                 board: own,
             }
         }
-        Which::Results(lazer) => {
+        Which::Results(lazer, scrolled) => {
             let mut view = views.results;
             view.set_section(Some(if lazer { &argon } else { &own }));
             let sample = super::results::sample();
             let snapshot = Results::new(sample.data)
                 .snapshot()
-                .settled(Some(Arc::new(sample.detail)));
+                .settled(Some(Arc::new(sample.detail)))
+                .scrolled(scrolled);
             Drawing::Results {
                 view: Box::new(view),
                 snapshot: Box::new(snapshot),
@@ -491,10 +502,17 @@ impl State {
                                  glyphs: &mut GlyphCache,
                                  rect: Rect,
                                  alpha: f32,
-                                 _: Option<usize>| {
-                    picture.push(
-                        shapes, text, glyphs, white, &rect, board, sample, images, alpha,
-                    );
+                                 component: Option<usize>| {
+                    use slam_ui::results::picture::{Thumbnail, thumbnail};
+                    match component.map(thumbnail) {
+                        Some(Some(Thumbnail::Part(part))) => picture.push_thumbnail(
+                            shapes, text, glyphs, white, &rect, *part, sample, alpha,
+                        ),
+                        Some(_) => {}
+                        None => picture.push(
+                            shapes, text, glyphs, white, &rect, board, sample, images, alpha,
+                        ),
+                    }
                 };
                 let painter: &mut Painter<'_> = &mut paint;
                 view.push(

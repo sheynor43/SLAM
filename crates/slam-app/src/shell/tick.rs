@@ -418,7 +418,7 @@ impl ShellState {
                 AppScreen::HudLayouts(_) | AppScreen::HudEditor(_) => results_layouts,
                 _ => false,
             })
-            .then(|| self.menu_skin().cloned());
+            .then(|| self.results_look_skin());
         snapshot.ranking = match &mut self.ranking_link {
             Some(link) => {
                 let skin = link.tick(ranking_skin.as_ref().map(Option::as_ref));

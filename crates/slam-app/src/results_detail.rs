@@ -88,7 +88,7 @@ pub fn build(sources: &Sources<'_>) -> ResultsDetail {
             rank: rank_of_letters(letters(&r.rank)),
             score: r.total_score,
             accuracy: r.accuracy,
-            mods: r.mods.join(" "),
+            mods: r.mods_text(),
             current: sources.current == Some((r.date, r.total_score)),
         })
         .collect();

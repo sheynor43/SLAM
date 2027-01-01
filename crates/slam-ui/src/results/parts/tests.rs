@@ -42,7 +42,7 @@ fn the_builtin_layout_is_screen_b() {
     let health = window_box(&l, Part::Card(Card::Health));
     assert!(close(health.x, 658.0 + judgements.width + 18.0));
     let footer = window_box(&l, Part::Footer);
-    assert!(close(footer.y, 1080.0 - 64.0) && close(footer.width, 1920.0));
+    assert!(close(footer.y, 1080.0 - FOOTER_HEIGHT) && close(footer.width, 1920.0));
     // The left column's parts stand on the card without cards of their own.
     for part in [
         Part::Beatmap,

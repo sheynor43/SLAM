@@ -35,7 +35,7 @@ pub const TITLE_SPRITE: &str = "ranking-title";
 /// A component of the stable look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Legacy {
-    /// The overlay behind the rank letter. Kept, not drawn (SLAM's stable look has none).
+    /// The overlay turning behind the rank letter (ADR-0313).
     Overlay,
     /// The panel with the score, the hit counts, max combo and accuracy.
     Panel,
@@ -47,7 +47,8 @@ pub enum Legacy {
     Mods,
     /// `ranking-retry`.
     Retry,
-    /// `ranking-replay`. Kept, not drawn yet.
+    /// `ranking-replay`. Kept, not drawn: lazer hides it while the replay cannot be
+    /// watched, and SLAM's results cannot play it yet.
     Replay,
     /// The online ranking button. Kept, not drawn (SLAM has no online ranking).
     Online,
@@ -164,8 +165,18 @@ pub fn is_legacy(e: &LayoutElement) -> bool {
 }
 
 /// Whether `section` is built of the stable look's components: it has one of lazer's own
-/// Legacy results components.
+/// Legacy results components and none of SLAM's or lazer's other parts.
 pub fn is_stable_section(section: &[LayoutElement]) -> bool {
+    has_legacy(section)
+        && !section
+            .iter()
+            .any(|e| super::parts::Part::of(&e.component).is_some())
+}
+
+/// Whether `section` has any of stable's components: alone they make stable's look, beside
+/// SLAM's or lazer's parts they are drawn under them, as lazer mixes its components
+/// (ADR-0313).
+pub fn has_legacy(section: &[LayoutElement]) -> bool {
     section.iter().any(is_legacy)
 }
 
@@ -263,12 +274,15 @@ pub fn builtin_stable_section(modern: bool) -> Vec<LayoutElement> {
 pub struct Placed {
     pub map: Affine,
     pub alpha: f32,
+    /// The element's own colours (ADR-0313).
+    pub grade: slam_render::grade::Grade,
 }
 
 impl Placed {
     pub const IDENTITY: Placed = Placed {
         map: Affine::IDENTITY,
         alpha: 1.0,
+        grade: slam_render::grade::Grade::NONE,
     };
 
     /// `rect` mapped, as its bounding box.
@@ -349,6 +363,7 @@ impl LegacyLayout {
             layout.placed[l.index()] = Some(Placed {
                 map: element_map(e, d, block, width, height, unit),
                 alpha: (e.alpha / d.alpha.max(1e-3)).clamp(0.0, 1.0),
+                grade: super::grade::grade_of(e),
             });
         }
         layout
@@ -425,6 +440,7 @@ pub fn of_part(part: super::stable::Part) -> Legacy {
         | Part::Score(_)
         | Part::Combo(_) => Legacy::Panel,
         Part::Title => Legacy::Title,
+        Part::Overlay => Legacy::Overlay,
         Part::Grade => Legacy::Grade,
         Part::Perfect => Legacy::Perfect,
         Part::Mod(_) => Legacy::Mods,

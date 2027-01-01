@@ -18,7 +18,7 @@ use slam_render::upload::{
     TextureHandle, TextureKind, TextureLoaderConfig, TextureRequests, TextureState, TextureUploads,
     texture_loader,
 };
-use slam_skin::{AnimationOptions, SkinChain, SkinVersion};
+use slam_skin::{AnimationOptions, SkinChain, SkinSource, SkinVersion};
 use slam_ui::results::stable::{
     ArtSize, GLYPHS, GRADE_NAMES, Glyph, HIT_NAMES, MODS, StableArt, StableImages, StableSkin,
     StableSprite,
@@ -27,7 +27,7 @@ use slam_ui::results::stable::{
 use crate::menu_cursor::{CursorShown, SkinImage, menu_chain, reached};
 
 /// Images of the screen: the loader holds this many at most.
-pub const MAX_RANKING_TEXTURES: u32 = 64;
+pub const MAX_RANKING_TEXTURES: u32 = 72;
 
 const RING: usize = 160;
 const PARK: Duration = Duration::from_millis(100);
@@ -37,8 +37,12 @@ const PARK: Duration = Duration::from_millis(100);
 pub struct RankingSkin {
     /// Whether the thread answered.
     pub loaded: bool,
-    /// Whether the skin has a `ranking-panel`: the screen is stable's then.
+    /// Whether the user's skin has its own `ranking-panel`: the screen is stable's then for
+    /// every choice but SLAM's.
     pub present: bool,
+    /// Whether the ranking images were read, SLAM's default panel standing in for a skin
+    /// without one: "Like stable" draws stable's look then (ADR-0313).
+    pub drawable: bool,
     /// The results layout chosen (ADR-0301): SLAM's turns the stable look off.
     pub choice: slam_ui::results::choice::ResultsChoice,
     /// `Version` above 1.0.
@@ -55,8 +59,15 @@ pub struct RankingSkin {
 impl RankingSkin {
     /// Whether the results are drawn in the skin's look: the one predicate both the update
     /// side's hit testing and the draw side use (ADR-0158).
+    /// "Like stable" draws it whenever the images are read, on SLAM's own panel for a skin
+    /// without one (ADR-0313); the other choices only with the skin's own panel.
     pub fn stable(&self) -> bool {
-        self.loaded && self.choice.stable_look(self.present)
+        use slam_ui::results::choice::ResultsChoice;
+        self.loaded
+            && match self.choice {
+                ResultsChoice::Stable => self.drawable,
+                choice => choice.stable_look(self.present),
+            }
     }
 
     fn handles(&self) -> impl Iterator<Item = TextureHandle> + '_ {
@@ -67,6 +78,8 @@ impl RankingSkin {
 /// The files of the skin's results screen.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RankingFiles {
+    /// Whether the panel is the user's skin's, not the default's (ADR-0313).
+    pub own_panel: bool,
     pub modern: bool,
     pub score_overlap: f32,
     pub combo_overlap: f32,
@@ -74,11 +87,18 @@ pub struct RankingFiles {
 }
 
 /// The ranking images of `skins`; `None` when no skin has a `ranking-panel`. The skin that
-/// has the panel gives the version, the font prefixes and the overlaps.
+/// has the panel gives the version, the font prefixes and the overlaps; the user's skin
+/// does when the panel is the default skin's (ADR-0313).
 // Ported from McOsu db2add2: src/App/Osu/OsuSkin.cpp (load)
 pub fn ranking_files(skins: &SkinChain) -> Option<RankingFiles> {
     let panel = skins.texture("ranking-panel")?;
-    let config = skins.element("ranking-panel").skin(panel.source);
+    let own_panel = panel.source != SkinSource::Default;
+    let settings = if own_panel {
+        panel.source
+    } else {
+        SkinSource::User
+    };
+    let config = skins.element("ranking-panel").skin(settings);
     let file = |name: &str| skins.texture(name).map(|t| (t.value.path, t.value.scale));
     let first_frame = |name: &str| {
         let options = AnimationOptions {
@@ -115,6 +135,7 @@ pub fn ranking_files(skins: &SkinChain) -> Option<RankingFiles> {
         .collect();
     let combo_glyphs: Vec<Glyph> = digits.chain([Glyph::X]).collect();
     Some(RankingFiles {
+        own_panel,
         modern: config.version() > SkinVersion::V1,
         score_overlap: config.score_overlap(),
         combo_overlap: config.combo_overlap(),
@@ -130,8 +151,14 @@ pub fn ranking_files(skins: &SkinChain) -> Option<RankingFiles> {
             combo_font: font(config.combo_prefix(), &combo_glyphs),
             mods: std::array::from_fn(|i| file(MODS[i].0)),
             back: first_frame("menu-back"),
-            retry: file("ranking-retry"),
+            // Retry is the skin's own: SLAM's default skin has none to lend, and a skin
+            // without one has no Retry on its screen (ADR-0313).
+            retry: skins
+                .texture("ranking-retry")
+                .filter(|t| t.source != SkinSource::Default)
+                .map(|t| (t.value.path, t.value.scale)),
             graph: file("ranking-graph"),
+            overlay: file("ranking-background-overlay"),
         },
     })
 }
@@ -223,7 +250,8 @@ pub(crate) fn load_chain(requests: &mut TextureRequests, chain: &SkinChain) -> R
     let images = files.images.map(|file| read_image(requests, file));
     RankingSkin {
         loaded: true,
-        present: true,
+        present: files.own_panel,
+        drawable: true,
         modern: files.modern,
         score_overlap: files.score_overlap,
         combo_overlap: files.combo_overlap,

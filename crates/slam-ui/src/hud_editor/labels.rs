@@ -32,6 +32,8 @@ pub(crate) const KEYS: &[&str] = &[
     "hud-editor-component-unknown",
     "hud-editor-component-spectators",
     "hud-editor-component-team-flag",
+    "hud-editor-component-stable-replay",
+    "hud-editor-component-stable-online",
     "hud-editor-undrawn-plate",
     "hud-editor-snap",
     "hud-editor-aspect-window",
@@ -212,6 +214,11 @@ pub(crate) const KEYS: &[&str] = &[
     "hud-editor-setting-card",
     "hud-editor-setting-width",
     "hud-editor-setting-height",
+    "hud-editor-setting-brightness",
+    "hud-editor-setting-contrast",
+    "hud-editor-setting-saturation",
+    "hud-editor-setting-hue",
+    "hud-editor-setting-tint",
 ];
 
 /// The texts of the screen; build them again when the language changes.

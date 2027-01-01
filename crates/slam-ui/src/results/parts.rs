@@ -7,6 +7,7 @@
 //! The built-in layout "SLAM" ([`builtin_section`]) puts the parts where screen B has them
 //! (ADR-0248) for the window it is made for.
 
+use slam_render::grade::Grade;
 use slam_render::sprite::Affine;
 
 use super::argon::{self, ArgonPanel, PANEL_COUNT};
@@ -166,7 +167,7 @@ impl Part {
     /// Whether it draws a card under itself unless told not to: all but the footer, which
     /// is a bar, and lazer's panels, which draw their own. The plain card is nothing but its
     /// card.
-    fn carded(self) -> bool {
+    pub(crate) fn carded(self) -> bool {
         !matches!(self, Part::Footer | Part::Argon(_))
     }
 
@@ -209,6 +210,8 @@ pub struct PlacedPart {
     /// The index of its element in the section it was placed from; `None` for the built-in
     /// layout.
     pub element: Option<usize>,
+    /// Its element's own colours (ADR-0313).
+    pub grade: Grade,
 }
 
 impl PlacedPart {
@@ -287,6 +290,8 @@ struct Placement {
     /// Screen units; the part's own without it.
     size: [Option<f32>; 2],
     card: Option<bool>,
+    /// Its own colours (ADR-0313).
+    grade: Grade,
 }
 
 impl Placement {
@@ -317,6 +322,7 @@ impl Placement {
                 .properties
                 .get(CARD_PROPERTY)
                 .and_then(serde_json::Value::as_bool),
+            grade: super::grade::grade_of(e),
         })
     }
 
@@ -342,13 +348,14 @@ impl Placement {
     /// The map from the part's own pixels of `size` to the window's, as
     /// [`LayoutElement::transform`] at the interface scale `k`.
     /// `top` window pixels at the top are not the screen's: lazer's toolbar (ADR-0311).
-    fn transform(&self, width: f32, height: f32, size: [f32; 2], k: f32, top: f32) -> Affine {
+    fn transform(&self, width: f32, height: f32, size: [f32; 2], k: f32, band: [f32; 2]) -> Affine {
         let unit = unit(width, height);
         let anchor = self.anchor.fraction();
         let origin = self.origin.fraction();
+        let [top, bottom] = band;
         let at = [
             anchor[0] * width + self.position[0] * k * unit,
-            top + anchor[1] * (height - top) + self.position[1] * k * unit,
+            top + anchor[1] * (height - top - bottom) + self.position[1] * k * unit,
         ];
         let pivot = [origin[0] * size[0], origin[1] * size[1]];
         let rotation = if self.part.can_rotate() {
@@ -393,6 +400,101 @@ pub fn footer_geometry(size: [f32; 2], s: f32) -> (Rect, [Rect; BarButton::COUNT
     (bar, buttons)
 }
 
+/// How far under its card's top the performance's part stands on the statistics page:
+/// its title then lines up with the cards' (mockup pixels).
+pub const PAGE_INSET: f32 = 17.0;
+
+/// How many parts the statistics page has (ADR-0313).
+pub const STATISTICS_PARTS: usize = 8;
+
+/// The statistics page in SLAM's cards (ADR-0313): under lazer's results, and in place of
+/// stable's details. Where each part goes on a page `width` pixels wide whose top is at
+/// 0, at `s` pixels per mockup pixel. Three columns: the judgements, the health and the
+/// local scores; the timing and the hit error over time; the performance and the details
+/// on one card, and the misses, which open the miss browser.
+pub fn statistics_page(width: f32, s: f32) -> [(Part, Rect); STATISTICS_PARTS] {
+    let (margin, gap) = (40.0 * s, 18.0 * s);
+    let column = ((width - 2.0 * margin - 2.0 * gap) / 3.0).max(0.0);
+    let mut tops = [margin; 3];
+    let mut at = |i: usize, part: Part| {
+        let height = part.mockup_size()[1] * s;
+        // The performance's title stands as low on its card as the cards' titles do.
+        if part == Part::Pp {
+            tops[i] += PAGE_INSET * s;
+        }
+        let r = Rect {
+            x: margin + i as f32 * (column + gap),
+            y: tops[i],
+            width: column,
+            height,
+        };
+        // The performance and the details share one card, as on screen B's left.
+        tops[i] += height + if part == Part::Pp { 0.0 } else { gap };
+        (part, r)
+    };
+    [
+        at(0, Part::Card(Card::Judgements)),
+        at(0, Part::Card(Card::Health)),
+        at(0, Part::Card(Card::Local)),
+        at(1, Part::Card(Card::Timing)),
+        at(1, Part::Card(Card::HitError)),
+        at(2, Part::Pp),
+        at(2, Part::Details),
+        at(2, Part::Card(Card::Misses)),
+    ]
+}
+
+/// The statistics page's height in mockup pixels: its tallest column and its margins.
+pub fn statistics_page_height() -> f32 {
+    let items = statistics_page(3000.0, 1.0);
+    items
+        .iter()
+        .map(|(_, r)| r.y + r.height)
+        .fold(0.0, f32::max)
+        + 40.0
+}
+
+/// Pixels per mockup pixel of stable's statistics page in a window `height` high whose
+/// page scrolls `scroll_area` pixels: the interface's scale, smaller where the page would
+/// not fit (ADR-0313).
+pub fn stable_page_scale(height: f32, ui_scale: f32, scroll_area: f32) -> f32 {
+    (height / 1080.0 * ui_scale).min(scroll_area / statistics_page_height())
+}
+
+/// The misses card on the statistics page: its box on the page (see [`statistics_page`]).
+pub fn statistics_misses(width: f32, s: f32) -> Rect {
+    statistics_page(width, s)
+        .into_iter()
+        .find(|(p, _)| *p == Part::Card(Card::Misses))
+        .map_or(Rect::default(), |(_, r)| r)
+}
+
+/// What of the statistics page's misses card is under `point` (page pixels): `Some(Some)`
+/// a row showing one of `count` misses, `Some(None)` the card's button.
+pub fn statistics_miss_at(
+    width: f32,
+    s: f32,
+    point: [f32; 2],
+    count: usize,
+) -> Option<Option<usize>> {
+    let card = statistics_misses(width, s);
+    let local = [point[0] - card.x, point[1] - card.y];
+    let (rows, browse) = misses_geometry([card.width, card.height], s);
+    if let Some(i) = rows
+        .iter()
+        .take(count.min(MISS_ROWS))
+        .position(|r| r.contains(local[0], local[1]))
+    {
+        return Some(Some(i));
+    }
+    (count > 0 && browse.contains(local[0], local[1])).then_some(None)
+}
+
+/// Where the bar's last button ends, in its own pixels at `s`.
+pub fn footer_end(s: f32) -> f32 {
+    (FOOTER_PAD + FOOTER_WIDTHS.iter().sum::<f32>() + 3.0 * FOOTER_GAP + FOOTER_PAD) * s
+}
+
 /// The misses card's rows and its button in its own pixels at `s`.
 pub fn misses_geometry(size: [f32; 2], s: f32) -> ([Rect; MISS_ROWS], Rect) {
     let pad_x = 22.0 * s;
@@ -427,7 +529,10 @@ pub struct BoardLayout {
     /// the footer is lazer's (ADR-0311).
     pub lazer: bool,
     /// The window pixels at the top its parts are placed under.
-    top: f32,
+    pub(crate) top: f32,
+    /// The window pixels at the bottom its parts are placed over: lazer's screen footer
+    /// (ADR-0313). The footer itself stands on the window's bottom.
+    pub(crate) bottom: f32,
 }
 
 /// Window pixels per screen unit at the interface scale: the 640×480 screen fitted in the
@@ -459,8 +564,10 @@ impl BoardLayout {
         if argon::is_argon_section(section) {
             // lazer's results screen is under its toolbar, 40 of its pixels high.
             layout.lazer = true;
-            layout.top =
-                argon::TOOLBAR * argon::UNITS_PER_LAZER * unit(width, height) * theme.ui_scale;
+            let lazer_pixel = argon::UNITS_PER_LAZER * unit(width, height) * theme.ui_scale;
+            layout.top = argon::TOOLBAR * lazer_pixel;
+            // ...and over its screen footer, which its screen's content leaves room for.
+            layout.bottom = argon::FOOTER * lazer_pixel;
         }
         let mut images = 0;
         for (i, e) in section.iter().enumerate() {
@@ -485,6 +592,7 @@ impl BoardLayout {
             alpha: 0.0,
             card: false,
             element: None,
+            grade: Grade::NONE,
         };
         BoardLayout {
             scale: unit(width, height) / MOCKUP_PER_UNIT,
@@ -494,6 +602,7 @@ impl BoardLayout {
             size: [width, height],
             lazer: false,
             top: 0.0,
+            bottom: 0.0,
         }
     }
 
@@ -529,7 +638,12 @@ impl BoardLayout {
             },
             side(1),
         ];
-        let map = p.transform(width, height, size, k, self.top);
+        let bottom = if part == Part::Footer {
+            0.0
+        } else {
+            self.bottom
+        };
+        let map = p.transform(width, height, size, k, [self.top, bottom]);
         self.parts[self.len] = PlacedPart {
             part,
             size,
@@ -538,8 +652,28 @@ impl BoardLayout {
             alpha: p.alpha.clamp(0.0, 1.0),
             card: p.card.unwrap_or(part.carded()),
             element,
+            grade: p.grade,
         };
         self.len += 1;
+    }
+
+    /// How far the screen is scrolled up, in window pixels, with lazer's statistics page
+    /// `scroll` (0 to 1) of the way in: by the room between its toolbar and its footer.
+    /// Only lazer's screen scrolls (ADR-0313).
+    pub fn scrolled(&self, scroll: f32) -> f32 {
+        match self.lazer {
+            true => self.page_span() * scroll.clamp(0.0, 1.0),
+            false => 0.0,
+        }
+    }
+
+    /// The top of lazer's statistics page in the window at `scroll`.
+    pub fn page_top(&self, scroll: f32) -> f32 {
+        self.top + self.page_span() - self.scrolled(scroll)
+    }
+
+    fn page_span(&self) -> f32 {
+        (self.size[1] - self.top - self.bottom).max(0.0)
     }
 
     /// The placed parts in drawing order.
@@ -676,6 +810,7 @@ fn placement_at(
             _ => [Some(units(rect.width)), Some(units(rect.height))],
         },
         card: None,
+        grade: Grade::NONE,
     }
 }
 
@@ -705,6 +840,7 @@ fn builtin_placements(width: f32, height: f32, theme: &Theme) -> [Placement; 13]
         let h = part.mockup_size()[1] * s;
         let p = Placement {
             card: Some(false),
+            grade: Grade::NONE,
             ..at(part, x0, y, c.left_w, h)
         };
         y += h;
@@ -763,6 +899,7 @@ pub fn new_element(part: Part) -> LayoutElement {
             [None; 2]
         },
         card: None,
+        grade: Grade::NONE,
     };
     if part == Part::Footer {
         p.anchor = Anchor::BottomCentre;

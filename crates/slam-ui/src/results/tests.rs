@@ -124,7 +124,7 @@ fn stat(value: u32, maximum: u32) -> ResultsStat {
     ResultsStat { value, maximum }
 }
 
-fn data(stats: [ResultsStat; StatKind::COUNT]) -> ResultsData {
+pub(super) fn data(stats: [ResultsStat; StatKind::COUNT]) -> ResultsData {
     ResultsData {
         id: 1,
         title: "artist - title [diff]".to_owned(),
@@ -317,7 +317,7 @@ fn the_last_info_row_stays_clear_of_the_hint_and_the_buttons() {
     }
 }
 
-fn art() -> stable::StableArt {
+pub(super) fn art() -> stable::StableArt {
     let size = |w, h| {
         Some(stable::ArtSize {
             size: [w, h],
