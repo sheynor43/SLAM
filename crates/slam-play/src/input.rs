@@ -446,6 +446,7 @@ impl LiveInput {
             InputKind::MouseWheel { .. }
             | InputKind::KeyRepeat { .. }
             | InputKind::Text(_)
+            | InputKind::Composition(_)
             | InputKind::WindowMode(_) => {
                 return None;
             }
@@ -665,6 +666,7 @@ impl LiveInput {
             InputKind::MouseWheel { .. }
             | InputKind::KeyRepeat { .. }
             | InputKind::Text(_)
+            | InputKind::Composition(_)
             | InputKind::WindowMode(_) => {
                 return true;
             }
@@ -743,7 +745,10 @@ impl LiveInput {
         // key may need.
         if matches!(
             event.kind,
-            InputKind::MouseWheel { .. } | InputKind::KeyRepeat { .. } | InputKind::Text(_)
+            InputKind::MouseWheel { .. }
+                | InputKind::KeyRepeat { .. }
+                | InputKind::Text(_)
+                | InputKind::Composition(_)
         ) {
             return;
         }

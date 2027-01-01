@@ -641,6 +641,29 @@ impl ModSelect {
         self.open && self.search_focus && !self.search.is_empty()
     }
 
+    /// The caret of the search while it has the keys, for an input method's composition
+    /// (ADR-0315); `None` while the letters are the mods' keys.
+    pub fn text_caret(
+        &self,
+        layout: &ModSelectLayout,
+        theme: &crate::theme::Theme,
+    ) -> Option<crate::widgets::composition::Caret> {
+        if !(self.open && self.search_focus) {
+            return None;
+        }
+        let field = layout.search_text();
+        Some(crate::widgets::composition::Caret {
+            field,
+            x: field.x + self.field.m.stops.x(self.field.sel.head()) - self.field.scroll,
+            font_size: theme.song_select().mod_mock.bar_font * layout.scale,
+            // The focused search's fill (the hover does not lighten it then).
+            surface: slam_render::Color {
+                a: 1.0,
+                ..theme.bg[3]
+            },
+        })
+    }
+
     /// The caret and selection of the search.
     pub fn search_selection(&self) -> &Selection {
         &self.field.sel

@@ -55,6 +55,8 @@ fn list_rated(count: u64, factor: f32) -> Arc<SongList> {
                 artist: format!("artist {k}"),
                 title: format!("title {k}"),
                 creator: "mapper".into(),
+                artist_romanised: String::new(),
+                title_romanised: String::new(),
                 // Half the sets were played: their cards carry a rank badge.
                 best_rank: if k % 2 == 0 { *b"S\0" } else { [0; 2] },
                 difficulties: (0..3)

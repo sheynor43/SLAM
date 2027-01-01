@@ -3394,6 +3394,8 @@ pub(super) mod tests {
                 artist: "Artist".to_owned(),
                 title: long.to_owned(),
                 creator: "mapper".to_owned(),
+                artist_romanised: String::new(),
+                title_romanised: String::new(),
                 best_rank: [0; 2],
                 difficulties: vec![DifficultyRow::new(SearchSource::default())],
             }],
@@ -3446,6 +3448,8 @@ pub(super) mod tests {
                 artist: "Akina".to_owned(),
                 title: "Cat Loving".to_owned(),
                 creator: "Amia".to_owned(),
+                artist_romanised: String::new(),
+                title_romanised: String::new(),
                 best_rank: *b"S\0",
                 difficulties: vec![DifficultyRow::new(SearchSource::default())],
             }],
@@ -3517,6 +3521,8 @@ pub(super) mod tests {
                 artist: "Artist".to_owned(),
                 title: "Title of the song".to_owned(),
                 creator: "mapper".to_owned(),
+                artist_romanised: String::new(),
+                title_romanised: String::new(),
                 best_rank: [0; 2],
                 difficulties: vec![DifficultyRow::new(SearchSource {
                     difficulty: "Insane difficulty",
@@ -3628,6 +3634,8 @@ pub(super) mod tests {
                     artist: String::new(),
                     title: String::new(),
                     creator: String::new(),
+                    artist_romanised: String::new(),
+                    title_romanised: String::new(),
                     best_rank: [0; 2],
                     difficulties: (0..n)
                         .map(|_| DifficultyRow::new(SearchSource::default()))

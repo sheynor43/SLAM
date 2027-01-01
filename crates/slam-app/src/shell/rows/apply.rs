@@ -379,6 +379,7 @@ impl Rows {
                 settings.general.animation_speed = percent_from_slider(v).clamp(0.5, 2.0);
             }
             (Row::ShowHotkeyHints, RowValue::Toggle(v)) => settings.general.show_hotkey_hints = v,
+            (Row::OriginalMetadata, RowValue::Toggle(v)) => settings.general.original_metadata = v,
             (Row::SongSelectDifficultyInfo, RowValue::Choice(i)) => {
                 if let Some(info) = DifficultyInfo::ALL.get(i) {
                     settings.song_select.difficulty_info = *info;

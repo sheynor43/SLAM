@@ -119,13 +119,40 @@ pub struct SetRow {
     /// Opaque identity chosen by the application; the selection follows it across
     /// [`SongSelect::set_list`].
     pub key: u64,
+    /// The artist and title as shown: in the beatmap's own script when the player prefers
+    /// it and the beatmap has it, else romanised (ADR-0315).
     pub artist: String,
     pub title: String,
     pub creator: String,
+    /// The romanised artist and title where `artist` and `title` show the beatmap's own
+    /// script, else empty: the list is sorted and grouped by the romanised ones, like
+    /// lazer's, whichever is shown ([`SetRow::sort_artist`]).
+    pub artist_romanised: String,
+    pub title_romanised: String,
     /// The best local rank over the set's difficulties, as [`ScoreRow::rank`] names it
     /// (`S`, `SH`, `A`...), padded with zeros; all zero when the set was not played.
     pub best_rank: [u8; 2],
     pub difficulties: Vec<DifficultyRow>,
+}
+
+impl SetRow {
+    /// The artist the list is sorted and grouped by: the romanised one.
+    pub fn sort_artist(&self) -> &str {
+        if self.artist_romanised.is_empty() {
+            &self.artist
+        } else {
+            &self.artist_romanised
+        }
+    }
+
+    /// The title the list is sorted by: the romanised one.
+    pub fn sort_title(&self) -> &str {
+        if self.title_romanised.is_empty() {
+            &self.title
+        } else {
+            &self.title_romanised
+        }
+    }
 }
 
 /// A difficulty: its name and what the search checks it against (ADR-0099).

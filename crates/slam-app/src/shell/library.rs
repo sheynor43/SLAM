@@ -464,6 +464,41 @@ impl ShellState {
 
     /// Types `text` into the open settings panel's search (ADR-0095), else the song
     /// select's (ADR-0065); other screens take no text.
+    /// Where the caret of the field typed text goes to is, in the area's pixels, for an
+    /// input method's composition and its candidates (ADR-0315): the settings' search or
+    /// rename field, or the song select's search or mod search. Elsewhere, a place under
+    /// the middle of the area, so that a composition still shows.
+    pub(super) fn text_caret(&self) -> slam_ui::widgets::composition::Caret {
+        let caret = if self.settings_open() {
+            self.panel
+                .as_ref()
+                .and_then(|panel| panel.screen.text_caret(&self.settings_layout))
+        } else if matches!(self.stack.top(), AppScreen::SongSelect) {
+            self.song_select.text_caret(&self.song_layout, &self.theme)
+        } else {
+            None
+        };
+        caret.unwrap_or_else(|| {
+            let [width, height] = self.size;
+            let scale = self.theme.scale(height);
+            let field = slam_ui::menu::Rect {
+                x: width * 0.3,
+                y: height * 0.75,
+                width: width * 0.4,
+                height: 40.0 * scale,
+            };
+            slam_ui::widgets::composition::Caret {
+                field,
+                x: field.x,
+                font_size: 20.0 * scale,
+                surface: slam_render::Color {
+                    a: 1.0,
+                    ..self.theme.bg[3]
+                },
+            }
+        })
+    }
+
     pub(super) fn type_text(&mut self, text: &str, now_ns: u64) {
         if self.settings_open() {
             self.ui_sounds.push(crate::menu_sounds::MenuSound::Type);

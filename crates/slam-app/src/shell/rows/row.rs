@@ -80,6 +80,8 @@ pub enum Row {
     ResetKeys,
     /// The interface language, applied as it is picked (ADR-0088, ADR-0091).
     Language,
+    /// Song titles and artists in the beatmap's own script (ADR-0315).
+    OriginalMetadata,
     ScreenMode,
     /// lazer's warning that windowed modes add latency (ADR-0072).
     NotFullscreenNote,
@@ -344,7 +346,7 @@ pub enum Row {
 }
 
 impl Row {
-    pub const ALL: [Row; 208] = [
+    pub const ALL: [Row; 209] = [
         Row::QuickSetup,
         Row::OpenDataFolder,
         Row::MoveDataFolder,
@@ -400,6 +402,7 @@ impl Row {
         Row::RandomSkinKey,
         Row::ResetKeys,
         Row::Language,
+        Row::OriginalMetadata,
         Row::ScreenMode,
         Row::NotFullscreenNote,
         Row::Display,
@@ -723,6 +726,7 @@ impl Row {
             Row::Effects => Some("settings-general-effects-hint"),
             Row::Animations => Some("settings-general-animations-hint"),
             Row::ShowHotkeyHints => Some("settings-general-show-hotkey-hints-hint"),
+            Row::OriginalMetadata => Some("settings-general-original-metadata-hint"),
             Row::MoveDataFolder => Some("settings-general-move-data-hint"),
             Row::MenuScale => Some("settings-general-menu-scale-hint"),
             Row::GameScale => Some("settings-general-game-scale-hint"),
@@ -908,7 +912,7 @@ impl Row {
                 "settings-group-bind-skins"
             }
             Row::ResetKeys => "settings-group-danger-zone",
-            Row::Language => "settings-group-language",
+            Row::Language | Row::OriginalMetadata => "settings-group-language",
             Row::ScreenMode
             | Row::NotFullscreenNote
             | Row::Display
@@ -1101,6 +1105,7 @@ impl Row {
             | Row::RandomSkinKey
             | Row::ResetKeys => section::PAGE,
             Row::Language
+            | Row::OriginalMetadata
             | Row::ScreenMode
             | Row::NotFullscreenNote
             | Row::Display
@@ -1314,6 +1319,7 @@ impl Row {
             Row::ScreenshotQuality => "settings-general-screenshot-quality",
             Row::ResetKeys => "settings-keys-reset",
             Row::Language => "settings-layout-language",
+            Row::OriginalMetadata => "settings-general-original-metadata",
             Row::Intro => "settings-general-intro",
             Row::IntroVoice => "settings-general-intro-voice",
             Row::ColourScheme => "settings-general-colour-scheme",

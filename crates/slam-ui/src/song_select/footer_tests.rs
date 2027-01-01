@@ -28,6 +28,8 @@ fn screen() -> SongSelect {
             artist: "artist".to_owned(),
             title: "title".to_owned(),
             creator: "mapper".to_owned(),
+            artist_romanised: String::new(),
+            title_romanised: String::new(),
             best_rank: [0; 2],
             difficulties: vec![DifficultyRow::new(SearchSource::default())],
         }],
@@ -181,6 +183,8 @@ fn screen_of(count: u64) -> SongSelect {
                 artist: format!("artist {key}"),
                 title: format!("title {key}"),
                 creator: "mapper".to_owned(),
+                artist_romanised: String::new(),
+                title_romanised: String::new(),
                 best_rank: [0; 2],
                 difficulties: vec![DifficultyRow::new(SearchSource::default())],
             })

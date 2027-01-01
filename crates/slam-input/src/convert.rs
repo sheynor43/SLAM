@@ -1,6 +1,7 @@
 use sdl3_sys::events::{
     SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP,
-    SDL_EVENT_MOUSE_MOTION, SDL_EVENT_MOUSE_WHEEL, SDL_EVENT_TEXT_INPUT, SDL_Event, SDL_EventType,
+    SDL_EVENT_MOUSE_MOTION, SDL_EVENT_MOUSE_WHEEL, SDL_EVENT_TEXT_EDITING, SDL_EVENT_TEXT_INPUT,
+    SDL_Event, SDL_EventType,
 };
 use sdl3_sys::mouse::{
     SDL_BUTTON_LEFT, SDL_BUTTON_MIDDLE, SDL_BUTTON_RIGHT, SDL_BUTTON_X1, SDL_BUTTON_X2,
@@ -8,7 +9,7 @@ use sdl3_sys::mouse::{
 
 use std::ffi::CStr;
 
-use crate::{InputKind, MouseButton, TextChunk};
+use crate::{CompositionPiece, InputKind, MouseButton, TextChunk};
 
 /// Converts an SDL event into its SDL timestamp (`SDL_GetTicksNS` time base) and an
 /// [`InputKind`]. Returns `None` for events the input pipeline does not carry: unknown
@@ -98,6 +99,52 @@ pub unsafe fn convert_text(
     Some((text.timestamp, TextChunk::split(typed).map(InputKind::Text)))
 }
 
+/// Converts an input method's editing event (ADR-0315) into its SDL timestamp and the
+/// composition as [`InputKind::Composition`] pieces: one empty piece when the composition
+/// ended. `None` for other events and invalid UTF-8. The pieces copy the text: SDL frees
+/// it on the next event poll.
+///
+/// # Safety
+/// As [`convert_text`].
+pub unsafe fn convert_editing(
+    event: &SDL_Event,
+) -> Option<(u64, impl Iterator<Item = InputKind> + '_)> {
+    // SAFETY: every SDL_Event variant starts with the `type` field, and the variant
+    // read below is the one selected by that tag.
+    let edit = unsafe {
+        if SDL_EventType(event.r#type) != SDL_EVENT_TEXT_EDITING {
+            return None;
+        }
+        &event.edit
+    };
+    let composed = if edit.text.is_null() {
+        ""
+    } else {
+        // SAFETY: the caller guarantees a NUL-terminated string that outlives the borrow.
+        unsafe { CStr::from_ptr(edit.text) }.to_str().ok()?
+    };
+    Some((edit.timestamp, composition_pieces(composed, edit.start)))
+}
+
+/// The pieces of composition `text` with the cursor at character `start` (SDL's -1: at
+/// the end).
+pub(crate) fn composition_pieces(text: &str, start: i32) -> impl Iterator<Item = InputKind> + '_ {
+    let chars = text.chars().count();
+    let cursor = usize::try_from(start).map_or(chars, |c| c.min(chars));
+    let cursor = u16::try_from(cursor).unwrap_or(u16::MAX);
+    let count = TextChunk::split(text).count().max(1);
+    let mut chunks = TextChunk::split(text);
+    (0..count).map(move |index| {
+        let text = chunks.next().unwrap_or(TextChunk::EMPTY);
+        InputKind::Composition(CompositionPiece {
+            text,
+            first: index == 0,
+            last: index + 1 == count,
+            cursor,
+        })
+    })
+}
+
 fn mouse_button(index: u8) -> Option<MouseButton> {
     match i32::from(index) {
         SDL_BUTTON_LEFT => Some(MouseButton::Left),
@@ -106,5 +153,41 @@ fn mouse_button(index: u8) -> Option<MouseButton> {
         SDL_BUTTON_X1 => Some(MouseButton::X1),
         SDL_BUTTON_X2 => Some(MouseButton::X2),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod composition_tests {
+    use super::*;
+
+    fn pieces(text: &str, start: i32) -> Vec<CompositionPiece> {
+        composition_pieces(text, start)
+            .map(|kind| match kind {
+                InputKind::Composition(piece) => piece,
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_composition_comes_in_pieces_with_the_cursor_on_the_last() {
+        // Pinyin longer than a chunk: two pieces (ADR-0315).
+        let p = pieces("ce'shi'sou'suo12", 3);
+        assert_eq!(p.len(), 2);
+        assert!(p[0].first && !p[0].last);
+        assert!(!p[1].first && p[1].last);
+        let whole: String = p.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(whole, "ce'shi'sou'suo12");
+        assert_eq!(p[1].cursor, 3);
+        // SDL's -1 is the end, and a cursor past the end stops there.
+        assert_eq!(pieces("测试", -1)[0].cursor, 2);
+        assert_eq!(pieces("测试", 9)[0].cursor, 2);
+    }
+
+    #[test]
+    fn an_empty_composition_is_one_empty_piece() {
+        let p = pieces("", 0);
+        assert_eq!(p.len(), 1);
+        assert!(p[0].first && p[0].last && p[0].text.as_str().is_empty());
     }
 }

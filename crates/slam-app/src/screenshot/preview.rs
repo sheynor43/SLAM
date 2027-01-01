@@ -1754,6 +1754,8 @@ fn sample_song_select(theme: &Theme, size: Extent) -> SongSelect {
             artist: artist.into(),
             title: title.into(),
             creator: creator.into(),
+            artist_romanised: String::new(),
+            title_romanised: String::new(),
             best_rank: [0; 2],
             difficulties: difficulties
                 .iter()

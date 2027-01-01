@@ -25,6 +25,9 @@ pub enum InputKind {
     /// Text typed while text input is on (see `TextInput`), in pieces of at most
     /// [`TextChunk::CAPACITY`] bytes split at character boundaries.
     Text(TextChunk),
+    /// A piece of the text an input method (IME) is composing, not typed yet (ADR-0315):
+    /// the application shows it at the caret. An empty composition ends it.
+    Composition(CompositionPiece),
     MouseButton {
         button: MouseButton,
         down: bool,
@@ -57,6 +60,19 @@ pub enum MouseButton {
     X2,
 }
 
+/// A piece of the composition of an input method (ADR-0315). The whole composition comes
+/// as one or more pieces in order: `first` starts it anew, `last` ends it and carries the
+/// cursor. An empty composition (the input method closed it, or typed it) is one empty
+/// piece, both first and last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompositionPiece {
+    pub text: TextChunk,
+    pub first: bool,
+    pub last: bool,
+    /// The cursor in the whole composition, in characters (on the last piece).
+    pub cursor: u16,
+}
+
 /// A piece of UTF-8 text small enough to keep [`InputEvent`] `Copy` (ADR-0065).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct TextChunk {
@@ -67,6 +83,12 @@ pub struct TextChunk {
 impl TextChunk {
     /// The most bytes one chunk holds.
     pub const CAPACITY: usize = 15;
+
+    /// No text.
+    pub const EMPTY: TextChunk = TextChunk {
+        bytes: [0; TextChunk::CAPACITY],
+        len: 0,
+    };
 
     /// The chunk holding `text`, or `None` if it is longer than [`TextChunk::CAPACITY`].
     pub fn new(text: &str) -> Option<Self> {

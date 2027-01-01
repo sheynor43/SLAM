@@ -481,7 +481,7 @@ impl SongFilter {
             }
             self.bounds[index] = (first as u32, self.difficulties.len() as u32);
             self.keys[index] = SortKey {
-                group: group_of(rules.group, &set.artist, lowest),
+                group: group_of(rules.group, set.sort_artist(), lowest),
                 stars: lowest,
             };
             self.sets.push(index);
@@ -492,16 +492,18 @@ impl SongFilter {
         self.sets.sort_unstable_by(|&a, &b| {
             let (ka, kb) = (&keys[a], &keys[b]);
             let (sa, sb) = (&list.sets[a], &list.sets[b]);
-            let by_name =
-                || cmp_text(&sa.artist, &sb.artist).then_with(|| cmp_text(&sa.title, &sb.title));
+            let by_name = || {
+                cmp_text(sa.sort_artist(), sb.sort_artist())
+                    .then_with(|| cmp_text(sa.sort_title(), sb.sort_title()))
+            };
             ka.group
                 .cmp(&kb.group)
                 .then_with(|| match sort {
                     // The library lists the sets by artist and title already: that order
                     // is kept (ties fall to the list index).
                     SortMode::Artist => std::cmp::Ordering::Equal,
-                    SortMode::Title => cmp_text(&sa.title, &sb.title)
-                        .then_with(|| cmp_text(&sa.artist, &sb.artist)),
+                    SortMode::Title => cmp_text(sa.sort_title(), sb.sort_title())
+                        .then_with(|| cmp_text(sa.sort_artist(), sb.sort_artist())),
                     SortMode::Mapper => cmp_text(&sa.creator, &sb.creator).then_with(by_name),
                     SortMode::Stars => ka.stars.total_cmp(&kb.stars).then_with(by_name),
                 })

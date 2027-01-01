@@ -12,6 +12,8 @@ fn list(sets: &[(u64, usize)]) -> Arc<SongList> {
                 artist: format!("artist {key}"),
                 title: format!("title {key}"),
                 creator: "mapper".to_owned(),
+                artist_romanised: String::new(),
+                title_romanised: String::new(),
                 best_rank: [0; 2],
                 difficulties: (0..diffs)
                     .map(|d| {

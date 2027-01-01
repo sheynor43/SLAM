@@ -225,6 +225,7 @@ pub fn play_options(settings: &Settings) -> PlayOptions {
             .key_overlay
             .then(|| settings.gameplay.key_overlay_animation.into()),
         hud_animations: settings.gameplay.hud_animations,
+        original_metadata: settings.general.original_metadata,
         cursor_trail: settings.gameplay.cursor_trail,
         cursor_ripple: settings.gameplay.cursor_ripple,
         skip_style: settings.gameplay.skip_button.play(),
@@ -473,6 +474,7 @@ mod tests {
         settings.general.colour_scheme = ColourScheme::Blue;
         settings.audio.positional_hitsounds_level = 0.65;
         settings.gameplay.gamma = 1.25;
+        settings.general.original_metadata = true;
         assert_eq!(
             play_options(&settings),
             PlayOptions {
@@ -496,6 +498,7 @@ mod tests {
                 combo_bursts: false,
                 key_overlay: Some(slam_play::key_overlay::KeyAnimation::Lazer.into()),
                 hud_animations: false,
+                original_metadata: true,
                 cursor_trail: false,
                 cursor_ripple: true,
                 skip_style: slam_play::skip::SkipStyle::Slam,

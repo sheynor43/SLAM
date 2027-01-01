@@ -142,6 +142,9 @@ pub struct PlaySettings {
     pub key_overlay: Option<slam_play::key_overlay::KeyStyle>,
     /// Rolling counters, the combo's pops and the health bar's easing (on by default).
     pub hud_animations: bool,
+    /// The HUD shows the title and artist in the beatmap's own script where it has them
+    /// (ADR-0315), as lazer's `RomanisableString`.
+    pub original_metadata: bool,
 }
 
 impl Default for PlaySettings {
@@ -178,6 +181,7 @@ impl Default for PlaySettings {
             sample_rate: slam_audio::DEFAULT_SAMPLE_RATE,
             key_overlay: None,
             hud_animations: true,
+            original_metadata: false,
         }
     }
 }
@@ -212,7 +216,16 @@ fn beatmap_attributes(
     mods: &ModSet,
     bytes: &[u8],
     rating: bool,
+    original: bool,
 ) -> [String; ATTRIBUTES] {
+    // lazer's `RomanisableString`: the original where preferred and not blank (ADR-0315).
+    let shown = |romanised: &String, unicode: &String| {
+        if original && !unicode.trim().is_empty() {
+            unicode.clone()
+        } else {
+            romanised.clone()
+        }
+    };
     use slam_osu::statistics as stats;
     let rate = mods.rate().rate;
     let difficulty = stats::adjusted_display_difficulty(beatmap.difficulty_without_mods, mods);
@@ -247,8 +260,8 @@ fn beatmap_attributes(
         short(difficulty.approach_rate),
         // Never rounded up to the next whole star.
         format!("{:.2}", (f64::from(stars) * 100.0).floor() / 100.0),
-        metadata.title.clone(),
-        metadata.artist.clone(),
+        shown(&metadata.title, &metadata.title_unicode),
+        shown(&metadata.artist, &metadata.artist_unicode),
         metadata.version.clone(),
         metadata.creator.clone(),
         length,
@@ -296,6 +309,7 @@ pub(crate) fn load(map: &Path, settings: &PlaySettings, rating: bool) -> Result<
         &mods,
         &bytes,
         rating || slam_play::hud_info::needs_rating(&settings.hud_layout),
+        settings.original_metadata,
     );
     let beatmap_skin = Skin::load_beatmap(dir, &bytes).map_err(|e| format!("beatmap skin: {e}"))?;
     let default_dir = crate::default_skin::dir()?;

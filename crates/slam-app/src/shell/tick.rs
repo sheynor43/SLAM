@@ -139,6 +139,9 @@ pub struct ShellSnapshot {
     pub toast_text: slam_ui::toast::ToastText,
     /// The window of a skin change.
     pub skin_osd: slam_ui::skin_osd::SkinOsdFrame,
+    /// An input method's composition and the caret it shows at (ADR-0315), in the area's
+    /// pixels.
+    pub composition: slam_ui::widgets::composition::CompositionFrame,
     /// The line of key hints at the bottom of the screen.
     pub hints: slam_ui::key_hints::HintsFrame,
     /// The notification centre (ADR-0210), with shared prepared card geometry.
@@ -431,6 +434,11 @@ impl ShellState {
         let shows_skin = self.panel.is_some();
         let preview_wish = shows_skin.then(|| self.skin_preview_wish());
         snapshot.skin_osd = self.skin_osd.frame();
+        // The caret in the area's pixels, where the view draws.
+        snapshot.composition = slam_ui::widgets::composition::CompositionFrame {
+            composition: self.composition,
+            caret: Some(self.text_caret()),
+        };
         snapshot.hints = self.hints_frame(now_ns);
         if !shows_skin {
             self.preview_wish = None;

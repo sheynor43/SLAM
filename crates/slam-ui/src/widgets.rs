@@ -19,6 +19,7 @@ use crate::theme::{Theme, faded};
 
 pub mod badge;
 pub mod button;
+pub mod composition;
 pub mod dropdown;
 pub mod edit;
 pub(crate) mod edit_line;

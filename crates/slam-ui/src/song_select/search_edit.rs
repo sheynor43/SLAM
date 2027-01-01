@@ -14,6 +14,7 @@ use super::{SongSelect, SongSelectLayout};
 use crate::menu::Rect;
 use crate::menu::view::{Face, Line, Typesetter};
 use crate::theme::Theme;
+use crate::widgets::composition::Caret;
 use crate::widgets::edit_line::{self, Stops, follow};
 use crate::widgets::{EditKey, Move, Selection};
 
@@ -140,6 +141,29 @@ impl SongSelect {
             return self.mods.has_caret();
         }
         self.filters.is_editing() || (self.search_focus && !self.query.is_empty())
+    }
+
+    /// Where the caret of the field that has the keys is (ADR-0315): the song search's,
+    /// or the mod panel's while it is open. `None` while a star number is typed, or the
+    /// open mod panel takes the letters as its keys.
+    pub fn text_caret(&self, layout: &SongSelectLayout, theme: &Theme) -> Option<Caret> {
+        if self.mods.is_open() {
+            return self.mods.text_caret(&layout.mods, theme);
+        }
+        if self.filters.is_editing() {
+            return None;
+        }
+        let field = layout.search_text;
+        let f = &self.search_field;
+        Some(Caret {
+            field,
+            x: field.x + f.m.stops.x(f.sel.head()) - f.scroll,
+            font_size: theme.song_select().song_mock.search_font * layout.scale,
+            surface: slam_render::Color {
+                a: 1.0,
+                ..theme.bg[2]
+            },
+        })
     }
 
     /// The caret and selection of the search.

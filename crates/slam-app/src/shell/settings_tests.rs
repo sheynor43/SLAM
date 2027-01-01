@@ -1254,7 +1254,7 @@ fn held_arrows_walk_and_step_the_settings_but_not_the_language() {
     s.tick(LATER, &[key(KEY_RIGHT)], &mut snap);
     assert!(s.editing.as_ref().expect("open").general.language.is_some());
     // Elsewhere the repeats walk the rows and step the values.
-    s.tick(LATER, &[repeat(KEY_DOWN)], &mut snap);
+    s.tick(LATER, &[repeat(KEY_DOWN), repeat(KEY_DOWN)], &mut snap);
     assert_eq!(settings_screen(&s).focus(), Row::ScreenMode as usize);
     let mode = s.editing.as_ref().expect("open").window.mode;
     s.tick(LATER, &[repeat(KEY_LEFT)], &mut snap);

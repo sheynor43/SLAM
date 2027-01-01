@@ -43,7 +43,7 @@ pub struct GlyphAtlasConfig {
 
 impl GlyphAtlasConfig {
     pub fn new(limits: Limits) -> Self {
-        let max_glyphs = 4096;
+        let max_glyphs = 16384;
         Self {
             loader: TextureLoaderConfig {
                 max_textures: max_glyphs,

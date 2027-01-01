@@ -1037,6 +1037,10 @@ pub(super) fn run_with<B: render::Backend>(
         volume: volume_view,
         toast: toast_view,
         skin_osd: skin_osd_view,
+        composition: slam_ui::widgets::composition::CompositionView::new(
+            Arc::clone(&registry),
+            theme,
+        ),
         key_hints: key_hints_view,
         toolbar: toolbar_view,
         loader: loader_view,

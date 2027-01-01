@@ -11,6 +11,8 @@ fn set(key: u64, artist: &str, title: &str, creator: &str, stars: &[Option<f32>]
         artist: artist.to_owned(),
         title: title.to_owned(),
         creator: creator.to_owned(),
+        artist_romanised: String::new(),
+        title_romanised: String::new(),
         best_rank: [0; 2],
         difficulties: stars
             .iter()

@@ -35,6 +35,8 @@ fn list(counts: &[usize]) -> (SongList, SongFilter) {
                 artist: String::new(),
                 title: String::new(),
                 creator: String::new(),
+                artist_romanised: String::new(),
+                title_romanised: String::new(),
                 best_rank: [0; 2],
                 difficulties: (0..n)
                     .map(|_| DifficultyRow::new(SearchSource::default()))

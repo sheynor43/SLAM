@@ -213,6 +213,20 @@ assets/fonts/comfortaa/OFL.txt, assets/fonts/nunito/OFL.txt,
 assets/fonts/inter/OFL.txt and assets/fonts/michroma/OFL.txt.
 
 ================================================================================
+Noto Sans SC (https://github.com/notofonts/noto-cjk), via https://github.com/google/fonts
+================================================================================
+
+Files: assets/fonts/noto-sans-sc/NotoSansSC-Subset.ttf (a subset of the variable
+TrueType font NotoSansSC[wght].ttf: characters removed by tools/cjk-font/subset.py,
+glyph outlines unmodified).
+
+Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.
+
+Licensed under the SIL Open Font License, Version 1.1:
+https://openfontlicense.org/open-font-license-official-text/
+The full licence text is in assets/fonts/noto-sans-sc/OFL.txt.
+
+================================================================================
 Feather Icons (https://github.com/feathericons/feather)
 Some interface icon outlines (crates/slam-text/src/icons.rs) are based on it.
 ================================================================================
