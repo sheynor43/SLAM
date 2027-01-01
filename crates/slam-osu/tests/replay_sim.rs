@@ -105,7 +105,7 @@ fn a_recorded_play_takes_input_as_the_live_play_did() {
         steps: Vec::new(),
         end: 1018.0,
     };
-    let mut sim = Simulator::new(&map, input, recorder).with_recorded_play(1.5);
+    let mut sim = Simulator::new(&map, input, recorder).with_recorded_play(1.5, &[]);
     sim.run();
     let steps = &sim.rules().steps;
     let at = |time: f64| -> Vec<&Step> { steps.iter().filter(|s| s.time == time).collect() };
@@ -126,9 +126,8 @@ fn a_recorded_play_takes_input_as_the_live_play_did() {
             pressed: true,
         }]
     );
-    // Both frames at 1012 are one update: nothing changes between their steps.
-    assert_eq!(at(1012.0).len(), 2);
-    assert_eq!(at(1012.0)[0], at(1012.0)[1]);
+    // Both frames at 1012 are one update.
+    assert_eq!(at(1012.0).len(), 1);
     assert_eq!(at(1012.0)[0].held, Actions::LEFT);
     assert!(at(1012.0)[0].events.is_empty());
     let change = at(1013.5)[0];
@@ -139,6 +138,106 @@ fn a_recorded_play_takes_input_as_the_live_play_did() {
     );
     // The cursor of a press or release is the one the next update sees.
     assert_eq!((press.position.x, change.position.x), (36.0, 145.0));
+}
+
+#[test]
+fn a_press_that_resumed_a_recorded_play_is_only_held() {
+    let input = ReplayInput::new([
+        frame(1000.0, 0.0, Actions::NONE),
+        // Resumes the pause at 1006; the pause at 1009 was resumed without a press.
+        frame(1006.0, 1.0, Actions::LEFT),
+        frame(1006.0, 2.0, Actions::LEFT | Actions::RIGHT),
+        frame(1012.0, 3.0, Actions::NONE),
+        frame(1015.0, 4.0, Actions::LEFT),
+        frame(1018.0, 5.0, Actions::LEFT),
+    ]);
+    let map = beatmap();
+    let run = |pauses: &[i32]| {
+        let recorder = Recorder {
+            steps: Vec::new(),
+            end: 1018.0,
+        };
+        let mut sim = Simulator::new(&map, input.clone(), recorder).with_recorded_play(1.0, pauses);
+        sim.run();
+        let steps = sim.rules().steps.iter();
+        steps
+            .filter(|s| !s.events.is_empty() || s.time == 1007.0)
+            .map(|s| (s.time, s.held, s.changed(true), s.changed(false)))
+            .collect::<Vec<_>>()
+    };
+    let both = Actions::LEFT | Actions::RIGHT;
+    let later = [
+        (1013.0, Actions::NONE, Actions::NONE, both),
+        (1016.0, Actions::LEFT, Actions::LEFT, Actions::NONE),
+    ];
+    assert_eq!(
+        run(&[1006, 1009]),
+        [&[(1007.0, both, Actions::RIGHT, Actions::NONE)][..], &later].concat()
+    );
+    assert_eq!(
+        run(&[]),
+        [&[(1007.0, both, both, Actions::NONE)][..], &later].concat()
+    );
+}
+
+#[test]
+fn a_press_of_an_action_held_at_the_pause_reaches_the_objects() {
+    // Paused with the left action held; its key was released during the pause and the play
+    // resumed with another left key.
+    let input = ReplayInput::new([
+        frame(1000.0, 0.0, Actions::NONE),
+        frame(1003.0, 0.0, Actions::LEFT),
+        frame(1006.0, 1.0, Actions::NONE),
+        frame(1006.0, 2.0, Actions::LEFT),
+        frame(1018.0, 5.0, Actions::LEFT),
+    ]);
+    let map = beatmap();
+    let recorder = Recorder {
+        steps: Vec::new(),
+        end: 1018.0,
+    };
+    let mut sim = Simulator::new(&map, input, recorder).with_recorded_play(1.0, &[1006]);
+    sim.run();
+    let step = sim.rules().steps.iter().find(|s| s.time == 1007.0).unwrap();
+    assert_eq!(step.held, Actions::LEFT);
+    assert_eq!(
+        (step.changed(false), step.changed(true)),
+        (Actions::LEFT, Actions::LEFT)
+    );
+}
+
+#[test]
+fn many_frames_of_one_time_lose_no_event() {
+    // More presses and releases in one millisecond than can wait for the next update.
+    const CHANGES: usize = 61;
+    let changes = (0..CHANGES).map(|i| {
+        let actions = if i % 2 == 0 {
+            Actions::LEFT
+        } else {
+            Actions::NONE
+        };
+        frame(1006.0, i as f32, actions)
+    });
+    let input = ReplayInput::new(
+        [frame(1000.0, 0.0, Actions::NONE)]
+            .into_iter()
+            .chain(changes)
+            .chain([frame(1018.0, 5.0, Actions::LEFT)]),
+    );
+    let map = beatmap();
+    let recorder = Recorder {
+        steps: Vec::new(),
+        end: 1018.0,
+    };
+    let mut sim = Simulator::new(&map, input, recorder).with_recorded_play(1.0, &[]);
+    sim.run();
+    let steps = &sim.rules().steps;
+    let events: Vec<_> = steps.iter().flat_map(|s| &s.events).collect();
+    assert_eq!(events.len(), CHANGES);
+    for (i, event) in events.iter().enumerate() {
+        assert_eq!((event.position.x, event.pressed), (i as f32, i % 2 == 0));
+    }
+    assert_eq!(steps.last().unwrap().held, Actions::LEFT);
 }
 
 #[test]

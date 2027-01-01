@@ -491,7 +491,7 @@ pub struct Simulated {
 /// Tracks health with `health` (the processor and the mods deciding the fail) and scores the
 /// play with `score` if given. The log holds the judgements the play counts: those up to the
 /// fail for a failed play. The time of the failing judgement is returned for a failed play.
-/// `recorded_rate` is the speed of a live lazer play to rebuild the input of
+/// `recorded` has the speed and the pauses of a live lazer play to rebuild the input of
 /// (`Simulator::with_recorded_play`).
 pub fn simulate<R: Rules>(
     beatmap: &Beatmap,
@@ -500,12 +500,12 @@ pub fn simulate<R: Rules>(
     health: Option<(HealthProcessor, ModSet)>,
     score: Option<ScoreProcessor>,
     life_times: &[i32],
-    recorded_rate: Option<f64>,
+    recorded: Option<(f64, &[i32])>,
 ) -> Result<Simulated, String> {
     let frames = input.frames().len() as u64;
     let mut sim = Simulator::new(beatmap, input, rules);
-    if let Some(rate) = recorded_rate {
-        sim = sim.with_recorded_play(rate);
+    if let Some((rate, pauses)) = recorded {
+        sim = sim.with_recorded_play(rate, pauses);
     }
     if let Some((processor, mods)) = health {
         sim = sim.with_health(processor, mods);
@@ -519,7 +519,7 @@ pub fn simulate<R: Rules>(
         .iter()
         .map(|o| o.end_time())
         .fold(0.0, f64::max);
-    let interval = UPDATE_INTERVAL * recorded_rate.unwrap_or(1.0);
+    let interval = UPDATE_INTERVAL * recorded.map_or(1.0, |(rate, _)| rate);
     let cap = frames + (end_time / interval * 2.0) as u64 + STEP_CAP_SLACK;
     // The steps of a real play must not allocate (ARCHITECTURE §18): the check runs on every
     // replay of the corpus.
@@ -660,7 +660,9 @@ fn run_entry(dir: &Path, manifest_source: Source, entry: &RawEntry) -> Result<Ou
     let fresh_score = score.clone();
     // Lazer's statistics are those of the live play, whose input the replay only samples
     // (ADR-0316). Stable's rules take the replay's own frames.
-    let recorded_rate = (source == Source::Lazer).then(|| mods.rate().rate);
+    let recorded = info
+        .as_ref()
+        .map(|info| (mods.rate().rate, &info.pauses[..]));
     // A lazer score was played by lazer's `Player`, which fails as soon as a fail condition
     // is met: its statistics stop at the fail, except in multiplayer (below). Stable never saves
     // a failed play: its replays run with stable's health, which must not fail and must follow
@@ -685,7 +687,7 @@ fn run_entry(dir: &Path, manifest_source: Source, entry: &RawEntry) -> Result<Ou
         Some((health, mods.clone())),
         score,
         &life_times,
-        recorded_rate,
+        recorded,
     )?;
     // A wrong fail cuts the log short; name it rather than leave only the count diffs.
     if let (Some(info), Some(time)) = (&info, failed_at)
@@ -706,15 +708,7 @@ fn run_entry(dir: &Path, manifest_source: Source, entry: &RawEntry) -> Result<Ou
     let (log, score) = match &info {
         Some(info) if failed_at.is_some() && info.rank == Some(ScoreRank::F) => {
             let rules = rules_for(&beatmap, &mods, source);
-            let whole = simulate(
-                &beatmap,
-                input,
-                rules,
-                None,
-                fresh_score,
-                &[],
-                recorded_rate,
-            )?;
+            let whole = simulate(&beatmap, input, rules, None, fresh_score, &[], recorded)?;
             if judged_to_the_end(&info.statistics, &whole.log) {
                 let mut score = whole.score;
                 if let Some(score) = &mut score {
