@@ -5,6 +5,7 @@ pub mod export;
 pub mod input;
 pub mod life_bar;
 pub mod record;
+mod recorded_play;
 pub mod sim;
 
 pub use export::{LAZER_REPLAY_VERSION, PlayScore, ReplayInfo, legacy_buttons, replay_of_play};

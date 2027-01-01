@@ -15,10 +15,11 @@ use crate::scoring::ScoreProcessor;
 use slam_formats::osu::Vec2;
 
 use super::input::{ActionEvent, Actions, MAX_STEP_EVENTS, ReplayCursor, ReplayInput};
+use super::recorded_play::{CursorPath, PendingInput};
 
 /// The longest step: one update of lazer's live play at its highest update rate, 1000 Hz
 /// (ADR-0029). Lazer's 1 ms is real time; this one is track time at any rate, a deliberate
-/// simplification (no difference on the corpus).
+/// simplification, except for a recorded play (see [`Simulator::with_recorded_play`]).
 // Ported from osu-framework 2026.921.1: osu.Framework/Threading/GameThread.cs (DEFAULT_ACTIVE_HZ)
 pub const UPDATE_INTERVAL: f64 = 1.0;
 
@@ -134,6 +135,10 @@ pub struct Simulator<R> {
     /// Judgements of the log made before the player failed (all while not failed).
     counted: usize,
     events: [ActionEvent; MAX_STEP_EVENTS],
+    /// Set when the input is rebuilt as the recorded live play had it (ADR-0316).
+    recorded_play: Option<(CursorPath, PendingInput)>,
+    /// Track time between updates while no frame comes.
+    update_interval: f64,
     started: bool,
     finished: bool,
     steps: u64,
@@ -160,10 +165,27 @@ impl<R: Rules> Simulator<R> {
                 action: Actions::NONE,
                 pressed: false,
             }; MAX_STEP_EVENTS],
+            recorded_play: None,
+            update_interval: UPDATE_INTERVAL,
             started: false,
             finished: false,
             steps: 0,
         }
+    }
+
+    /// Rebuilds the input of the live lazer play the replay was recorded from, to compare with
+    /// its result (ADR-0316): the cursor moves on a smooth curve between frames, and the
+    /// objects see a press or release one update after the time it is recorded and judged at.
+    /// `rate` is the play's speed, its initial one if it changes: an update takes
+    /// [`UPDATE_INTERVAL`] of real time, not of track time. Without this the cursor moves straight and the objects see a press at its
+    /// own time, as when lazer plays the replay back.
+    pub fn with_recorded_play(mut self, rate: f64) -> Simulator<R> {
+        debug_assert_eq!(self.steps, 0, "input rebuilt from the first step");
+        debug_assert!(rate > 0.0, "a play moves forward");
+        self.update_interval = UPDATE_INTERVAL * rate;
+        let path = CursorPath::new(self.input.frames(), self.update_interval);
+        self.recorded_play = Some((path, PendingInput::new()));
+        self
     }
 
     /// Tracks health with `processor` from the first step on; `mods` decide whether the player
@@ -237,22 +259,31 @@ impl<R: Rules> Simulator<R> {
         } else if current < self.gameplay_start_time {
             self.gameplay_start_time
         } else {
-            current + UPDATE_INTERVAL
+            current + self.update_interval
         };
 
         let frame_before = self.cursor.frame_index();
         let time = self.cursor.set_frame_from_time(&self.input, proposed);
         let state = self.cursor.collect(&self.input);
-        let step = StepInput {
+        let recorded = state.events(time, &mut self.events);
+        let mut step = StepInput {
             time,
             position: state.position,
             held: state.held,
-            events: state.events(time, &mut self.events),
+            events: recorded,
             frame: self.cursor.frame_index() != frame_before,
         };
+        let mut due = 0;
+        if let Some((path, pending)) = &mut self.recorded_play {
+            step.position = path.position_at(time).unwrap_or(state.position);
+            due = pending.due(time, recorded.len());
+            (step.events, step.held) = pending.deliver(due);
+        }
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/Player.cs (LoadComponents)
         // The health processor is a frame-stable component ahead of the playfield: it drains
-        // first, then takes the step's judgements as they come.
+        // first, then takes the step's judgements as they come. In a recorded play a press is
+        // judged before the drain of its step; this drains first there too, which only matters
+        // at full health.
         if let Some(health) = &mut self.health {
             health.processor.update(time);
         }
@@ -266,6 +297,9 @@ impl<R: Rules> Simulator<R> {
             }
         }
         self.rules.update(&step, &mut self.log);
+        if let Some((_, pending)) = &mut self.recorded_play {
+            pending.replace(due, recorded);
+        }
         self.steps += 1;
 
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/Player.cs (LoadComponents)

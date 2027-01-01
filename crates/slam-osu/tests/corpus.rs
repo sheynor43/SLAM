@@ -979,9 +979,9 @@ fn known_divergence_marks_a_mismatch_and_must_stay_current() {
 }
 
 #[test]
-fn failed_play_is_compared_up_to_the_fail() {
+fn failed_play_is_compared_up_to_the_fail_or_to_its_end() {
     // Three circles, a replay that never presses: Sudden Death and Perfect fail on the first
-    // miss, and lazer's statistics stop there.
+    // miss, and lazer's statistics stop there, or go on to the last circle in multiplayer.
     let f = Fixture::new("failed");
     let sha = f.map_text("lazer", common::MAP);
     let idle: Vec<GeneratedFrame> = (0..300)
@@ -1008,7 +1008,8 @@ fn failed_play_is_compared_up_to_the_fail() {
     let failed = |acronym: &str, misses: i32| played(acronym, misses, ScoreRank::F);
     f.replay("lazer", "replays/sd.osr", &failed("SD", 1));
     f.replay("lazer", "replays/pf.osr", &failed("PF", 1));
-    f.replay("lazer", "replays/all.osr", &failed("SD", 3));
+    f.replay("lazer", "replays/two.osr", &failed("SD", 2));
+    f.replay("lazer", "replays/multiplayer.osr", &failed("SD", 3));
     // Lazer says the play passed: our fail is named, not left to the count diffs.
     f.replay(
         "lazer",
@@ -1020,8 +1021,9 @@ fn failed_play_is_compared_up_to_the_fail() {
         &[
             entry("replays/sd.osr", &sha, "lazer", ""),
             entry("replays/pf.osr", &sha, "lazer", ""),
-            entry("replays/all.osr", &sha, "lazer", ""),
+            entry("replays/two.osr", &sha, "lazer", ""),
             entry("replays/passed.osr", &sha, "lazer", ""),
+            entry("replays/multiplayer.osr", &sha, "lazer", ""),
         ]
         .concat(),
     );
@@ -1033,10 +1035,74 @@ fn failed_play_is_compared_up_to_the_fail() {
     };
     assert_eq!(
         (diffs[0].name.as_str(), diffs[0].expected, diffs[0].got),
-        ("Miss", 3, 1)
+        ("Miss", 2, 1)
     );
     assert!(
         matches!(&report.entries[3].outcome, Outcome::Error(e) if e.contains("simulated fail")),
+        "{report}"
+    );
+    assert_eq!(report.entries[4].outcome, Outcome::Match, "{report}");
+}
+
+#[test]
+fn multiplayer_play_is_compared_past_its_fail() {
+    // Sudden Death fails on the first circle, missed; the other two are hit after the fail.
+    let f = Fixture::new("multiplayer");
+    let sha = f.map_text("lazer", common::MAP);
+    let frames: Vec<GeneratedFrame> = (0..4000)
+        .step_by(10)
+        .map(|t| {
+            let (x, y) = if t < 3450 {
+                (200.0, 150.0)
+            } else {
+                (300.0, 200.0)
+            };
+            GeneratedFrame {
+                time: f64::from(t),
+                x,
+                y,
+                buttons: i32::from((3300..3350).contains(&t) || (3600..3650).contains(&t)),
+            }
+        })
+        .collect();
+    // Accuracy 2/3; combo portion (1 + sqrt 2) / (1 + sqrt 2 + sqrt 3).
+    let score = 259_931;
+    let played = |rank: Option<ScoreRank>, life_bar: &str| Replay {
+        version: harness::FIRST_COMBO_EXPONENT_VERSION,
+        max_combo: 2,
+        total_score: score,
+        life_bar: (!life_bar.is_empty()).then(|| life_bar.to_owned()),
+        lazer_block: Some(
+            ScoreInfo {
+                mods: vec![api_mod("SD")],
+                statistics: vec![(osr::HitResult::Miss, 1), (osr::HitResult::Great, 2)],
+                total_score_without_mods: Some(i64::from(score)),
+                rank,
+                ..Default::default()
+            }
+            .to_block(),
+        ),
+        ..common::replay(&frames, 14)
+    };
+    // The first circle is missed once its Meh window (120 ms at OD 8) has passed.
+    let fail = Some(ScoreRank::F);
+    f.replay("lazer", "replays/a.osr", &played(fail.clone(), ""));
+    f.replay("lazer", "replays/b.osr", &played(fail.clone(), "3120.5|0,"));
+    f.replay("lazer", "replays/c.osr", &played(fail, "3300|0,"));
+    // Without a rank nothing says that lazer failed the play too.
+    f.replay("lazer", "replays/d.osr", &played(None, ""));
+    let entries =
+        ["a", "b", "c", "d"].map(|n| entry(&format!("replays/{n}.osr"), &sha, "lazer", ""));
+    f.manifest("lazer", &entries.concat());
+    let report = f.run("", false);
+    assert_eq!(report.entries[0].outcome, Outcome::Match, "{report}");
+    assert_eq!(report.entries[1].outcome, Outcome::Match, "{report}");
+    assert!(
+        matches!(&report.entries[2].outcome, Outcome::Error(e) if e.contains("life graph ends at 3300")),
+        "{report}"
+    );
+    assert!(
+        matches!(&report.entries[3].outcome, Outcome::Mismatch { .. }),
         "{report}"
     );
 }
@@ -1138,7 +1204,7 @@ impl Rules for Never {
 fn step_cap_stops_endless_rules() {
     let beatmap = common::beatmap();
     let input = slam_osu::replay::ReplayInput::from_replay(&common::replay(&[], 14), 14);
-    let e = harness::simulate(&beatmap, input, Never, None, None, &[]).unwrap_err();
+    let e = harness::simulate(&beatmap, input, Never, None, None, &[], None).unwrap_err();
     assert!(e.contains("did not finish"), "{e}");
 
     let input = slam_osu::replay::ReplayInput::from_replay(&common::replay(&[], 14), 14);
@@ -1149,6 +1215,7 @@ fn step_cap_stops_endless_rules() {
         None,
         None,
         &[],
+        None,
     )
     .unwrap();
     assert!(log.events().is_empty());
@@ -1184,6 +1251,7 @@ fn stable_life_graph_points_fall_on_whole_object_judgements() {
             Some((health, p.mods.clone())),
             None,
             &[],
+            None,
         )
         .unwrap();
         let span = p.beatmap.hit_objects.last().map_or(0.0, |o| o.end_time());
