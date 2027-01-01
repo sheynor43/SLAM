@@ -25,18 +25,35 @@ const MAX_PENDING: usize = 24;
 /// Lazer's input managers handle input before the gameplay clock advances: a press between the
 /// updates at `a` and `b` is judged and recorded at `a`, and sliders see the key held from `b`
 /// on. Every press and release between two updates arrives together.
+///
+/// The press that resumes a paused play is recorded too, at the time of the pause, but lazer
+/// keeps it from the objects: it only holds its key.
 // See osu-framework 2026.1222.0: osu.Framework/Input/PassThroughInputManager.cs (Handle)
 // See osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/UI/FrameStabilityContainer.cs (UpdateSubTree), osu.Game/Rulesets/UI/ReplayRecorder.cs (RecordFrame)
 #[derive(Debug, Clone)]
 pub(super) struct PendingInput {
     events: [ActionEvent; MAX_PENDING],
     len: usize,
-    /// Actions held after the events delivered so far.
+    /// When the last press or release taken was recorded.
+    recorded: f64,
+    /// Actions held after every press and release taken.
+    held_next: Actions,
+    /// Actions held before the first press or release recorded at the time `recorded`.
+    held_before: Actions,
+    /// Actions held after those delivered so far.
     held: Actions,
+    /// The times the play was paused at, in order.
+    pauses: Vec<f64>,
+    /// The first pause that may still be resumed.
+    pause: usize,
 }
 
 impl PendingInput {
-    pub(super) fn new() -> PendingInput {
+    /// `pauses` are the times of the play's pauses, as the replay has them
+    /// (`ScoreInfo::pauses`).
+    pub(super) fn new(pauses: &[i32]) -> PendingInput {
+        let mut pauses: Vec<f64> = pauses.iter().map(|&time| f64::from(time)).collect();
+        pauses.sort_by(f64::total_cmp);
         PendingInput {
             events: [ActionEvent {
                 time: 0.0,
@@ -45,41 +62,79 @@ impl PendingInput {
                 pressed: false,
             }; MAX_PENDING],
             len: 0,
+            recorded: f64::NEG_INFINITY,
+            held_next: Actions::NONE,
+            held_before: Actions::NONE,
             held: Actions::NONE,
+            pauses,
+            pause: 0,
         }
     }
 
-    /// How many of the waiting events the update at `time` delivers, with `incoming` more to
-    /// come: all of them, or none while `time` is still the time they were recorded at.
-    pub(super) fn due(&self, time: f64, incoming: usize) -> usize {
-        let waits = self.len > 0
-            && self.events[self.len - 1].time >= time
-            && self.len + incoming <= MAX_PENDING;
-        if waits { 0 } else { self.len }
+    /// Whether the update at `time` delivers what waits, with `incoming` more events to come:
+    /// not while `time` is still the time it was recorded at, unless there is no more room.
+    pub(super) fn due(&self, time: f64, incoming: usize) -> bool {
+        self.recorded < time || !self.has_room(incoming)
     }
 
-    /// The first `due` events and the actions held after them.
-    pub(super) fn deliver(&mut self, due: usize) -> (&[ActionEvent], Actions) {
-        let events = &self.events[..due];
-        for event in events {
-            self.held = if event.pressed {
-                self.held | event.action
-            } else {
-                self.held.difference(event.action)
-            };
+    /// Whether `incoming` more events fit without delivering the waiting ones.
+    pub(super) fn has_room(&self, incoming: usize) -> bool {
+        self.len + incoming <= MAX_PENDING
+    }
+
+    /// The events delivered, all waiting ones if they are `due`, and the actions held after
+    /// them.
+    pub(super) fn deliver(&mut self, due: bool) -> (&[ActionEvent], Actions) {
+        if !due {
+            return (&[], self.held);
         }
-        (events, self.held)
+        self.held = self.held_next;
+        (&self.events[..self.len], self.held)
     }
 
-    /// Drops the waiting events if they were delivered (`due` of them) and adds `incoming`.
-    pub(super) fn replace(&mut self, due: usize, incoming: &[ActionEvent]) {
-        if due > 0 {
+    /// Drops the waiting events if they were delivered (`due`) and adds `incoming`.
+    pub(super) fn replace(&mut self, due: bool, incoming: &[ActionEvent]) {
+        if due {
             self.len = 0;
         }
         for &event in incoming {
+            if event.time > self.recorded {
+                self.held_before = self.held_next;
+            }
+            self.recorded = event.time;
+            if event.pressed {
+                self.held_next = self.held_next | event.action;
+                if self.only_resumes(event.time, event.action) {
+                    continue;
+                }
+            } else {
+                self.held_next = self.held_next.difference(event.action);
+            }
             self.events[self.len] = event;
             self.len += 1;
         }
+    }
+
+    /// Whether the press of `action` recorded at `time` only resumed the play: the first one
+    /// at the time of a pause, as the clock stands still until then. A play may also resume
+    /// without a press (the cursor was hidden, or the key was still held). Lazer lets the press
+    /// through if its action was held when the play was paused.
+    ///
+    /// A press of the play in the same millisecond just before the pause cannot be told apart.
+    // See osu!lazer 2026.1223.1-lazer: osu.Game.Rulesets.Osu/UI/OsuResumeOverlay.cs (ResumeRequested, OsuResumeOverlayInputBlocker), osu.Game/Screens/Play/SubmittingPlayer.cs (Pauses)
+    fn only_resumes(&mut self, time: f64, action: Actions) -> bool {
+        // The overlay takes no other action.
+        if action != Actions::LEFT && action != Actions::RIGHT {
+            return false;
+        }
+        while self.pauses.get(self.pause).is_some_and(|&at| at < time) {
+            self.pause += 1;
+        }
+        if self.pauses.get(self.pause) != Some(&time) {
+            return false;
+        }
+        self.pause += 1;
+        !self.held_before.contains(action)
     }
 }
 
@@ -278,13 +333,15 @@ mod tests {
             action: Actions::LEFT,
             pressed: true,
         };
-        let mut pending = PendingInput::new();
-        pending.replace(0, &[press; MAX_PENDING]);
-        assert_eq!(pending.due(5.0, 0), 0);
-        assert_eq!(pending.due(5.0, 1), MAX_PENDING);
-        assert_eq!(pending.due(5.5, 0), MAX_PENDING);
-        assert_eq!(pending.deliver(MAX_PENDING).1, Actions::LEFT);
-        pending.replace(MAX_PENDING, &[press]);
-        assert_eq!(pending.due(6.0, 0), 1);
+        let mut pending = PendingInput::new(&[]);
+        pending.replace(true, &[press; MAX_PENDING]);
+        assert!(!pending.due(5.0, 0));
+        assert!(pending.due(5.0, 1));
+        assert!(pending.due(5.5, 0));
+        let (events, held) = pending.deliver(true);
+        assert_eq!((events.len(), held), (MAX_PENDING, Actions::LEFT));
+        pending.replace(true, &[press]);
+        assert!(pending.due(6.0, 0));
+        assert_eq!(pending.deliver(true).0.len(), 1);
     }
 }

@@ -30,7 +30,8 @@ pub struct StepInput<'a> {
     pub time: f64,
     /// Cursor position at `time`.
     pub position: Vec2,
-    /// Actions held at `time`, after all events.
+    /// Actions held at `time`, after all events. In a recorded play this may include the
+    /// action that resumed it from a pause, which no event presses (ADR-0317).
     pub held: Actions,
     /// Presses and releases since the previous update, in order, with times not after `time`.
     /// A replay step delivers them all at the step's time; live input carries each event's
@@ -177,14 +178,16 @@ impl<R: Rules> Simulator<R> {
     /// its result (ADR-0316): the cursor moves on a smooth curve between frames, and the
     /// objects see a press or release one update after the time it is recorded and judged at.
     /// `rate` is the play's speed, its initial one if it changes: an update takes
-    /// [`UPDATE_INTERVAL`] of real time, not of track time. Without this the cursor moves straight and the objects see a press at its
-    /// own time, as when lazer plays the replay back.
-    pub fn with_recorded_play(mut self, rate: f64) -> Simulator<R> {
+    /// [`UPDATE_INTERVAL`] of real time, not of track time. `pauses` are the times the play was
+    /// paused at (the score info's): a press that resumed it does not reach the objects
+    /// (ADR-0317). Without this the cursor moves straight and the objects see every press at
+    /// its own time, as when lazer plays the replay back.
+    pub fn with_recorded_play(mut self, rate: f64, pauses: &[i32]) -> Simulator<R> {
         debug_assert_eq!(self.steps, 0, "input rebuilt from the first step");
         debug_assert!(rate > 0.0, "a play moves forward");
         self.update_interval = UPDATE_INTERVAL * rate;
         let path = CursorPath::new(self.input.frames(), self.update_interval);
-        self.recorded_play = Some((path, PendingInput::new()));
+        self.recorded_play = Some((path, PendingInput::new(pauses)));
         self
     }
 
@@ -266,6 +269,16 @@ impl<R: Rules> Simulator<R> {
         let time = self.cursor.set_frame_from_time(&self.input, proposed);
         let state = self.cursor.collect(&self.input);
         let recorded = state.events(time, &mut self.events);
+        // Frames of one time are taken as one update of the live play, whose clock moves
+        // forward between updates: the objects are not updated again at the same time.
+        if let Some((_, pending)) = &mut self.recorded_play
+            && time == current
+            && pending.has_room(recorded.len())
+        {
+            pending.replace(false, recorded);
+            self.steps += 1;
+            return true;
+        }
         let mut step = StepInput {
             time,
             position: state.position,
@@ -273,7 +286,7 @@ impl<R: Rules> Simulator<R> {
             events: recorded,
             frame: self.cursor.frame_index() != frame_before,
         };
-        let mut due = 0;
+        let mut due = false;
         if let Some((path, pending)) = &mut self.recorded_play {
             step.position = path.position_at(time).unwrap_or(state.position);
             due = pending.due(time, recorded.len());
