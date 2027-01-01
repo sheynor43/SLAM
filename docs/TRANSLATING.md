@@ -107,9 +107,30 @@ cargo run -p slam-app --release
 
 Then choose your language in **Settings → Layout → Language**. The switch applies at once, so you can go through the screens and look for text that is cut off or does not fit. The welcome window at the first start also lets you choose the language. The choice is saved as `language = "zh-CN"` in the `[general]` section of `slam.toml` (Windows: `%APPDATA%\SLAM`, Linux: `~/.config/slam`).
 
+## Chinese and Japanese characters
+
+SLAM draws Chinese and Japanese text with a built-in font, Noto Sans SC ([ADR-0315](adr/0315-cjk-font-original-metadata-ime.md)). Latin, Cyrillic and digits stay in SLAM's own font, and each character takes the font that has it, so mixed text works.
+
+- **What is in the font:** the 6,763 simplified hanzi of GB2312, the kanji of JIS X 0208, kana, CJK punctuation and full-width forms. This covers ordinary Simplified Chinese text.
+- **What is not:** a rare character outside that set shows as an empty box, and Korean (Hangul) is not included yet. SLAM does not use the system's fonts.
+- **Typing:** input methods such as Pinyin can be used in SLAM's text fields.
+
+To list the characters of your file that the font does not have, run this with [fontTools](https://pypi.org/project/fonttools/) installed (`pip install fonttools`):
+
+```sh
+python3 -c '
+import sys; from fontTools.ttLib import TTFont
+cmap = TTFont(sys.argv[1]).getBestCmap()
+text = open(sys.argv[2], encoding="utf-8").read()
+missing = sorted({c for c in text if ord(c) >= 0x2E80 and ord(c) not in cmap})
+print("".join(missing) or "all characters are in the font")
+' assets/fonts/noto-sans-sc/NotoSansSC-Subset.ttf locales/zh-CN/common.ftl
+```
+
+If it prints characters, choose another word where that is natural, or name the characters in your pull request and they will be added. The font is made by `tools/cjk-font/subset.py` from the full Noto Sans SC of [google/fonts](https://github.com/google/fonts/tree/main/ofl/notosanssc): to add characters yourself, add them to the set the script keeps, run it as its header describes, and include the new font file in your pull request.
+
 ## Known limits
 
-- **Chinese and Japanese text is drawn with Noto Sans SC**, which SLAM ships cut down to the simplified hanzi of GB2312, the kanji of JIS X 0208 and kana (ADR-0315); Latin, Cyrillic and digits stay in SLAM's own font. A rare character outside that set shows as an empty box: tell us which one. Korean (Hangul) is not included yet, and SLAM still does not use the system's fonts.
 - **Not everything is in the `.ftl` files.** The in-game guide pictures, the privacy policy and the user agreement exist only in English and Russian; other languages see the English versions.
 
 ## Sending your work
