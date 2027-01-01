@@ -162,7 +162,8 @@ impl BoardView {
                 b: base.b + (1.0 - base.b) * 0.18 * hot,
                 a: if enabled { 1.0 } else { 0.45 },
             };
-            pen.slant(&r, lift, 10.0, crate::results::argon::SHEAR, true);
+            // Straight, as the song select's buttons are (ADR-0313).
+            pen.rect(&r, lift, FOOTER_RADIUS);
             let ink = if enabled {
                 Color::WHITE
             } else {
