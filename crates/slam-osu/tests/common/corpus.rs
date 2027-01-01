@@ -650,9 +650,11 @@ fn run_entry(dir: &Path, manifest_source: Source, entry: &RawEntry) -> Result<Ou
             ScoringOptions::with_multipliers(&beatmap, &mods, version),
         )
     });
+    let fresh_score = score.clone();
     // A lazer score was played by lazer's `Player`, which fails as soon as a fail condition
-    // is met: its statistics stop at the fail. Stable never saves a failed play: its replays
-    // run with stable's health, which must not fail and must follow the life bar graph.
+    // is met: its statistics stop at the fail, except in multiplayer (below). Stable never saves
+    // a failed play: its replays run with stable's health, which must not fail and must follow
+    // the life bar graph.
     let health = match info {
         Some(_) => HealthProcessor::for_play(&beatmap, &mods),
         None => HealthProcessor::for_profile(&beatmap, &mods, RulesProfile::Stable),
@@ -668,7 +670,7 @@ fn run_entry(dir: &Path, manifest_source: Source, entry: &RawEntry) -> Result<Ou
         life,
     } = simulate(
         &beatmap,
-        input,
+        input.clone(),
         rules,
         Some((health, mods.clone())),
         score,
@@ -684,6 +686,28 @@ fn run_entry(dir: &Path, manifest_source: Source, entry: &RawEntry) -> Result<Ou
             rank.as_str()
         ));
     }
+
+    if let (Some(_), Some(time)) = (&info, failed_at) {
+        check_fail_time(&replay, time)?;
+    }
+
+    // A multiplayer play goes on after the fail, which only gives it the rank F.
+    let (log, score) = match &info {
+        Some(info) if failed_at.is_some() && info.rank == Some(ScoreRank::F) => {
+            let rules = rules_for(&beatmap, &mods, source);
+            let whole = simulate(&beatmap, input, rules, None, fresh_score, &[])?;
+            if judged_to_the_end(&info.statistics, &whole.log) {
+                let mut score = whole.score;
+                if let Some(score) = &mut score {
+                    score.fail();
+                }
+                (whole.log, score)
+            } else {
+                (log, score)
+            }
+        }
+        _ => (log, score),
+    };
 
     match info {
         Some(info) => {
@@ -713,6 +737,49 @@ fn run_entry(dir: &Path, manifest_source: Source, entry: &RawEntry) -> Result<Ou
             ))
         }
     }
+}
+
+/// The farthest the last point of a failed play's life graph may be from the simulated fail:
+/// the rounding of the replay's times and one update.
+const FAIL_TIME_TOLERANCE: f64 = 2.0;
+
+/// Checks the time of the simulated fail against the replay's life graph, whose last point is
+/// the failing judgement: lazer adds no points after the fail, even if the play goes on.
+/// Replays of clients before 2026.1223 have no graph and are not checked.
+// See osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Scoring/HealthProcessor.cs (ApplyResultInternal), osu.Game/Scoring/Legacy/LegacyScoreEncoder.cs (getHpGraphFormatted)
+fn check_fail_time(replay: &Replay, failed_at: f64) -> Result<(), String> {
+    match replay.life_bar_points().last() {
+        Some(last) if (f64::from(last.time) - failed_at).abs() > FAIL_TIME_TOLERANCE => {
+            Err(format!(
+                "simulated fail at {failed_at:.1} ms, but the life graph ends at {} ms",
+                last.time
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Whether the statistics of a failed play count as many judgements as `whole`, the log of the
+/// play simulated to the end of the map. The number of judgements of a map does not depend on
+/// how it is played, so a play that stopped at its fail has fewer; one that failed at the very
+/// last judgement has as many, and both logs are then the same.
+// See osu!lazer 2026.1223.1-lazer: osu.Game/Screens/OnlinePlay/Multiplayer/MultiplayerPlayer.cs (ApplyNewJudgementsWhenFailed, PerformFail)
+fn judged_to_the_end(statistics: &[(osr::HitResult, i32)], whole: &JudgementLog) -> bool {
+    let (mut want, mut got) = (0, 0);
+    for result in HitResult::ALL {
+        // Not in lazer's statistics (see `compare_lazer`).
+        if result == HitResult::None || result == HitResult::LegacyComboIncrease {
+            continue;
+        }
+        let key = result.to_score_key();
+        want += statistics
+            .iter()
+            .filter(|(k, _)| *k == key)
+            .map(|(_, n)| i64::from(*n))
+            .sum::<i64>();
+        got += i64::from(whole.statistics().count(result));
+    }
+    want == got
 }
 
 /// Exact comparison of the score: `TotalScore` (stored as `int` in the replay header),
