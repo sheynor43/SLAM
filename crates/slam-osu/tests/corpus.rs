@@ -1204,7 +1204,7 @@ impl Rules for Never {
 fn step_cap_stops_endless_rules() {
     let beatmap = common::beatmap();
     let input = slam_osu::replay::ReplayInput::from_replay(&common::replay(&[], 14), 14);
-    let e = harness::simulate(&beatmap, input, Never, None, None, &[]).unwrap_err();
+    let e = harness::simulate(&beatmap, input, Never, None, None, &[], None).unwrap_err();
     assert!(e.contains("did not finish"), "{e}");
 
     let input = slam_osu::replay::ReplayInput::from_replay(&common::replay(&[], 14), 14);
@@ -1215,6 +1215,7 @@ fn step_cap_stops_endless_rules() {
         None,
         None,
         &[],
+        None,
     )
     .unwrap();
     assert!(log.events().is_empty());
@@ -1250,6 +1251,7 @@ fn stable_life_graph_points_fall_on_whole_object_judgements() {
             Some((health, p.mods.clone())),
             None,
             &[],
+            None,
         )
         .unwrap();
         let span = p.beatmap.hit_objects.last().map_or(0.0, |o| o.end_time());

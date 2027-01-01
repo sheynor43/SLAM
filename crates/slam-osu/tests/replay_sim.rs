@@ -44,10 +44,6 @@ impl Rules for Recorder {
     }
 
     fn update(&mut self, step: &StepInput<'_>, _log: &mut JudgementLog) {
-        for e in step.events {
-            assert_eq!(e.time, step.time);
-            assert_eq!(e.position, step.position);
-        }
         self.steps.push(Step {
             time: step.time,
             position: step.position,
@@ -82,7 +78,67 @@ fn record(input: ReplayInput, end: f64) -> Vec<Step> {
     sim.run();
     assert!(sim.is_finished());
     assert!(!sim.step());
-    sim.rules().steps.clone()
+    let steps = sim.rules().steps.clone();
+    for (step, e) in steps
+        .iter()
+        .flat_map(|s| s.events.iter().map(move |e| (s, e)))
+    {
+        assert_eq!(e.time, step.time);
+        assert_eq!(e.position, step.position);
+    }
+    steps
+}
+
+#[test]
+fn a_recorded_play_takes_input_as_the_live_play_did() {
+    // Double Time: an update takes 1.5 ms of track time.
+    let input = ReplayInput::new([
+        frame(1000.0, 0.0, Actions::NONE),
+        frame(1006.0, 36.0, Actions::LEFT),
+        // Recorded in one update: the objects never see both keys up.
+        frame(1012.0, 144.0, Actions::NONE),
+        frame(1012.0, 145.0, Actions::RIGHT),
+        frame(1018.0, 324.0, Actions::RIGHT),
+    ]);
+    let map = beatmap();
+    let recorder = Recorder {
+        steps: Vec::new(),
+        end: 1018.0,
+    };
+    let mut sim = Simulator::new(&map, input, recorder).with_recorded_play(1.5);
+    sim.run();
+    let steps = &sim.rules().steps;
+    let at = |time: f64| -> Vec<&Step> { steps.iter().filter(|s| s.time == time).collect() };
+
+    // The press is judged at its recorded time, and held from the next update on.
+    assert_eq!(
+        (at(1006.0)[0].held, at(1006.0)[0].events.len()),
+        (Actions::NONE, 0)
+    );
+    let press = at(1007.5)[0];
+    assert_eq!(press.held, Actions::LEFT);
+    assert_eq!(
+        press.events,
+        [ActionEvent {
+            time: 1006.0,
+            position: Vec2::new(36.0, 0.0),
+            action: Actions::LEFT,
+            pressed: true,
+        }]
+    );
+    // Both frames at 1012 are one update: nothing changes between their steps.
+    assert_eq!(at(1012.0).len(), 2);
+    assert_eq!(at(1012.0)[0], at(1012.0)[1]);
+    assert_eq!(at(1012.0)[0].held, Actions::LEFT);
+    assert!(at(1012.0)[0].events.is_empty());
+    let change = at(1013.5)[0];
+    assert_eq!(change.held, Actions::RIGHT);
+    assert_eq!(
+        (change.changed(false), change.changed(true)),
+        (Actions::LEFT, Actions::RIGHT)
+    );
+    // The cursor of a press or release is the one the next update sees.
+    assert_eq!((press.position.x, change.position.x), (36.0, 145.0));
 }
 
 #[test]

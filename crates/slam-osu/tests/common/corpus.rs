@@ -491,6 +491,8 @@ pub struct Simulated {
 /// Tracks health with `health` (the processor and the mods deciding the fail) and scores the
 /// play with `score` if given. The log holds the judgements the play counts: those up to the
 /// fail for a failed play. The time of the failing judgement is returned for a failed play.
+/// `recorded_rate` is the speed of a live lazer play to rebuild the input of
+/// (`Simulator::with_recorded_play`).
 pub fn simulate<R: Rules>(
     beatmap: &Beatmap,
     input: ReplayInput,
@@ -498,9 +500,13 @@ pub fn simulate<R: Rules>(
     health: Option<(HealthProcessor, ModSet)>,
     score: Option<ScoreProcessor>,
     life_times: &[i32],
+    recorded_rate: Option<f64>,
 ) -> Result<Simulated, String> {
     let frames = input.frames().len() as u64;
     let mut sim = Simulator::new(beatmap, input, rules);
+    if let Some(rate) = recorded_rate {
+        sim = sim.with_recorded_play(rate);
+    }
     if let Some((processor, mods)) = health {
         sim = sim.with_health(processor, mods);
     }
@@ -513,7 +519,8 @@ pub fn simulate<R: Rules>(
         .iter()
         .map(|o| o.end_time())
         .fold(0.0, f64::max);
-    let cap = frames + (end_time / UPDATE_INTERVAL * 2.0) as u64 + STEP_CAP_SLACK;
+    let interval = UPDATE_INTERVAL * recorded_rate.unwrap_or(1.0);
+    let cap = frames + (end_time / interval * 2.0) as u64 + STEP_CAP_SLACK;
     // The steps of a real play must not allocate (ARCHITECTURE §18): the check runs on every
     // replay of the corpus.
     let mut life = Vec::with_capacity(life_times.len());
@@ -651,6 +658,9 @@ fn run_entry(dir: &Path, manifest_source: Source, entry: &RawEntry) -> Result<Ou
         )
     });
     let fresh_score = score.clone();
+    // Lazer's statistics are those of the live play, whose input the replay only samples
+    // (ADR-0316). Stable's rules take the replay's own frames.
+    let recorded_rate = (source == Source::Lazer).then(|| mods.rate().rate);
     // A lazer score was played by lazer's `Player`, which fails as soon as a fail condition
     // is met: its statistics stop at the fail, except in multiplayer (below). Stable never saves
     // a failed play: its replays run with stable's health, which must not fail and must follow
@@ -675,6 +685,7 @@ fn run_entry(dir: &Path, manifest_source: Source, entry: &RawEntry) -> Result<Ou
         Some((health, mods.clone())),
         score,
         &life_times,
+        recorded_rate,
     )?;
     // A wrong fail cuts the log short; name it rather than leave only the count diffs.
     if let (Some(info), Some(time)) = (&info, failed_at)
@@ -688,14 +699,22 @@ fn run_entry(dir: &Path, manifest_source: Source, entry: &RawEntry) -> Result<Ou
     }
 
     if let (Some(_), Some(time)) = (&info, failed_at) {
-        check_fail_time(&replay, time)?;
+        check_fail_time(&replay, time, mods.rate().rate)?;
     }
 
     // A multiplayer play goes on after the fail, which only gives it the rank F.
     let (log, score) = match &info {
         Some(info) if failed_at.is_some() && info.rank == Some(ScoreRank::F) => {
             let rules = rules_for(&beatmap, &mods, source);
-            let whole = simulate(&beatmap, input, rules, None, fresh_score, &[])?;
+            let whole = simulate(
+                &beatmap,
+                input,
+                rules,
+                None,
+                fresh_score,
+                &[],
+                recorded_rate,
+            )?;
             if judged_to_the_end(&info.statistics, &whole.log) {
                 let mut score = whole.score;
                 if let Some(score) = &mut score {
@@ -739,22 +758,17 @@ fn run_entry(dir: &Path, manifest_source: Source, entry: &RawEntry) -> Result<Ou
     }
 }
 
-/// The farthest the last point of a failed play's life graph may be from the simulated fail:
-/// the rounding of the replay's times and one update.
-const FAIL_TIME_TOLERANCE: f64 = 2.0;
-
 /// Checks the time of the simulated fail against the replay's life graph, whose last point is
 /// the failing judgement: lazer adds no points after the fail, even if the play goes on.
-/// Replays of clients before 2026.1223 have no graph and are not checked.
+/// They may differ by the rounding of the replay's times and one update, `rate` milliseconds
+/// long. Replays of older clients have no graph and are not checked.
 // See osu!lazer 2026.1223.1-lazer: osu.Game/Rulesets/Scoring/HealthProcessor.cs (ApplyResultInternal), osu.Game/Scoring/Legacy/LegacyScoreEncoder.cs (getHpGraphFormatted)
-fn check_fail_time(replay: &Replay, failed_at: f64) -> Result<(), String> {
+fn check_fail_time(replay: &Replay, failed_at: f64, rate: f64) -> Result<(), String> {
     match replay.life_bar_points().last() {
-        Some(last) if (f64::from(last.time) - failed_at).abs() > FAIL_TIME_TOLERANCE => {
-            Err(format!(
-                "simulated fail at {failed_at:.1} ms, but the life graph ends at {} ms",
-                last.time
-            ))
-        }
+        Some(last) if (f64::from(last.time) - failed_at).abs() > 1.0 + rate => Err(format!(
+            "simulated fail at {failed_at:.1} ms, but the life graph ends at {} ms",
+            last.time
+        )),
         _ => Ok(()),
     }
 }
