@@ -159,6 +159,10 @@ impl SongSelect {
             field,
             x: field.x + f.m.stops.x(f.sel.head()) - f.scroll,
             font_size: theme.song_select().song_mock.search_font * layout.scale,
+            surface: slam_render::Color {
+                a: 1.0,
+                ..theme.bg[2]
+            },
         })
     }
 

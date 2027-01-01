@@ -656,6 +656,11 @@ impl ModSelect {
             field,
             x: field.x + self.field.m.stops.x(self.field.sel.head()) - self.field.scroll,
             font_size: theme.song_select().mod_mock.bar_font * layout.scale,
+            // The focused search's fill (the hover does not lighten it then).
+            surface: slam_render::Color {
+                a: 1.0,
+                ..theme.bg[3]
+            },
         })
     }
 

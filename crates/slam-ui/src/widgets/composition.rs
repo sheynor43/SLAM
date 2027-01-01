@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use slam_render::Color;
 use slam_render::atlas::AtlasRegion;
-use slam_render::shape::{Shape, ShapeBatch};
+use slam_render::shape::ShapeBatch;
 use slam_render::sprite::SpriteBatch;
 use slam_text::{FontRegistry, GlyphCache};
 
@@ -20,12 +20,25 @@ use crate::theme::{Theme, faded};
 pub const COMPOSITION_CAPACITY: usize = 192;
 
 /// Where the caret of the field that has the keys is, in the pixels of the screen's area:
-/// the field's box, the caret's x and the size of the field's text.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// the field's box, the caret's x, the size of the field's text and its fill (the
+/// composition covers the field's text after the caret with it).
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Caret {
     pub field: Rect,
     pub x: f32,
     pub font_size: f32,
+    pub surface: Color,
+}
+
+impl Default for Caret {
+    fn default() -> Self {
+        Caret {
+            field: Rect::default(),
+            x: 0.0,
+            font_size: 0.0,
+            surface: Color::rgb(0.0, 0.0, 0.0),
+        }
+    }
 }
 
 /// A fixed buffer of composed text. Does not allocate.
@@ -128,14 +141,18 @@ pub struct CompositionFrame {
     pub caret: Option<Caret>,
 }
 
-/// Padding of the plate around the text, reference pixels, and the underline's thickness.
-const PAD_X: f32 = 5.0;
-const PAD_Y: f32 = 3.0;
-const UNDERLINE: f32 = 1.5;
-const CURSOR_WIDTH: f32 = 1.5;
+/// The band behind the composition: the theme's main colour at this opacity, as a lighter
+/// kin of the selection's band.
+const BAND_ALPHA: f32 = 0.22;
+/// The underline's thickness and its gap under the text, reference pixels.
+const UNDERLINE: f32 = 2.0;
+const UNDERLINE_GAP: f32 = 1.0;
+/// The band's corner radius, reference pixels, as the selection's.
+const BAND_RADIUS: f32 = 3.0;
 
-/// The draw side: the plate over the field at the caret, with the composed text underlined
-/// as input methods mark it and its cursor.
+/// The draw side: the composed text set in the field itself from the caret on, in the
+/// field's font and colour, on a band of the main colour with an underline of it, and the
+/// field's caret inside it, as a selection and the caret look in SLAM's fields.
 pub struct CompositionView {
     theme: Theme,
     type_setter: Typesetter,
@@ -193,24 +210,8 @@ impl CompositionView {
         self.type_setter.lay_out_face(&mut self.before_cursor, face);
     }
 
-    /// The plate of the laid-out text at `caret`, kept inside a `width`-pixel window.
-    fn plate(&self, caret: &Caret, width: f32, scale: f32) -> Rect {
-        let (pad_x, pad_y) = (PAD_X * scale, PAD_Y * scale);
-        let w = self.text.layout.width() + 2.0 * pad_x;
-        let h = (self.text.layout.height() + 2.0 * pad_y).max(caret.field.height * 0.8);
-        // From the caret on, over the text after it: the text before stays readable.
-        let x = caret.x.min(width - w).max(0.0);
-        let y = caret.field.y + (caret.field.height - h) / 2.0;
-        Rect {
-            x,
-            y,
-            width: w,
-            height: h,
-        }
-    }
-
-    /// Writes the plate, the text, its underline and its cursor while a composition shows.
-    /// `width` and `height` are the area's, in pixels.
+    /// Writes the composition while one shows. `width` and `height` are the area's, in
+    /// pixels.
     #[allow(clippy::too_many_arguments)]
     pub fn push(
         &mut self,
@@ -228,51 +229,64 @@ impl CompositionView {
         let theme = self.theme;
         let scale = theme.scale(height);
         self.lay_out(&frame.composition, caret.font_size.max(1.0));
-        let plate = self.plate(&caret, width, scale);
+        let text_w = self.text.layout.width();
+        let text_h = self.text.layout.height();
+        // From the caret on, kept inside the window; centred in the field as its text.
+        let x = caret.x.min(width - text_w).max(0.0);
+        let y = caret.field.y + (caret.field.height - text_h) / 2.0;
+        let band = Rect {
+            x: x - scale,
+            y,
+            width: text_w + 2.0 * scale,
+            height: text_h,
+        };
+        // The field's own text after the caret goes under the composition.
         draw(
             shapes,
             white,
-            &plate,
-            theme.bg[4],
-            Look::Radius(theme.button_radius),
+            &band,
+            caret.surface,
+            Look::Radius(BAND_RADIUS),
             &theme,
             scale,
         );
-        shapes.push_shape(&Shape {
-            radius: theme.button_radius * scale,
-            outline: scale.max(1.0),
-            ..Shape::new(
-                white.texture,
-                white.uv,
-                [plate.x, plate.y],
-                [plate.width, plate.height],
-                faded(theme.control_accent, 0.6),
-            )
-        });
-        let pad_x = PAD_X * scale;
-        let text_h = self.text.layout.height();
-        let origin = [plate.x + pad_x, plate.y + (plate.height - text_h) / 2.0];
-        crate::text::push_text(text, &self.text.layout, origin, theme.text, glyphs, &theme);
-        let bar = |x: f32, y: f32, w: f32, h: f32, colour: Color| {
-            Shape::new(white.texture, white.uv, [x, y], [w, h], colour)
-        };
-        // The underline of the text not typed yet, as input methods mark it.
-        let under = UNDERLINE * scale;
-        shapes.push_shape(&bar(
-            origin[0],
-            origin[1] + text_h - under,
-            self.text.layout.width(),
-            under,
-            faded(theme.text, 0.8),
-        ));
-        // The cursor inside the composition.
-        shapes.push_shape(&bar(
-            origin[0] + self.before_cursor.layout.width(),
-            origin[1],
-            (CURSOR_WIDTH * scale).max(1.0),
-            text_h,
-            theme.control_accent,
-        ));
+        draw(
+            shapes,
+            white,
+            &band,
+            faded(theme.primary, BAND_ALPHA),
+            Look::Radius(BAND_RADIUS),
+            &theme,
+            scale,
+        );
+        crate::text::push_text(text, &self.text.layout, [x, y], theme.text, glyphs, &theme);
+        // The underline input methods mark a composition with, in the main colour.
+        let under = (UNDERLINE * scale).max(1.0);
+        draw(
+            shapes,
+            white,
+            &Rect {
+                x,
+                y: y + text_h + UNDERLINE_GAP * scale - under,
+                width: text_w,
+                height: under,
+            },
+            theme.primary,
+            Look::Pill,
+            &theme,
+            scale,
+        );
+        // The field's caret, at the composition's cursor.
+        crate::typing::push_caret(
+            shapes,
+            white,
+            x + self.before_cursor.layout.width(),
+            y + text_h / 2.0,
+            text_h.max(theme.caption_size * scale),
+            1.0,
+            &theme,
+            scale,
+        );
     }
 }
 

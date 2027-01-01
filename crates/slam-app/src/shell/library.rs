@@ -491,6 +491,10 @@ impl ShellState {
                 field,
                 x: field.x,
                 font_size: 20.0 * scale,
+                surface: slam_render::Color {
+                    a: 1.0,
+                    ..self.theme.bg[3]
+                },
             }
         })
     }
