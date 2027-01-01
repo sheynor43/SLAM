@@ -13,6 +13,9 @@ pub const UI_FAMILY: &str = "Onest";
 /// Family name of the built-in font that follows the UI font in the fallback chain
 /// (Nunito Sans: wider Latin coverage and a `wdth` axis).
 pub const FALLBACK_FAMILY: &str = "Nunito Sans";
+/// Family name of the built-in CJK font, last in the fallback chain (Noto Sans SC subset:
+/// simplified Chinese, Japanese kanji and kana; ADR-0315).
+pub const CJK_FAMILY: &str = "Noto Sans SC";
 /// Family name of the built-in heading font (Exo 2).
 pub const HEADING_FAMILY: &str = "Exo 2";
 // The families of HUD layouts only (ADR-0252); the interface does not use them.
@@ -28,6 +31,10 @@ static ONEST: &[u8] = include_bytes!(concat!(
 static NUNITO_SANS: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../assets/fonts/nunito-sans/NunitoSans-VariableFont.ttf"
+));
+static NOTO_SANS_SC: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/fonts/noto-sans-sc/NotoSansSC-Subset.ttf"
 ));
 static EXO2: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -186,7 +193,8 @@ impl FontRegistry {
     }
 
     /// Registry with the built-in fonts ([`UI_FAMILY`], [`FALLBACK_FAMILY`],
-    /// [`HEADING_FAMILY`] and those of HUD layouts); the fallback chain is `[UI_FAMILY, FALLBACK_FAMILY]`.
+    /// [`HEADING_FAMILY`], [`CJK_FAMILY`] and those of HUD layouts); the fallback chain is
+    /// `[UI_FAMILY, FALLBACK_FAMILY, CJK_FAMILY]`.
     pub fn with_builtin() -> Self {
         let mut reg = Self::new();
         // The built-in fonts are validated by tests; a failure here would only
@@ -194,10 +202,11 @@ impl FontRegistry {
         let _ = reg.add_static_font(ONEST);
         let _ = reg.add_static_font(NUNITO_SANS);
         let _ = reg.add_static_font(EXO2);
+        let _ = reg.add_static_font(NOTO_SANS_SC);
         for font in [COMFORTAA, NUNITO, INTER, MICHROMA] {
             let _ = reg.add_static_font(font);
         }
-        reg.fallback = [UI_FAMILY, FALLBACK_FAMILY]
+        reg.fallback = [UI_FAMILY, FALLBACK_FAMILY, CJK_FAMILY]
             .into_iter()
             .filter_map(|name| reg.family(name))
             .collect();

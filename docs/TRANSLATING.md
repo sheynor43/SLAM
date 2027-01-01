@@ -109,7 +109,7 @@ Then choose your language in **Settings → Layout → Language**. The switch ap
 
 ## Known limits
 
-- **Chinese, Japanese and Korean characters do not show in the game yet.** SLAM does not ship a font with these characters, and it does not use the system's fonts. You can translate and run the localization check already; the text becomes visible in the game once a CJK font is added.
+- **Chinese and Japanese text is drawn with Noto Sans SC**, which SLAM ships cut down to the simplified hanzi of GB2312, the kanji of JIS X 0208 and kana (ADR-0315); Latin, Cyrillic and digits stay in SLAM's own font. A rare character outside that set shows as an empty box: tell us which one. Korean (Hangul) is not included yet, and SLAM still does not use the system's fonts.
 - **Not everything is in the `.ftl` files.** The in-game guide pictures, the privacy policy and the user agreement exist only in English and Russian; other languages see the English versions.
 
 ## Sending your work

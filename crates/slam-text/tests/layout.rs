@@ -1,7 +1,7 @@
 use slam_testkit::{count_allocs, install_counting_allocator};
 use slam_text::{
-    Align, FALLBACK_FAMILY, FontError, FontRegistry, HEADING_FAMILY, Layout, LayoutContext,
-    TextStyle, UI_FAMILY, match_weight,
+    Align, CJK_FAMILY, FALLBACK_FAMILY, FontError, FontRegistry, HEADING_FAMILY, Layout,
+    LayoutContext, TextStyle, UI_FAMILY, match_weight,
 };
 
 install_counting_allocator!();
@@ -40,7 +40,8 @@ fn builtin_families_resolve() {
         reg.fallback(),
         &[
             reg.family(UI_FAMILY).unwrap(),
-            reg.family(FALLBACK_FAMILY).unwrap()
+            reg.family(FALLBACK_FAMILY).unwrap(),
+            reg.family(CJK_FAMILY).unwrap()
         ]
     );
     assert!(FontRegistry::new().family(UI_FAMILY).is_none());
@@ -54,6 +55,44 @@ fn latin_and_cyrillic_have_glyphs() {
     assert!(l.glyphs().iter().all(|g| g.glyph_id != 0));
     let ui = reg.resolve(style.family, 400).unwrap().font;
     assert!(l.glyphs().iter().all(|g| g.font == ui));
+}
+
+#[test]
+fn chinese_and_japanese_fall_back_to_the_cjk_font_and_latin_stays_onest() {
+    let (reg, mut style) = setup();
+    // Simplified Chinese (GB2312), Japanese kanji outside GB2312 (JIS X 0208), kana and
+    // full-width punctuation (ADR-0315).
+    let text = "设置 Aa 千本桜 はつね、ミク。";
+    let ui = reg.resolve(style.family, 400).unwrap().font;
+    let cjk_family = reg.family(CJK_FAMILY).unwrap();
+    let cjk = reg.resolve(cjk_family, 400).unwrap().font;
+    let l = lay(&reg, text, &style);
+    assert!(
+        l.glyphs().iter().all(|g| g.glyph_id != 0),
+        "a character has no glyph"
+    );
+    let fonts: Vec<_> = l.glyphs().iter().map(|g| g.font).collect();
+    assert!(fonts[..2].iter().all(|&f| f == cjk));
+    assert_eq!(fonts[3..5], [ui, ui], "Latin is drawn by Onest");
+    assert!(fonts[6..].iter().all(|&f| f == cjk));
+    // The CJK font follows the weight like Onest: its `wght` axis is 100..=900.
+    assert!(reg.is_weight_variable(cjk));
+    style.weight = 700;
+    let bold = lay(&reg, text, &style);
+    assert!(
+        bold.glyphs()
+            .iter()
+            .filter(|g| g.font == cjk)
+            .all(|g| g.weight == 700)
+    );
+    // Heading text falls back the same way.
+    let exo = reg.family(HEADING_FAMILY).unwrap();
+    let heading = lay(&reg, "常规 General", &TextStyle::new(exo, 700, 20.0));
+    assert!(
+        heading.glyphs()[..2]
+            .iter()
+            .all(|g| g.font == cjk && g.glyph_id != 0)
+    );
 }
 
 #[test]
