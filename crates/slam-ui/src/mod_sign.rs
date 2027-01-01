@@ -34,6 +34,19 @@ pub fn column_of(acronym: &str) -> usize {
         .unwrap_or(COLUMNS.len())
 }
 
+/// Writes a speed as lazer shows it beside a mod: at most two decimals, no trailing zeros,
+/// then `x` (`1.1x`, `1.25x`).
+pub fn push_rate(text: &mut String, rate: f64) {
+    use std::fmt::Write as _;
+    let hundredths = (rate * 100.0).round() as i64;
+    let (whole, part) = (hundredths / 100, hundredths % 100);
+    let _ = match part {
+        0 => write!(text, "{whole}x"),
+        p if p % 10 == 0 => write!(text, "{whole}.{}x", p / 10),
+        p => write!(text, "{whole}.{p:02}x"),
+    };
+}
+
 /// The plate's height, and the room beside the letters, in heights of the letters' line.
 const HEIGHT: f32 = 1.3;
 const PAD: f32 = 0.42;
@@ -75,7 +88,7 @@ pub(crate) struct ModSigns {
 impl ModSigns {
     pub(crate) fn new() -> ModSigns {
         ModSigns {
-            lines: std::array::from_fn(|_| Line::with_capacity(4, 1)),
+            lines: std::array::from_fn(|_| Line::with_capacity(12, 1)),
             columns: [0; MAX_SCORE_MODS],
             count: 0,
         }
@@ -99,10 +112,15 @@ impl ModSigns {
     /// Shows `mods` in `face`. Does not allocate.
     pub(crate) fn set(&mut self, ts: &mut Typesetter, face: Face, mods: &ScoreMods) {
         self.count = 0;
-        for acronym in mods.iter().take(MAX_SCORE_MODS) {
+        for (acronym, rate) in mods.iter().zip(mods.rates()).take(MAX_SCORE_MODS) {
             let line = &mut self.lines[self.count];
             line.text.clear();
             line.text.push_str(acronym);
+            // A mod at a speed of its own says it, as lazer's does: DT 1.1x.
+            if let Some(rate) = rate {
+                line.text.push(' ');
+                push_rate(&mut line.text, rate);
+            }
             ts.lay_out_face(line, face);
             self.columns[self.count] = column_of(acronym);
             self.count += 1;
@@ -182,5 +200,26 @@ mod tests {
         assert!((count(f32::INFINITY).1 - 10.0 - signs.width()).abs() < 1e-3);
         assert_eq!(count(10.0 + signs.width() - 1.0).0, 2);
         assert_eq!(count(11.0), (0, 10.0));
+    }
+}
+
+#[cfg(test)]
+mod rate_tests {
+    use super::*;
+
+    #[test]
+    fn a_speed_of_its_own_is_written_as_lazer_writes_it() {
+        let text = |rate| {
+            let mut t = String::new();
+            push_rate(&mut t, rate);
+            t
+        };
+        assert_eq!(text(1.1), "1.1x");
+        assert_eq!(text(1.25), "1.25x");
+        assert_eq!(text(2.0), "2x");
+        assert_eq!(text(0.75), "0.75x");
+        let mods = ScoreMods::from_rated([("HD", None), ("DT", Some(1.1))]);
+        let rates: Vec<_> = mods.rates().collect();
+        assert_eq!(rates, [None, Some(1.1)]);
     }
 }

@@ -1171,7 +1171,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                 layer_from = (self.shapes.len(), self.text.len());
                             }
                             self.results.set_time(info.wait.woke_ns);
-                            self.results.push_stable(
+                            // The miss browser over the screen's texts (ADR-0313).
+                            if let Some((shapes_at, text_at)) = self.results.push_stable(
                                 &mut self.shapes,
                                 &mut self.text,
                                 &mut self.glyphs,
@@ -1181,7 +1182,10 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                 layer.pose,
                                 r.white,
                                 &skin,
-                            );
+                            ) {
+                                ends[layers] = (shapes_at as u32, text_at as u32, false);
+                                layers += 1;
+                            }
                         }
                         None => {
                             // The beatmap's background under the screen B, dimmed so that
@@ -1460,6 +1464,9 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     let white = r.white;
                     let pictures = snapshot.results_pictures.as_deref();
                     let stable_skin = stable_look(&self.ranking, &snapshot.ranking);
+                    let backgrounds = self.backgrounds.as_ref();
+                    let background = self.theme.background;
+                    let now_ns = info.wait.woke_ns;
                     let stable_picture = &mut self.stable_picture;
                     let (board, sample) = (&mut self.results_picture, &mut self.results_sample);
                     let mut frames = slam_ui::results::images::ImageFrames::default();
@@ -1484,6 +1491,16 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                     let stable = stable_skin.as_ref().filter(|_| {
                                         slam_ui::results::legacy::is_stable_section(section)
                                     });
+                                    // The beatmap's background under it, as on the screen.
+                                    push_picture_background(
+                                        shapes,
+                                        backgrounds,
+                                        white,
+                                        rect,
+                                        alpha,
+                                        now_ns,
+                                        stable.is_none().then_some(background),
+                                    );
                                     if let Some(skin) = stable {
                                         stable_picture.push(
                                             shapes, text, glyphs, white, &rect, section, skin,
@@ -1554,6 +1571,9 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                 } => {
                     let white = r.white;
                     let stable_skin = stable_look(&self.ranking, &snapshot.ranking);
+                    let backgrounds = self.backgrounds.as_ref();
+                    let background = self.theme.background;
+                    let now_ns = info.wait.woke_ns;
                     let stable_picture = &mut self.stable_picture;
                     let (picture, sample) = (&mut self.results_picture, &mut self.results_sample);
                     let mut frames = slam_ui::results::images::ImageFrames::default();
@@ -1597,6 +1617,16 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                             let stable = stable_skin
                                 .as_ref()
                                 .filter(|_| slam_ui::results::legacy::is_stable_section(section));
+                            // The beatmap's background under it, as on the screen.
+                            push_picture_background(
+                                shapes,
+                                backgrounds,
+                                white,
+                                rect,
+                                alpha,
+                                now_ns,
+                                stable.is_none().then_some(background),
+                            );
                             if let Some(skin) = stable {
                                 stable_picture.push(
                                     shapes, text, glyphs, white, &rect, section, skin, sample,
@@ -2471,4 +2501,53 @@ fn stable_look(
     let mut ranking = *ranking;
     ranking.choice = slam_ui::results::choice::ResultsChoice::Stable;
     view.resolve(&ranking)
+}
+
+/// The beatmap's background under a results picture in `rect`, as under the results screen
+/// (ADR-0313): dimmed as under SLAM's parts, as it is under stable's look otherwise.
+#[allow(clippy::too_many_arguments)]
+fn push_picture_background(
+    shapes: &mut ShapeBatch,
+    backgrounds: Option<&(TextureUploads, BackgroundFade)>,
+    white: slam_render::atlas::AtlasRegion,
+    rect: slam_ui::menu::Rect,
+    alpha: f32,
+    now_ns: u64,
+    dim: Option<Color>,
+) {
+    let Some((uploads, fade)) = backgrounds else {
+        return;
+    };
+    if alpha <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 {
+        return;
+    }
+    let first = shapes.len();
+    fade.push(
+        shapes,
+        rect.width,
+        rect.height,
+        now_ns,
+        alpha,
+        1.0,
+        |h| match uploads.get(h) {
+            TextureState::Ready(region) => Some(region),
+            _ => None,
+        },
+    );
+    if let Some(colour) = dim {
+        shapes.push_shape(&slam_render::shape::Shape::new(
+            white.texture,
+            white.uv,
+            [0.0, 0.0],
+            [rect.width, rect.height],
+            Color {
+                a: RESULTS_B_DIM * alpha,
+                ..colour
+            },
+        ));
+    }
+    let map = slam_render::sprite::Affine::about([0.0, 0.0], 1.0, 0.0, [rect.x, rect.y]);
+    shapes.transform_from(first, &map, [1.0; 4]);
+    shapes.clip_x_from(first, rect.x, rect.x + rect.width);
+    shapes.clip_y_from(first, rect.y, rect.y + rect.height);
 }

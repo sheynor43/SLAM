@@ -995,6 +995,8 @@ pub const MAX_SCORE_MODS: usize = 8;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScoreMods {
     acronyms: [[u8; 3]; MAX_SCORE_MODS],
+    /// Each mod's own speed in hundredths, 0 where it has none of its own.
+    rates: [u16; MAX_SCORE_MODS],
     len: u8,
 }
 
@@ -1012,6 +1014,28 @@ impl ScoreMods {
             mods.len += 1;
         }
         mods
+    }
+
+    /// [`ScoreMods::from_acronyms`] with each mod's own speed, where it has one.
+    pub fn from_rated<'a>(mods: impl IntoIterator<Item = (&'a str, Option<f64>)>) -> ScoreMods {
+        let mut rates = [0; MAX_SCORE_MODS];
+        let mut count = 0;
+        let mut out = ScoreMods::from_acronyms(mods.into_iter().take(MAX_SCORE_MODS).map(
+            |(acronym, rate)| {
+                rates[count] = rate.map_or(0, |r| (r * 100.0).round().clamp(1.0, 9999.0) as u16);
+                count += 1;
+                acronym
+            },
+        ));
+        out.rates = rates;
+        out
+    }
+
+    /// Each mod's own speed, in the acronyms' order; `None` where it has none.
+    pub fn rates(&self) -> impl Iterator<Item = Option<f64>> + '_ {
+        self.rates[..usize::from(self.len)]
+            .iter()
+            .map(|&r| (r > 0).then(|| f64::from(r) / 100.0))
     }
 
     /// The acronyms.

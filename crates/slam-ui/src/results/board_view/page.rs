@@ -75,7 +75,7 @@ impl BoardView {
         }
     }
 
-    /// Stable's statistics under its details (ADR-0313): `items` of screen B, at `s` pixels
+    /// Stable's statistics page (ADR-0313): `items` of screen B, at `s` pixels
     /// per mockup pixel, from `origin` in the window, at `opacity`. Allocation-free once the
     /// data's texts are laid out.
     #[allow(clippy::too_many_arguments)]
@@ -91,6 +91,7 @@ impl BoardView {
         origin: [f32; 2],
         items: &[(Part, Rect)],
         opacity: f32,
+        miss_hover: [f32; crate::results::board::MISS_ROWS],
     ) {
         if opacity <= 0.0 {
             return;
@@ -108,7 +109,10 @@ impl BoardView {
             alpha: opacity,
             clip: None,
         };
-        let motion = BoardMotion::default();
+        let motion = BoardMotion {
+            miss_hover,
+            ..BoardMotion::default()
+        };
         self.push_page(
             &mut pen,
             items,

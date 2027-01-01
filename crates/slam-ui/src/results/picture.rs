@@ -447,22 +447,14 @@ impl StablePicture {
             opacity: alpha,
             ..crate::screen::Pose::SHOWN
         };
-        let draw = match components {
-            true => super::view::ResultsView::push_legacy,
-            false => super::view::ResultsView::push_stable,
-        };
-        draw(
-            &mut self.view,
-            shapes,
-            text,
-            glyphs,
-            rect.width,
-            rect.height,
-            snapshot,
-            pose,
-            white,
-            skin,
-        );
+        let view = &mut self.view;
+        let (w, h) = (rect.width, rect.height);
+        match components {
+            true => view.push_legacy(shapes, text, glyphs, w, h, snapshot, pose, white, skin),
+            false => {
+                let _ = view.push_stable(shapes, text, glyphs, w, h, snapshot, pose, white, skin);
+            }
+        }
         let map = Affine::about([0.0, 0.0], 1.0, 0.0, [rect.x, rect.y]);
         shapes.transform_from(first.0, &map, [1.0; 4]);
         text.transform_from(first.1, &map, [1.0; 4]);

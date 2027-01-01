@@ -151,7 +151,12 @@ pub fn ranking_files(skins: &SkinChain) -> Option<RankingFiles> {
             combo_font: font(config.combo_prefix(), &combo_glyphs),
             mods: std::array::from_fn(|i| file(MODS[i].0)),
             back: first_frame("menu-back"),
-            retry: file("ranking-retry"),
+            // Retry is the skin's own: SLAM's default skin has none to lend, and a skin
+            // without one has no Retry on its screen (ADR-0313).
+            retry: skins
+                .texture("ranking-retry")
+                .filter(|t| t.source != SkinSource::Default)
+                .map(|t| (t.value.path, t.value.scale)),
             graph: file("ranking-graph"),
             overlay: file("ranking-background-overlay"),
         },

@@ -26,6 +26,7 @@ fn record(total_score: i64) -> Record {
         max_combo: 321,
         rank: "SH".into(),
         mods: vec!["HD".into(), "DT".into()],
+        rates: Default::default(),
         statistics: BTreeMap::from([("great".to_owned(), 300), ("miss".to_owned(), 2)]),
         maximum_statistics: BTreeMap::from([
             ("great".to_owned(), 302),

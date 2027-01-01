@@ -404,13 +404,14 @@ pub fn footer_geometry(size: [f32; 2], s: f32) -> (Rect, [Rect; BarButton::COUNT
 /// its title then lines up with the cards' (mockup pixels).
 pub const PAGE_INSET: f32 = 17.0;
 
-/// How many parts lazer's statistics page under the results has (ADR-0313).
-pub const STATISTICS_PARTS: usize = 7;
+/// How many parts the statistics page has (ADR-0313).
+pub const STATISTICS_PARTS: usize = 8;
 
-/// lazer's statistics page under its results (ADR-0313), in SLAM's cards: where each part
-/// goes on a page `width` pixels wide whose top is at 0, at `s` pixels per mockup pixel.
-/// Three columns: the judgements and the health, the timing and the hit error over time,
-/// the performance and the details on one card, and the local scores.
+/// The statistics page in SLAM's cards (ADR-0313): under lazer's results, and in place of
+/// stable's details. Where each part goes on a page `width` pixels wide whose top is at
+/// 0, at `s` pixels per mockup pixel. Three columns: the judgements, the health and the
+/// local scores; the timing and the hit error over time; the performance and the details
+/// on one card, and the misses, which open the miss browser.
 pub fn statistics_page(width: f32, s: f32) -> [(Part, Rect); STATISTICS_PARTS] {
     let (margin, gap) = (40.0 * s, 18.0 * s);
     let column = ((width - 2.0 * margin - 2.0 * gap) / 3.0).max(0.0);
@@ -434,44 +435,59 @@ pub fn statistics_page(width: f32, s: f32) -> [(Part, Rect); STATISTICS_PARTS] {
     [
         at(0, Part::Card(Card::Judgements)),
         at(0, Part::Card(Card::Health)),
+        at(0, Part::Card(Card::Local)),
         at(1, Part::Card(Card::Timing)),
         at(1, Part::Card(Card::HitError)),
         at(2, Part::Pp),
         at(2, Part::Details),
-        at(2, Part::Card(Card::Local)),
+        at(2, Part::Card(Card::Misses)),
     ]
 }
 
-/// Stable's statistics under its details (ADR-0313): the timing, the hit error over time
-/// and the health side by side across `width` pixels from 0, at `s` pixels per mockup
-/// pixel.
-pub fn statistics_row(width: f32, s: f32) -> [(Part, Rect); 3] {
-    let gap = 18.0 * s;
-    let column = ((width - 2.0 * gap) / 3.0).max(0.0);
-    let parts = [
-        Part::Card(Card::Timing),
-        Part::Card(Card::HitError),
-        Part::Card(Card::Health),
-    ];
-    std::array::from_fn(|i| {
-        let part = parts[i];
-        (
-            part,
-            Rect {
-                x: i as f32 * (column + gap),
-                y: 0.0,
-                width: column,
-                height: part.mockup_size()[1] * s,
-            },
-        )
-    })
+/// The statistics page's height in mockup pixels: its tallest column and its margins.
+pub fn statistics_page_height() -> f32 {
+    let items = statistics_page(3000.0, 1.0);
+    items
+        .iter()
+        .map(|(_, r)| r.y + r.height)
+        .fold(0.0, f32::max)
+        + 40.0
 }
 
-/// The tallest part of [`statistics_row`] in mockup pixels.
-pub fn statistics_row_height() -> f32 {
-    card_height(Card::Timing)
-        .max(card_height(Card::HitError))
-        .max(card_height(Card::Health))
+/// Pixels per mockup pixel of stable's statistics page in a window `height` high whose
+/// page scrolls `scroll_area` pixels: the interface's scale, smaller where the page would
+/// not fit (ADR-0313).
+pub fn stable_page_scale(height: f32, ui_scale: f32, scroll_area: f32) -> f32 {
+    (height / 1080.0 * ui_scale).min(scroll_area / statistics_page_height())
+}
+
+/// The misses card on the statistics page: its box on the page (see [`statistics_page`]).
+pub fn statistics_misses(width: f32, s: f32) -> Rect {
+    statistics_page(width, s)
+        .into_iter()
+        .find(|(p, _)| *p == Part::Card(Card::Misses))
+        .map_or(Rect::default(), |(_, r)| r)
+}
+
+/// What of the statistics page's misses card is under `point` (page pixels): `Some(Some)`
+/// a row showing one of `count` misses, `Some(None)` the card's button.
+pub fn statistics_miss_at(
+    width: f32,
+    s: f32,
+    point: [f32; 2],
+    count: usize,
+) -> Option<Option<usize>> {
+    let card = statistics_misses(width, s);
+    let local = [point[0] - card.x, point[1] - card.y];
+    let (rows, browse) = misses_geometry([card.width, card.height], s);
+    if let Some(i) = rows
+        .iter()
+        .take(count.min(MISS_ROWS))
+        .position(|r| r.contains(local[0], local[1]))
+    {
+        return Some(Some(i));
+    }
+    (count > 0 && browse.contains(local[0], local[1])).then_some(None)
 }
 
 /// Where the bar's last button ends, in its own pixels at `s`.

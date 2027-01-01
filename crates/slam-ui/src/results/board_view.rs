@@ -963,11 +963,16 @@ impl BoardView {
         // lazer's statistics page under its results (ADR-0313): the screen scrolls up by
         // as much as the room between its toolbar and its footer, the page comes up after
         // it, and the footer stays.
-        if layout.lazer && motion.scroll > 0.0 {
+        // Scrolled, what moves goes under the footer: the footer is drawn last and the texts,
+        // which are drawn over every shape, are cut at its top.
+        let scrolling = layout.lazer && motion.scroll > 0.0;
+        let footer_top = window[1] - layout.bottom;
+        if scrolling {
             let page_top = layout.page_top(motion.scroll);
             let left_in = results_part(stage, ResultsPart::Left, Card::COUNT);
             pen.alpha = opacity * left_in.opacity;
             let items = statistics_page(window[0], s);
+            let first = pen.text.len();
             self.push_page(
                 &mut pen,
                 &items,
@@ -977,8 +982,14 @@ impl BoardView {
                 entrance,
                 motion,
             );
+            pen.text.clip_y_from(first, f32::MIN, footer_top);
         }
-        for (index, placed) in layout.parts().iter().enumerate() {
+        let parts = layout.parts().iter().enumerate();
+        let moving = parts
+            .clone()
+            .filter(|(_, p)| !scrolling || p.part != Part::Footer);
+        let footer = parts.filter(|(_, p)| scrolling && p.part == Part::Footer);
+        for (index, placed) in moving.chain(footer) {
             push_images(&mut pen, index);
             let own = placed.own();
             // How the part comes in and goes: the left column on its own, the cards one after
@@ -1042,6 +1053,9 @@ impl BoardView {
             pen.text.grade_from(first.1, &placed.grade);
             pen.shapes.transform_from(first.0, &map, [1.0; 4]);
             pen.text.transform_from(first.1, &map, [1.0; 4]);
+            if scrolling && placed.part != Part::Footer {
+                pen.text.clip_y_from(first.1, f32::MIN, footer_top);
+            }
             super::pen::audit::place_from(noted, &map);
         }
         push_images(&mut pen, layout.parts().len());

@@ -317,7 +317,7 @@ fn the_last_info_row_stays_clear_of_the_hint_and_the_buttons() {
     }
 }
 
-fn art() -> stable::StableArt {
+pub(super) fn art() -> stable::StableArt {
     let size = |w, h| {
         Some(stable::ArtSize {
             size: [w, h],

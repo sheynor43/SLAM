@@ -527,3 +527,58 @@ fn lazers_screen_scrolls_to_its_statistics_page_and_slams_does_not() {
     screen.input(ResultsInput::Edge { bottom: true }, &layout, 0);
     assert_eq!(screen.snapshot().scroll_target(), 0.0);
 }
+
+#[test]
+fn the_statistics_pages_misses_open_the_browser() {
+    // lazer's statistics page and stable's both list the misses; a row opens the browser at
+    // it (ADR-0313).
+    let theme = Theme::default();
+    let detail = std::sync::Arc::new(ResultsDetail {
+        misses: kinds(),
+        miss_count: 4,
+        playable: [0.0, 5000.0],
+        hit_windows: [42.0, 90.0, 137.0],
+        ..ResultsDetail::default()
+    });
+    let rows_of = |width: f32, s: f32| {
+        let card = super::parts::statistics_misses(width, s);
+        let (rows, _) = super::parts::misses_geometry([card.width, card.height], s);
+        (card, rows)
+    };
+    // lazer's: scrolled all the way, the page stands under the toolbar.
+    let argon = super::argon::builtin_argon_section();
+    let board = BoardLayout::from_section(&argon, 1920.0, 1080.0, &theme);
+    let mut layout = ResultsLayout::new(1920.0, 1080.0, &theme);
+    layout.board = Some(board);
+    let mut screen = Results::new(super::tests::sample_data());
+    screen.set_detail(std::sync::Arc::clone(&detail), 0);
+    screen.input(ResultsInput::Edge { bottom: true }, &layout, MS);
+    let (card, rows) = rows_of(1920.0, board.scale);
+    let later = 10 * Theme::ns(theme.results_scroll_ms) + MS;
+    let [x, y] = rows[1].centre();
+    let at = [card.x + x, board.page_top(1.0) + card.y + y];
+    screen.input(
+        ResultsInput::PointerPress { x: at[0], y: at[1] },
+        &layout,
+        later,
+    );
+    assert_eq!(screen.snapshot().browser.unwrap().selected, 1);
+    // stable's, scrolled all the way.
+    let layout = ResultsLayout::new_for(1920.0, 1080.0, &theme, Some(&super::tests::art()));
+    let page = layout.page.unwrap();
+    let mut screen = Results::new(super::tests::sample_data());
+    screen.set_detail(detail, 0);
+    screen.input(ResultsInput::Edge { bottom: true }, &layout, MS);
+    let (card, rows) = rows_of(page.width, page.scale);
+    let [x, y] = rows[2].centre();
+    let top = page.top - layout.scroll_area;
+    screen.input(
+        ResultsInput::PointerPress {
+            x: card.x + x,
+            y: top + card.y + y,
+        },
+        &layout,
+        later,
+    );
+    assert_eq!(screen.snapshot().browser.unwrap().selected, 2);
+}

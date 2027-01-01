@@ -39,6 +39,10 @@ pub struct Record {
     pub rank: String,
     /// Lazer's acronyms.
     pub mods: Vec<String>,
+    /// The speed of each mod that changes it from its own default, by its acronym, such as
+    /// `DT` at 1.1; absent in older records and for mods at their defaults.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rates: BTreeMap<String, f64>,
     /// Hits by kind, named as lazer names them.
     pub statistics: BTreeMap<String, u32>,
     /// The hits of a perfect play, named the same way, with the highest combo as
@@ -91,6 +95,7 @@ impl Record {
                 .into_iter()
                 .map(|m| m.acronym)
                 .collect(),
+            rates: rates_of(attempt.mods().mods()),
             statistics: counts_of(statistics),
             maximum_statistics: {
                 let mut counts = counts_of(maximum);
@@ -102,6 +107,42 @@ impl Record {
             rules: attempt.profile().name().to_owned(),
             analysis,
         }
+    }
+}
+
+/// The speeds of `mods` that are not their mod's default, by acronym.
+fn rates_of(mods: &[slam_osu::mods::Mod]) -> BTreeMap<String, f64> {
+    use slam_osu::mods::GameplayMod;
+    mods.iter()
+        .filter(|m| !m.uses_default_configuration())
+        .filter_map(|m| Some((m.acronym().to_owned(), m.rate()?.rate)))
+        .collect()
+}
+
+impl Record {
+    /// Its mods with the speed of each that has its own, for the song select's list.
+    pub fn score_mods(&self) -> ScoreMods {
+        ScoreMods::from_rated(
+            self.mods
+                .iter()
+                .map(|m| (m.as_str(), self.rates.get(m).copied())),
+        )
+    }
+
+    /// Its mods as a line, the speed after each that has its own: `HD DT 1.1x`.
+    pub fn mods_text(&self) -> String {
+        let mut text = String::new();
+        for m in &self.mods {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(m);
+            if let Some(rate) = self.rates.get(m) {
+                text.push(' ');
+                slam_ui::mod_sign::push_rate(&mut text, *rate);
+            }
+        }
+        text
     }
 }
 
@@ -236,7 +277,7 @@ pub fn rows_of(records: &[Record]) -> LocalScores {
             accuracy: r.accuracy,
             max_combo: r.max_combo,
             rank,
-            mods: ScoreMods::from_acronyms(r.mods.iter().map(String::as_str)),
+            mods: r.score_mods(),
             multiplier: crate::multipliers::acronyms_multiplier(r.mods.iter().map(String::as_str)),
             date_ms: r.date,
             hits: StatKind::ALL.map(|k| count_in(&r.statistics, hit_result(k))),

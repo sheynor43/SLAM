@@ -1351,17 +1351,19 @@ impl State {
                     _ => None,
                 };
                 match stable {
-                    Some(skin) => self.views.results.push_stable(
-                        &mut self.shapes,
-                        &mut self.text,
-                        &mut self.glyphs,
-                        width,
-                        height,
-                        &snapshot,
-                        Pose::SHOWN,
-                        white,
-                        &skin,
-                    ),
+                    Some(skin) => {
+                        self.views.results.push_stable(
+                            &mut self.shapes,
+                            &mut self.text,
+                            &mut self.glyphs,
+                            width,
+                            height,
+                            &snapshot,
+                            Pose::SHOWN,
+                            white,
+                            &skin,
+                        );
+                    }
                     None if scene.needs_skin() => {
                         return Err("the skin's ranking images are not usable".to_owned());
                     }
