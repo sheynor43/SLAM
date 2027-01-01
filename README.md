@@ -122,6 +122,7 @@ The game shows the first two at the first start and keeps them in its settings.
 
 ## Documentation
 The design documents are written in Russian.
+- [Translating SLAM](docs/TRANSLATING.md) (in English)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Architecture decision records (ADR)](docs/adr/README.md)
