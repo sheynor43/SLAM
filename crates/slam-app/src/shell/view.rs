@@ -131,6 +131,8 @@ pub(super) struct View<B: render::Backend> {
     pub(super) toast: slam_ui::toast::ToastView,
     /// The window of a skin change.
     pub(super) skin_osd: slam_ui::skin_osd::SkinOsdView,
+    /// An input method's composition at the caret (ADR-0315).
+    pub(super) composition: slam_ui::widgets::composition::CompositionView,
     /// The line of key hints.
     pub(super) key_hints: slam_ui::key_hints::KeyHintsView,
     /// The menus' toolbar (ADR-0168).
@@ -701,6 +703,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             std::mem::swap(&mut self.results_picture, &mut views.results_picture);
             std::mem::swap(&mut self.stable_picture, &mut views.stable_picture);
             self.theme = views.theme;
+            self.composition.set_theme(&self.theme);
             if views.language != self.shown_language {
                 // Instead of the curtain, the texts fade in again in the new language
                 // (ADR-0210). Swapped rather than copied: no allocation here.
@@ -743,6 +746,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             self.volume.set_ui_scale(ui_scale);
             self.toast.set_ui_scale(ui_scale);
             self.skin_osd.set_ui_scale(ui_scale);
+            self.composition.set_theme(&self.theme);
             self.key_hints.set_ui_scale(ui_scale);
             self.toolbar.set_ui_scale(ui_scale);
             self.loader.set_ui_scale(ui_scale);
@@ -2067,6 +2071,16 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             width,
             height,
             info.wait.woke_ns,
+            r.white,
+        );
+        // An input method's composition, over the field with the keys (ADR-0315).
+        self.composition.push(
+            &mut self.shapes,
+            &mut self.text,
+            &mut self.glyphs,
+            &snapshot.composition,
+            width,
+            height,
             r.white,
         );
         self.fps.push(

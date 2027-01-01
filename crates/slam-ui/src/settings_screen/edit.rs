@@ -82,6 +82,40 @@ impl SettingsScreen {
         Some(EditTarget::Search)
     }
 
+    /// Where the caret of the field that has the keys is, for an input method's
+    /// composition (ADR-0315): the search's or the rename field's. `None` while a number is
+    /// typed into a row, or something else listens.
+    pub fn text_caret(
+        &self,
+        layout: &SettingsLayout,
+    ) -> Option<crate::widgets::composition::Caret> {
+        let target = self.edit_target()?;
+        let field = self.edit_window(target, layout)?;
+        let (m, head, scroll, font_size) = match target {
+            EditTarget::Search => (
+                &self.search_m,
+                self.search_sel.head(),
+                self.search_scroll,
+                layout.theme.settings_search_size * layout.scale,
+            ),
+            EditTarget::Rename => {
+                let rename = self.rename.as_ref()?;
+                (
+                    &self.rename_m,
+                    rename.field.selection().head(),
+                    rename.field.scroll(),
+                    layout.theme.caption_face(layout.scale).size,
+                )
+            }
+            EditTarget::Value(_) => return None,
+        };
+        Some(crate::widgets::composition::Caret {
+            field,
+            x: field.x + m.stops.x(head) - scroll,
+            font_size,
+        })
+    }
+
     /// The caret and selection of the search box.
     pub fn search_selection(&self) -> &Selection {
         &self.search_sel

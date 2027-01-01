@@ -260,6 +260,9 @@ impl Rows {
             Row::ShowHotkeyHints => RowKind::Toggle {
                 value: s.general.show_hotkey_hints,
             },
+            Row::OriginalMetadata => RowKind::Toggle {
+                value: s.general.original_metadata,
+            },
             Row::SongSelectDifficultyInfo => choice(
                 DifficultyInfo::ALL.len(),
                 DifficultyInfo::ALL

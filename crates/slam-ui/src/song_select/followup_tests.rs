@@ -256,6 +256,8 @@ fn sets(n: u64) -> Arc<SongList> {
                 artist: format!("artist {i}"),
                 title: format!("title {i}"),
                 creator: "m".into(),
+                artist_romanised: String::new(),
+                title_romanised: String::new(),
                 best_rank: [0; 2],
                 difficulties: vec![DifficultyRow::new(SearchSource {
                     title: &format!("title {i}"),

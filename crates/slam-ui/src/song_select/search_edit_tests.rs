@@ -14,6 +14,8 @@ fn screen() -> (SongSelect, SongSelectLayout) {
                 artist: format!("Artist {i}"),
                 title: format!("Title {i}"),
                 creator: "mapper".into(),
+                artist_romanised: String::new(),
+                title_romanised: String::new(),
                 best_rank: [0; 2],
                 difficulties: vec![DifficultyRow::new(SearchSource::default())],
             })

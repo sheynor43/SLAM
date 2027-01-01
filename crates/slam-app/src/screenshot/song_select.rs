@@ -131,7 +131,7 @@ const fn entering(name: &'static str, ms: f32) -> Variant {
     )
 }
 
-const VARIANTS: [Variant; 37] = [
+const VARIANTS: [Variant; 39] = [
     // Hidden and Double Time at 1.2x: the pill shows the speed.
     Variant {
         name: "custom-mods",
@@ -321,6 +321,18 @@ const VARIANTS: [Variant; 37] = [
         search: "cat loving",
         ..staged("", Stage::Rest)
     },
+    // Titles and artists in the beatmaps' own script, Japanese and Chinese (ADR-0315).
+    Variant {
+        name: "original-language",
+        flip_at: 20,
+        ..staged("", Stage::Rest)
+    },
+    // Pinyin being composed by an input method at the search's caret (ADR-0315).
+    Variant {
+        name: "ime-composition",
+        search: "千本",
+        ..staged("", Stage::Rest)
+    },
     // Next to `docs/design/mockups/mods.png`.
     Variant {
         name: "mods-panel",
@@ -480,6 +492,11 @@ struct State {
     frames: u32,
     flip_at: u32,
     stage: Stage,
+    /// An input method's composition over the search (ADR-0315).
+    composition: Option<(
+        slam_ui::widgets::composition::CompositionView,
+        slam_ui::widgets::composition::Composition,
+    )>,
 }
 
 fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Result<Frame, String> {
@@ -509,7 +526,13 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
     let (width, height) = (size.width as f32, size.height as f32);
     let layout = SongSelectLayout::new(width, height, &theme)
         .with_mod_columns(&crate::shell::mod_columns(RulesProfile::Lazer));
-    let mut screen = sample_screen(variant.long_titles, variant.name == "high-stars", &layout);
+    let original = matches!(variant.name, "original-language" | "ime-composition");
+    let mut screen = sample_screen(
+        variant.long_titles,
+        variant.name == "high-stars",
+        original,
+        &layout,
+    );
     show_filters(&mut screen, variant.shot, &layout);
     // The update thread's layout as the shell fits it: the boxes to their texts, the chips'
     // rows and the open plate's height (ADR-0237).
@@ -532,9 +555,18 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
     );
     let layout = layout.with_chip_rows(rows, &theme);
     if !variant.search.is_empty() {
+        screen.type_text(variant.search, &layout);
+        // Measured as the update thread does, so that the caret stands after the text.
+        slam_ui::song_select::SearchMeasure::new(Arc::clone(&registry), &theme).sync(
+            &mut screen,
+            &layout,
+            &theme,
+        );
+    }
+    // The composition goes on after the text typed; elsewhere the middle is selected.
+    if !variant.search.is_empty() && variant.name != "ime-composition" {
         use slam_ui::song_select::SongSelectInput as I;
         use slam_ui::widgets::EditKey;
-        screen.type_text(variant.search, &layout);
         screen.input(
             I::Edit(EditKey::Place {
                 at: 1,
@@ -622,7 +654,16 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
     let backdrop = requests
         .load_pixels(art_image(4, 480, 270, false), TextureKind::Standalone)
         .map_err(|e| format!("{:?}", e.reason))?;
+    let composition = (variant.name == "ime-composition").then(|| {
+        let mut composition = slam_ui::widgets::composition::Composition::default();
+        composition.take("ying'hua", true, true, 8);
+        (
+            slam_ui::widgets::composition::CompositionView::new(Arc::clone(&registry), theme),
+            composition,
+        )
+    });
     let mut state = State {
+        composition,
         glyphs: glyph_atlas(registry, &GlyphAtlasConfig::new(device.limits()))
             .map_err(|e| e.to_string())?,
         view: views.song_select,
@@ -755,7 +796,21 @@ impl State {
                 logo: gpu.logo.as_ref(),
             },
         );
-        let _ = &self.theme;
+        if let Some((view, composition)) = &mut self.composition {
+            let frame = slam_ui::widgets::composition::CompositionFrame {
+                composition: *composition,
+                caret: self.screen.text_caret(&self.layout, &self.theme),
+            };
+            view.push(
+                &mut self.shapes,
+                &mut self.text,
+                &mut self.glyphs,
+                &frame,
+                width,
+                height,
+                gpu.white,
+            );
+        }
         // As the game's frame: the logo over the list, the mod panel over both, a preset's
         // menu over the panel.
         let mut layers: Vec<crate::panel_layers::PanelLayer> =
@@ -981,7 +1036,39 @@ fn open_mod_panel(
     layout
 }
 
-fn sample_screen(long_titles: bool, high_stars: bool, layout: &SongSelectLayout) -> SongSelect {
+/// Sets shown in their own script with the original-language setting (ADR-0315): the index
+/// in the sample list, the romanised artist and title, and the original ones.
+const ORIGINAL: [(usize, &str, &str, &str, &str); 4] = [
+    (
+        3,
+        "Zhou Shen",
+        "Da Yu",
+        "\u{5468}\u{6df1}",
+        "\u{5927}\u{9c7c}",
+    ),
+    (
+        4,
+        "Kurousa-P feat. Hatsune Miku",
+        "Senbonzakura",
+        "\u{9ed2}\u{3046}\u{3055}P feat. \u{521d}\u{97f3}\u{30df}\u{30af}",
+        "\u{5343}\u{672c}\u{685c}",
+    ),
+    (
+        5,
+        "Yorushika",
+        "Itte.",
+        "\u{30e8}\u{30eb}\u{30b7}\u{30ab}",
+        "\u{8a00}\u{3063}\u{3066}\u{3002}",
+    ),
+    (8, "Kano", "Stella-rium", "\u{9e7f}\u{4e43}", "Stella-rium"),
+];
+
+fn sample_screen(
+    long_titles: bool,
+    high_stars: bool,
+    original: bool,
+    layout: &SongSelectLayout,
+) -> SongSelect {
     type Sample = (
         &'static str,
         &'static str,
@@ -1095,11 +1182,25 @@ fn sample_screen(long_titles: bool, high_stars: bool, layout: &SongSelectLayout)
             } else {
                 (artist.into(), title.into(), creator.into())
             };
+            // As the library publishes them: the original shown, the romanised kept for the
+            // order (ADR-0315).
+            let (artist, title, artist_romanised, title_romanised) =
+                match ORIGINAL.iter().find(|o| original && o.0 == i) {
+                    Some(&(_, artist, title, artist_unicode, title_unicode)) => (
+                        artist_unicode.to_owned(),
+                        title_unicode.to_owned(),
+                        artist.to_owned(),
+                        title.to_owned(),
+                    ),
+                    None => (artist, title, String::new(), String::new()),
+                };
             SetRow {
                 key: i as u64 + 1,
                 artist: artist.clone(),
                 title: title.clone(),
                 creator: creator.clone(),
+                artist_romanised,
+                title_romanised,
                 best_rank: rank,
                 difficulties: difficulties
                     .iter()

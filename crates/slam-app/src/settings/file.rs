@@ -374,6 +374,13 @@ fn from_table(mut table: Table) -> Loaded {
     cx.field(
         &mut general,
         "general",
+        "original_metadata",
+        &mut settings.general.original_metadata,
+        |_| Ok(()),
+    );
+    cx.field(
+        &mut general,
+        "general",
         "show_hotkey_hints",
         &mut settings.general.show_hotkey_hints,
         |_| Ok(()),

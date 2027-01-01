@@ -66,6 +66,8 @@ pub struct PlayOptions {
     pub key_overlay: Option<slam_play::key_overlay::KeyStyle>,
     /// Animates the HUD counters and the health bar.
     pub hud_animations: bool,
+    /// The HUD's title and artist in the beatmap's own script (ADR-0315).
+    pub original_metadata: bool,
     /// The cursor leaves a trail.
     pub cursor_trail: bool,
     /// Presses leave ripples under the cursor (ADR-0159).
@@ -407,6 +409,7 @@ pub(crate) fn apply_options(config: &mut LoaderConfig, options: PlayOptions, sam
     config.settings.combo_bursts = options.combo_bursts;
     config.settings.key_overlay = options.key_overlay;
     config.settings.hud_animations = options.hud_animations;
+    config.settings.original_metadata = options.original_metadata;
     config.settings.cursor_trail = options.cursor_trail;
     config.settings.cursor_ripple = options.cursor_ripple;
     config.settings.skip_style = options.skip_style;
@@ -654,6 +657,7 @@ mod tests {
             combo_bursts: true,
             key_overlay: None,
             hud_animations: true,
+            original_metadata: false,
             cursor_trail: true,
             cursor_ripple: false,
             skip_style: slam_play::skip::SkipStyle::Skin,

@@ -76,6 +76,29 @@ pub(super) struct Shell {
 }
 
 impl Shell {
+    /// Tells the input method where the caret of the field with the keys is, in window
+    /// points (ADR-0315): its candidates open at the caret. The view draws the composition
+    /// in the area's pixels, as everything else.
+    fn follow_text_area(&mut self, snapshot: &ShellSnapshot) {
+        let ppp = self.pixels_per_point.max(f32::EPSILON);
+        let [ox, oy] = self.area_origin;
+        let area = snapshot
+            .composition
+            .caret
+            .filter(|_| self.text_input.is_enabled())
+            .map(|c| {
+                let point = |px: f32| (px / ppp).round();
+                slam_input::TextArea {
+                    x: (ox + point(c.field.x)) as i16,
+                    y: (oy + point(c.field.y)) as i16,
+                    width: point(c.field.width).max(0.0) as u16,
+                    height: point(c.field.height).max(1.0) as u16,
+                    cursor: point(c.x - c.field.x).max(0.0) as u16,
+                }
+            });
+        self.text_input.set_area(area);
+    }
+
     /// Remakes the layouts when the surface size or the window's scale changed.
     pub(super) fn follow_surface(&mut self) {
         let size = self.surface.load(Ordering::Relaxed);
@@ -495,6 +518,7 @@ impl Update for Shell {
                 }
             }
         }
+        self.follow_text_area(snapshot);
         self.apply_settings(now);
         snapshot.playfield_border = self.state.live_settings().gameplay.playfield_border;
         snapshot.ui_scale = self.state.theme().ui_scale;

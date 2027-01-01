@@ -1,6 +1,6 @@
 use std::ffi::{CStr, CString};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use sdl3_sys::events::{
@@ -15,15 +15,18 @@ use sdl3_sys::events::{
     SDL_WaitEvent, SDL_WaitEventTimeout,
 };
 use sdl3_sys::hints::{
-    SDL_HINT_INVALID_PARAM_CHECKS, SDL_HINT_MOUSE_AUTO_CAPTURE, SDL_HINT_OVERRIDE,
-    SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, SDL_SetHint, SDL_SetHintWithPriority,
+    SDL_HINT_IME_IMPLEMENTED_UI, SDL_HINT_INVALID_PARAM_CHECKS, SDL_HINT_MOUSE_AUTO_CAPTURE,
+    SDL_HINT_OVERRIDE, SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, SDL_SetHint, SDL_SetHintWithPriority,
 };
 use sdl3_sys::init::{SDL_INIT_VIDEO, SDL_Init, SDL_Quit};
-use sdl3_sys::keyboard::{SDL_GetKeyboardState, SDL_StartTextInput, SDL_StopTextInput};
+use sdl3_sys::keyboard::{
+    SDL_GetKeyboardState, SDL_SetTextInputArea, SDL_StartTextInput, SDL_StopTextInput,
+};
 use sdl3_sys::mouse::{
     SDL_GetMouseState, SDL_HideCursor, SDL_SetWindowRelativeMouseMode, SDL_ShowCursor,
     SDL_WarpMouseInWindow,
 };
+use sdl3_sys::rect::SDL_Rect;
 use sdl3_sys::timer::SDL_GetTicksNS;
 use sdl3_sys::video::{
     SDL_CreateWindow, SDL_DestroyWindow, SDL_DisplayID, SDL_GetCurrentVideoDriver,
@@ -52,7 +55,8 @@ use crate::relative::{Change, MouseSettings, RelativeMouse};
 use crate::video_driver as choice;
 use crate::win_key::{WinKeyBlock, WinKeyHook, should_hook};
 use crate::{
-    EventSink, InputCounters, InputEvent, InputKind, TickMapper, convert, convert_text, windowing,
+    EventSink, InputCounters, InputEvent, InputKind, TickMapper, convert, convert_editing,
+    convert_text, windowing,
 };
 
 /// The longest the intro's surface stays over the desktop: its wait for the menu, its length
@@ -132,6 +136,10 @@ pub struct InputWindow {
     text_wanted: Arc<AtomicBool>,
     /// Whether SDL delivers it now.
     text_applied: bool,
+    /// Where the text being typed is ([`TextArea`] packed), set by any thread, and what
+    /// SDL was told last (ADR-0315).
+    text_area: Arc<AtomicU64>,
+    text_area_applied: u64,
     /// Relative mode and sensitivity, set by any thread (ADR-0069).
     mouse_settings: MouseSettings,
     /// The relative mode setting applied last.
@@ -204,10 +212,56 @@ impl CursorVisibility {
 /// locks (ADR-0065). Like [`CursorVisibility`], the window applies the wish before
 /// waiting for its next event, so a change takes effect after the next event at the
 /// latest. Off at start: SDL then sends no text and shows no on-screen keyboard or IME.
-/// The default handle belongs to no window (for tests).
+/// It also tells the input method where the text being typed is (ADR-0315), so that its
+/// list of candidates opens at the caret. The default handle belongs to no window (for
+/// tests).
 #[derive(Clone, Default)]
 pub struct TextInput {
     wanted: Arc<AtomicBool>,
+    area: Arc<AtomicU64>,
+}
+
+/// Where the text being typed is, in window points (ADR-0315): the field, and the caret's
+/// offset from its left edge. The input method puts its candidates at the caret, outside
+/// the field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextArea {
+    pub x: i16,
+    pub y: i16,
+    pub width: u16,
+    pub height: u16,
+    pub cursor: u16,
+}
+
+impl TextArea {
+    /// The area as one word, for the wish: 0 is none (a field is never 0 points tall).
+    fn pack(area: Option<TextArea>) -> u64 {
+        let Some(a) = area else {
+            return 0;
+        };
+        // 11 bits of cursor and height (up to 2047 points), 14 of width, 14 of each
+        // corner coordinate (signed): a window of 8K points fits.
+        let clip = |v: i32, bits: u32| (v.clamp(0, (1 << bits) - 1)) as u64;
+        let signed = |v: i16| (i32::from(v).clamp(-(1 << 13), (1 << 13) - 1) + (1 << 13)) as u64;
+        let height = clip(i32::from(a.height).max(1), 11);
+        signed(a.x)
+            | signed(a.y) << 14
+            | clip(i32::from(a.width), 14) << 28
+            | height << 42
+            | clip(i32::from(a.cursor), 11) << 53
+    }
+
+    fn unpack(word: u64) -> Option<TextArea> {
+        let field = |shift: u32, bits: u32| ((word >> shift) & ((1 << bits) - 1)) as i32;
+        let height = field(42, 11);
+        (height != 0).then(|| TextArea {
+            x: (field(0, 14) - (1 << 13)) as i16,
+            y: (field(14, 14) - (1 << 13)) as i16,
+            width: field(28, 14) as u16,
+            height: height as u16,
+            cursor: field(53, 11) as u16,
+        })
+    }
 }
 
 impl TextInput {
@@ -219,6 +273,16 @@ impl TextInput {
     /// The last wish.
     pub fn is_enabled(&self) -> bool {
         self.wanted.load(Ordering::Relaxed)
+    }
+
+    /// Tells where the text being typed is; `None` when no field has the keys.
+    pub fn set_area(&self, area: Option<TextArea>) {
+        self.area.store(TextArea::pack(area), Ordering::Relaxed);
+    }
+
+    /// The last area asked for (clamped to what the wish holds).
+    pub fn area(&self) -> Option<TextArea> {
+        TextArea::unpack(self.area.load(Ordering::Relaxed))
     }
 }
 
@@ -709,6 +773,8 @@ impl InputWindow {
             focused,
             text_wanted: Arc::default(),
             text_applied: false,
+            text_area: Arc::default(),
+            text_area_applied: 0,
             mouse_settings: MouseSettings::default(),
             relative_applied: false,
             relative,
@@ -1151,12 +1217,14 @@ impl InputWindow {
     pub fn text_input(&self) -> TextInput {
         TextInput {
             wanted: Arc::clone(&self.text_wanted),
+            area: Arc::clone(&self.text_area),
         }
     }
 
     /// Starts or stops SDL text input as [`TextInput`] last asked.
     fn apply_text_input(&mut self) {
         let wanted = self.text_wanted.load(Ordering::Relaxed);
+        self.apply_text_area();
         if wanted == self.text_applied {
             return;
         }
@@ -1171,6 +1239,38 @@ impl InputWindow {
         // A failure is tried again after the next event.
         if done {
             self.text_applied = wanted;
+        }
+    }
+
+    /// Tells SDL where the text being typed is, if that changed (ADR-0315): the input
+    /// method then shows its candidates at the caret rather than in a corner.
+    fn apply_text_area(&mut self) {
+        let word = self.text_area.load(Ordering::Relaxed);
+        if word == self.text_area_applied {
+            return;
+        }
+        let rect = TextArea::unpack(word).map(|a| {
+            (
+                SDL_Rect {
+                    x: i32::from(a.x),
+                    y: i32::from(a.y),
+                    w: i32::from(a.width),
+                    h: i32::from(a.height),
+                },
+                i32::from(a.cursor),
+            )
+        });
+        // SAFETY: the window is valid and this is the thread that initialised SDL; the
+        // rect outlives the call.
+        let done = unsafe {
+            match &rect {
+                Some((rect, cursor)) => SDL_SetTextInputArea(self.window, rect, *cursor),
+                None => SDL_SetTextInputArea(self.window, std::ptr::null(), 0),
+            }
+        };
+        // A failure is tried again after the next event.
+        if done {
+            self.text_area_applied = word;
         }
     }
 
@@ -1561,6 +1661,15 @@ where
         });
     }
     // SAFETY: passed on from the caller.
+    if let Some((timestamp, pieces)) = unsafe { convert_editing(event) } {
+        let time_ns = mapper.map(timestamp);
+        let mut queued = false;
+        for kind in pieces {
+            queued |= sink.push(InputEvent { time_ns, kind });
+        }
+        return queued;
+    }
+    // SAFETY: passed on from the caller.
     let Some((timestamp, chunks)) = (unsafe { convert_text(event) }) else {
         return false;
     };
@@ -1654,6 +1763,11 @@ fn init_video(driver: Option<&CStr>) -> Result<(), WindowError> {
     // pointers are valid by construction.
     // SAFETY: valid C strings; hints may be set before SDL_Init.
     unsafe { SDL_SetHint(SDL_HINT_INVALID_PARAM_CHECKS, c"1".as_ptr()) };
+    // The game shows the text an input method composes in its own field (ADR-0315): the
+    // method's composition window does not open in a corner, and SDL sends the text as
+    // editing events. The candidates stay the method's, placed at the caret.
+    // SAFETY: valid C strings; SDL reads the hint at initialisation.
+    unsafe { SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, c"composition".as_ptr()) };
     // X11 defaults to GLX, which has no context priority (ADR-0075).
     #[cfg(target_os = "linux")]
     // SAFETY: valid C strings; X11 reads the hint inside SDL_Init, so set it first.
@@ -1789,5 +1903,30 @@ mod tests {
         assert!(a.is_enabled());
         a.set_enabled(false);
         assert!(!b.is_enabled());
+    }
+}
+
+#[cfg(test)]
+mod text_area_tests {
+    use super::*;
+
+    #[test]
+    fn the_text_area_wish_keeps_the_field_and_the_caret() {
+        let input = TextInput::default();
+        assert_eq!(input.area(), None);
+        let area = TextArea {
+            x: -20,
+            y: 540,
+            width: 612,
+            height: 38,
+            cursor: 117,
+        };
+        input.set_area(Some(area));
+        assert_eq!(input.area(), Some(area));
+        // A field never has no height: it is at least a point tall.
+        input.set_area(Some(TextArea { height: 0, ..area }));
+        assert_eq!(input.area().map(|a| a.height), Some(1));
+        input.set_area(None);
+        assert_eq!(input.area(), None);
     }
 }

@@ -576,6 +576,10 @@ pub struct ShellState {
     skin_generation: u64,
     /// The `Skins` folder changed and the library thread was not asked to list it yet.
     skins_unlisted: bool,
+    /// Whether the library thread was told to show the beatmaps' own script (ADR-0315).
+    library_original: bool,
+    /// The text an input method is composing (ADR-0315), shown at the caret.
+    composition: slam_ui::widgets::composition::Composition,
     /// The thread that renames, exports and trashes skins (ADR-0210), started by the first
     /// action, and the skin whose rename field is open.
     skin_worker: Option<crate::skin_manage::SkinWorker>,
@@ -806,6 +810,8 @@ impl ShellState {
             skin_watch_of: (None, None, None),
             skin_generation: 0,
             skins_unlisted: false,
+            library_original: false,
+            composition: Default::default(),
             skin_worker: None,
             skin_rename_of: None,
             presets_due: false,
@@ -844,6 +850,20 @@ impl ShellState {
     /// loaded again by the menu and prepared again for a running play. Allocates only
     /// when the songs folder, skin or profile changes.
     fn follow_skins(&mut self) {
+        // The list follows the setting as it is edited (ADR-0315); with the library's
+        // command ring full, asked again on the next tick.
+        let original = self
+            .editing
+            .as_ref()
+            .unwrap_or(&self.settings)
+            .general
+            .original_metadata;
+        if original != self.library_original
+            && let Some(songs) = &mut self.songs
+            && songs.set_original_metadata(original)
+        {
+            self.library_original = original;
+        }
         let Some(watch) = &mut self.skin_watch else {
             return;
         };
@@ -1429,7 +1449,23 @@ impl ShellState {
             if self.editor_input(event.kind, now_ns) {
                 continue;
             }
+            // An input method's composition (ADR-0315): shown at the caret until typed. Its
+            // keys are the method's meanwhile: they do not edit, walk or close anything.
+            if let InputKind::Composition(piece) = event.kind {
+                self.composition
+                    .take(piece.text.as_str(), piece.first, piece.last, piece.cursor);
+                continue;
+            }
+            if self.composition.is_active()
+                && matches!(
+                    event.kind,
+                    InputKind::Key { down: true, .. } | InputKind::KeyRepeat { .. }
+                )
+            {
+                continue;
+            }
             if let InputKind::Text(text) = event.kind {
+                self.composition.clear();
                 // The OS sends a key's text after the key itself: a key a key row took
                 // (until it is released), or any key while one listens, is a binding,
                 // not a search (#473).

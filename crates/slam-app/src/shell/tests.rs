@@ -2849,6 +2849,60 @@ fn typing_on_the_song_select_searches_and_backspace_and_escape_edit_first() {
     assert_eq!(s.song_select().query().as_str(), "");
 }
 
+fn composing(text: &str, cursor: u16) -> Vec<InputEvent> {
+    let kind = |kind| InputEvent { time_ns: 0, kind };
+    let pieces: Vec<_> = slam_input::TextChunk::split(text).collect();
+    if pieces.is_empty() {
+        return vec![kind(InputKind::Composition(slam_input::CompositionPiece {
+            text: slam_input::TextChunk::EMPTY,
+            first: true,
+            last: true,
+            cursor: 0,
+        }))];
+    }
+    let n = pieces.len();
+    pieces
+        .into_iter()
+        .enumerate()
+        .map(|(i, text)| {
+            kind(InputKind::Composition(slam_input::CompositionPiece {
+                text,
+                first: i == 0,
+                last: i + 1 == n,
+                cursor,
+            }))
+        })
+        .collect()
+}
+
+#[test]
+fn an_input_methods_composition_shows_at_the_search_caret_and_its_keys_are_its_own() {
+    let (mut s, mut snap, _producer) = in_song_select();
+    s.tick(at(1), &[text("b")], &mut snap);
+    // Pinyin being typed (ADR-0315): shown at the search's caret, not typed yet.
+    s.tick(at(2), &composing("ce'shi'sou'suo", 14), &mut snap);
+    assert_eq!(snap.composition.composition.text(), "ce'shi'sou'suo");
+    assert_eq!(snap.composition.composition.cursor(), 14);
+    let caret = snap.composition.caret.expect("a caret");
+    let layout = s.song_layout;
+    assert_eq!(caret.field, layout.search_text);
+    assert!(caret.x >= layout.search_text.x);
+    assert_eq!(s.song_select().query().as_str(), "b");
+    // Backspace and Escape are the input method's while it composes.
+    s.tick(at(3), &[key(KEY_BACKSPACE), key(KEY_ESCAPE)], &mut snap);
+    assert_eq!(s.song_select().query().as_str(), "b");
+    assert_eq!(*s.stack().top(), AppScreen::SongSelect);
+    // The chosen words are typed, and the composition ends.
+    let mut typed = composing("", 0);
+    typed.push(text("测试搜索"));
+    s.tick(at(4), &typed, &mut snap);
+    assert_eq!(s.song_select().query().as_str(), "b测试搜索");
+    assert!(!snap.composition.composition.is_active());
+    // The keys are the screen's again.
+    s.tick(at(5), &[key(KEY_BACKSPACE)], &mut snap);
+    assert_eq!(s.song_select().query().as_str(), "b测试搜");
+}
+
 #[test]
 fn backspace_repeats_only_erase_and_the_open_panel_takes_no_text() {
     let (mut s, mut snap, _producer) = in_song_select();

@@ -153,6 +153,9 @@ pub enum Command {
     RefreshSkins,
     /// Free the old values of a change, off the update thread.
     Retire(Box<FolderChange>),
+    /// Show the artists and titles in the beatmaps' own script or romanised (ADR-0315):
+    /// the list is published again.
+    OriginalMetadata(bool),
 }
 
 /// Shows the OS folder picker starting at a folder; the callback gets the answer.
@@ -253,6 +256,13 @@ impl SongsLink {
     /// whether the command was queued. Neither blocks nor allocates.
     pub fn rescan(&mut self) -> bool {
         self.commands.push(Command::Rescan).is_ok()
+    }
+
+    /// Asks the library thread to show the artists and titles in the beatmaps' own script,
+    /// or romanised (ADR-0315). Returns whether the command was queued. Neither blocks nor
+    /// allocates.
+    pub fn set_original_metadata(&mut self, on: bool) -> bool {
+        self.commands.push(Command::OriginalMetadata(on)).is_ok()
     }
 
     /// Asks the library thread to list the `Skins` folder again (ADR-0200), not the songs.
@@ -471,40 +481,59 @@ pub fn publish(
     status: SongSelectStatus,
     scanning_text: Arc<str>,
 ) -> Published {
-    publish_with_stars(sets, &StarMap::new(), None, status, scanning_text)
+    publish_with_stars(sets, &StarMap::new(), None, false, status, scanning_text)
+}
+
+/// The shown and the romanised text of a romanised `text` with its original `unicode`:
+/// the original where `original` asks for it and the beatmap has it (ADR-0315).
+fn shown_text(text: &str, unicode: &str, original: bool) -> (String, String) {
+    if original && !unicode.trim().is_empty() && unicode != text {
+        (unicode.to_owned(), text.to_owned())
+    } else {
+        (text.to_owned(), String::new())
+    }
 }
 
 /// Builds the published form of sorted `sets` with the nomod ratings in `stars`, or those
-/// in `modded` (the selected mods' ratings) where it has them (ADR-0151).
+/// in `modded` (the selected mods' ratings) where it has them (ADR-0151). With `original`,
+/// the sets show their artist and title in the beatmap's own script (ADR-0315).
 pub fn publish_with_stars(
     sets: &[BeatmapSetEntry],
     stars: &StarMap,
     modded: Option<&StarMap>,
+    original: bool,
     status: SongSelectStatus,
     scanning_text: Arc<str>,
 ) -> Published {
     let list = SongList {
         sets: sets
             .iter()
-            .map(|set| SetRow {
-                key: set_key(&set.dir),
-                artist: set.artist.clone(),
-                title: set.title.clone(),
-                creator: set.creator.clone(),
-                // The best local rank of the set: the scores are read per difficulty on the
-                // library thread, so the set's best is not known here yet (ADR-0210).
-                best_rank: [0; 2],
-                difficulties: set
-                    .difficulties
-                    .iter()
-                    .map(|d| {
-                        let rating = match modded {
-                            Some(modded) => modded.get(&d.path).or_else(|| stars.get(&d.path)),
-                            None => stars.get(&d.path),
-                        };
-                        difficulty_row(d, rating.copied(), stars.get(&d.path).copied())
-                    })
-                    .collect(),
+            .map(|set| {
+                let (artist, artist_romanised) =
+                    shown_text(&set.artist, &set.artist_unicode, original);
+                let (title, title_romanised) = shown_text(&set.title, &set.title_unicode, original);
+                SetRow {
+                    key: set_key(&set.dir),
+                    artist,
+                    title,
+                    creator: set.creator.clone(),
+                    artist_romanised,
+                    title_romanised,
+                    // The best local rank of the set: the scores are read per difficulty on the
+                    // library thread, so the set's best is not known here yet (ADR-0210).
+                    best_rank: [0; 2],
+                    difficulties: set
+                        .difficulties
+                        .iter()
+                        .map(|d| {
+                            let rating = match modded {
+                                Some(modded) => modded.get(&d.path).or_else(|| stars.get(&d.path)),
+                                None => stars.get(&d.path),
+                            };
+                            difficulty_row(d, rating.copied(), stars.get(&d.path).copied())
+                        })
+                        .collect(),
+                }
             })
             .collect(),
     };
@@ -565,6 +594,8 @@ struct Library {
     /// answers, or until [`PICK_STALE`] passes in case it never does.
     picking: Option<Instant>,
     dirty: bool,
+    /// The sets show their artist and title in the beatmaps' own script (ADR-0315).
+    original_metadata: bool,
     /// The star ratings that arrived, by file; the sets are sorted by them when published.
     star_map: StarMap,
     /// The ratings with the selected mods that arrived, by file (ADR-0151).
@@ -601,6 +632,7 @@ impl Library {
             picks: channel(),
             picking: None,
             dirty: true,
+            original_metadata: false,
             star_map: StarMap::new(),
             mod_map: StarMap::new(),
             mods_key: RatingMods::NONE.key(),
@@ -922,6 +954,12 @@ fn run(
                 Command::Rescan => library.rescan(),
                 Command::RefreshSkins => library.refresh_skins(),
                 Command::Retire(old) => drop(old),
+                Command::OriginalMetadata(on) => {
+                    if library.original_metadata != on {
+                        library.original_metadata = on;
+                        library.dirty = true;
+                    }
+                }
             }
         }
         while let Ok(old) = ends.old_views.pop() {
@@ -985,6 +1023,7 @@ fn run(
                 &library.sets,
                 &library.star_map,
                 library.shown_mods(),
+                library.original_metadata,
                 library.status,
                 text,
             );
@@ -1076,6 +1115,50 @@ mod tests {
         );
         assert_eq!(published.files[1][0].approach_rate, 5.0);
         assert_eq!(published.status, SongSelectStatus::Ready);
+    }
+
+    #[test]
+    fn original_metadata_shows_the_beatmaps_own_script_and_keeps_the_romanised_for_sorting() {
+        let mut entry = set("a", &["Hard"]);
+        entry.title = "Senbonzakura".to_owned();
+        entry.title_unicode = "\u{5343}\u{672c}\u{685c}".to_owned();
+        entry.artist = "Kurousa-P".to_owned();
+        // No original artist: the romanised one is shown either way.
+        entry.artist_unicode = String::new();
+        let sets = [entry];
+        let romanised = publish_with_stars(
+            &sets,
+            &StarMap::new(),
+            None,
+            false,
+            SongSelectStatus::Ready,
+            Arc::from(""),
+        );
+        let row = &romanised.list.sets[0];
+        assert_eq!(
+            (row.title.as_str(), row.artist.as_str()),
+            ("Senbonzakura", "Kurousa-P")
+        );
+        assert_eq!(
+            (row.sort_title(), row.sort_artist()),
+            ("Senbonzakura", "Kurousa-P")
+        );
+        let original = publish_with_stars(
+            &sets,
+            &StarMap::new(),
+            None,
+            true,
+            SongSelectStatus::Ready,
+            Arc::from(""),
+        );
+        let row = &original.list.sets[0];
+        assert_eq!(row.title, "\u{5343}\u{672c}\u{685c}");
+        assert_eq!(row.artist, "Kurousa-P");
+        // Sorted and grouped by the romanised title, like lazer.
+        assert_eq!(
+            (row.sort_title(), row.sort_artist()),
+            ("Senbonzakura", "Kurousa-P")
+        );
     }
 
     #[test]
@@ -1639,6 +1722,7 @@ mod tests {
             &library.sets,
             &library.star_map,
             None,
+            false,
             SongSelectStatus::Ready,
             Arc::from(""),
         );
@@ -1665,6 +1749,7 @@ mod tests {
             &library.sets,
             &library.star_map,
             library.shown_mods(),
+            false,
             SongSelectStatus::Ready,
             Arc::from(""),
         );

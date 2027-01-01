@@ -42,12 +42,12 @@ pub use clock::{
     MAX_BRACKET_NS, MAX_REJECTIONS, RECALIBRATE_INTERVAL_NS, RETRY_SPACING_NS, TickMapper,
     sdl_ticks_ns,
 };
-pub use convert::{convert, convert_text};
+pub use convert::{convert, convert_editing, convert_text};
 pub use counters::InputCounters;
 pub use dialog::{FolderCallback, FolderDialog, FolderPick};
 pub use displays::{Display, Displays, DisplaysCallback};
 pub use drop::DropCallback;
-pub use event::{InputEvent, InputKind, MouseButton, TextChunk};
+pub use event::{CompositionPiece, InputEvent, InputKind, MouseButton, TextChunk};
 pub use gl::{ContextPriority, GlContext, PriorityOutcome, PriorityRequest};
 pub use message_box::show_error_box;
 pub use mode::{
@@ -62,6 +62,6 @@ pub use ring::{BUTTON_RESERVE, EventSink, EventSource, Notify, event_ring};
 pub use video_driver::{VIDEO_DRIVER_ENV, VideoDriver, preferred_video_driver, set_video_driver};
 pub use win_key::WinKeyBlock;
 pub use window::{
-    CloseRequest, CursorVisibility, FreeSizeHandle, InputWindow, QuitHandle, RaiseHandle,
+    CloseRequest, CursorVisibility, FreeSizeHandle, InputWindow, QuitHandle, RaiseHandle, TextArea,
     TextInput, WindowError, dispatch,
 };

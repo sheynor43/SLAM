@@ -707,10 +707,26 @@ fn a_saved_device_the_backend_does_not_list_stays_offered_as_unavailable() {
 }
 
 #[test]
+fn the_original_metadata_row_follows_the_language_and_toggles_the_setting() {
+    let (rows, mut s) = rows();
+    assert_eq!(Row::OriginalMetadata.section(), Row::Language.section());
+    assert_eq!(Row::OriginalMetadata.group(), Row::Language.group());
+    // Off by default, as lazer's "Prefer metadata in original language" (ADR-0315).
+    assert!(!s.general.original_metadata);
+    rows.apply(&mut s, index(Row::OriginalMetadata), RowValue::Toggle(true));
+    assert!(s.general.original_metadata);
+    assert_eq!(
+        Row::OriginalMetadata.hint_key(),
+        Some("settings-general-original-metadata-hint")
+    );
+}
+
+#[test]
 fn the_language_row_lists_languages_by_their_own_names_and_sets_the_tag() {
     let (rows, mut s) = rows();
     assert_eq!(Row::Language.section(), section::LAYOUT);
-    assert_eq!(Row::ALL[index(Row::Language) + 1], Row::ScreenMode);
+    assert_eq!(Row::ALL[index(Row::Language) + 1], Row::OriginalMetadata);
+    assert_eq!(Row::ALL[index(Row::Language) + 2], Row::ScreenMode);
     // No language in the file is English.
     assert_eq!(dropdown(&opened(&rows, &s), Row::Language), (2, 0));
     rows.apply(&mut s, index(Row::Language), RowValue::Choice(1));

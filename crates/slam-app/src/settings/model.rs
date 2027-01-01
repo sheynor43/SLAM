@@ -120,6 +120,10 @@ pub struct General {
     /// Tag of a built-in interface language; `None` is English. Applied at start.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// Song titles and artists in the beatmap's own script (`TitleUnicode`,
+    /// `ArtistUnicode`) instead of the romanised ones, where the beatmap has them; lazer's
+    /// "Prefer metadata in original language" (ADR-0315). Applies live.
+    pub original_metadata: bool,
     /// Whether the startup intro plays (ADR-0256); off, the menu comes out of black. Read
     /// at start.
     pub intro: bool,
@@ -290,6 +294,7 @@ impl Default for General {
     fn default() -> Self {
         General {
             language: None,
+            original_metadata: false,
             intro: true,
             intro_voice: true,
             effects: true,
