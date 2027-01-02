@@ -175,11 +175,9 @@ pub struct LoaderLayout {
     /// The back button at the bottom left.
     back: Rect,
     /// Stable's interface ([`PlayerLoader::stable`]): the bar along the bottom with its line
-    /// on top, where its heading is, and how tall its top is and all of it, pixels, line
-    /// included.
+    /// on top, and how tall its top is and all of it, pixels, line included.
     stable: bool,
     bar: Rect,
-    heading: Rect,
     peek: f32,
     open: f32,
 }
@@ -358,16 +356,16 @@ impl LoaderLayout {
             back,
             stable: false,
             bar: Rect::default(),
-            heading: Rect::default(),
             peek: 0.0,
             open: 0.0,
         }
     }
 
     /// The layout of the screen in stable's interface ([`PlayerLoader::stable`]) with its
-    /// bar at `level`: 0 out of sight below the window, 1 showing its top, 2 open. Sliders
-    /// stand in a column at the left of the bar, the other rows in one at its right, as the
-    /// background dim and the toggles do in stable's visual settings.
+    /// bar at `level`: 0 out of sight below the window, 1 showing its top, 2 open. As stable's
+    /// visual settings, measured on stable ([`crate::theme::StableLoader`]): sliders in a
+    /// column at the left under their names, the other rows as dots with their names in
+    /// columns of three at the right, under «Options».
     pub fn stable(
         width: f32,
         height: f32,
@@ -376,60 +374,50 @@ impl LoaderLayout {
         level: f32,
     ) -> LoaderLayout {
         let scale = theme.scale(height);
-        let line = theme.loader_stable_line * scale;
-        let peek = theme.loader_stable_peek * scale;
-        let margin = theme.loader_margin * scale;
-        let column_width = theme.loader_column_width * scale;
-        let left = 2.0 * margin;
-        let right = left + column_width + 2.0 * margin;
-        let mut slots = [Rect::default(); MAX_QUICK_ROWS];
-        let mut stacked = [false; MAX_QUICK_ROWS];
-        // Where each row stands under the bar's top, before the bar is placed.
-        let (mut below_left, mut below_right) = (0.0_f32, 0.0_f32);
-        for (i, row) in rows.iter().take(MAX_QUICK_ROWS).enumerate() {
-            let slider = matches!(row.widget, RowWidget::Slider(_));
-            stacked[i] = slider;
-            let (x, below) = if slider {
-                (left, &mut below_left)
-            } else {
-                (right, &mut below_right)
-            };
-            let tall = if slider {
-                theme.loader_slider_row
-            } else {
-                theme.loader_toggle_row
-            } * scale;
-            slots[i] = Rect {
-                x,
-                y: *below,
-                width: column_width,
-                height: tall,
-            };
-            *below += tall;
-        }
-        let open = line + peek + below_left.max(below_right) + margin;
-        let top_part = line + peek;
+        let m = theme.loader_stable;
+        // Stable's pixels at 1080 lines, with the interface scale.
+        let k = height / 1080.0 * theme.ui_scale;
+        let top_part = m.peek * k;
+        let open = m.open * k;
         let level = level.clamp(0.0, 2.0);
         let shown = if level <= 1.0 {
             level * top_part
         } else {
             top_part + (level - 1.0) * (open - top_part)
         };
+        let top = height - shown;
         let bar = Rect {
             x: 0.0,
-            y: height - shown,
+            y: top,
             width,
             height: open,
         };
-        for (slot, _) in slots.iter_mut().zip(rows.iter().take(MAX_QUICK_ROWS)) {
-            slot.y += bar.y + top_part;
+        let mut slots = [Rect::default(); MAX_QUICK_ROWS];
+        let mut stacked = [false; MAX_QUICK_ROWS];
+        let (mut sliders, mut toggles) = (0_usize, 0_usize);
+        for (i, row) in rows.iter().take(MAX_QUICK_ROWS).enumerate() {
+            if matches!(row.widget, RowWidget::Slider(_)) {
+                stacked[i] = true;
+                let y = top + (m.caption_top + sliders as f32 * m.slider_pitch) * k;
+                slots[i] = Rect {
+                    x: m.slider_x * k,
+                    y,
+                    width: m.slider_width * k,
+                    height: (m.slider_y - m.caption_top + m.knob) * k,
+                };
+                sliders += 1;
+            } else {
+                let column = (toggles / 3) as f32;
+                let middle = top + (m.toggle_first + (toggles % 3) as f32 * m.toggle_pitch) * k;
+                slots[i] = Rect {
+                    x: (m.toggles_x + column * m.toggles_column) * k,
+                    y: middle - m.toggle_pitch * k / 2.0,
+                    width: (m.toggles_column - m.toggle_pitch) * k,
+                    height: m.toggle_pitch * k,
+                };
+                toggles += 1;
+            }
         }
-        let heading = Rect {
-            x: left,
-            y: bar.y + line,
-            width: column_width,
-            height: peek,
-        };
         let column = Rect {
             height: shown,
             ..bar
@@ -453,9 +441,42 @@ impl LoaderLayout {
             back: Rect::default(),
             stable: true,
             bar,
-            heading,
             peek: top_part,
             open,
+        }
+    }
+
+    /// Stable's pixels at 1080 lines in this window, with the interface scale.
+    fn stable_unit(&self) -> f32 {
+        self.window[1] / 1080.0 * self.theme.ui_scale
+    }
+
+    /// The slider of row `i` of stable's bar: its line across the slot under the name, the
+    /// ring travelling its whole length.
+    pub fn stable_slider(&self, i: usize) -> crate::widgets::SliderLayout {
+        let m = self.theme.loader_stable;
+        let k = self.stable_unit();
+        let slot = self.slots.get(i).copied().unwrap_or_default();
+        let y = self.bar.y + m.slider_y * k;
+        let line = m.slider_line * k;
+        let reach = m.knob * k;
+        crate::widgets::SliderLayout {
+            bounds: slot,
+            track: Rect {
+                x: slot.x,
+                y: y - line / 2.0,
+                width: slot.width,
+                height: line,
+            },
+            hit: Rect {
+                x: slot.x - reach / 2.0,
+                y: y - reach,
+                width: slot.width + reach,
+                height: 2.0 * reach,
+            },
+            value: Rect::default(),
+            value_pad: 0.0,
+            scale: self.scale,
         }
     }
 
@@ -1016,6 +1037,9 @@ impl PlayerLoader {
             let Some(row) = &self.rows[i] else {
                 return false;
             };
+            if layout.stable {
+                return layout.slots[i].contains(x, y);
+            }
             let g = row.group.index();
             let plate = layout.groups[g];
             !layout.collapsed[g] && y < plate.y + plate.height && layout.slots[i].contains(x, y)
@@ -1040,7 +1064,40 @@ impl PlayerLoader {
         input: SettingsInput,
         layout: &LoaderLayout,
     ) -> Option<LoaderEvent> {
+        let now_ns = self.now_ns;
         let row = self.rows.get_mut(i)?.as_mut()?;
+        if layout.stable {
+            // Stable's bar: the slider's line runs the slot's width; a press anywhere on a
+            // toggle's row, its dot or its name, turns it.
+            let slide = Theme::ns(layout.theme.control_slide_ms);
+            let value = match &mut row.widget {
+                RowWidget::Slider(slider) => crate::settings_screen::route_slider(
+                    slider,
+                    input,
+                    &layout.stable_slider(i),
+                    now_ns,
+                    slide,
+                )?,
+                RowWidget::Toggle(toggle) => {
+                    let turn = match input {
+                        SettingsInput::Activate => true,
+                        SettingsInput::PointerPress { x, y } => layout.slots[i].contains(x, y),
+                        _ => false,
+                    };
+                    if !turn {
+                        return None;
+                    }
+                    let on = !toggle.value();
+                    toggle.set(on);
+                    RowValue::Toggle(on)
+                }
+                widget => route_value(widget, input, &layout.row(i), 0)?,
+            };
+            return Some(LoaderEvent::Changed {
+                row: usize::from(row.row),
+                value,
+            });
+        }
         let value = route_value(&mut row.widget, input, &layout.row(i), 0)?;
         Some(LoaderEvent::Changed {
             row: usize::from(row.row),
@@ -1365,6 +1422,10 @@ pub struct LoaderLabels {
     /// The name of the beatmap offset's slider, and its unit.
     pub beatmap_offset: String,
     pub offset_unit: String,
+    /// Stable's bar (ADR-0319): its heading's two words and its toggles' caption.
+    pub stable_visual: String,
+    pub stable_settings: String,
+    pub stable_options: String,
 }
 
 /// The offset card's texts about the last play of this beatmap, made by the application.
@@ -1414,6 +1475,13 @@ pub struct PlayerLoaderView {
     offset_button: Line,
     offset_matched: Line,
     offset_note: Line,
+    /// Stable's bar: its heading's two words, its toggles' caption, the rows' names at its
+    /// sizes, and the scale they were laid out for.
+    stable_visual: Line,
+    stable_settings: Line,
+    stable_options: Line,
+    stable_labels: [Line; MAX_QUICK_ROWS],
+    stable_scale: f32,
 }
 
 impl PlayerLoaderView {
@@ -1457,6 +1525,11 @@ impl PlayerLoaderView {
             offset_button: Line::new(""),
             offset_matched: Line::new(""),
             offset_note: Line::new(""),
+            stable_visual: Line::new(&labels.stable_visual),
+            stable_settings: Line::new(&labels.stable_settings),
+            stable_options: Line::new(&labels.stable_options),
+            stable_labels: std::array::from_fn(|_| Line::new("")),
+            stable_scale: 0.0,
         }
     }
 
@@ -1719,41 +1792,106 @@ impl PlayerLoaderView {
         if bar.y >= layout.window[1] {
             return;
         }
+        let m = theme.loader_stable;
+        let k = layout.stable_unit();
+        self.lay_out_stable(rows, frame, k);
         let first = (shapes.len(), text.len());
-        let line = theme.loader_stable_line * scale;
+        let at = |x: f32, y: f32| [x * k, bar.y + y * k];
+        crate::widgets::fill(shapes, white, &bar, theme.loader_stable_fill);
         crate::widgets::fill(
             shapes,
             white,
             &Rect {
-                height: line,
+                height: m.line * k,
                 ..bar
             },
-            theme.primary,
+            m.line_colour,
         );
-        crate::widgets::fill(
-            shapes,
-            white,
-            &Rect {
-                y: bar.y + line,
-                height: bar.height - line,
-                ..bar
-            },
-            theme.loader_stable_fill,
-        );
-        push_left(
+        let [x, y] = at(m.visual_at[0], m.visual_at[1]);
+        push_at(
             text,
-            &self.groups[QuickGroup::Visual.index()],
-            &layout.heading,
-            0.0,
-            theme.primary_light,
+            &self.stable_visual,
+            [x, y],
+            m.heading_colour,
             glyphs,
             &theme,
         );
-        for r in 0..frame.count {
-            let row = frame.rows[r];
-            self.push_quick_row(
-                shapes, text, glyphs, rows, layout, r, &row, 1.0, now_ns, white,
+        let [x, y] = at(m.settings_at[0], m.settings_at[1]);
+        push_at(
+            text,
+            &self.stable_settings,
+            [x, y],
+            Color::WHITE,
+            glyphs,
+            &theme,
+        );
+        let toggles = frame.rows[..frame.count]
+            .iter()
+            .any(|r| !matches!(r.widget, RowWidget::Slider(_)));
+        if toggles {
+            let [x, y] = at(m.toggles_x, m.caption_top);
+            push_at(
+                text,
+                &self.stable_options,
+                [x, y],
+                Color::WHITE,
+                glyphs,
+                &theme,
             );
+        }
+        for r in 0..frame.count {
+            let slot = layout.slots[r];
+            match &frame.rows[r].widget {
+                RowWidget::Slider(slider) => {
+                    push_at(
+                        text,
+                        &self.stable_labels[r],
+                        [slot.x, slot.y],
+                        Color::WHITE,
+                        glyphs,
+                        &theme,
+                    );
+                    let track = layout.stable_slider(r).track;
+                    crate::widgets::fill(shapes, white, &track, m.accent);
+                    let side = m.knob * k;
+                    let centre = [
+                        track.x + track.width * slider.fraction(),
+                        track.y + track.height / 2.0,
+                    ];
+                    push_ring(
+                        shapes,
+                        white,
+                        centre,
+                        side,
+                        m.slider_line * k,
+                        m.accent,
+                        true,
+                    );
+                }
+                widget => {
+                    let on = matches!(widget, RowWidget::Toggle(t) if t.value());
+                    let middle = slot.y + slot.height / 2.0;
+                    let x = slot.x;
+                    push_ring(
+                        shapes,
+                        white,
+                        [x + m.dot_x * k, middle],
+                        m.dot * k,
+                        m.slider_line * k,
+                        m.accent,
+                        !on,
+                    );
+                    let line = &self.stable_labels[r];
+                    push_at(
+                        text,
+                        line,
+                        [x + m.label_x * k, middle - line.layout.height() / 2.0],
+                        Color::WHITE,
+                        glyphs,
+                        &theme,
+                    );
+                }
+            }
         }
         // Whatever of the bar is below the window is not drawn.
         let bottom = layout.window[1];
@@ -1762,6 +1900,48 @@ impl PlayerLoaderView {
         let alpha = opacity.clamp(0.0, 1.0);
         shapes.transform_from(first.0, &Affine::IDENTITY, [1.0, 1.0, 1.0, alpha]);
         text.transform_from(first.1, &Affine::IDENTITY, [1.0, 1.0, 1.0, alpha]);
+    }
+
+    /// Lays out stable's bar's texts at `k` stable pixels a pixel, when the scale or a row's
+    /// name changed. Allocates then.
+    fn lay_out_stable(&mut self, rows: &SettingsView, frame: &LoaderFrame, k: f32) {
+        let theme = self.theme;
+        let m = theme.loader_stable;
+        let ts = &mut self.type_setter;
+        if self.stable_scale != k {
+            ts.lay_out_face(
+                &mut self.stable_visual,
+                theme.heading_face(m.visual_size * k),
+            );
+            ts.lay_out_face(
+                &mut self.stable_settings,
+                theme.heading_face(m.settings_size * k),
+            );
+            ts.lay_out_face(
+                &mut self.stable_options,
+                theme.heading_face(m.caption_size * k),
+            );
+        }
+        for r in 0..frame.count {
+            let row = frame.rows[r];
+            let name = rows
+                .shown_label(usize::from(row.row))
+                .map_or("", |(t, _)| t);
+            let line = &mut self.stable_labels[r];
+            if line.text != name || self.stable_scale != k {
+                line.text.clear();
+                line.text.push_str(name);
+                // The slider's name is a caption over it, as «Options»; the toggles' names
+                // are plain.
+                let face = if matches!(row.widget, RowWidget::Slider(_)) {
+                    theme.heading_face(m.caption_size * k)
+                } else {
+                    theme.regular_face(m.label_size * k)
+                };
+                ts.lay_out_face(line, face);
+            }
+        }
+        self.stable_scale = k;
     }
 
     /// The card under the logo: title, artist, stars and difficulty, the CS/AR/OD/HP
@@ -2367,6 +2547,47 @@ impl PlayerLoaderView {
 
 /// The soft shadow under a plate drawn with [`Look::Round`], as the rest of the
 /// interface casts (ADR-0210).
+/// `line` with its top left corner at `at`.
+fn push_at(
+    text: &mut SpriteBatch,
+    line: &Line,
+    at: [f32; 2],
+    colour: Color,
+    glyphs: &mut GlyphCache,
+    theme: &Theme,
+) {
+    let rect = Rect {
+        x: at[0],
+        y: at[1],
+        width: line.layout.width(),
+        height: line.layout.height(),
+    };
+    push_left(text, line, &rect, 0.0, colour, glyphs, theme);
+}
+
+/// A circle `side` across about `centre`: a ring `stroke` wide when `hollow`, a dot otherwise.
+fn push_ring(
+    shapes: &mut ShapeBatch,
+    white: AtlasRegion,
+    centre: [f32; 2],
+    side: f32,
+    stroke: f32,
+    colour: Color,
+    hollow: bool,
+) {
+    shapes.push_shape(&slam_render::shape::Shape {
+        radius: side / 2.0,
+        outline: if hollow { stroke.max(1.0) } else { 0.0 },
+        ..slam_render::shape::Shape::new(
+            white.texture,
+            white.uv,
+            [centre[0] - side / 2.0, centre[1] - side / 2.0],
+            [side, side],
+            colour,
+        )
+    });
+}
+
 /// The size of the stable interface's loading ring, as a part of its own, `elapsed_ns` after
 /// it starts to show: it pops in from half its size past it and back, as g0v0's spinner.
 // Ported from g0v0 12930cb: osu.Game/Screens/Play/LegacyPlayerLoaderOverlay.cs (BeginLoading)

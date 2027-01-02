@@ -579,8 +579,16 @@ fn stables_bar_rises_open_and_holds_a_moment_then_shows_only_its_top() {
     assert!(start.bar().y >= 1080.0 - 1e-3, "{:?}", start.bar());
     let open = stable_at(&mut s, 450 * MS, &theme);
     assert!((open.bar().y + open.bar().height - 1080.0).abs() < 1e-3);
-    // Sliders at the left, the other rows at the right, all on the bar.
+    // Sliders at the left, the other rows at the right, all on the bar, where stable has
+    // them at 1080 lines.
     assert!(open.slots[0].x < open.slots[1].x);
+    let m = theme.loader_stable;
+    assert!((open.slots[1].x - m.toggles_x * theme.ui_scale).abs() < 1e-3);
+    let track = open.stable_slider(0).track;
+    assert!((track.x - m.slider_x * theme.ui_scale).abs() < 1e-3);
+    assert!(
+        (track.y + track.height / 2.0 - (open.bar().y + m.slider_y * theme.ui_scale)).abs() < 1e-3
+    );
     for i in 0..3 {
         assert!(
             open.bar()
@@ -590,7 +598,7 @@ fn stables_bar_rises_open_and_holds_a_moment_then_shows_only_its_top() {
     // After the hold, with the pointer away, it falls back to its top.
     let _ = stable_at(&mut s, 600 * MS, &theme);
     let shut = stable_at(&mut s, 1400 * MS, &theme);
-    let top = (theme.loader_stable_line + theme.loader_stable_peek) * theme.scale(1080.0);
+    let top = theme.loader_stable.peek * theme.ui_scale;
     assert!(
         (shut.bar().y - (1080.0 - top)).abs() < 1e-2,
         "{:?}",
@@ -651,4 +659,21 @@ fn stables_bar_goes_out_of_sight_going_to_play() {
     s.leave(700 * MS);
     let l = stable_at(&mut s, 700 * MS + 500 * MS, &theme);
     assert!(l.bar().y >= 1080.0 - 1e-3, "{:?}", l.bar());
+}
+
+#[test]
+fn a_press_anywhere_on_a_stable_toggles_row_turns_it() {
+    let theme = Theme::default();
+    let mut s = stable();
+    let l = stable_at(&mut s, 450 * MS, &theme);
+    // Well right of the dot, on the name.
+    let slot = l.slots[1];
+    let event = s.press(slot.x + slot.width * 0.6, slot.y + slot.height / 2.0, &l);
+    assert_eq!(
+        event,
+        Some(LoaderEvent::Changed {
+            row: 41,
+            value: RowValue::Toggle(false)
+        })
+    );
 }

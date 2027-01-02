@@ -1437,6 +1437,10 @@ player-loader-group-audio = Audio
 player-loader-group-input = Input
 player-loader-group-offset = Offset
 player-loader-beatmap-offset = This beatmap
+# Stable's bar before play keeps stable's English heading (ADR-0319).
+player-loader-stable-visual = Visual
+player-loader-stable-settings = Settings
+player-loader-stable-options = Options
 player-loader-offset-match = Match the last play: { $ms } ms
 player-loader-offset-matched = Matched
 player-loader-offset-early = Usually { $ms } ms early

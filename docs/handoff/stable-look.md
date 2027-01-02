@@ -74,12 +74,20 @@ against stable itself), resources (never).
   `crates/slam-ui/src/player_loader/tests.rs` (`stables_*`). The background stays sharp under it
   (`crates/slam-app/src/shell/view.rs`, `frame.stable`).
 - g0v0's MIT licence in `THIRD_PARTY_NOTICES`.
+- The stable bar matched to the user's recording of stable at 1920x1080: blue line, «Visual» /
+  «Settings» heading, captions, thin pink slider with a ring, pink dots for toggles (a press
+  anywhere on the row turns it). Measurements in `StableLoader::MEASURED` (`theme.rs`), pixels at
+  1080 lines. Reference frame and the side-by-side comparison are in the project files
+  (`slam-mockups/stable-look/`), not in the repository.
 
 ## Next
 
 - Build the game and take screenshots of the stable screen before play (`just run`, or the
   screenshot tool in `crates/slam-app/src/screenshot/loader.rs`: add a stable variant there).
-- The user is recording osu!stable's gameplay and UI at 1920x1080: extract frames
+- Recordings received (2027-01-02): startup and intro, main menu, the options panel scrolled
+  through, song select (leaderboard, carousel, group/sort lists, beatmap options, collections),
+  mods window, the screen before play, gameplay HUD and the pause menu. Still missing: results,
+  fail menu, break, skip button. Extract frames
   (`ffmpeg -i rec.mp4 -vf fps=10 frames/%05d.png`) and match each stable screen to them, writing
   new elements and taking sizes, fonts and spacing from the frames (measurements of stable
   itself, allowed by ADR-0250).

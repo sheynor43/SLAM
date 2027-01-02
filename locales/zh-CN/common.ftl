@@ -1404,6 +1404,10 @@ player-loader-group-audio = 音频
 player-loader-group-input = 输入
 player-loader-group-offset = 偏移量
 player-loader-beatmap-offset = 当前谱面
+# Stable's bar before play keeps stable's English heading (ADR-0319).
+player-loader-stable-visual = Visual
+player-loader-stable-settings = Settings
+player-loader-stable-options = 选项
 player-loader-offset-match = 按上次游玩调整：{ $ms } ms
 player-loader-offset-matched = 已匹配
 player-loader-offset-early = 通常提前 { $ms } ms

@@ -376,6 +376,82 @@ impl Palette {
 }
 
 /// The colour `0xRRGGBB`.
+/// The bar of the stable interface's screen before play (ADR-0319), as measured on osu!stable
+/// recorded at 1920x1080: lengths are pixels at 1080 lines, from the bar's top (its line's
+/// top) or the window's left, and grow with the window's height and the interface scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StableLoader {
+    /// The line along the top, how tall the bar shows folded (line included) and open.
+    pub line: f32,
+    pub peek: f32,
+    pub open: f32,
+    pub line_colour: Color,
+    /// The heading's two words: «Visual» in `heading_colour`, «Settings» in white, each with
+    /// its top left corner and its text size.
+    pub heading_colour: Color,
+    pub visual_at: [f32; 2],
+    pub visual_size: f32,
+    pub settings_at: [f32; 2],
+    pub settings_size: f32,
+    /// The columns' captions: the slider's name and «Options», their top and size.
+    pub caption_top: f32,
+    pub caption_size: f32,
+    /// The sliders: their left end, length, the line's height below the bar's top and how
+    /// thick it is, the ring's size, and how far a next slider is below.
+    pub slider_x: f32,
+    pub slider_width: f32,
+    pub slider_y: f32,
+    pub slider_line: f32,
+    pub knob: f32,
+    pub slider_pitch: f32,
+    /// The toggles: their column's left edge (and its caption's), how far a next column is,
+    /// the first row's middle and how far apart rows are, three to a column; the dot's size
+    /// and middle from the column's edge, and where the name starts, with its size.
+    pub toggles_x: f32,
+    pub toggles_column: f32,
+    pub toggle_first: f32,
+    pub toggle_pitch: f32,
+    pub dot: f32,
+    pub dot_x: f32,
+    pub label_x: f32,
+    pub label_size: f32,
+    /// The ring of a slider and the dot of a toggle that is on; a toggle that is off is the
+    /// ring alone.
+    pub accent: Color,
+}
+
+impl StableLoader {
+    /// As measured on stable.
+    pub const MEASURED: StableLoader = StableLoader {
+        line: 6.0,
+        peek: 60.0,
+        open: 338.0,
+        line_colour: hex(0x004e9b),
+        heading_colour: hex(0xb2d6dd),
+        visual_at: [8.0, 12.0],
+        visual_size: 46.0,
+        settings_at: [117.0, 44.0],
+        settings_size: 40.5,
+        caption_top: 110.0,
+        caption_size: 20.0,
+        slider_x: 45.0,
+        slider_width: 450.0,
+        slider_y: 154.0,
+        slider_line: 2.0,
+        knob: 20.0,
+        slider_pitch: 70.0,
+        toggles_x: 588.0,
+        toggles_column: 600.0,
+        toggle_first: 171.0,
+        toggle_pitch: 45.0,
+        dot: 16.0,
+        dot_x: 15.0,
+        label_x: 37.0,
+        label_size: 23.0,
+        accent: hex(0xe6788f),
+    };
+}
+
 const fn hex(v: u32) -> Color {
     Color {
         r: (v >> 16 & 255) as f32 / 255.0,
@@ -2082,17 +2158,15 @@ pub struct Theme {
     pub loader_offset_line: f32,
     pub loader_scroll_step: f32,
     /// The screen before play in stable's interface (ADR-0319, after g0v0's
-    /// `LegacyPlayerLoaderOverlay`): a bar along the bottom under a `loader_stable_line`
-    /// line of the scheme's main colour, on `loader_stable_fill`. It rises over
-    /// `loader_stable_in_ms` and stays open `loader_stable_hold_ms`; then it shows only its
-    /// top `loader_stable_peek` until the pointer, moved `loader_stable_move` since the screen
-    /// came, goes down to it: it opens over `loader_stable_in_ms` and falls back, bouncing,
-    /// over `loader_stable_out_ms`. A loading ring `loader_stable_spinner` across turns in the
-    /// middle once per `loader_stable_spinner_turn_ms`, shown only when the play takes longer
-    /// than `loader_stable_spinner_delay_ms`, fading in over `loader_stable_spinner_fade_ms`.
-    /// Points.
-    pub loader_stable_line: f32,
-    pub loader_stable_peek: f32,
+    /// `LegacyPlayerLoaderOverlay`): a bar along the bottom laid out as `loader_stable`, on
+    /// `loader_stable_fill`. It rises over `loader_stable_in_ms` and stays open
+    /// `loader_stable_hold_ms`; then it shows only its top until the pointer, moved
+    /// `loader_stable_move` points since the screen came, goes down to it: it opens over
+    /// `loader_stable_in_ms` and falls back, bouncing, over `loader_stable_out_ms`. A loading
+    /// ring `loader_stable_spinner` points across turns in the middle once per
+    /// `loader_stable_spinner_turn_ms`, shown only when the play takes longer than
+    /// `loader_stable_spinner_delay_ms`, fading in over `loader_stable_spinner_fade_ms`.
+    pub loader_stable: StableLoader,
     pub loader_stable_fill: Color,
     pub loader_stable_in_ms: f32,
     pub loader_stable_out_ms: f32,
@@ -2954,10 +3028,9 @@ impl Theme {
             loader_offset_button: 26.0,
             loader_offset_line: 17.0,
             loader_scroll_step: 48.0,
-            loader_stable_line: 3.0,
-            loader_stable_peek: 46.0,
+            loader_stable: StableLoader::MEASURED,
             loader_stable_fill: Color {
-                a: 0.72,
+                a: 0.9,
                 ..Color::rgb(0.0, 0.0, 0.0)
             },
             loader_stable_in_ms: 400.0,

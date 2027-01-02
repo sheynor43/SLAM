@@ -1449,6 +1449,10 @@ player-loader-group-audio = Звук
 player-loader-group-input = Ввод
 player-loader-group-offset = Смещение
 player-loader-beatmap-offset = Эта карта
+# Stable's bar before play keeps stable's English heading (ADR-0319).
+player-loader-stable-visual = Visual
+player-loader-stable-settings = Settings
+player-loader-stable-options = Опции
 player-loader-offset-match = По прошлой игре: { $ms } мс
 player-loader-offset-matched = Подстроено
 player-loader-offset-early = Обычно на { $ms } мс раньше

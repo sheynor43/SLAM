@@ -377,6 +377,9 @@ pub fn interface_views(
                 back: text("player-loader-back"),
                 beatmap_offset: text("player-loader-beatmap-offset"),
                 offset_unit: text("settings-unit-ms"),
+                stable_visual: text("player-loader-stable-visual"),
+                stable_settings: text("player-loader-stable-settings"),
+                stable_options: text("player-loader-stable-options"),
                 stats: [
                     text("song-select-details-circle-size"),
                     text("song-select-details-approach-rate"),
