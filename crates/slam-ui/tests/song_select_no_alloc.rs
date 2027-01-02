@@ -143,8 +143,6 @@ fn labels() -> SongSelectLabels {
         choose_folder: "choose folder".into(),
         no_audio: "no audio".into(),
         footer_back: "Back".into(),
-        footer_pin: "+".into(),
-        footer_reset: "Reset mods".into(),
         footer_random: "Random".into(),
         footer_options: "Options".into(),
         key_hints: ["F1", "F2", "F3"].map(String::from),
@@ -1320,7 +1318,6 @@ fn the_footer_works_and_draws_without_allocating() {
                 SongSelectInput::SecondaryPress { x, y },
             ] {
                 std::hint::black_box(screen.input(input, &layout));
-                std::hint::black_box(screen.footer_state());
             }
             // The Mods button toggled the panel; draw a frame of the state.
             rig.now_ns += 16_000_000;
