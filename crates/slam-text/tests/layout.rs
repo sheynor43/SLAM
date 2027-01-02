@@ -1,7 +1,7 @@
 use slam_testkit::{count_allocs, install_counting_allocator};
 use slam_text::{
     Align, CJK_FAMILY, FALLBACK_FAMILY, FontError, FontRegistry, HEADING_FAMILY, INTER_FAMILY,
-    Layout, LayoutContext, TextStyle, UI_FAMILY, match_weight,
+    Layout, LayoutContext, SYMBOLS_2_FAMILY, SYMBOLS_FAMILY, TextStyle, UI_FAMILY, match_weight,
 };
 
 install_counting_allocator!();
@@ -43,6 +43,8 @@ fn builtin_families_resolve() {
             reg.family(FALLBACK_FAMILY).unwrap(),
             reg.family(CJK_FAMILY).unwrap(),
             reg.family(INTER_FAMILY).unwrap(),
+            reg.family(SYMBOLS_FAMILY).unwrap(),
+            reg.family(SYMBOLS_2_FAMILY).unwrap(),
         ]
     );
     assert!(FontRegistry::new().family(UI_FAMILY).is_none());
@@ -97,7 +99,7 @@ fn chinese_and_japanese_fall_back_to_the_cjk_font_and_latin_stays_onest() {
 }
 
 #[test]
-fn song_and_collection_symbols_have_glyphs() {
+fn song_collection_and_skin_symbols_have_glyphs() {
     let (reg, style) = setup();
     let heading = TextStyle::new(reg.family(HEADING_FAMILY).unwrap(), 700, 24.0);
     for face in [&style, &heading] {
@@ -106,14 +108,20 @@ fn song_and_collection_symbols_have_glyphs() {
             "夏☆サマー",
             "-★- 收藏檔",
             "λ♂♭♪♡→∞◆✿",
+            "⌜ ❮皮肤❯ ⌟",
         ] {
             let layout = lay(&reg, text, face);
             assert_eq!(layout.glyphs().len(), text.chars().count(), "{text}");
             assert!(layout.glyphs().iter().all(|g| g.glyph_id != 0), "{text}");
         }
     }
-    // Noto covers the stars. Inter fills in symbols outside the Noto subset.
-    for (text, family) in [("☆★", CJK_FAMILY), ("❤", INTER_FAMILY)] {
+    // Check the entire symbol subsets and the existing fallback precedence.
+    for (text, family) in [
+        ("☆★", CJK_FAMILY),
+        ("❤", INTER_FAMILY),
+        ("⌜⌝⌞⌟", SYMBOLS_FAMILY),
+        ("❨❩❪❫❬❭❮❯❰❱❲❳❴❵", SYMBOLS_2_FAMILY),
+    ] {
         let font = reg
             .resolve(reg.family(family).unwrap(), style.weight)
             .unwrap()

@@ -20,9 +20,12 @@ pub const HEADING_FAMILY: &str = "Exo 2";
 // Additional families for HUD layouts (ADR-0252).
 pub const COMFORTAA_FAMILY: &str = "Comfortaa";
 pub const NUNITO_FAMILY: &str = "Nunito";
-/// Also the last fallback for symbols missing from the other built-in fonts.
 pub const INTER_FAMILY: &str = "Inter";
 pub const MICHROMA_FAMILY: &str = "Michroma";
+/// Corner symbols (⌜⌝⌞⌟) used in skin names.
+pub const SYMBOLS_FAMILY: &str = "Noto Sans Symbols";
+/// Ornamental brackets (❨ through ❵) used in skin names.
+pub const SYMBOLS_2_FAMILY: &str = "Noto Sans Symbols 2";
 
 static ONEST: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -55,6 +58,14 @@ static INTER: &[u8] = include_bytes!(concat!(
 static MICHROMA: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../assets/fonts/michroma/Michroma-Regular.ttf"
+));
+static NOTO_SANS_SYMBOLS: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/fonts/noto-sans-symbols/NotoSansSymbols-Subset.ttf"
+));
+static NOTO_SANS_SYMBOLS_2: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/fonts/noto-sans-symbols-2/NotoSansSymbols2-Subset.ttf"
 ));
 
 const WGHT: Tag = Tag::new(b"wght");
@@ -192,9 +203,8 @@ impl FontRegistry {
             .is_some_and(|e| e.wght_axis.is_some())
     }
 
-    /// Registry with the built-in fonts ([`UI_FAMILY`], [`FALLBACK_FAMILY`],
-    /// [`HEADING_FAMILY`], [`CJK_FAMILY`] and those of HUD layouts); the fallback chain is
-    /// `[UI_FAMILY, FALLBACK_FAMILY, CJK_FAMILY, INTER_FAMILY]`.
+    /// Built-in UI, heading and HUD fonts. The two small symbol subsets come
+    /// last so text covered by the existing families keeps its original face.
     pub fn with_builtin() -> Self {
         let mut reg = Self::new();
         // The built-in fonts are validated by tests; a failure here would only
@@ -203,13 +213,27 @@ impl FontRegistry {
         let _ = reg.add_static_font(NUNITO_SANS);
         let _ = reg.add_static_font(EXO2);
         let _ = reg.add_static_font(NOTO_SANS_SC);
-        for font in [COMFORTAA, NUNITO, INTER, MICHROMA] {
+        for font in [
+            COMFORTAA,
+            NUNITO,
+            INTER,
+            MICHROMA,
+            NOTO_SANS_SYMBOLS,
+            NOTO_SANS_SYMBOLS_2,
+        ] {
             let _ = reg.add_static_font(font);
         }
-        reg.fallback = [UI_FAMILY, FALLBACK_FAMILY, CJK_FAMILY, INTER_FAMILY]
-            .into_iter()
-            .filter_map(|name| reg.family(name))
-            .collect();
+        reg.fallback = [
+            UI_FAMILY,
+            FALLBACK_FAMILY,
+            CJK_FAMILY,
+            INTER_FAMILY,
+            SYMBOLS_FAMILY,
+            SYMBOLS_2_FAMILY,
+        ]
+        .into_iter()
+        .filter_map(|name| reg.family(name))
+        .collect();
         reg
     }
 

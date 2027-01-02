@@ -108,18 +108,18 @@ Then choose your language in **Settings → Layout → Language**. The switch ap
 
 SLAM draws Chinese and Japanese text with a built-in font, Noto Sans SC ([ADR-0315](adr/0315-cjk-font-original-metadata-ime.md)). Latin, Cyrillic and digits stay in SLAM's own font, and each character takes the font that has it, so mixed text works.
 
-- **What is in the font:** the 6,763 simplified hanzi of GB2312, the kanji of JIS X 0208, kana, CJK punctuation and full-width forms. It also includes Greek letters and symbols used in song titles, such as ☆, ★, ♪ and ♭. Inter is the last fallback for symbols such as ❤.
+- **What is in the font:** the 6,763 simplified hanzi of GB2312, the kanji of JIS X 0208, kana, CJK punctuation and full-width forms. It also includes Greek letters and symbols used in song titles, such as ☆, ★, ♪ and ♭. Inter covers symbols such as ❤. Two small Noto Sans Symbols subsets follow Inter for corners (⌜⌝⌞⌟) and ornamental brackets (❮❯).
 - **What is not:** a rare character outside that set shows as an empty box, and Korean (Hangul) is not included yet. SLAM does not use the system's fonts.
 - **Typing:** input methods such as Pinyin can be used in SLAM's text fields.
 
-To check a UTF-8 file against all four fonts in the UI fallback chain, run this from the repository root with [fontTools](https://pypi.org/project/fonttools/) installed (`pip install fonttools`):
+To check a UTF-8 file against all six fonts in the UI fallback chain, run this from the repository root with [fontTools](https://pypi.org/project/fonttools/) installed (`pip install fonttools`):
 
 ```sh
 python3 -c '
 import sys
 from pathlib import Path
 from fontTools.ttLib import TTFont
-families = ["onest", "nunito-sans", "noto-sans-sc", "inter"]
+families = ["onest", "nunito-sans", "noto-sans-sc", "inter", "noto-sans-symbols", "noto-sans-symbols-2"]
 cmap = set()
 for family in families:
     path = next((Path("assets/fonts") / family).glob("*.ttf"))
@@ -131,7 +131,7 @@ print("".join(missing) or "all characters are covered")
 ' locales/zh-CN/common.ftl
 ```
 
-If it prints characters, choose another word where that is natural, or name the characters in your pull request and they will be added. The font is made by `tools/cjk-font/subset.py` from the full Noto Sans SC [listed with the built-in fonts](../assets/fonts/README.md): to add characters yourself, add them to the set the script keeps, run it as its header describes, and include the new font file in your pull request.
+If it prints characters, choose another word where that is natural, or name the characters in your pull request and they will be added. To extend Noto Sans SC, update the character set in `tools/cjk-font/subset.py` and run the script as its header describes. The [built-in font list](../assets/fonts/README.md) gives the source revisions and commands for rebuilding the two symbol subsets. Include any updated font files in your pull request.
 
 ## Known limits
 

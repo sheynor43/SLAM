@@ -216,6 +216,25 @@ fn the_counter_fills_its_numbers_without_losing_other_text() {
 }
 
 #[test]
+fn skin_picker_names_keep_their_brackets_and_corners() {
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let names: Arc<[Box<str>]> =
+        Arc::from(["YUGEN ❯REMASTERED v1.2".into(), "⌞Freedom Dive  ↓⌝".into()]);
+    let sources: Arc<[Box<str>]> = Arc::from(["".into(), "".into()]);
+    let mut view = PickerView::new(registry, Theme::default(), &PickerLabels::default());
+    view.scale = 1.0;
+    view.width = 512.0;
+    view.sync(&names, &sources);
+    assert_eq!(view.items.len(), names.len());
+    for (item, name) in view.items.iter().zip(names.iter()) {
+        assert_eq!(item.layout.lines()[0].text, 0..name.len());
+        let glyphs = item.layout.glyphs();
+        assert_eq!(glyphs.len(), name.chars().count(), "{name}");
+        assert!(glyphs.iter().all(|g| g.glyph_id != 0), "{name}");
+    }
+}
+
+#[test]
 fn a_match_past_the_cut_of_a_long_name_is_not_marked() {
     let registry = Arc::new(FontRegistry::with_builtin());
     let long = "# - nm Monkopel by sheynor [sheynor] (second edition of the long name)";
