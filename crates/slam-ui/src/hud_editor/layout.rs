@@ -141,7 +141,6 @@ impl EditorMeasure {
 /// Where everything goes. Build it again when [`EditorLayout::is_current`] says no, and
 /// after a resize, another theme, interface scale or language.
 pub struct EditorLayout {
-    pub(super) default_text: String,
     pub(crate) theme: Theme,
     /// Pixels per mockup pixel.
     pub(crate) s: f32,
@@ -218,7 +217,6 @@ impl EditorLayout {
         };
         let column = [(LEFT_W + EDGE) * s, width - (RIGHT_W + EDGE) * s];
         let mut layout = EditorLayout {
-            default_text: measure.labels.t("hud-default-text").to_owned(),
             theme: *theme,
             s,
             width,

@@ -618,7 +618,7 @@ fn flags_segments_sprites_and_the_play_bar() {
 }
 
 #[test]
-fn the_localised_text_default_does_not_become_a_user_property() {
+fn the_default_text_is_lazers_in_every_language_and_not_a_user_property() {
     let mut bed = Bed::at(
         Source::Own,
         three(),
@@ -628,13 +628,13 @@ fn the_localised_text_default_does_not_become_a_user_property() {
     );
     bed.screen.state.doc.select(2, false);
     bed.screen.focus(FieldId::Setting(0));
-    assert_eq!(bed.screen.state.field.as_ref().unwrap().text, "打圈圈！");
+    assert_eq!(bed.screen.state.field.as_ref().unwrap().text, "Circles!");
     bed.screen.commit_field();
     assert!(!bed.elements()[2].properties.contains_key("text"));
     bed.screen.focus(FieldId::Setting(0));
-    bed.screen.state.field.as_mut().unwrap().text = "Circles!".into();
+    bed.screen.state.field.as_mut().unwrap().text = "打圈圈！".into();
     bed.screen.commit_field();
-    assert_eq!(bed.elements()[2].properties["text"], "Circles!");
+    assert_eq!(bed.elements()[2].properties["text"], "打圈圈！");
 }
 
 #[test]
