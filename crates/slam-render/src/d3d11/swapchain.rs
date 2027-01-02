@@ -43,8 +43,8 @@ pub trait NativeWindow {
     fn size_in_pixels(&self) -> Extent;
 }
 
-/// A flip-model swapchain on a window (ADR-0082): no vsync, tearing where supported,
-/// at most [`MAX_FRAME_LATENCY`] frames queued. Created on the thread that uses it with
+/// A flip-model swapchain on a window (ADR-0082): tearing where supported, unless vertical
+/// sync is asked for (ADR-0322), at most [`MAX_FRAME_LATENCY`] frames queued. Created on the thread that uses it with
 /// `D3d11Device::new(.., |d| SwapchainSurface::new(d, window))`.
 ///
 /// The buffers follow [`NativeWindow::size_in_pixels`]: [`D3d11Surface::next_frame`]
@@ -57,6 +57,8 @@ pub struct SwapchainSurface<W: NativeWindow> {
     waitable: HANDLE,
     flags: DXGI_SWAP_CHAIN_FLAG,
     present_flags: DXGI_PRESENT,
+    /// Frames are shown with vertical sync, not torn.
+    synced: bool,
     size: Extent,
     /// Whether `next_frame` handed out a buffer that `present` has not shown yet.
     drawn: bool,
@@ -135,6 +137,7 @@ impl<W: NativeWindow> SwapchainSurface<W> {
             waitable,
             flags,
             present_flags,
+            synced: false,
             size: Extent::new(actual.Width, actual.Height),
             drawn: false,
             error: None,
@@ -148,7 +151,7 @@ impl<W: NativeWindow> SwapchainSurface<W> {
 
     /// Whether frames are presented with `DXGI_PRESENT_ALLOW_TEARING`.
     pub fn tearing(&self) -> bool {
-        self.present_flags == DXGI_PRESENT_ALLOW_TEARING
+        !self.synced && self.present_flags == DXGI_PRESENT_ALLOW_TEARING
     }
 
     /// How many frames were presented, for tests. 0 if DXGI cannot tell.
@@ -241,6 +244,10 @@ impl<W: NativeWindow> D3d11Surface for SwapchainSurface<W> {
         self.view.clone().map(|view| (view, self.size))
     }
 
+    fn set_vertical_sync(&mut self, on: bool) {
+        self.synced = on;
+    }
+
     fn present(&mut self) -> Result<(), String> {
         if let Some((what, e)) = self.error.take() {
             return Err(format!("DXGI {what}: {e}"));
@@ -250,8 +257,14 @@ impl<W: NativeWindow> D3d11Surface for SwapchainSurface<W> {
         if !std::mem::take(&mut self.drawn) {
             return Ok(());
         }
+        // Tearing is allowed with an interval of 0 only.
+        let (interval, flags) = if self.synced {
+            (1, DXGI_PRESENT(0))
+        } else {
+            (0, self.present_flags)
+        };
         // SAFETY: a live swapchain. DXGI_STATUS_OCCLUDED is a success code.
-        unsafe { self.swapchain.Present(0, self.present_flags) }
+        unsafe { self.swapchain.Present(interval, flags) }
             .ok()
             .map_err(|e| format!("DXGI present: {e}"))
     }

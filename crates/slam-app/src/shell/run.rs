@@ -236,6 +236,7 @@ pub(super) fn run_with<B: render::Backend>(
     crate::gpu::log_priority(&priority);
     let theme = interface_theme(&settings, settings.general.menu_scale);
     let scale = window.window_scale();
+    let refresh = window.window_refresh();
     let pixels_per_point = scale.pixels_per_point();
     let initial_size = pack_size(pixels_w, pixels_h);
     let surface_size = Arc::new(AtomicU64::new(initial_size));
@@ -248,6 +249,7 @@ pub(super) fn run_with<B: render::Backend>(
     );
     let mut state = ShellState::new(theme, pixels_w as f32, pixels_h as f32, pixels_per_point)
         .with_settings(settings.clone())
+        .with_window_refresh(refresh.clone())
         .with_profiles(
             crate::settings::Dirs::detect()
                 .map(|dirs| {
@@ -969,7 +971,7 @@ pub(super) fn run_with<B: render::Backend>(
     let scale_for_cursor = scale.clone();
     let scale_for_parallax = scale.clone();
     // The window opens on the menu: it starts at the menu's rate.
-    let menu_rate = settings.frame.menu_draw.to_limiter();
+    let menu_rate = settings.frame.menu_draw.to_limiter(refresh.hz());
     let draw_rate = DrawRateControl::new();
     let update_rate = UpdateRateControl::new();
     let counters = Arc::<slam_engine::EngineCounters>::default();

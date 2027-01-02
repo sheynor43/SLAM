@@ -316,6 +316,13 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         });
     }
 
+    fn set_vertical_sync(&mut self, on: bool) {
+        let r = self.resources.as_mut().expect("started");
+        if let Err(e) = r.device.set_vertical_sync(on) {
+            tracing::warn!("vertical sync cannot be set to {on}: {e}");
+        }
+    }
+
     fn frame(&mut self, info: &FrameInfo, snapshot: &ShellSnapshot) {
         let r = self.resources.as_mut().expect("started");
         let mut layer_views = snapshot.layers.iter().flatten().map(|layer| &layer.view);

@@ -14,7 +14,7 @@ use super::super::rows::Row;
 use super::super::*;
 use crate::legal;
 use crate::settings::import::{Import, Item, Source};
-use crate::settings::{Combo, DrawRate, KeySlot, Settings};
+use crate::settings::{Combo, KeySlot, Settings};
 
 mod guide;
 mod ids;
@@ -496,7 +496,7 @@ impl ShellState {
             enabled: true,
         };
         let rate = |id: Id, name: &str| {
-            let hz = rate_row(id).map_or(0.0, |row| rate_of(row, settings));
+            let hz = rate_row(id).map_or(0.0, |row| rate_of(row, settings, self.rows.refresh_hz()));
             let text = if hz <= 0.0 {
                 words.of("settings-rate-infinity")
             } else {

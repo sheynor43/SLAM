@@ -21,6 +21,7 @@ pub mod badge;
 pub mod button;
 pub mod composition;
 pub mod dropdown;
+pub mod dropdown_notes;
 pub mod edit;
 pub(crate) mod edit_line;
 pub mod focus;
@@ -43,6 +44,7 @@ pub use button::{
 pub use dropdown::{
     Dropdown, DropdownAction, DropdownInput, DropdownLayout, DropdownView, MAX_VISIBLE_OPTIONS,
 };
+pub use dropdown_notes::{LIVE_VALUES, MAX_NOTED, NoteLines, NoteValue, OptionNote, OptionNotes};
 pub use edit::{EditBuffer, EditKey, Move, Selection};
 pub use edit_line::{Stops, follow};
 pub use focus::{
@@ -60,10 +62,7 @@ pub use search_list::{
 pub use segmented::{
     MAX_SEGMENTS, Segmented, SegmentedAction, SegmentedInput, SegmentedLayout, SegmentedView,
 };
-pub use slider::{
-    RATE_LINE_CELLS, RATE_TICK_CELLS, RateScale, RateTexts, Slider, SliderAction, SliderInput,
-    SliderLayout, SliderView,
-};
+pub use slider::{Slider, SliderAction, SliderInput, SliderLayout, SliderView};
 pub use text_field::{TextField, TextFieldAction, TextFieldInput, TextFieldLayout, TextFieldView};
 pub use tile::LinkTileView;
 pub use toggle::{Toggle, ToggleAction, ToggleInput, ToggleLayout, ToggleView};

@@ -17,9 +17,9 @@ use crate::theme::Theme;
 use crate::widgets::{
     BadgeKind, Button, ButtonAction, ButtonInput, ButtonKind, ButtonLayout, Dropdown,
     DropdownAction, DropdownInput, DropdownLayout, KeyBind, KeyBindAction, KeyBindInput,
-    KeyBindLayout, RateScale, Segmented, SegmentedAction, SegmentedInput, SegmentedLayout, Slider,
-    SliderAction, SliderInput, SliderLayout, TextField, TextFieldInput, TextFieldLayout, Toggle,
-    ToggleAction, ToggleInput, ToggleLayout,
+    KeyBindLayout, LIVE_VALUES, Segmented, SegmentedAction, SegmentedInput, SegmentedLayout,
+    Slider, SliderAction, SliderInput, SliderLayout, TextField, TextFieldInput, TextFieldLayout,
+    Toggle, ToggleAction, ToggleInput, ToggleLayout,
 };
 use crate::widgets::{EditKey, Selection};
 use crate::widgets::{PICKER_ROWS, PickerFrame, PickerLayout, PickerTexts, SearchList};
@@ -44,21 +44,21 @@ pub use layout::SettingsLayout;
 pub(crate) use layout::{DIALOG_CARD_GAP, DIALOG_CARD_PAD, DIALOG_GAP, STACKED_LINE};
 pub use model::{
     AreaPreview, BUTTON_CELLS, CARD_TAIL_CELLS, Conflict, DESIGN_SECTION, FIELD_CELLS,
-    FIELD_HINT_CELLS, GROUP_HEAD_CELLS, GROUP_TAIL_CELLS, Grow, KeyRow, KeyValue, LINE_CELLS,
-    MAX_BUSY, MAX_ROWS, MAX_SECTIONS, MAX_UNTITLED, MouseKey, NAV_CELLS, NOTE_CELLS, PAGE_SECTION,
-    PLATE_CELLS, PREVIEW_LINES, RENAME_CELLS, RENAME_ERROR_CELLS, Rename, RowKind, RowSpec,
-    RowValue, RowWidget, SECTION_HEAD_CELLS, SEGMENT_BARE_CELLS, SKIN_ACTIONS_CELLS, SLIDER_CELLS,
-    SLIDER_HINT_CELLS, SOUNDS_SECTION, STRIP_CELLS, SettingsAction, SettingsInput, SkinAction,
-    SkinButtons, TABLET_SECTION, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS,
-    TOGGLE_SHORT_HINT_CELLS, UNBIND_CELLS, WHEEL_CELLS, is_page_section, rename_cells, row_cells,
-    row_cells_short, widget_of,
+    FIELD_HINT_CELLS, FIELD_LINE_CELLS, FIELD_ROW_CELLS, GROUP_HEAD_CELLS, GROUP_TAIL_CELLS, Grow,
+    KeyRow, KeyValue, LINE_CELLS, MAX_BUSY, MAX_ROWS, MAX_SECTIONS, MAX_UNTITLED, MouseKey,
+    NAV_CELLS, NOTE_CELLS, PAGE_SECTION, PLATE_CELLS, PREVIEW_LINES, RENAME_CELLS,
+    RENAME_ERROR_CELLS, Rename, RowKind, RowSpec, RowValue, RowWidget, SECTION_HEAD_CELLS,
+    SEGMENT_BARE_CELLS, SKIN_ACTIONS_CELLS, SLIDER_CELLS, SLIDER_HINT_CELLS, SOUNDS_SECTION,
+    STRIP_CELLS, SettingsAction, SettingsInput, SkinAction, SkinButtons, TABLET_SECTION,
+    TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS, TOGGLE_SHORT_HINT_CELLS, UNBIND_CELLS,
+    WHEEL_CELLS, is_page_section, rename_cells, row_cells, row_cells_short, widget_of,
 };
 pub(crate) use routing::route_slider;
 pub use routing::{route_value, route_value_at, route_value_grown};
 pub use tablet::{AreaEditor, AreaMap, FilterHead, NumberGrid, SlotKind, SlotRow, Tone};
 pub use view::{
-    KeyLabels, PanelLayers, RowLabels, SettingsLabels, SettingsView, StripPlacement, measure_chip,
-    measure_options, measure_rows, short_hints,
+    FieldTexts, KeyLabels, PanelLayers, RowLabels, SettingsLabels, SettingsView, StripPlacement,
+    measure_chip, measure_options, measure_rows, short_hints,
 };
 
 use layout::layout_none;
@@ -93,6 +93,8 @@ pub struct SettingsSnapshot {
     pub short_hint: [bool; MAX_ROWS],
     /// Per row: the cells its wrapped texts add ([`SettingsScreen::set_grow`]).
     pub grow: [Grow; MAX_ROWS],
+    /// The numbers of the options that follow something outside the screen.
+    pub live: [u32; LIVE_VALUES],
     /// Per row: its value differs from the default; the draw side marks it.
     pub changed: [bool; MAX_ROWS],
     /// The row the reset button is shown on (the focused one, if it is changed), and the
@@ -243,6 +245,9 @@ pub struct SettingsScreen {
     /// Per dropdown row: the cells its box grows by for each option shown
     /// ([`SettingsScreen::set_option_grows`]); empty for none.
     option_grow: Vec<Arc<[u8]>>,
+    /// The numbers options with notes show that follow something outside the screen
+    /// ([`SettingsScreen::set_live_numbers`]).
+    live: [u32; LIVE_VALUES],
     changed: [bool; MAX_ROWS],
     /// The hold button that resets the focused changed row, and the row its hold began on.
     reset: Button,
@@ -417,6 +422,7 @@ impl SettingsScreen {
             grow_set: [Grow::default(); MAX_ROWS],
             grow: [Grow::default(); MAX_ROWS],
             option_grow: Vec::new(),
+            live: [0; LIVE_VALUES],
             listed: None,
             open_room: 0.0,
             changed: [false; MAX_ROWS],
@@ -633,6 +639,7 @@ impl SettingsScreen {
             hinted: self.hinted,
             short_hint: self.short_hint,
             grow: self.grow,
+            live: self.live,
             changed: self.changed,
             reset_row: self.reset_target(),
             reset_open: self.reset_open,
@@ -847,13 +854,24 @@ impl SettingsScreen {
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
     }
 
-    /// The cells all rate sliders take below their tracks together: tells when one changed.
-    fn rate_extra_total(&self) -> u32 {
-        self.widgets[..self.len]
-            .iter()
-            .map(|w| match w {
-                RowWidget::Slider(s) => u32::from(s.rate_extra_cells()),
-                _ => 0,
+    /// The cells row `row` takes under its control while something shows there.
+    fn extra_cells(&self, row: usize) -> u16 {
+        match &self.widgets[row] {
+            RowWidget::Numbers(n) => n.extra_cells(self.hotkey_hints),
+            _ => 0,
+        }
+    }
+
+    /// The cells the fields take under their boxes together, with the lines their errors add:
+    /// tells when one changed.
+    pub(super) fn extra_total(&self) -> u32 {
+        (0..self.len)
+            .map(|row| {
+                let wrapped = match &self.widgets[row] {
+                    RowWidget::Numbers(n) if n.is_invalid() => self.grow_set[row].hint,
+                    _ => 0,
+                };
+                u32::from(self.extra_cells(row)) + u32::from(wrapped)
             })
             .sum()
     }
@@ -863,10 +881,7 @@ impl SettingsScreen {
         let renaming = self.rename.is_some_and(|r| r.row == row);
         row_cells_short(&self.widgets[row], self.hinted[row], self.short_hint[row])
             + self.grow[row].total()
-            + match &self.widgets[row] {
-                RowWidget::Slider(slider) => slider.rate_extra_cells(),
-                _ => 0,
-            }
+            + self.extra_cells(row)
             + if renaming {
                 rename_cells(self.rename_error.is_some())
             } else {
@@ -902,6 +917,11 @@ impl SettingsScreen {
                 RowWidget::Slider(_) => Grow {
                     hint: if self.hinted[row] { set.hint } else { 0 },
                     tight: true,
+                    ..set
+                },
+                // The error's further lines take room while it shows.
+                RowWidget::Numbers(n) if n.is_field() => Grow {
+                    hint: if n.is_invalid() { set.hint } else { 0 },
                     ..set
                 },
                 RowWidget::Key(key) if key.compact => Grow::default(),
@@ -1226,6 +1246,26 @@ impl SettingsScreen {
             .any(|w| matches!(w, RowWidget::Slider(s) if s.is_dragging()))
     }
 
+    /// Puts the caret into the number field of row `row` with its number selected, focuses
+    /// the row and scrolls to show it. Other rows and hidden ones are left alone. Does not
+    /// allocate.
+    pub fn begin_field(&mut self, row: usize) {
+        if row >= self.len || !self.shown(row) || self.editing_row().is_some() {
+            return;
+        }
+        let RowWidget::Numbers(n) = &mut self.widgets[row] else {
+            return;
+        };
+        if !n.is_field() {
+            return;
+        }
+        n.begin(0);
+        self.focus = row;
+        self.pinned = None;
+        self.recompute_slots();
+        self.scroll_to_focus();
+    }
+
     /// The slider row whose value is being typed (ADR-0173).
     pub fn editing_row(&self) -> Option<usize> {
         (0..self.len).find(|row| {
@@ -1279,6 +1319,20 @@ impl SettingsScreen {
                     return committed;
                 }
                 self.input_scrolled(input, layout)
+            }
+            // Leaving a field applies its number; one that is no number of its range goes.
+            SettingsInput::Up
+            | SettingsInput::Down
+            | SettingsInput::NextSection
+            | SettingsInput::PrevSection
+                if self.field_editing(row) =>
+            {
+                let committed = self.commit_number(row);
+                self.route_widget(row, SettingsInput::Back, layout);
+                self.recompute_slots();
+                let moved = self.input_scrolled(input, layout);
+                self.scroll_to_focus();
+                committed.or(moved)
             }
             // The arrows and the wheel over the row step a slider's value being typed.
             SettingsInput::Up | SettingsInput::Down
@@ -1418,6 +1472,8 @@ mod tests_dropdown;
 
 #[cfg(test)]
 mod tests_edit;
+#[cfg(test)]
+mod tests_field;
 
 #[cfg(test)]
 mod tests_layout;

@@ -52,7 +52,8 @@ pub use gl::{ContextPriority, GlContext, PriorityOutcome, PriorityRequest};
 pub use message_box::show_error_box;
 pub use mode::{
     DEFAULT_POSITION, DEFAULT_WINDOWED_SIZE, MAX_DISPLAY, MAX_SIDE, MIN_WINDOWED_SIZE,
-    POSITION_RANGE, WindowMode, WindowScale, WindowSettings, WindowState, clamp_position,
+    POSITION_RANGE, WindowMode, WindowRefresh, WindowScale, WindowSettings, WindowState,
+    clamp_position,
 };
 #[cfg(windows)]
 pub use native::NativeHandle;

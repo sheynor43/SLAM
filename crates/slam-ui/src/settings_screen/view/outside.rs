@@ -120,7 +120,7 @@ impl SettingsView {
             (RowView::Slider(view), RowWidget::Slider(slider)) => {
                 let bounds = layout.slider(0, Grow::default());
                 view.push_themed(
-                    shapes, text, glyphs, slider, &bounds, opacity, white, now_ns, &theme, false,
+                    shapes, text, glyphs, slider, &bounds, opacity, white, now_ns, &theme,
                 );
             }
             (RowView::Dropdown(view), RowWidget::Dropdown(dropdown)) => {
@@ -338,7 +338,7 @@ impl SettingsView {
     ) {
         if let Some(RowView::Slider(view)) = self.views.get_mut(row) {
             view.push_themed(
-                shapes, text, glyphs, slider, layout, 1.0, white, now_ns, theme, false,
+                shapes, text, glyphs, slider, layout, 1.0, white, now_ns, theme,
             );
         }
     }

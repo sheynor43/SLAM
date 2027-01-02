@@ -296,6 +296,7 @@ impl Shell {
             gameplay,
             self.state.settings_screen().is_some(),
             &self.state.live_settings().frame,
+            self.state.refresh_hz(),
         ) {
             // Validated when the settings were read.
             let _ = self.draw_rate.set_mode(mode);

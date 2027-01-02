@@ -7,7 +7,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use slam_audio::{MusicStats, StreamCounters};
-use slam_engine::limiter::LimiterMode;
 use slam_engine::{DrawRateControl, EngineCounters, UpdateRateControl};
 use slam_input::InputCounters;
 use slam_play::{
@@ -294,10 +293,7 @@ impl FpsSource {
             ns => self.update_interval_ns = ns,
         }
         let aim_update = self.update_rate.hz();
-        let aim_draw = match self.draw_rate.mode() {
-            LimiterMode::Hz(hz) => hz,
-            LimiterMode::Unlimited => aim_update,
-        };
+        let aim_draw = self.draw_rate.mode().hz().unwrap_or(aim_update);
         FpsInputs {
             update_interval_ns: self.update_interval_ns,
             aim_draw,
@@ -434,6 +430,7 @@ impl FpsOverlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use slam_engine::limiter::LimiterMode;
 
     #[test]
     fn the_aims_are_the_requested_rates() {

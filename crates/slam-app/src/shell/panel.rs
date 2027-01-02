@@ -25,6 +25,7 @@ impl ShellState {
             return;
         };
         reset_all(editing);
+        self.rows.forget_custom_rates();
         // The filter row on the screen behind the panel takes the default choices too.
         let choice = editing.song_select.filter_choice();
         self.song_select.set_filter_choice(&choice);
@@ -352,6 +353,12 @@ impl ShellState {
         self.otd.has_answer()
     }
 
+    /// A display of `hz`: for the screenshots, which have no window.
+    #[doc(hidden)]
+    pub fn set_screenshot_refresh_rate(&mut self, hz: f32) {
+        self.window_refresh = slam_input::WindowRefresh::fixed(hz);
+    }
+
     /// Stops the tablet page from asking a daemon: for the screenshots.
     #[doc(hidden)]
     pub fn disable_tablet_daemon(&mut self) {
@@ -403,6 +410,24 @@ impl ShellState {
         let summary = self.otd.summary();
         self.otd
             .set_extra_name(Row::ConfigureTablet as usize, &summary);
+    }
+
+    /// The refresh rate of the display the window is on, 0 when not known.
+    pub(super) fn refresh_hz(&self) -> f64 {
+        self.rows.refresh_hz()
+    }
+
+    /// Takes the refresh rate of the display the window is on, and shows the rates it makes
+    /// on the open settings panel. Does not allocate.
+    pub(super) fn follow_refresh_rate(&mut self) {
+        if self.rows.set_refresh_hz(self.window_refresh.hz())
+            && let Some(panel) = &mut self.panel
+        {
+            self.rows.refresh(
+                &mut panel.screen,
+                self.editing.as_ref().unwrap_or(&self.settings),
+            );
+        }
     }
 
     /// Takes the newest display lists, if any, and shows them on the open settings panel.
@@ -613,7 +638,7 @@ impl ShellState {
             _ => {}
         }
         let layout = self.settings_layout.shifted(shift);
-        // Shift with an arrow steps a rate slider by one hertz.
+        // Shift with an arrow steps a slider by its step.
         let fine = self.modifiers & 12 != 0;
         let action = settings_input(input)
             .map(|input| match input {
@@ -685,6 +710,10 @@ impl ShellState {
                         screen.set_value(row, value);
                     }
                     self.rows.refresh(screen, editing);
+                    // "Custom" puts the caret into its field.
+                    if !reset && let Some(field) = self.rows.custom_field(row, value) {
+                        screen.begin_field(field);
+                    }
                     if row == rows::skin_row() {
                         let skin = editing.skin.name.clone();
                         self.list_presets_for(skin);

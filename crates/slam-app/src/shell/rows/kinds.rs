@@ -1,5 +1,6 @@
 //! What control each row is and the value it shows.
 
+use super::rates::RateList;
 use super::*;
 
 /// The range of the cursor size slider (lazer's `GameplayCursorSize`, ADR-0086).
@@ -15,42 +16,6 @@ pub(super) const METER_SCALE_PERCENT: (f64, f64) = (50.0, 200.0);
 pub(super) const UI_SCALE_STEP_PERCENT: f64 = 5.0;
 
 pub(super) const BUFFER_PRESETS: [u32; 6] = [64, 128, 256, 512, 1024, 2048];
-
-/// The rate sliders' notches and labels: every 1000 Hz (ADR-0210); the low rates are typed
-/// or reached with Shift.
-pub(super) const RATE_NOTCHES: [f64; 8] = [
-    1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0, 7000.0, 8000.0,
-];
-
-/// The gameplay and menu frame rate sliders' scale: 1 to 8000 Hz linear, then unlimited (value 0).
-pub(crate) const DRAW_SCALE: RateScale = RateScale {
-    min: crate::settings::MIN_FRAME_HZ,
-    max: slam_engine::limiter::MAX_HZ,
-    floor: 60.0,
-    notches: &RATE_NOTCHES,
-    labels: &[
-        1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0, 7000.0, 8000.0, 0.0,
-    ],
-    unlimited: true,
-};
-
-/// The update rate slider's scale: the same range, no unlimited end.
-pub(crate) const UPDATE_SCALE: RateScale = RateScale {
-    min: crate::settings::MIN_UPDATE_HZ,
-    max: slam_engine::limiter::MAX_HZ,
-    floor: 1000.0,
-    notches: &RATE_NOTCHES,
-    labels: &RATE_NOTCHES,
-    unlimited: false,
-};
-
-/// A frame rate as the rate slider holds it: hertz, 0 for unlimited.
-pub(super) fn rate_value(rate: DrawRate) -> f64 {
-    match rate {
-        DrawRate::Unlimited => 0.0,
-        DrawRate::Hz(hz) => hz,
-    }
-}
 
 impl Rows {
     /// The kind of `row`: a choice of two to four options whose lists never change is shown
@@ -520,18 +485,12 @@ impl Rows {
                 step: InputSettings::SENSITIVITY_STEP,
                 value: InputSettings::clean_sensitivity(s.input.sensitivity),
             },
-            Row::UpdateHz => RowKind::Rate {
-                scale: UPDATE_SCALE,
-                value: s.frame.update_hz,
-            },
-            Row::DrawHz => RowKind::Rate {
-                scale: DRAW_SCALE,
-                value: rate_value(s.frame.draw),
-            },
-            Row::MenuDrawHz => RowKind::Rate {
-                scale: DRAW_SCALE,
-                value: rate_value(s.frame.menu_draw),
-            },
+            Row::DrawRate => self.rate_list(RateList::Draw, s),
+            Row::MenuDrawRate => self.rate_list(RateList::MenuDraw, s),
+            Row::UpdateRate => self.rate_list(RateList::Update, s),
+            Row::DrawHz => self.rate_field(RateList::Draw, s),
+            Row::MenuDrawHz => self.rate_field(RateList::MenuDraw, s),
+            Row::UpdateHz => self.rate_field(RateList::Update, s),
             Row::ShowFps => RowKind::Toggle {
                 value: s.frame.show_fps,
             },

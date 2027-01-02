@@ -712,6 +712,7 @@ impl SettingsView {
                 snapshot.grow[i],
             );
             view.set_theme(&self.theme);
+            view.set_live(snapshot.live);
             if let Some((row, (labels, sources))) = &snapshot.picker_texts
                 && *row == i
             {
@@ -963,7 +964,7 @@ impl SettingsView {
                 self.hint_shown(snapshot, i),
                 snapshot.short_hint[i],
             ) + snapshot.grow[i].total()
-                + rate_extra(snapshot, i);
+                + extra_cells(snapshot, i);
             let (dy, alpha) = wave(ranks[card_n.min(MAX_ROWS - 1)].into());
             card_n += 1;
             // A card of results that are all new arrives with them.
@@ -1103,7 +1104,7 @@ impl SettingsView {
             let renaming = snapshot.rename.is_some_and(|r| r.row == i);
             let cells = view_cells(&self.views[i], hinted, snapshot.short_hint[i])
                 + grow.total()
-                + rate_extra(snapshot, i)
+                + extra_cells(snapshot, i)
                 + if renaming {
                     rename_cells(snapshot.rename_error.is_some())
                 } else {
@@ -1348,8 +1349,9 @@ impl SettingsView {
                 }
                 _ => {}
             }
-            if i == snapshot.focus && band.show {
-                let row = layout.row_cells(slot, cells);
+            let (head, tail) = self.band_rows(snapshot, snapshot.focus);
+            if i == head && band.show {
+                let row = layout.row_cells(slot, self.span_cells(snapshot, head, tail));
                 let fill = self.animated(row, snapshot.scroll * cell, now_ns);
                 push_row_state(
                     shapes, white, &theme, &fill, band.keys, band.fade, cell, opacity, scale,
@@ -1514,6 +1516,20 @@ impl SettingsView {
                         shapes, text, glyphs, slider, &bounds, opacity, white, now_ns,
                     );
                 }
+                (RowView::Field(view), RowWidget::Numbers(field)) => {
+                    let bounds = layout.entry_field(slot);
+                    let [x, y] = snapshot.pointer;
+                    let at = FieldPose {
+                        bounds,
+                        below: layout.entry_line(slot),
+                        scale,
+                        hover: bounds.contains(x, y) && layout.in_content(x, y),
+                        focused,
+                        opacity: widget_opacity,
+                    };
+                    let hints = snapshot.hotkey_hints;
+                    view.push(shapes, text, glyphs, &theme, field, hints, &at, white);
+                }
                 (RowView::Dropdown(_), RowWidget::Dropdown(_))
                     if snapshot.rename.is_some_and(|r| r.row == i) =>
                 {
@@ -1596,6 +1612,7 @@ impl SettingsView {
                     } else {
                         let bounds = layout.dropdown_at_g(slot, dropdown.count(), grow);
                         view.set_theme(&self.theme);
+                        view.set_live(snapshot.live);
                         if let Some((row, (labels, sources))) = &snapshot.picker_texts
                             && *row == i
                         {
@@ -1723,7 +1740,7 @@ impl SettingsView {
                 self.hint_shown(snapshot, i),
                 snapshot.short_hint[i],
             ) + snapshot.grow[i].total()
-                + rate_extra(snapshot, i);
+                + extra_cells(snapshot, i);
             let card = layout.card(first, slot, cells);
             let seen = card.y + card.height > content.y && card.y < content.y + content.height;
             groups[count.min(MAX_ROWS - 1)] = (first as u16, seen);
@@ -1742,6 +1759,35 @@ impl SettingsView {
             }
         }
         ranks
+    }
+
+    /// The rows one band covers when row `row` is focused, first and last: a slider without
+    /// a name shares it with the row it belongs to, the one above.
+    fn band_rows(&self, snapshot: &SettingsSnapshot, row: usize) -> (usize, usize) {
+        let bare = |i: usize| {
+            i < snapshot.len
+                && !snapshot.hidden[i]
+                && matches!(self.views.get(i), Some(RowView::Field(_)))
+        };
+        if row > 0 && bare(row) {
+            (row - 1, row)
+        } else if bare(row + 1) {
+            (row, row + 1)
+        } else {
+            (row, row)
+        }
+    }
+
+    /// The cells the rows `head` to `tail` take together.
+    fn span_cells(&self, snapshot: &SettingsSnapshot, head: usize, tail: usize) -> u16 {
+        (head..=tail)
+            .map(|i| {
+                let hinted = self.hint_shown(snapshot, i);
+                view_cells(&self.views[i], hinted, snapshot.short_hint[i])
+                    + snapshot.grow[i].total()
+                    + extra_cells(snapshot, i)
+            })
+            .sum()
     }
 
     /// The band of the focused row: with the keys' focus it shows always, with the pointer's
@@ -1773,12 +1819,12 @@ impl SettingsView {
             && !own(&self.views[focus])
         {
             let slot = usize::from(snapshot.slots[focus]);
-            let cells = view_cells(
-                &self.views[focus],
-                self.hint_shown(snapshot, focus),
-                snapshot.short_hint[focus],
-            ) + snapshot.grow[focus].total();
-            let row = layout.row_cells(slot, cells);
+            let cells = self.span_cells(snapshot, focus, focus);
+            let (head, tail) = self.band_rows(snapshot, focus);
+            let band_row = layout.row_cells(
+                usize::from(snapshot.slots[head]),
+                self.span_cells(snapshot, head, tail),
+            );
             let [x, y] = snapshot.pointer;
             // The reset pill is part of its row: pointing at it keeps the row's band.
             let content = layout.content();
@@ -1790,7 +1836,7 @@ impl SettingsView {
             show = layout.fraction(slot, cells) >= WHOLE_ROW
                 && (snapshot.keyboard_focus
                     || on_pill
-                    || (row.contains(x, y) && layout.in_content(x, y)));
+                    || (band_row.contains(x, y) && layout.in_content(x, y)));
         }
         let fade_ns = Theme::ns(self.theme.row_fade_ms);
         self.band_fade

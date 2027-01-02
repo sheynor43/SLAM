@@ -793,7 +793,10 @@ impl SettingsLayout {
     /// scrolls to show it (see [`SettingsScreen`]).
     pub(super) fn dropdown(&self, slot: usize, count: usize, grow: Grow) -> DropdownLayout {
         let list = DropdownLayout::new(self.widget_g(slot, grow), count, self.scale);
-        if self.pin_row {
+        // A pinned list and a single row show the names alone.
+        if grow.notes[0] != 0 && !self.pin_row && !self.single {
+            list.below(self.window_height).noted(grow.notes)
+        } else if self.pin_row {
             list.within(self.window_height)
                 .compact_list(self.row(slot).width)
         } else if self.single {

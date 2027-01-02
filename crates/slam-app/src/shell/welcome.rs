@@ -630,7 +630,8 @@ impl ShellState {
         if let Some(row) = pages::rate_row(id) {
             let last = pages::RATES.len() - 1;
             let hz = pages::RATES[(to * last as f32).round() as usize];
-            if hz != pages::rate_of(row, self.live_settings()) {
+            let settings = self.live_settings();
+            if hz != pages::rate_of(row, settings, self.rows.refresh_hz()) {
                 self.ui_sounds.push_at(MenuSound::SliderStep, to);
             }
             self.edit_from_welcome(done, |settings, rows| {
