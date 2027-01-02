@@ -1,5 +1,6 @@
 //! The rows' texts: names, hints, options and what the search looks in.
 
+use super::rates::{self, RateList};
 use super::*;
 
 /// What the Windows key row says: Linux blocks every desktop shortcut, not one key.
@@ -56,6 +57,8 @@ impl Rows {
         };
         Row::ALL
             .iter()
+            // A rate's number field is found with its list.
+            .map(|row| RateList::of_field(*row).map_or(*row, RateList::list_row))
             .map(|row| match row.hint_key() {
                 // A strip and a status line are not found: they name nothing to change.
                 _ if matches!(row, Row::SkinPreview | Row::UpdatesVersion) => Box::from(""),
@@ -110,6 +113,9 @@ impl Rows {
                         .map(|format| text(screenshot_format_key(*format)))
                         .collect(),
                     Row::ResultsLayout => results_layout_options(localizer, &self.results_layouts),
+                    Row::DrawRate => rates::item_names(localizer, RateList::Draw),
+                    Row::MenuDrawRate => rates::item_names(localizer, RateList::MenuDraw),
+                    Row::UpdateRate => rates::item_names(localizer, RateList::Update),
                     Row::ResultsToolbar => ResultsToolbar::ALL
                         .iter()
                         .map(|mode| text(results_toolbar_key(*mode)))
@@ -309,7 +315,8 @@ impl Rows {
                     Row::Sensitivity | Row::CursorSize | Row::MenuCursorSize => {
                         text("settings-unit-times")
                     }
-                    Row::UpdateHz | Row::DrawHz | Row::MenuDrawHz => text("settings-unit-hz"),
+                    Row::UpdateHz => text("settings-unit-hz"),
+                    Row::DrawHz | Row::MenuDrawHz => text("settings-unit-fps"),
                     _ => String::new(),
                 };
                 let button = match row {
@@ -341,42 +348,34 @@ impl Rows {
                 // Lazer shows the stereo separation at zero as "Disabled".
                 let zero_text = match row {
                     Row::PositionalHitsoundsLevel => text("settings-option-disabled"),
-                    Row::DrawHz | Row::MenuDrawHz => text("settings-option-unlimited"),
                     _ => String::new(),
                 };
-                let rate = match row {
-                    Row::UpdateHz | Row::DrawHz | Row::MenuDrawHz => {
+                let field = match RateList::of_field(*row) {
+                    Some(list) => {
                         let mut range = FluentArgs::new();
-                        range.set(
-                            "min",
-                            if *row == Row::UpdateHz {
-                                crate::settings::MIN_UPDATE_HZ
-                            } else {
-                                crate::settings::MIN_FRAME_HZ
-                            } as i64,
-                        );
+                        range.set("min", list.min_hz() as i64);
                         range.set("max", slam_engine::limiter::MAX_HZ as i64);
-                        slam_ui::widgets::RateTexts {
-                            infinity: text("settings-rate-infinity"),
-                            hints: {
-                                let mut keys = vec![
-                                    "settings-skin-rename-key-save",
-                                    "settings-rate-apply",
-                                    "settings-search-key-clear",
-                                    "settings-skin-rename-cancel",
-                                ];
-                                if *row != Row::UpdateHz {
-                                    keys.extend(["settings-rate-key-zero", "settings-rate-zero"]);
-                                }
-                                keys.into_iter().map(text).collect()
-                            },
+                        let unit = if list == RateList::Update {
+                            "settings-unit-hz"
+                        } else {
+                            "settings-unit-fps"
+                        };
+                        range.set("unit", text(unit));
+                        slam_ui::settings_screen::FieldTexts {
+                            hints: [
+                                "settings-skin-rename-key-save",
+                                "settings-rate-apply",
+                                "settings-search-key-clear",
+                                "settings-skin-rename-cancel",
+                            ]
+                            .map(text)
+                            .to_vec(),
                             error: localizer
                                 .format("settings-rate-error", Some(&range))
                                 .into_owned(),
-                            note: text("settings-rate-unlimited-note"),
                         }
                     }
-                    _ => Default::default(),
+                    None => Default::default(),
                 };
                 let mut hint = row.hint_key().map(text).unwrap_or_default();
                 if *row == Row::HighPrecisionMouse && PLATFORM_WARNING {
@@ -398,6 +397,9 @@ impl Rows {
                     let mut args = FluentArgs::new();
                     args.set("version", env!("CARGO_PKG_VERSION"));
                     localizer.format(row.label_key(), Some(&args)).into_owned()
+                } else if RateList::of_field(*row).is_some() {
+                    // The list above names the rate.
+                    String::new()
                 } else {
                     text(row.label_key())
                 };
@@ -421,6 +423,9 @@ impl Rows {
                     subtitle,
                     unit,
                     options,
+                    notes: RateList::of_list(*row)
+                        .map(|rate| rates::item_notes(localizer, rate))
+                        .unwrap_or_default(),
                     button,
                     shows_value: *row == Row::SongsFolder,
                     // Lazer shows the cursor size as `{v:0.##}x`.
@@ -429,7 +434,7 @@ impl Rows {
                         Row::Sensitivity | Row::CursorSize | Row::MenuCursorSize | Row::Gamma
                     ),
                     zero_text,
-                    rate,
+                    field,
                     hint,
                     // The status line takes the state's text (ADR-0185).
                     dynamic_label: matches!(

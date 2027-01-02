@@ -39,7 +39,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 fn defaults_match_hardcoded_values() {
     let s = Settings::default();
     assert_eq!(s.bindings(), Bindings::default());
-    assert_eq!(s.frame.draw.to_limiter(), EngineConfig::default().draw);
+    assert_eq!(s.frame.draw.to_limiter(144.0), EngineConfig::default().draw);
     assert_eq!(s.frame.update_hz, 1000.0);
     assert_eq!(s.audio.buffer_frames, StreamConfig::default().buffer_frames);
     assert_eq!(s.gameplay.dim, BackgroundSettings::default().dim_level);
@@ -423,14 +423,60 @@ fn positional_hitsounds_level_defaults_to_lazers_rounds_and_falls_back_out_of_ra
 fn draw_rate_forms() {
     let hz = file::from_toml_str("[frame]\ndraw = 240.0\n");
     assert_eq!(hz.settings.frame.draw, DrawRate::Hz(240.0));
-    assert_eq!(hz.settings.frame.draw.to_limiter(), LimiterMode::Hz(240.0));
+    assert_eq!(
+        hz.settings.frame.draw.to_limiter(144.0),
+        LimiterMode::Hz(240.0)
+    );
     let int = file::from_toml_str("[frame]\ndraw = 144\n");
     assert_eq!(int.settings.frame.draw, DrawRate::Hz(144.0));
     let un = file::from_toml_str("[frame]\ndraw = \"Unlimited\"\n");
     assert_eq!(un.settings.frame.draw, DrawRate::Unlimited);
-    assert_eq!(un.settings.frame.draw.to_limiter(), LimiterMode::Unlimited);
+    assert_eq!(
+        un.settings.frame.draw.to_limiter(144.0),
+        LimiterMode::Unlimited
+    );
     let bad = file::from_toml_str("[frame]\ndraw = 1e9\n");
     assert_eq!(bad.status, LoadStatus::Recovered);
+    let times = file::from_toml_str("[frame]\ndraw = \"8x\"\n");
+    assert_eq!(times.settings.frame.draw, DrawRate::Refresh(8));
+    for odd in ["3x", "x", "-2x", "fast"] {
+        let odd = file::from_toml_str(&format!("[frame]\ndraw = \"{odd}\"\n"));
+        assert_eq!(odd.status, LoadStatus::Recovered);
+        assert_eq!(odd.settings.frame.draw, Settings::default().frame.draw);
+    }
+}
+
+#[test]
+fn vrr_stays_a_little_under_the_refresh_rate() {
+    for (refresh, hz) in [
+        (74.973, 72.973),
+        (180.0, 177.3),
+        (360.0, 354.6),
+        (30.0, 28.0),
+        (0.0, 58.0),
+    ] {
+        let LimiterMode::Synced(vrr) = DrawRate::Vrr.to_limiter(refresh) else {
+            panic!("frames are shown with vertical sync");
+        };
+        assert!((vrr - hz).abs() < 1e-6, "{refresh} Hz gives {vrr}");
+    }
+    for name in ["vrr", "VRR"] {
+        let file = file::from_toml_str(&format!("[frame]\ndraw = \"{name}\"\n"));
+        assert_eq!(file.settings.frame.draw, DrawRate::Vrr);
+    }
+}
+
+#[test]
+fn a_multiple_of_the_refresh_rate_persists() {
+    let dir = temp_dir("refresh-rates");
+    let path = dir.join("slam.toml");
+    let mut s = Settings::default();
+    s.frame.draw = DrawRate::Refresh(4);
+    s.frame.menu_draw = DrawRate::Vrr;
+    file::save(&path, &s).unwrap();
+    let loaded = file::load(&path);
+    assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);
+    assert_eq!(loaded.settings.frame, s.frame);
 }
 
 #[test]

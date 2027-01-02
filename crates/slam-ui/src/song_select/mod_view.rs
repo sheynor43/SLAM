@@ -22,6 +22,7 @@ use super::mod_select::{
     SettingRowKind, TileBlockers, TileFlags, TileMeasure, TileMultipliers, column_kind,
     has_hotkey_column, page_of, push_multiplier,
 };
+use super::mod_tip::{Tip, TipPlace};
 use super::{ModColumns, SearchQuery};
 use crate::anim::{Towards, ease_in_out_cubic};
 use crate::menu::Rect;
@@ -773,6 +774,11 @@ impl ModPanelView {
         self.lifted = snapshot.open.then_some(dy);
         let layout = layout.lifted(dy).with_page(drawn.flow.page);
         self.tip.update(now_ns, &drawn, theme);
+        let place = self
+            .tip
+            .tile()
+            .and_then(|tile| self.tip_place(tile, &drawn, &layout));
+        self.tip.aim(now_ns, place, theme);
         self.draw_at(p, &drawn, presets, &layout, theme, back, now_ns);
     }
 
@@ -898,6 +904,37 @@ impl ModPanelView {
         self.tip.alpha(now_ns, theme) > 0.0
     }
 
+    /// Where the tooltip of `tile` belongs: under the tile, or over it where the bottom row
+    /// is in the way. `layout` is the one drawn.
+    fn tip_place(
+        &self,
+        tile: (usize, usize),
+        snapshot: &ModSelectSnapshot,
+        layout: &ModSelectLayout,
+    ) -> Option<TipPlace> {
+        let (column, index) = tile;
+        let m = &layout.mock;
+        let s = layout.scale;
+        let tile = layout.tile_rect(column, index, &snapshot.flow)?;
+        let (pad, gap) = (m.tip_pad * s, m.tip_gap * s);
+        let mut height = 2.0 * pad + self.descs[column][index].layout.height();
+        if snapshot.flow.blocked[column] >> index & 1 != 0 {
+            height += gap + self.reasons[column][index].layout.height();
+        }
+        let width = m.tip_width * s;
+        let under = tile.y + tile.height + gap;
+        let over = under + height > layout.deselect.y;
+        Some(TipPlace {
+            x: (tile.x + (tile.width - width) / 2.0)
+                .min(layout.panel.x + layout.panel.width - width - gap)
+                .max(layout.panel.x + gap),
+            width,
+            edge: if over { tile.y - gap } else { under },
+            over,
+            height,
+        })
+    }
+
     /// Draws the tooltip of the tile the pointer rests on: what the mod does, and why it
     /// cannot go with the selection. In a layer of its own, over the panel.
     pub(super) fn draw_tooltip(
@@ -910,42 +947,24 @@ impl ModPanelView {
         now_ns: u64,
     ) {
         let alpha = self.tip.alpha(now_ns, theme);
-        let Some((column, index)) = self.tip.tile.filter(|_| alpha > 0.0) else {
+        let Some((mut area, ((column, index), text_alpha))) = self
+            .tip
+            .area(now_ns, theme)
+            .zip(self.tip.text(now_ns, theme))
+            .filter(|_| alpha > 0.0)
+        else {
             return;
         };
         let m = &theme.mod_mock;
         let s = layout.scale;
+        area.y += (1.0 - alpha) * theme.mod_tip_rise * s;
         let layout = layout
             .lifted(self.lifted.unwrap_or(0.0))
             .with_page(snapshot.flow.page);
-        let Some(tile) = layout.tile_rect(column, index, &snapshot.flow) else {
-            return;
-        };
         let desc = &self.descs[column][index];
         let reason = &self.reasons[column][index];
         let blocked = snapshot.flow.blocked[column] >> index & 1 != 0;
         let (pad, gap) = (m.tip_pad * s, m.tip_gap * s);
-        let mut height = 2.0 * pad + desc.layout.height();
-        if blocked {
-            height += gap + reason.layout.height();
-        }
-        let width = m.tip_width * s;
-        // Under the tile; over it where the bottom row is in the way.
-        let under = tile.y + tile.height + gap;
-        let y = if under + height > layout.deselect.y {
-            tile.y - gap - height
-        } else {
-            under
-        };
-        let x = (tile.x + (tile.width - width) / 2.0)
-            .min(layout.panel.x + layout.panel.width - width - gap)
-            .max(layout.panel.x + gap);
-        let area = Rect {
-            x,
-            y,
-            width,
-            height,
-        };
         let from = (p.mark)();
         p.layer.set(alpha);
         let line = s.max(1.0);
@@ -965,7 +984,7 @@ impl ModPanelView {
             desc,
             area.x + pad,
             top + desc.layout.height() / 2.0,
-            theme.text,
+            faded(theme.text, text_alpha),
         );
         top += desc.layout.height() + gap;
         if blocked {
@@ -973,7 +992,7 @@ impl ModPanelView {
                 reason,
                 area.x + pad,
                 top + reason.layout.height() / 2.0,
-                theme.error,
+                faded(theme.error, text_alpha),
             );
         }
         p.layer.set(1.0);
@@ -2243,61 +2262,6 @@ const TIP_DESC_LINES: u32 = 8;
 const HEADER_INSET: f32 = 4.0 * (768.0 / 1080.0);
 const EDGE: f32 = 1.5 * (768.0 / 1080.0);
 
-/// The tooltip of the tile the pointer rests on: after the settings' tooltips' delay it
-/// fades in, and it moves on to another tile without fading again.
-#[derive(Clone, Copy, Debug, Default)]
-struct Tip {
-    tile: Option<(usize, usize)>,
-    /// When the pointer came to rest; `None` once it left.
-    since_ns: Option<u64>,
-    shown: Towards,
-}
-
-impl Tip {
-    fn update(&mut self, now_ns: u64, snapshot: &ModSelectSnapshot, theme: &Theme) {
-        let over = match snapshot.hover {
-            ModHover::Tile(c, i) | ModHover::Gear(c, i) => Some((c, i)),
-            _ => None,
-        }
-        .filter(|&tile| {
-            // Not over the open settings' tile, a menu or the save form's typing.
-            snapshot.menu.is_none() && snapshot.flow.settings.map(|(c, i, _)| (c, i)) != Some(tile)
-        });
-        let fade = Theme::ns(theme.tooltip_fade_ms);
-        let visible = self.alpha(now_ns, theme) > 0.0;
-        match over {
-            Some(tile) => {
-                if self.tile != Some(tile) {
-                    self.tile = Some(tile);
-                    // A tooltip already up moves on at once.
-                    self.since_ns = Some(if visible {
-                        now_ns.saturating_sub(Theme::ns(theme.tooltip_delay_ms))
-                    } else {
-                        now_ns
-                    });
-                }
-                if self.since_ns.is_none() {
-                    self.since_ns = Some(now_ns);
-                }
-                let due = self
-                    .since_ns
-                    .is_some_and(|at| now_ns >= at + Theme::ns(theme.tooltip_delay_ms));
-                self.shown
-                    .aim(f32::from(u8::from(due)), now_ns, fade, ease_in_out_cubic);
-            }
-            None => {
-                self.since_ns = None;
-                self.shown.aim(0.0, now_ns, fade, ease_in_out_cubic);
-            }
-        }
-    }
-
-    fn alpha(&self, now_ns: u64, theme: &Theme) -> f32 {
-        self.shown
-            .at(now_ns, Theme::ns(theme.tooltip_fade_ms), ease_in_out_cubic)
-    }
-}
-
 /// The height of the settings open or closing under a tile of the drawn flow.
 fn flow_under(flow: &Flow, column: usize, index: usize) -> f32 {
     [flow.settings, flow.closing]
@@ -2374,50 +2338,4 @@ pub(super) struct Painter<'a> {
     pub layer: &'a Cell<f32>,
     /// Moves and scales what was drawn since a mark, and multiplies its opacity.
     pub transform: &'a mut Transform<'a>,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::mod_select::ModSelect;
-    use super::*;
-
-    #[test]
-    fn a_tooltip_waits_for_the_pointer_to_rest_and_moves_on_without_waiting() {
-        const MS: u64 = 1_000_000;
-        let theme = Theme::default();
-        let mut panel = ModSelect::new([
-            &["EZ", "NF"],
-            &["HR"],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-            &[],
-        ]);
-        panel.open();
-        let mut snapshot = panel.snapshot();
-        let mut tip = Tip::default();
-        snapshot.hover = ModHover::Tile(0, 0);
-        tip.update(MS, &snapshot, &theme);
-        let delay = theme.tooltip_delay_ms as u64 * MS;
-        tip.update(MS + delay / 2, &snapshot, &theme);
-        assert_eq!(tip.alpha(MS + delay / 2, &theme), 0.0);
-        tip.update(MS + delay, &snapshot, &theme);
-        let later = MS + delay + 1_000 * MS;
-        tip.update(later, &snapshot, &theme);
-        assert_eq!(tip.alpha(later, &theme), 1.0);
-        // The next tile takes it over at once; leaving fades it away.
-        snapshot.hover = ModHover::Tile(0, 1);
-        tip.update(later + MS, &snapshot, &theme);
-        assert_eq!(
-            (tip.tile, tip.alpha(later + MS, &theme)),
-            (Some((0, 1)), 1.0)
-        );
-        snapshot.hover = ModHover::None;
-        tip.update(later + 2 * MS, &snapshot, &theme);
-        assert_eq!(tip.alpha(later + 1_000 * MS, &theme), 0.0);
-    }
 }

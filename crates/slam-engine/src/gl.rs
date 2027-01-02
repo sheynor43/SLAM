@@ -27,6 +27,10 @@ impl GlSurface for SdlGlSurface {
         self.0.swap()
     }
 
+    fn set_vertical_sync(&mut self, on: bool) -> Result<bool, String> {
+        self.0.set_vertical_sync(on)
+    }
+
     fn size_in_pixels(&self) -> Extent {
         let (width, height) = self.0.size_in_pixels();
         Extent::new(width, height)

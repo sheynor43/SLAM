@@ -44,7 +44,7 @@ pub(crate) fn route_slider(
     slide_ns: u64,
 ) -> Option<RowValue> {
     let input = match input {
-        // Arrows change one unit. With Shift they follow the slider's step or rate notch.
+        // Arrows change one unit. With Shift they follow the slider's step.
         SettingsInput::Left => SliderInput::DecreaseUnit,
         SettingsInput::Right => SliderInput::IncreaseUnit,
         SettingsInput::FineLeft => SliderInput::Decrease,
@@ -495,10 +495,10 @@ impl SettingsScreen {
         }
         self.track_pointer(input);
         let was_editing = self.editing_row().is_some();
-        let extra = self.rate_extra_total();
+        let extra = self.extra_total();
         let action = self.input_scrolled(input, &layout);
-        if self.rate_extra_total() != extra {
-            // A rate row grew or shrank by its line: the rows below move.
+        if self.extra_total() != extra {
+            // A field grew or shrank by its line: the rows below move.
             self.recompute_slots();
         }
         self.reveal_open_list(&layout);
@@ -900,7 +900,7 @@ impl SettingsScreen {
         )
     }
 
-    /// The row of the rate slider whose control is under the pointer, if any.
+    /// The row of the slider whose control is under the pointer, if any.
     fn active_slider_under_pointer(&self, layout: &SettingsLayout) -> Option<usize> {
         let row = self.active?;
         let [x, y] = self.pointer;
@@ -935,7 +935,7 @@ impl SettingsScreen {
     }
 
     /// The wheel over the active slider: a unit per notch of the wheel, up raises, as the
-    /// arrows do (with `fine`, as Shift and the arrows: by the slider's step, a rate's notch).
+    /// arrows do (with `fine`, as Shift and the arrows: by the slider's step).
     fn step_slider(
         &mut self,
         row: usize,

@@ -85,6 +85,9 @@ enum Panel {
     SecondPage,
     /// Open on the second page with Wind Up on and its settings under its tile (ADR-0306).
     WindUp,
+    /// Open, with the pointer on the first tile, and on the next one from
+    /// [`Variant::flip_at`] on.
+    Tip,
 }
 
 /// What the filter row shows.
@@ -131,7 +134,7 @@ const fn entering(name: &'static str, ms: f32) -> Variant {
     )
 }
 
-const VARIANTS: [Variant; 39] = [
+const VARIANTS: [Variant; 43] = [
     // Hidden and Double Time at 1.2x: the pill shows the speed.
     Variant {
         name: "custom-mods",
@@ -402,6 +405,39 @@ const VARIANTS: [Variant; 39] = [
         // The keys show, as on the mockup.
         hints: true,
         panel: Panel::Search,
+        ..staged("", Stage::Rest)
+    },
+    // A tile's tooltip coming in, up, on its way to the next tile and there.
+    Variant {
+        name: "mods-tip-in",
+        language: "en",
+        panel: Panel::Tip,
+        frames: 11,
+        flip_at: 0,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "mods-tip",
+        language: "en",
+        panel: Panel::Tip,
+        frames: 15,
+        flip_at: 0,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "mods-tip-moving",
+        language: "en",
+        panel: Panel::Tip,
+        frames: 17,
+        flip_at: 15,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "mods-tip-moved-ru",
+        language: "ru",
+        panel: Panel::Tip,
+        frames: 25,
+        flip_at: 15,
         ..staged("", Stage::Rest)
     },
     entering("enter-300ms", 300.0),
@@ -727,8 +763,11 @@ impl State {
             self.moved += 1;
             self.now_ns += FRAME_NS;
             if self.flip_at != 0 && self.moved == self.flip_at {
-                self.screen
-                    .input(slam_ui::song_select::SongSelectInput::Right, &self.layout);
+                let input = match self.screen.mods().is_open() {
+                    true => tile_hover(&self.screen, &self.layout, 1),
+                    false => slam_ui::song_select::SongSelectInput::Right,
+                };
+                self.screen.input(input, &self.layout);
             }
             self.screen.tick(self.now_ns, &self.layout);
             let audio = LogoAudio {
@@ -1031,9 +1070,25 @@ fn open_mod_panel(
             let [x, y] = edit.centre();
             screen.input(SongSelectInput::PointerMove { x, y }, &layout);
         }
+        Panel::Tip => {
+            let over = tile_hover(screen, &layout, 0);
+            screen.input(over, &layout);
+        }
         Panel::Open | Panel::Closed => {}
     }
     layout
+}
+
+/// The pointer on tile `index` of the mod panel's first column.
+fn tile_hover(screen: &SongSelect, layout: &SongSelectLayout, index: usize) -> SongSelectInput {
+    let flow = *screen.mods().flow();
+    let tile = layout
+        .mods
+        .arranged(&flow)
+        .tile_rect(0, index, &flow)
+        .expect("the first column has the tile");
+    let [x, y] = tile.centre();
+    SongSelectInput::PointerMove { x, y }
 }
 
 /// Sets shown in their own script with the original-language setting (ADR-0315): the index

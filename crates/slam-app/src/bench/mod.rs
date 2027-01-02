@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use slam_engine::clock::now_ns;
-use slam_engine::limiter::LimiterMode;
+use slam_engine::limiter::{LimiterMode, MAX_HZ};
 use slam_engine::{Engine, EngineConfig, EngineCounters, TickInfo, Update};
 use slam_input::{InputEvent, InputWindow, PriorityRequest, TickMapper, event_ring, sdl_ticks_ns};
 
@@ -21,13 +21,14 @@ pub use scene::{Scene, fill};
 pub use thread::ThreadSched;
 
 use crate::backend::{self, Backend, Opened, Renderer, WindowKind, WithBackend};
+use crate::settings::DrawRate;
 
 /// Longest measurement or warm-up accepted: buffers for the whole window are
 /// allocated up front (24 bytes per frame at [`MAX_RECORDED_FPS`]).
 pub const MAX_SECONDS: f64 = 300.0;
 
 pub const USAGE: &str = "usage: slam-app bench [--seconds S] [--warmup S] [--sprites N] \
-                         [--hz HZ (0 = unlimited)] [--spin-us US] [--fullscreen] [--finish] \
+                         [--hz HZ (0 = unlimited)] [--sync] [--vrr] [--spin-us US] [--fullscreen] [--finish] \
                          [--renderer auto|opengl|d3d11] \
                          [--no-gpu-priority] [--cpu N] [--fifo PRIO] [--nice N] [--stall-us US] [--dump FILE.csv]";
 
@@ -41,6 +42,11 @@ pub struct Options {
     pub sprites: usize,
     /// Draw rate limit; `None` draws as fast as possible.
     pub hz: Option<f64>,
+    /// Vertical sync: the display paces an unlimited rate.
+    pub sync: bool,
+    /// The VRR mode of the settings on the window's display, in place of `hz` and `sync`
+    /// (ADR-0322).
+    pub vrr: bool,
     /// Limiter busy-wait threshold; `None` keeps the engine default.
     pub spin_us: Option<u64>,
     /// Borderless desktop fullscreen instead of a 1280×720 window.
@@ -67,6 +73,8 @@ impl Default for Options {
             warmup: 1.0,
             sprites: 500,
             hz: None,
+            sync: false,
+            vrr: false,
             spin_us: None,
             fullscreen: false,
             finish: false,
@@ -80,6 +88,16 @@ impl Default for Options {
 }
 
 impl Options {
+    /// The limiter mode on a display of `refresh_hz`, 0 when not known.
+    fn draw(&self, refresh_hz: f64) -> LimiterMode {
+        match (self.vrr, self.sync, self.hz) {
+            (true, ..) => DrawRate::Vrr.to_limiter(refresh_hz),
+            (_, true, hz) => LimiterMode::Synced(hz.unwrap_or(MAX_HZ)),
+            (_, _, Some(hz)) => LimiterMode::Hz(hz),
+            _ => LimiterMode::Unlimited,
+        }
+    }
+
     /// Parses the arguments after `bench`.
     pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Self, String> {
         let mut options = Self::default();
@@ -94,6 +112,8 @@ impl Options {
                     let hz: f64 = number(&flag, &value()?)?;
                     options.hz = (hz != 0.0).then_some(hz);
                 }
+                "--sync" => options.sync = true,
+                "--vrr" => options.vrr = true,
                 "--spin-us" => options.spin_us = Some(number(&flag, &value()?)?),
                 "--fullscreen" => options.fullscreen = true,
                 "--finish" => options.finish = true,
@@ -198,8 +218,9 @@ fn measure<B: Backend>(
     let end_ns = start_ns + to_ns(options.seconds);
     let recorder = Recorder::new(start_ns, end_ns, Recorder::capacity_for(options.seconds));
 
+    let refresh = window.window_refresh();
     let mut config = EngineConfig {
-        draw: options.hz.map_or(LimiterMode::Unlimited, LimiterMode::Hz),
+        draw: options.draw(refresh.hz()),
         ..EngineConfig::default()
     };
     if let Some(spin_us) = options.spin_us {
@@ -230,8 +251,21 @@ fn measure<B: Backend>(
     // Close the window shortly after the window ends; closing it earlier stops the
     // benchmark early.
     let quit = window.quit_handle();
+    let follow = options.vrr.then(|| (options.clone(), refresh.clone()));
+    let draw_rate = engine.draw_rate().clone();
     let timer = std::thread::spawn(move || {
         let until = end_ns + 100_000_000;
+        // The system may put the window on another display after it opened.
+        while let Some((options, refresh)) = &follow
+            && now_ns() < until
+        {
+            let wanted = options.draw(refresh.hz());
+            if wanted != draw_rate.mode() {
+                // Within the limiter's range by its formula.
+                let _ = draw_rate.set_mode(wanted);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         std::thread::sleep(Duration::from_nanos(until.saturating_sub(now_ns())));
         quit.request();
     });
@@ -249,9 +283,13 @@ fn measure<B: Backend>(
     });
     let report = scene.recorder.report(options.stall_us.saturating_mul(1000));
     let sprites = options.sprites;
-    let mode = options
-        .hz
-        .map_or_else(|| "unlimited".to_owned(), |hz| format!("{hz} Hz"));
+    let refresh_hz = refresh.hz();
+    let mode = match options.draw(refresh_hz) {
+        LimiterMode::Unlimited => "unlimited".to_owned(),
+        LimiterMode::Hz(hz) => format!("{hz} Hz"),
+        LimiterMode::Synced(hz) => format!("{hz:.2} Hz with vertical sync"),
+    };
+    println!("display: {refresh_hz:.2} Hz");
     if cfg!(debug_assertions) {
         println!("warning: debug build with GPU debug output, numbers are not representative");
     }
@@ -295,6 +333,22 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Options, String> {
         Options::parse(args.iter().map(|s| s.to_string()))
+    }
+
+    #[test]
+    fn the_sync_flags_pick_the_limiter_mode() {
+        let draw = |args: &[&str]| {
+            Options::parse(args.iter().map(|a| (*a).to_owned()))
+                .unwrap()
+                .draw(180.0)
+        };
+        assert_eq!(draw(&[]), LimiterMode::Unlimited);
+        assert_eq!(draw(&["--sync"]), LimiterMode::Synced(MAX_HZ));
+        assert_eq!(draw(&["--sync", "--hz", "60"]), LimiterMode::Synced(60.0));
+        let LimiterMode::Synced(hz) = draw(&["--vrr", "--hz", "60"]) else {
+            panic!("VRR is synced");
+        };
+        assert!((hz - 177.3).abs() < 1e-9);
     }
 
     #[test]

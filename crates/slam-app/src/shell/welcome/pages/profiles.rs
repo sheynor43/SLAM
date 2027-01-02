@@ -16,15 +16,13 @@ pub(in crate::shell::welcome) fn rate_row(id: Id) -> Option<Row> {
     }
 }
 
-pub(in crate::shell::welcome) fn rate_of(row: Row, settings: &Settings) -> f64 {
+/// The rate of `row` in hertz on a display of `refresh_hz`, 0 for unlimited.
+pub(in crate::shell::welcome) fn rate_of(row: Row, settings: &Settings, refresh_hz: f64) -> f64 {
     let rate = match row {
         Row::DrawHz => settings.frame.draw,
         _ => settings.frame.menu_draw,
     };
-    match rate {
-        DrawRate::Unlimited => 0.0,
-        DrawRate::Hz(hz) => hz,
-    }
+    rate.hz(refresh_hz)
 }
 
 /// Where `hz` is among [`RATES`], 0 to 1; one between two of them is between their places.

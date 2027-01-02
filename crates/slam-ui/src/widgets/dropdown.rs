@@ -11,6 +11,7 @@ use slam_render::shape::ShapeBatch;
 use slam_render::sprite::SpriteBatch;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
+use super::dropdown_notes::{self as notes, LIVE_VALUES, NoteLines, Noted, OptionNotes};
 use super::focus::push_focus_ring;
 use super::search_list::{PickerFrame, PickerLabels, PickerView};
 use super::{Look, draw, push_left};
@@ -78,6 +79,8 @@ pub struct DropdownLayout {
     list_width: f32,
     compact: bool,
     padded: Option<PaddedList>,
+    /// The lines of options with notes, each of its own height ([`DropdownLayout::noted`]).
+    noted: Option<NoteLines>,
 }
 
 /// A list of its own: its left edge, row height, gap under the field and the padding round
@@ -103,6 +106,51 @@ impl DropdownLayout {
             list_width: bounds.width,
             compact: false,
             padded: None,
+            noted: None,
+        }
+    }
+
+    /// The open list of options with notes under their names, `lines` of text each: a card
+    /// as wide as the box, every option as high as its texts, all of them shown where the
+    /// window holds them.
+    pub(crate) fn noted(mut self, lines: NoteLines) -> Self {
+        let tallest = lines.iter().copied().take(self.count).fold(0.0, |most, l| {
+            f32::max(most, notes::item_height(l, self.scale))
+        });
+        self.noted = Some(lines);
+        self.list_width = self.bounds.width;
+        self.max_height = f32::INFINITY;
+        self.padded = Some(PaddedList {
+            x: self.bounds.x,
+            pitch: tallest,
+            gap: notes::LIST_GAP * self.scale,
+            pad: notes::LIST_PAD * self.scale,
+        });
+        self
+    }
+
+    /// Whether the options have notes.
+    pub fn is_noted(&self) -> bool {
+        self.noted.is_some()
+    }
+
+    /// The height of option `index`.
+    fn height_of(&self, index: usize) -> f32 {
+        match &self.noted {
+            Some(lines) => notes::item_height(lines.get(index).copied().unwrap_or(0), self.scale),
+            None => self.option_pitch(),
+        }
+    }
+
+    /// How far the top of option `index` is below that of the first one shown.
+    fn offset_of(&self, index: usize) -> f32 {
+        let first = self.first();
+        match self.noted {
+            Some(_) => {
+                let to = |end: usize| (0..end).map(|i| self.height_of(i)).sum::<f32>();
+                to(index) - to(first)
+            }
+            None => self.option_pitch() * (index as f32 - first as f32),
         }
     }
 
@@ -230,16 +278,27 @@ impl DropdownLayout {
         let pad = self.padding();
         Rect {
             x: list.x + inset + pad,
-            y: list.y + pad + pitch * (index as f32 - self.first() as f32) + inset,
+            y: list.y + pad + self.offset_of(index) + inset,
             width: list.width - 2.0 * (inset + pad),
-            height: (pitch - 2.0 * inset).max(0.0),
+            height: if self.noted.is_some() {
+                self.height_of(index)
+            } else {
+                (pitch - 2.0 * inset).max(0.0)
+            },
         }
     }
 
     /// The whole open list.
     pub fn list(&self) -> Rect {
         let (visible, above) = self.fit();
-        let height = self.option_pitch() * visible as f32 + 2.0 * self.padding();
+        let options = match self.noted {
+            Some(_) => {
+                let first = self.scroll.min(self.count - visible);
+                (first..first + visible).map(|i| self.height_of(i)).sum()
+            }
+            None => self.option_pitch() * visible as f32,
+        };
+        let height = options + 2.0 * self.padding();
         Rect {
             x: self
                 .padded
@@ -263,7 +322,12 @@ impl DropdownLayout {
         if y < top {
             return None;
         }
-        let slot = ((y - top) / self.option_pitch()) as usize;
+        let slot = match self.noted {
+            Some(_) => (self.first()..self.count)
+                .take_while(|i| top + self.offset_of(*i) + self.height_of(*i) <= y)
+                .count(),
+            None => ((y - top) / self.option_pitch()) as usize,
+        };
         let index = self.first() + slot;
         (slot < self.visible() && index < self.count).then_some(index)
     }
@@ -497,6 +561,8 @@ pub struct DropdownView {
     picker: Option<PickerView>,
     frame: PickerFrame,
     selection: Option<SelectionMotion>,
+    /// The texts of options with notes, drawn where the layout has them.
+    noted: Option<Box<Noted>>,
 }
 
 #[derive(Default)]
@@ -549,11 +615,37 @@ impl DropdownView {
             picker: None,
             frame: PickerFrame::default(),
             selection: None,
+            noted: None,
             theme,
         };
         view.lay_out();
         view.prepare_chip_line();
         view
+    }
+
+    /// The view whose options have `notes` under their names and numbers at the right: the
+    /// box and the open list of a [`DropdownLayout`] made for notes show them. Call it off
+    /// the hot paths.
+    pub fn with_notes(mut self, registry: Arc<FontRegistry>, notes: &OptionNotes) -> DropdownView {
+        if !notes.is_empty() {
+            let names: Vec<&str> = self.options.iter().map(|l| l.text.as_str()).collect();
+            let noted = Noted::new(registry, &self.theme, &names, notes);
+            self.noted = Some(Box::new(noted));
+        }
+        self
+    }
+
+    /// The numbers of the options that follow something outside the list.
+    pub fn set_live(&mut self, live: [u32; LIVE_VALUES]) {
+        if let Some(noted) = &mut self.noted {
+            noted.set_live(&self.theme, live);
+        }
+    }
+
+    /// The number option `index` shows at its right.
+    #[cfg(test)]
+    pub(crate) fn number(&self, index: usize) -> &str {
+        self.noted.as_ref().map_or("", |n| n.number(index))
     }
 
     /// The view with options that wrap to `lines` lines before they are cut: the box and
@@ -732,6 +824,7 @@ impl DropdownView {
             .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
             .count();
         own + self.picker.as_ref().map_or(0, |p| p.request_glyphs(glyphs))
+            + self.noted.as_ref().map_or(0, |n| n.request_glyphs(glyphs))
     }
 
     /// Writes the dropdown into `shapes` and its texts into `text`; the list only while
@@ -786,6 +879,12 @@ impl DropdownView {
     ) {
         self.fit(layout);
         let layout = &layout.scrolled(state.scroll);
+        if layout.is_noted()
+            && let Some(noted) = &mut self.noted
+        {
+            noted.lay_out(&self.theme, layout.bounds.width, layout.scale);
+        }
+        let noted = self.noted.as_deref().filter(|_| layout.is_noted());
         let theme = &self.theme;
         let pad = theme.widget_pad * layout.scale;
         let box_fill = if state.open {
@@ -821,9 +920,23 @@ impl DropdownView {
         } else {
             ease_out_cubic(progress(selection.since, now_ns, slide))
         };
+        let side = theme.caption_size * s * 1.3;
+        let chevron_x = layout.bounds.x + layout.bounds.width - pad - side * 0.85;
         let draw_value =
             |text: &mut SpriteBatch, glyphs: &mut GlyphCache, index: usize, alpha, rise| {
-                if let Some(line) = self.options.get(index) {
+                if let Some(noted) = noted {
+                    let travel = if theme.animations == Animations::Full {
+                        3.0 * s
+                    } else {
+                        0.0
+                    };
+                    let rect = Rect {
+                        y: layout.bounds.y + rise * travel,
+                        ..layout.bounds
+                    };
+                    let opacity = opacity * alpha;
+                    noted.push_box(text, glyphs, theme, index, &rect, chevron_x, s, opacity);
+                } else if let Some(line) = self.options.get(index) {
                     let room = (layout.bounds.height - line.layout.height()).max(0.0) / 2.0;
                     let travel = if theme.animations == Animations::Full {
                         (3.0 * s).min(room)
@@ -850,9 +963,8 @@ impl DropdownView {
         }
         draw_value(text, glyphs, selection.to, mix, 1.0 - mix);
         // The chevron points down while closed and up while open.
-        let side = theme.caption_size * s * 1.3;
         let chevron = Rect {
-            x: layout.bounds.x + layout.bounds.width - pad - side * 0.85,
+            x: chevron_x,
             width: side,
             ..layout.bounds
         };
@@ -995,13 +1107,29 @@ impl DropdownView {
             let Some(line) = options.get(i) else {
                 break;
             };
-            let mut rect = moved(layout.option(first));
-            rect.y += (i as f32 - first as f32 - lag) * layout.option_pitch();
+            let mut rect = moved(layout.option(i));
+            rect.y -= lag * layout.option_pitch();
             let fade = super::row_fade(area.y, area.y + area.height, rect.y, rect.height);
             if fade <= 0.0 {
                 continue;
             }
             let opacity = opacity * fade;
+            if let Some(noted) = noted {
+                noted.push_item(
+                    shapes,
+                    text,
+                    glyphs,
+                    theme,
+                    i,
+                    &rect,
+                    i == state.highlight,
+                    i == state.selected,
+                    s,
+                    opacity,
+                    white,
+                );
+                continue;
+            }
             let selected = layout.compact && i == state.selected;
             if i == state.highlight || selected {
                 let fill = faded(theme.button_hover_fill, opacity);

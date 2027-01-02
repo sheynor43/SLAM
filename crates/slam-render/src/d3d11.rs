@@ -58,7 +58,11 @@ pub trait D3d11Surface {
     /// draw on (minimised). Errors are the surface's to report, from `present`.
     fn next_frame(&mut self, device: &ID3D11Device) -> Option<(ID3D11RenderTargetView, Extent)>;
 
-    /// Shows the frame without waiting for vertical sync.
+    /// Whether [`D3d11Surface::present`] shows frames with vertical sync; off on a new
+    /// surface.
+    fn set_vertical_sync(&mut self, _on: bool) {}
+
+    /// Shows the frame.
     fn present(&mut self) -> Result<(), String>;
 }
 
@@ -1530,6 +1534,11 @@ impl<S: D3d11Surface> crate::hal::Device for D3d11Device<S> {
                     .DrawIndexed(indices.len() as u32, indices.start, 0)
             };
         }
+        Ok(())
+    }
+
+    fn set_vertical_sync(&mut self, on: bool) -> Result<(), DeviceError> {
+        self.surface.set_vertical_sync(on);
         Ok(())
     }
 

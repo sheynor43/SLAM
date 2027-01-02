@@ -11,6 +11,8 @@ pub struct RowLabels {
     pub unit: String,
     /// The texts of a dropdown's options.
     pub options: Vec<String>,
+    /// What a dropdown's options say besides their names; empty for a plain list.
+    pub notes: crate::widgets::OptionNotes,
     /// The text on a button row's button.
     pub button: String,
     /// The button row shows the screen's value text ([`SettingsScreen::set_value_text`])
@@ -21,9 +23,8 @@ pub struct RowLabels {
     pub trim_zeros: bool,
     /// A slider shows this instead of its value at zero; empty shows the number.
     pub zero_text: String,
-    /// A rate slider's lines: the unlimited mark, the hint while typing, the range error and
-    /// the note at the unlimited end.
-    pub rate: crate::widgets::RateTexts,
+    /// A number field's lines while it is typed into ([`crate::settings_screen::RowKind::Field`]).
+    pub field: super::FieldTexts,
     /// A note on the row, shown while [`SettingsScreen::set_hint`] says so: in the room of
     /// a slider (which is then not drawn), beside a toggle. Lines are split by `\n`, at
     /// most [`MAX_HINT_LINES`]; each must fit the widget column on one line.
@@ -97,6 +98,7 @@ pub(super) fn view_cells(view: &RowView, hinted: bool, short: bool) -> u16 {
         RowView::Tile(_) => TILE_CELLS,
         RowView::Tablet(t) => t.cells,
         RowView::Segmented(v) if v.is_bare() => crate::settings_screen::SEGMENT_BARE_CELLS,
+        RowView::Field(_) => crate::settings_screen::FIELD_ROW_CELLS,
         RowView::Slider(_) if !hinted => crate::settings_screen::SLIDER_CELLS,
         RowView::Slider(_) => crate::settings_screen::SLIDER_HINT_CELLS,
         RowView::Toggle(_) if hinted && short => TOGGLE_SHORT_HINT_CELLS,
@@ -143,6 +145,7 @@ pub(super) fn value_key(widget: &RowWidget) -> u64 {
         RowWidget::Slider(slider) => slider.value().to_bits(),
         RowWidget::Dropdown(dropdown) => dropdown.selected() as u64,
         RowWidget::Segmented(segmented) => segmented.selected() as u64,
+        RowWidget::Numbers(n) if n.is_field() => u64::from(n.values[0].to_bits()),
         _ => 0,
     }
 }
@@ -256,6 +259,13 @@ pub fn measure_rows(
                     ..Grow::default()
                 };
             }
+            if matches!(spec.kind, RowKind::Field { .. }) {
+                let lines = lines_of(&mut type_setter, &row.field.error, note, inner, 3);
+                return Grow {
+                    hint: (lines.saturating_sub(1) as u8) * LINE_CELLS,
+                    ..Grow::default()
+                };
+            }
             let toggle = matches!(spec.kind, RowKind::Toggle { .. });
             let field = matches!(
                 spec.kind,
@@ -292,6 +302,17 @@ pub fn measure_rows(
                     let extra = (width - theme.widget_value_width * scale).max(0.0);
                     grow.value_width = (extra / layout.cell()).ceil() as u8;
                 }
+            }
+            if matches!(spec.kind, RowKind::Dropdown { .. }) && !row.notes.is_empty() {
+                let (lines, _) = crate::widgets::dropdown_notes::measure(
+                    Arc::clone(&registry),
+                    &theme,
+                    &row.options,
+                    &row.notes,
+                    inner,
+                    scale,
+                );
+                grow.notes = lines;
             }
             if toggle {
                 let room = inner - toggle_room;
@@ -366,7 +387,7 @@ pub fn measure_options(
 ) -> Vec<Arc<[u8]>> {
     let theme = layout.theme;
     let scale = layout.scale;
-    let mut type_setter = Typesetter::new(registry, theme.font_weight);
+    let mut type_setter = Typesetter::new(Arc::clone(&registry), theme.font_weight);
     let caption = theme.caption_face(scale);
     let pad = theme.widget_pad * scale;
     let inner = layout.inner(0, FIELD_CELLS).width;
@@ -376,6 +397,21 @@ pub fn measure_options(
         .map(|(spec, row)| {
             if !matches!(spec.kind, RowKind::Dropdown { .. }) {
                 return Arc::from([]);
+            }
+            if !row.notes.is_empty() {
+                let (_, boxed) = crate::widgets::dropdown_notes::measure(
+                    Arc::clone(&registry),
+                    &theme,
+                    &row.options,
+                    &row.notes,
+                    inner,
+                    scale,
+                );
+                return boxed
+                    .iter()
+                    .take(row.options.len())
+                    .map(|lines| (lines - 1) * LINE_CELLS)
+                    .collect();
             }
             row.options
                 .iter()

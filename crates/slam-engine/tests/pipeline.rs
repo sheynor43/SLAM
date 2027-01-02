@@ -629,3 +629,53 @@ fn dropping_the_engine_runs_the_stop_hook_on_the_draw_thread() {
     assert_eq!(hooks.started, Some(("slam-draw".to_owned(), 0)));
     assert_eq!(hooks.stopped, Some(("slam-draw".to_owned(), hooks.frames)));
 }
+
+/// Records each change of vertical sync with the frames drawn by then.
+#[derive(Default)]
+struct SyncSwitches {
+    frames: u64,
+    changes: Vec<(bool, u64)>,
+}
+
+impl Draw<Snap> for SyncSwitches {
+    fn set_vertical_sync(&mut self, on: bool) {
+        self.changes.push((on, self.frames));
+    }
+
+    fn frame(&mut self, _: &FrameInfo, _: &Snap) {
+        self.frames += 1;
+    }
+}
+
+#[test]
+fn a_synced_rate_turns_vertical_sync_on_and_another_turns_it_off() {
+    let (_sink, source) = event_ring(64);
+    let engine = Engine::spawn(
+        config(100.0, LimiterMode::Synced(500.0)),
+        Recorder::default(),
+        SyncSwitches::default(),
+        0,
+        source,
+    )
+    .unwrap();
+    let wait = || std::thread::sleep(Duration::from_millis(40));
+    wait();
+    assert_eq!(engine.draw_mode(), LimiterMode::Synced(500.0));
+    // Another synced rate changes the rate alone.
+    for mode in [
+        LimiterMode::Synced(400.0),
+        LimiterMode::Hz(400.0),
+        LimiterMode::Unlimited,
+        LimiterMode::Synced(300.0),
+    ] {
+        engine.set_draw_mode(mode).unwrap();
+        wait();
+    }
+    assert!(engine.set_draw_mode(LimiterMode::Synced(0.0)).is_err());
+    assert!(engine.set_draw_mode(LimiterMode::Synced(f64::NAN)).is_err());
+    let draw = engine.shutdown().draw;
+    let changes: Vec<bool> = draw.changes.iter().map(|(on, _)| *on).collect();
+    // Off again at the end.
+    assert_eq!(changes, [true, false, true, false]);
+    assert_eq!(draw.changes[0].1, 0, "on before the first frame");
+}

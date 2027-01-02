@@ -180,7 +180,10 @@ use library::{ChipFit, FilterFit, PasteTarget, moved_to};
 use live::{AppliedUpdateRate, AppliedVolumes, Volumes};
 use menu_music::{MenuMusic, Picked, Want};
 use mod_choice::SELECTED_MODS_CAPACITY;
-use navigation::{choreographs, menu_song_progress, play_over, shown_logo, unchoreographed_fade};
+use navigation::{
+    choreographs, flying_logo_centre, menu_song_progress, play_over, shown_logo,
+    unchoreographed_fade,
+};
 use next_track::{NextTrack, PlayerCommand};
 use opener::{AppOpener, OpenOutput};
 use output::{DeviceList, OutputLink, Request};
@@ -316,6 +319,8 @@ pub struct ShellState {
     songs: Option<SongsLink>,
     /// New display lists for the settings screen (ADR-0072); `None` in tests.
     displays: Option<ListsLink>,
+    /// The refresh rate of the display the window is on.
+    window_refresh: slam_input::WindowRefresh,
     /// The `.osu` files of the song select's list, by set and difficulty.
     files: Arc<SongFiles>,
     /// The lists before the first publication, kept so that replacing them frees nothing
@@ -679,6 +684,7 @@ impl ShellState {
             song_select,
             songs: None,
             displays: None,
+            window_refresh: slam_input::WindowRefresh::default(),
             files: Arc::clone(&empty.1),
             songs_folder: Arc::clone(&empty.2),
             _empty: empty,

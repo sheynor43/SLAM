@@ -96,6 +96,17 @@ fn presents_resizes_and_skips_minimised_frames() {
         result.expect("present");
         assert_eq!(stats.total(), 0, "a frame allocated: {stats}");
 
+        // With vertical sync frames are shown too, and never torn.
+        let (tearing, shown) = (d.surface().tearing(), d.surface().present_count());
+        for on in [true, false] {
+            d.set_vertical_sync(on).expect("vertical sync");
+            assert_eq!(d.surface().tearing(), tearing && !on);
+            d.begin_frame(Color::BLACK);
+            d.present().expect("present");
+        }
+        assert_eq!(d.surface().present_count(), shown + 2);
+        assert_no_debug_messages(&mut d);
+
         // Resize while a render target, not the surface, was bound last; then again
         // right away, so the view is made anew each time.
         let target = d

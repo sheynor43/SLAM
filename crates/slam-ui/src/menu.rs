@@ -615,7 +615,8 @@ impl MainMenu {
     }
 
     /// The logo's centre and size at `now_ns`.
-    fn logo_at(&self, layout: &MenuLayout, now_ns: u64) -> ([f32; 2], f32) {
+    /// Where the logo is at `now_ns`, centre and size, without its beat.
+    pub fn logo_at(&self, layout: &MenuLayout, now_ns: u64) -> ([f32; 2], f32) {
         let ([cx, cy], size) = layout.logo_alone_in(self.style);
         match self.style {
             MenuStyle::Slam => {

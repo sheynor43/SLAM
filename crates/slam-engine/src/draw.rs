@@ -9,6 +9,10 @@ pub trait Draw<S>: Send + 'static {
     /// resources here, such as making a GL context current (ADR-0018).
     fn start(&mut self) {}
 
+    /// Shows frames with vertical sync from now on, or without it, as at the start. Runs on
+    /// the draw thread between frames, only when it changes.
+    fn set_vertical_sync(&mut self, _on: bool) {}
+
     /// Draws one frame. Must not allocate, lock or do I/O.
     fn frame(&mut self, info: &FrameInfo, snapshot: &S);
 
@@ -46,10 +50,17 @@ impl<S, D: Draw<S>, T: Timer> DrawLoop<S, D, T> {
     /// Calls [`Draw::start`]. Run on the draw thread before the first [`DrawLoop::step`].
     pub fn start(&mut self) {
         self.draw.start();
+        if self.mode().is_synced() {
+            self.draw.set_vertical_sync(true);
+        }
     }
 
     /// Calls [`Draw::stop`]. Run on the draw thread after the last [`DrawLoop::step`].
     pub fn stop(&mut self) {
+        // Who takes the device over gets it as a new one.
+        if self.mode().is_synced() {
+            self.draw.set_vertical_sync(false);
+        }
         self.draw.stop();
     }
 
@@ -67,7 +78,12 @@ impl<S, D: Draw<S>, T: Timer> DrawLoop<S, D, T> {
 
     /// Changes the frame rate. The limiter schedule restarts on the next frame.
     pub fn set_mode(&mut self, mode: LimiterMode) -> Result<(), InvalidRate> {
-        self.limiter.set_mode(mode)
+        let synced = self.mode().is_synced();
+        self.limiter.set_mode(mode)?;
+        if mode.is_synced() != synced {
+            self.draw.set_vertical_sync(mode.is_synced());
+        }
+        Ok(())
     }
 
     pub fn mode(&self) -> LimiterMode {

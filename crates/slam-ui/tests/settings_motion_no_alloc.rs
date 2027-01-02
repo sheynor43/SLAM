@@ -94,7 +94,8 @@ fn labels() -> SettingsLabels {
         external: false,
         subtitle: String::new(),
         picker: None,
-        rate: Default::default(),
+        field: Default::default(),
+        notes: Default::default(),
     };
     let many: Vec<String> = (0..12).map(|i| format!("{} Hz", 60 + i)).collect();
     let many: Vec<&str> = many.iter().map(String::as_str).collect();

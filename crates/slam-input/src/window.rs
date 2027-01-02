@@ -29,14 +29,14 @@ use sdl3_sys::mouse::{
 use sdl3_sys::rect::SDL_Rect;
 use sdl3_sys::timer::SDL_GetTicksNS;
 use sdl3_sys::video::{
-    SDL_CreateWindow, SDL_DestroyWindow, SDL_DisplayID, SDL_GetCurrentVideoDriver,
-    SDL_GetDisplayForWindow, SDL_GetWindowBordersSize, SDL_GetWindowFlags, SDL_GetWindowID,
-    SDL_GetWindowPosition, SDL_GetWindowSize, SDL_GetWindowSizeInPixels, SDL_HideWindow,
-    SDL_RaiseWindow, SDL_RestoreWindow, SDL_SetWindowFullscreen, SDL_SetWindowMinimumSize,
-    SDL_SetWindowResizable, SDL_SetWindowTitle, SDL_ShowWindow, SDL_WINDOW_FULLSCREEN,
-    SDL_WINDOW_HIDDEN, SDL_WINDOW_HIGH_PIXEL_DENSITY, SDL_WINDOW_INPUT_FOCUS, SDL_WINDOW_MAXIMIZED,
-    SDL_WINDOW_MINIMIZED, SDL_WINDOW_MOUSE_FOCUS, SDL_WINDOW_OCCLUDED, SDL_WINDOW_OPENGL,
-    SDL_WINDOW_RESIZABLE, SDL_Window, SDL_WindowFlags,
+    SDL_CreateWindow, SDL_DestroyWindow, SDL_DisplayID, SDL_GetCurrentDisplayMode,
+    SDL_GetCurrentVideoDriver, SDL_GetDisplayForWindow, SDL_GetWindowBordersSize,
+    SDL_GetWindowFlags, SDL_GetWindowID, SDL_GetWindowPosition, SDL_GetWindowSize,
+    SDL_GetWindowSizeInPixels, SDL_HideWindow, SDL_RaiseWindow, SDL_RestoreWindow,
+    SDL_SetWindowFullscreen, SDL_SetWindowMinimumSize, SDL_SetWindowResizable, SDL_SetWindowTitle,
+    SDL_ShowWindow, SDL_WINDOW_FULLSCREEN, SDL_WINDOW_HIDDEN, SDL_WINDOW_HIGH_PIXEL_DENSITY,
+    SDL_WINDOW_INPUT_FOCUS, SDL_WINDOW_MAXIMIZED, SDL_WINDOW_MINIMIZED, SDL_WINDOW_MOUSE_FOCUS,
+    SDL_WINDOW_OCCLUDED, SDL_WINDOW_OPENGL, SDL_WINDOW_RESIZABLE, SDL_Window, SDL_WindowFlags,
 };
 
 use crate::clipboard::{CLIPBOARD_CODE, Clipboard, Shared as ClipboardShared};
@@ -45,8 +45,8 @@ use crate::displays::{self, DisplaysCallback};
 use crate::drop::{DropCallback, drop_path};
 use crate::gl::{self, GlContext, PixelSize, PriorityRequest};
 use crate::mode::{
-    MAX_SIDE, MIN_WINDOWED_SIZE, WindowMode, WindowScale, WindowSettings, WindowState, cycles_mode,
-    minimise_hint, only_held, position_fraction,
+    MAX_SIDE, MIN_WINDOWED_SIZE, WindowMode, WindowRefresh, WindowScale, WindowSettings,
+    WindowState, cycles_mode, minimise_hint, only_held, position_fraction,
 };
 #[cfg(windows)]
 use crate::native::NativeHandle;
@@ -171,6 +171,7 @@ pub struct InputWindow {
     applied_at_ns: u64,
     /// Pixels per point, for other threads.
     scale: WindowScale,
+    refresh: WindowRefresh,
     /// Whether the video driver is Wayland (fullscreen sizes are in pixels there).
     wayland: bool,
     /// The window's place on the desktop was published once ([`Self::publish_origin`]).
@@ -732,6 +733,9 @@ impl InputWindow {
             0 => (0, 0),
             first => (first, first + 1),
         };
+        let refresh = WindowRefresh::default();
+        // SAFETY: `window` is valid and SDL is initialised on this thread.
+        refresh.store(unsafe { refresh_rate(window) });
         let scale = WindowScale::default();
         let (mut pw, mut ww) = (0, 0);
         // SAFETY: `window` is valid; the out pointers are valid. On failure the scale
@@ -802,6 +806,7 @@ impl InputWindow {
             applied_at_ns: 0,
             window_settings,
             scale,
+            refresh,
             wayland,
             origin_published: false,
             origin_traced: None,
@@ -935,6 +940,17 @@ impl InputWindow {
         self.scale.clone()
     }
 
+    /// A handle that reads the refresh rate of the display the window is on.
+    pub fn window_refresh(&self) -> WindowRefresh {
+        self.refresh.clone()
+    }
+
+    /// Main thread, on the events that change the window's display or its mode.
+    fn store_refresh(&self) {
+        // SAFETY: `window` is valid and this is the thread that initialised SDL.
+        self.refresh.store(unsafe { refresh_rate(self.window) });
+    }
+
     /// Applies the wished [`WindowState`] if it changed since the last time, and the
     /// minimise-on-focus-loss hint for the mode.
     fn apply_window_state(&mut self) {
@@ -963,6 +979,7 @@ impl InputWindow {
             // The mode change may end in a size SDL reports through events, or not at all
             // when it is unchanged: read the scale now too.
             self.store_scale();
+            self.store_refresh();
             self.store_title_bar();
         }
         self.apply_minimise_hint();
@@ -1403,6 +1420,7 @@ impl InputWindow {
         self.apply_change(change);
         if places {
             self.publish_origin();
+            self.store_refresh();
         }
         true
     }
@@ -1495,6 +1513,7 @@ impl InputWindow {
                 && !unsafe { SDL_HasEvents(SDL_EVENT_DISPLAY_FIRST.0, SDL_EVENT_DISPLAY_LAST.0) }
             {
                 self.displays_changed = false;
+                self.store_refresh();
                 self.publish_displays();
                 // Rearranging displays can move the fullscreen origin without moving
                 // the window to another display or sending a window event.
@@ -1591,11 +1610,11 @@ impl InputWindow {
                     self.size
                         .store(window.data1 - self.hack_pixels(), window.data2);
                 }
+                SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED => self.store_refresh(),
                 // Our own fullscreen mode switches send CURRENT_MODE_CHANGED; the list of
                 // modes does not change with it.
                 kind if (SDL_EVENT_DISPLAY_FIRST.0..=SDL_EVENT_DISPLAY_LAST.0)
-                    .contains(&kind.0)
-                    && kind != SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED =>
+                    .contains(&kind.0) =>
                 {
                     self.displays_changed = true;
                 }
@@ -1698,6 +1717,20 @@ where
     queued
 }
 
+/// The rate the display of `window` runs at now, hertz; 0 when SDL does not know it.
+///
+/// # Safety
+/// `window` is valid and this is the thread that initialised SDL.
+unsafe fn refresh_rate(window: *mut SDL_Window) -> f32 {
+    // SAFETY: guaranteed by the caller. The mode is SDL's, valid while the display is; read
+    // at once.
+    unsafe {
+        SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window))
+            .as_ref()
+            .map_or(0.0, |mode| mode.refresh_rate)
+    }
+}
+
 impl Drop for InputWindow {
     fn drop(&mut self) {
         // While the window and SDL still live: the grab needs them, and a hook must not
@@ -1759,7 +1792,7 @@ fn is_mode_key(event: &SDL_Event) -> bool {
     buttons.0 == 0 && only_held(scancode, pressed)
 }
 
-fn video_driver() -> String {
+pub(crate) fn video_driver() -> String {
     // SAFETY: SDL video is initialised while a window exists.
     let ptr = unsafe { SDL_GetCurrentVideoDriver() };
     if ptr.is_null() {

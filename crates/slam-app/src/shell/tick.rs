@@ -91,6 +91,8 @@ pub struct ShellSnapshot {
     /// The logo flying over the screens between two of them (ADR-0210); the screens leave
     /// out their own meanwhile.
     pub logo_flight: Option<LogoPlace>,
+    /// How much the flying logo is the main menu's own, 0 to 1.
+    pub logo_menu_share: f32,
     /// The loading arc around that logo while the screen before play waits for the play:
     /// how visible it is and how far round it has turned (ADR-0246).
     pub logo_arc: Option<(f32, f32)>,
@@ -185,6 +187,7 @@ impl ShellState {
         self.tick_skin_manage(now_ns);
         self.receive_screenshots(now_ns);
         self.receive_displays();
+        self.follow_refresh_rate();
         self.receive_otd(now_ns);
         self.receive_updates(now_ns);
         let navigated = self.handle(events, now_ns);
@@ -510,7 +513,9 @@ impl ShellState {
             }
             _ => None,
         };
+        self.aim_logo_flight(now_ns);
         let flown = self.logo_flight.map(|f| f.place(now_ns));
+        snapshot.logo_menu_share = self.logo_flight.map_or(0.0, |f| f.menu_share(now_ns));
         let shown = match (flown, held) {
             (Some(place), None) => Some(place),
             (place, Some((at, alpha, size, _))) => {

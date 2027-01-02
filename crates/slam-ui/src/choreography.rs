@@ -526,6 +526,8 @@ pub struct LogoFlight {
     pulse_ns: u64,
     /// The flight itself.
     flight_ns: u64,
+    /// How much the logo is the main menu's own at either end, 0 to 1.
+    menu_share: [f32; 2],
 }
 
 impl LogoFlight {
@@ -544,7 +546,24 @@ impl LogoFlight {
             start_ns,
             pulse_ns,
             flight_ns,
+            menu_share: [0.0; 2],
         }
+    }
+
+    /// The flight with the main menu's share of the logo at its start and at its end: 1 where
+    /// the menu draws the logo before or after the flight, with its own beat and parallax.
+    pub fn with_menu_share(self, from: f32, to: f32) -> LogoFlight {
+        LogoFlight {
+            menu_share: [from, to],
+            ..self
+        }
+    }
+
+    /// How much the logo is the main menu's own at `now_ns`, 0 to 1. Goes with the place, so
+    /// that neither end of the flight shows a change.
+    pub fn menu_share(&self, now_ns: u64) -> f32 {
+        let [from, to] = self.menu_share;
+        from + (to - from) * self.flown(now_ns)
     }
 
     /// When it lands.
@@ -569,12 +588,16 @@ impl LogoFlight {
                 ..self.from
             };
         }
-        let flown = progress(
+        self.from.lerp(self.to, self.flown(now_ns))
+    }
+
+    /// How much of the way is behind it at `now_ns`, eased; exactly 1 once it has landed.
+    fn flown(&self, now_ns: u64) -> f32 {
+        ease_out_cubic(progress(
             self.start_ns.saturating_add(self.pulse_ns),
             now_ns,
             self.flight_ns,
-        );
-        self.from.lerp(self.to, ease_out_cubic(flown))
+        ))
     }
 }
 

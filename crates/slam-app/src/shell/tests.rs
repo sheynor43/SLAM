@@ -4748,6 +4748,104 @@ fn the_menu_to_song_select_storyboard_flies_the_logo_and_stages_both_screens() {
     assert!(snap.logo_flight.is_none());
 }
 
+/// Where and how large the draw side shows the logo: the flying one, else the menu's own.
+fn logo_on_screen(snap: &ShellSnapshot, map: &Affine) -> ([f32; 2], f32) {
+    let menu = snap.layers.iter().flatten().find_map(|l| match &l.view {
+        ScreenView::Menu(menu) => Some(menu),
+        _ => None,
+    });
+    let corner = snap.layers.iter().flatten().find_map(|l| match &l.view {
+        ScreenView::SongSelect(select) => Some(&select.logo),
+        _ => None,
+    });
+    let Some(place) = snap.logo_flight else {
+        return shown_logo(menu.expect("the menu is shown"), map);
+    };
+    let menu = menu.map(|m| &m.logo);
+    let share = snap.logo_menu_share;
+    let beat = slam_ui::menu::LogoSnapshot::between(
+        corner.or(menu).unwrap(),
+        menu.or(corner).unwrap(),
+        share,
+    );
+    (
+        flying_logo_centre(&place, share, map),
+        place.size * beat.scale,
+    )
+}
+
+#[test]
+fn the_logo_leaves_the_menu_and_lands_there_without_a_jump() {
+    let ms = 1_000_000;
+    // The pointer in the middle, and in a corner, where the menu is moved the most.
+    for pointer in [[0.0, 0.0], [1.0, -1.0]] {
+        let map = crate::parallax::layer_map(pointer, [1280.0, 720.0], 0.01, 2.0, false);
+        let near = |a: ([f32; 2], f32), b: ([f32; 2], f32), limit: f32| {
+            let far = (a.0[0] - b.0[0])
+                .abs()
+                .max((a.0[1] - b.0[1]).abs())
+                .max((a.1 - b.1).abs());
+            assert!(
+                far <= limit,
+                "{a:?} to {b:?} with the pointer at {pointer:?}"
+            );
+        };
+        let mut s = state();
+        let mut snap = ShellSnapshot::default();
+        s.tick(0, &[], &mut snap);
+        s.tick(10, &[key(KEY_ENTER)], &mut snap);
+        assert!(snap.logo_flight.is_some());
+        // As the menu would draw it at that moment, giving under the press.
+        let own = snap.layers.iter().flatten().find_map(|l| match &l.view {
+            ScreenView::Menu(menu) => Some(shown_logo(menu, &map)),
+            _ => None,
+        });
+        near(logo_on_screen(&snap, &map), own.unwrap(), 0.01);
+        s.tick(10 + 650 * ms, &[], &mut snap);
+        assert!(snap.logo_flight.is_none());
+
+        let back = 10 + 700 * ms;
+        s.tick(back, &[key(KEY_ESCAPE)], &mut snap);
+        // The last of the flight and the menu's own logo after it, a millisecond at a time.
+        let mut last = None;
+        let mut landed = false;
+        for at in 300..=420 {
+            s.tick(back + at * ms, &[], &mut snap);
+            let shown = logo_on_screen(&snap, &map);
+            if let Some(last) = last {
+                near(shown, last, 0.5);
+            }
+            last = Some(shown);
+            landed |= snap.logo_flight.is_none();
+        }
+        assert!(landed, "the menu draws its logo again");
+    }
+}
+
+#[test]
+fn a_logo_turned_back_goes_on_from_where_it_is() {
+    let ms = 1_000_000;
+    let map = crate::parallax::layer_map([1.0, 1.0], [1280.0, 720.0], 0.01, 2.0, false);
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    s.tick(0, &[], &mut snap);
+    s.tick(10, &[key(KEY_ENTER)], &mut snap);
+    s.tick(10 + 200 * ms, &[], &mut snap);
+    let before = logo_on_screen(&snap, &map);
+    assert!(snap.logo_menu_share > 0.0 && snap.logo_menu_share < 1.0);
+    s.tick(10 + 200 * ms, &[key(KEY_ESCAPE)], &mut snap);
+    let after = logo_on_screen(&snap, &map);
+    assert!(
+        (before.0[0] - after.0[0]).abs() < 0.01,
+        "{before:?} {after:?}"
+    );
+    assert!(
+        (before.0[1] - after.0[1]).abs() < 0.01,
+        "{before:?} {after:?}"
+    );
+    assert!((before.1 - after.1).abs() < 0.01, "{before:?} {after:?}");
+}
+
 #[test]
 fn reduced_animations_keep_the_plain_fade_and_no_logo_flight() {
     let mut settings = crate::settings::Settings::default();

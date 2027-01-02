@@ -44,6 +44,7 @@ use crate::widgets::{
     TooltipView, draw, push_changed_dot, push_left,
 };
 
+mod field;
 mod keys;
 mod list;
 mod marks;
@@ -52,6 +53,8 @@ mod outside;
 mod parts;
 mod stable;
 
+pub use field::FieldTexts;
+use field::{FieldPose, FieldView};
 pub use keys::KeyLabels;
 #[cfg(test)]
 pub(super) use keys::bind_name;
@@ -192,6 +195,7 @@ enum RowView {
     Status(StatusView),
     Toggle(ToggleView),
     Slider(SliderView),
+    Field(FieldView),
     Dropdown(DropdownView),
     Segmented(SegmentedView),
     /// A big button with its text inside.
@@ -212,10 +216,10 @@ struct NavLines {
     danger: Line,
 }
 
-/// The cells a rate slider's row takes below its track (0 for the other rows).
-fn rate_extra(snapshot: &SettingsSnapshot, row: usize) -> u16 {
+/// The cells a number field's row takes under its box (0 for the other rows).
+fn extra_cells(snapshot: &SettingsSnapshot, row: usize) -> u16 {
     match &snapshot.widgets[row] {
-        RowWidget::Slider(slider) => slider.rate_extra_cells(),
+        RowWidget::Numbers(n) => n.extra_cells(snapshot.hotkey_hints),
         _ => 0,
     }
 }
@@ -564,16 +568,12 @@ impl SettingsView {
                             .collect(),
                     )),
                     RowKind::Toggle { .. } => RowView::Toggle(ToggleView::new(theme)),
-                    RowKind::Rate { scale, .. } => {
-                        let view =
-                            SliderView::new(Arc::clone(&registry), theme, 0, &row.unit).trimmed();
-                        let view = if row.zero_text.is_empty() {
-                            view
-                        } else {
-                            view.with_zero_text(&row.zero_text)
-                        };
-                        RowView::Slider(view.with_rate(&scale, &row.rate))
-                    }
+                    RowKind::Field { .. } => RowView::Field(FieldView::new(
+                        Arc::clone(&registry),
+                        &theme,
+                        &row.unit,
+                        &row.field,
+                    )),
                     RowKind::Slider { step, .. } => {
                         let view = SliderView::new(
                             Arc::clone(&registry),
@@ -591,7 +591,8 @@ impl SettingsView {
                     // A value that does not fit wraps to a second line (ADR-0210).
                     RowKind::Dropdown { .. } => RowView::Dropdown({
                         let view = DropdownView::new(Arc::clone(&registry), theme, &row.options)
-                            .with_lines(MAX_WRAP_LINES);
+                            .with_lines(MAX_WRAP_LINES)
+                            .with_notes(Arc::clone(&registry), &row.notes);
                         match &row.picker {
                             Some(picker) => view.with_picker(Arc::clone(&registry), picker),
                             None => view,
@@ -1093,6 +1094,7 @@ impl SettingsView {
                     RowView::Tile(v) => v.request_glyphs(glyphs),
                     RowView::Tablet(v) => v.pending(glyphs),
                     RowView::Slider(v) => v.request_glyphs(glyphs),
+                    RowView::Field(v) => v.request_glyphs(glyphs),
                     RowView::Dropdown(v) => v.request_glyphs(glyphs),
                 })
                 .sum::<usize>()

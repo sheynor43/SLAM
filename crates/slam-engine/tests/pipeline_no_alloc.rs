@@ -66,4 +66,9 @@ fn update_and_draw_steps_do_not_allocate() {
     assert!(update.stats().ticks >= 400);
     assert!(update.stats().reordered > 0);
     assert_eq!(draw.frames(), 400);
+
+    // Nor do frames with vertical sync.
+    draw.set_mode(LimiterMode::Synced(8000.0)).unwrap();
+    let ((), stats) = count_allocs(|| (0..50).for_each(|_| draw.step()));
+    assert_eq!(stats.total(), 0, "{stats}");
 }

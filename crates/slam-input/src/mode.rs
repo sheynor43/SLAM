@@ -373,6 +373,35 @@ impl Default for WindowScale {
     }
 }
 
+/// The refresh rate of the display the window is on, published by the window when it opens,
+/// moves, enters or leaves fullscreen and on display events: the rate the display runs at
+/// now, a fullscreen mode's own included. The default handle knows none.
+#[derive(Clone, Default)]
+pub struct WindowRefresh {
+    /// `f32` bits, 0 when not known.
+    bits: Arc<AtomicU32>,
+}
+
+impl WindowRefresh {
+    /// A handle of no window that keeps `hz` (for tests).
+    pub fn fixed(hz: f32) -> Self {
+        let refresh = Self::default();
+        refresh.store(hz);
+        refresh
+    }
+
+    /// Hertz, 0 when not known; always finite.
+    pub fn hz(&self) -> f64 {
+        f64::from(f32::from_bits(self.bits.load(Ordering::Relaxed)))
+    }
+
+    /// Stores `hz`; anything but a positive finite rate is not known.
+    pub(crate) fn store(&self, hz: f32) {
+        let hz = if hz.is_finite() && hz > 0.0 { hz } else { 0.0 };
+        self.bits.store(hz.to_bits(), Ordering::Relaxed);
+    }
+}
+
 impl WindowScale {
     /// A handle of no window that keeps `pixels_per_point` (for tests); 1 if it is not
     /// positive and finite.
@@ -820,5 +849,18 @@ mod tests {
         assert_eq!(handle.title_bar(), 0);
         handle.store_title_bar(30);
         assert_eq!(handle.title_bar(), 30);
+    }
+
+    #[test]
+    fn an_unknown_refresh_rate_is_zero() {
+        let refresh = WindowRefresh::default();
+        assert_eq!(refresh.hz(), 0.0);
+        let other = refresh.clone();
+        other.store(74.973);
+        assert!((refresh.hz() - 74.973).abs() < 1e-4);
+        for odd in [0.0, -60.0, f32::NAN, f32::INFINITY] {
+            other.store(odd);
+            assert_eq!(refresh.hz(), 0.0);
+        }
     }
 }

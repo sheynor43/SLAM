@@ -1,6 +1,8 @@
 //! Values from the screen put into the settings, and the rounding before they are saved.
 
+use super::rates::RateList;
 use super::*;
+use crate::settings::MIN_UPDATE_HZ;
 
 /// The frame rate a slider's `value` is: 0 is unlimited, a rate out of the limiter's range is
 /// refused.
@@ -457,17 +459,27 @@ impl Rows {
                     settings.audio.buffer_frames = *frames;
                 }
             }
+            (Row::DrawRate, RowValue::Choice(i)) => self.choose_rate(RateList::Draw, settings, i),
+            (Row::MenuDrawRate, RowValue::Choice(i)) => {
+                self.choose_rate(RateList::MenuDraw, settings, i)
+            }
+            (Row::UpdateRate, RowValue::Choice(i)) => {
+                self.choose_rate(RateList::Update, settings, i)
+            }
             (Row::UpdateHz, RowValue::Slider(hz)) => {
-                if UPDATE_SCALE.accepts(hz.round()) {
+                self.hold_custom(RateList::Update, settings);
+                if (MIN_UPDATE_HZ..=slam_engine::limiter::MAX_HZ).contains(&hz.round()) {
                     settings.frame.update_hz = hz.round();
                 }
             }
             (Row::DrawHz, RowValue::Slider(hz)) => {
+                self.hold_custom(RateList::Draw, settings);
                 if let Some(rate) = draw_rate_of(hz) {
                     settings.frame.draw = rate;
                 }
             }
             (Row::MenuDrawHz, RowValue::Slider(hz)) => {
+                self.hold_custom(RateList::MenuDraw, settings);
                 if let Some(rate) = draw_rate_of(hz) {
                     settings.frame.menu_draw = rate;
                 }

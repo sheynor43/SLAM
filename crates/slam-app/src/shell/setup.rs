@@ -88,6 +88,13 @@ impl ShellState {
         self
     }
 
+    /// A shell whose frame rates follow the display of the window `refresh` is of.
+    pub fn with_window_refresh(mut self, refresh: slam_input::WindowRefresh) -> ShellState {
+        self.window_refresh = refresh;
+        self.follow_refresh_rate();
+        self
+    }
+
     /// A shell whose settings screen lists the displays the window reports (ADR-0072).
     pub fn with_displays(mut self, displays: ListsLink) -> ShellState {
         self.displays = Some(displays);
