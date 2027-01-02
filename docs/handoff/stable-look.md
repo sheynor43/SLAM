@@ -71,14 +71,17 @@ against stable itself), resources (never).
   settings bar along the bottom (dim slider left; beatmap skin, colours, hitsounds right), rises
   open, holds, then shows its top until the pointer goes down to it; loading ring in the middle
   when the play takes long; no card, no logo. Tokens `loader_stable_*` in `theme.rs`. Tests in
-  `crates/slam-ui/src/player_loader/tests.rs` (`stables_*`).
+  `crates/slam-ui/src/player_loader/tests.rs` (`stables_*`). The background stays sharp under it
+  (`crates/slam-app/src/shell/view.rs`, `frame.stable`).
 - g0v0's MIT licence in `THIRD_PARTY_NOTICES`.
 
 ## Next
 
 - Build the game and take screenshots of the stable screen before play (`just run`, or the
   screenshot tool in `crates/slam-app/src/screenshot/loader.rs`: add a stable variant there).
-- The background under the stable screen before play is still blurred as in SLAM's; stable's is
-  sharp (`loader_blur` in `crates/slam-app/src/shell/view.rs`).
+- The user is recording osu!stable's gameplay and UI at 1920x1080: extract frames
+  (`ffmpeg -i rec.mp4 -vf fps=10 frames/%05d.png`) and match each stable screen to them, writing
+  new elements and taking sizes, fonts and spacing from the frames (measurements of stable
+  itself, allowed by ADR-0250).
 - Next screens, one PR each: main menu (check against g0v0's `LegacyButtonSystem`), pause menu and
   break, mod select, then settings and song select by their own mockups.
