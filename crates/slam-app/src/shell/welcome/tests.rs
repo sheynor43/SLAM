@@ -313,9 +313,10 @@ fn the_buttons_walk_the_guide_place_by_place() {
 }
 
 #[test]
-fn every_page_has_its_texts_in_both_languages() {
+fn every_page_has_its_texts_in_all_languages() {
     on_big_stack(|| {
-        for language in ["en", "ru"] {
+        for source in slam_ui::i18n::BUILTIN_LANGUAGES {
+            let language = source.langid;
             let mut s = state(language);
             run(&mut s, 100, &[]);
             let localizer = Arc::clone(s.localizer.as_ref().unwrap());

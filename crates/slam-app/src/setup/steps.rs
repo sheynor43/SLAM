@@ -23,6 +23,7 @@ pub(crate) const MENU: Id = 5;
 pub(crate) const DESKTOP: Id = 6;
 pub(crate) const COMMAND: Id = 7;
 pub(crate) const GPU: Id = 8;
+pub(crate) const SIMPLIFIED_CHINESE: Id = 9;
 pub(crate) const KEEP: Id = 10;
 pub(crate) const DELETE: Id = 11;
 /// The first of the [`Choice`]s.
@@ -151,6 +152,7 @@ impl Setup {
             .language;
         let language = match saved {
             Some(saved) if legal::is_russian(&saved) => "ru",
+            Some(saved) if saved == "zh-CN" => "zh-CN",
             Some(_) => "en",
             None => system_language(),
         };
@@ -387,6 +389,7 @@ impl Setup {
         match id {
             RUSSIAN => self.language = "ru",
             ENGLISH => self.language = "en",
+            SIMPLIFIED_CHINESE => self.language = "zh-CN",
             CHOOSE => {
                 let start = self.folder.ancestors().find(|path| path.is_dir());
                 return Some(Request::PickFolder(

@@ -141,6 +141,17 @@ fn an_install_ends_with_the_game_its_answers_and_its_place_known() {
 }
 
 #[test]
+fn simplified_chinese_is_selectable_and_remembered() {
+    let (_temp, env) = env("zh-cn");
+    let mut setup = start(&env);
+    setup.event(WelcomeEvent::Control(SIMPLIFIED_CHINESE));
+    assert_eq!(setup.language, "zh-CN");
+    let file = env.usual.config.join(crate::settings::FILE_NAME);
+    crate::settings::saver::write_setup_answers(&file, setup.language, legal::VERSION).unwrap();
+    assert_eq!(Setup::new(&env, setup.usual_folder).language, "zh-CN");
+}
+
+#[test]
 fn an_installed_game_is_offered_what_fits_its_version() {
     let (_temp, env) = env("found");
     install(&env);
@@ -232,7 +243,7 @@ fn a_cancelled_work_goes_back_where_it_was_asked_for() {
     assert_eq!(setup.screen, Screen::Folder);
 }
 
-/// Every screen in both languages: worded, inside the window, with the button it needs.
+/// Every screen in all built-in languages: worded, inside the window, with the button it needs.
 #[test]
 fn every_screen_has_its_words_and_fits() {
     let (_temp, env) = env("screens");
@@ -269,7 +280,8 @@ fn every_screen_has_its_words_and_fits() {
         Refusal::Same,
         Refusal::Data,
     ];
-    for language in ["en", "ru"] {
+    for source in slam_ui::i18n::BUILTIN_LANGUAGES {
+        let language = source.langid;
         let mut setup = start(&env);
         setup.language = language;
         setup.cards = 2;

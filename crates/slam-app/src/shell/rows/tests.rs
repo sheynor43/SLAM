@@ -728,24 +728,21 @@ fn the_language_row_lists_languages_by_their_own_names_and_sets_the_tag() {
     assert_eq!(Row::ALL[index(Row::Language) + 1], Row::OriginalMetadata);
     assert_eq!(Row::ALL[index(Row::Language) + 2], Row::ScreenMode);
     // No language in the file is English.
-    assert_eq!(dropdown(&opened(&rows, &s), Row::Language), (2, 0));
-    rows.apply(&mut s, index(Row::Language), RowValue::Choice(1));
-    assert_eq!(s.general.language.as_deref(), Some("ru"));
-    assert_eq!(dropdown(&opened(&rows, &s), Row::Language), (2, 1));
-    rows.apply(&mut s, index(Row::Language), RowValue::Choice(2));
-    assert_eq!(s.general.language.as_deref(), Some("ru"));
-    rows.apply(&mut s, index(Row::Language), RowValue::Choice(0));
-    assert_eq!(s.general.language.as_deref(), Some("en"));
-
+    assert_eq!(dropdown(&opened(&rows, &s), Row::Language), (3, 0));
     let localizer = Localizer::builtin().unwrap();
-    for _ in 0..2 {
+    for (i, tag) in [(1, "ru"), (2, "zh-CN"), (0, "en")] {
+        rows.apply(&mut s, index(Row::Language), RowValue::Choice(i));
+        assert_eq!(s.general.language.as_deref(), Some(tag));
+        assert_eq!(dropdown(&opened(&rows, &s), Row::Language), (3, i));
+        localizer.set_language(tag).unwrap();
         let labels = rows.labels(&localizer);
         assert_eq!(
             labels.rows[index(Row::Language)].options,
-            ["English", "Русский"]
+            ["English", "Русский", "简体中文"]
         );
-        localizer.set_language("ru").unwrap();
     }
+    rows.apply(&mut s, index(Row::Language), RowValue::Choice(3));
+    assert_eq!(s.general.language.as_deref(), Some("en"));
 }
 
 #[test]
@@ -2397,9 +2394,10 @@ fn the_search_looks_in_names_and_hints_of_every_language_but_not_in_sections() {
         super::super::sounds_page::FIRST + super::super::sounds_page::COUNT
     );
     let at = |row: Row| &*texts[index(row)];
-    // The name in English and in Russian, so that either word finds the row.
+    // The name in any built-in language finds the row.
     assert!(at(Row::MasterVolume).contains("master"));
     assert!(at(Row::MasterVolume).contains("общая") || at(Row::MasterVolume).contains("громк"));
+    assert!(at(Row::MasterVolume).contains("主音量"));
     // The hint is searched too.
     assert!(at(Row::Sensitivity).contains("high precision"));
     // The names of the section and the group are not.

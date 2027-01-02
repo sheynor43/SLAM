@@ -43,6 +43,10 @@ pub const BUILTIN_LANGUAGES: &[LanguageSource<'static>] = &[
         langid: "ru",
         files: builtin_files!("ru": "common.ftl"),
     },
+    LanguageSource {
+        langid: "zh-CN",
+        files: builtin_files!("zh-CN": "common.ftl"),
+    },
 ];
 
 /// Problems while building bundles from sources.

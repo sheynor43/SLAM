@@ -66,7 +66,7 @@ fn russian_window_mode_and_slider_labels_fit_without_shrinking() {
 /// text, in every language and at several window sizes: a label may shrink to fit but
 /// is never cut by an ellipsis.
 #[test]
-fn button_and_segment_labels_fit_in_both_languages() {
+fn button_and_segment_labels_fit_in_all_languages() {
     let settings = Settings::default();
     let rows = Rows::new(&settings);
     let specs = rows.specs(&settings);
@@ -75,7 +75,8 @@ fn button_and_segment_labels_fit_in_both_languages() {
     let theme = Theme::default();
     let mut failures = Vec::new();
     let mut checked = 0;
-    for language in ["en", "ru"] {
+    for source in slam_ui::i18n::BUILTIN_LANGUAGES {
+        let language = source.langid;
         localizer.set_language(language).unwrap();
         let labels = rows.labels(&localizer);
         for (w, h) in [(1280.0, 720.0), (1920.0, 1080.0), (2560.0, 1440.0)] {
