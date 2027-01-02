@@ -33,6 +33,7 @@ mod mod_anim;
 pub mod mod_select;
 mod mod_tip;
 mod mod_view;
+mod mods_plate;
 pub mod query;
 mod score_card;
 mod search_edit;

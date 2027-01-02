@@ -669,9 +669,8 @@ pub struct SongMock {
     pub score_badge_pad: f32,
     pub score_badge_pad_y: f32,
     pub score_badge_radius: f32,
-    /// The footer's key chips' radius and the Mods count badge's.
+    /// The footer's key chips' radius.
     pub chip_radius: f32,
-    pub count_radius: f32,
     /// The range's gap between its star and number.
     pub range_gap: f32,
     /// The corner logo: its glow under it, the ring's glow and width, and the bars' base
@@ -697,6 +696,13 @@ pub struct SongMock {
     pub button_font: f32,
     /// The key chips' text.
     pub key_font: f32,
+    /// The plate of the selected mods over the Mods button (ADR-0324): its height, upper
+    /// corners, side padding, the gap between what stands on it and its font.
+    pub plate_height: f32,
+    pub plate_radius: f32,
+    pub plate_pad: f32,
+    pub plate_gap: f32,
+    pub plate_font: f32,
     /// The widths of the footer's Back, Random/Options and Mods buttons.
     pub footer_back_width: f32,
     pub footer_action_width: f32,
@@ -920,7 +926,6 @@ impl SongMock {
         score_badge_pad_y: units(1.0),
         score_badge_radius: units(4.0),
         chip_radius: units(4.0),
-        count_radius: units(6.0),
         range_gap: units(4.0),
         logo_glow: units(22.0),
         logo_glow_alpha: 0.45,
@@ -939,6 +944,11 @@ impl SongMock {
         button_pad: units(18.0),
         button_font: typography::BASE,
         key_font: typography::XS,
+        plate_height: units(42.0),
+        plate_radius: units(12.0),
+        plate_pad: units(9.0),
+        plate_gap: units(5.5),
+        plate_font: units(14.2),
         footer_back_width: units(72.0),
         footer_action_width: units(144.0),
         footer_mods_width: units(144.0),
@@ -1718,6 +1728,8 @@ pub struct Theme {
     pub footer_press_ms: f32,
     pub footer_release_ms: f32,
     pub footer_flash_ms: f32,
+    /// The plate of the selected mods rising, and a mod coming on it or going.
+    pub mods_plate_ms: f32,
     pub footer_pop: f32,
     pub footer_flash_mix: f32,
     /// The menus' toolbar (ADR-0168): its height, the share of a button an icon takes, the gap
@@ -2684,6 +2696,7 @@ impl Theme {
             footer_press_ms: 60.0,
             footer_release_ms: 260.0,
             footer_flash_ms: 450.0,
+            mods_plate_ms: 240.0,
             footer_pop: 0.04,
             footer_flash_mix: 0.55,
             toolbar_height: 40.0,
@@ -3047,6 +3060,7 @@ impl Theme {
             footer_press_ms,
             footer_release_ms,
             footer_flash_ms,
+            mods_plate_ms,
             toolbar_popup_open_ms,
             toolbar_popup_close_ms,
             toolbar_slide_ms,

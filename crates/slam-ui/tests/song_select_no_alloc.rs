@@ -1403,22 +1403,44 @@ fn the_selected_mods_show_as_pills_and_the_hints_follow_the_setting() {
     };
     let plain = shape_vertices(&mut rig(true), &make(false));
     let with_mods = shape_vertices(&mut rig(true), &make(true));
-    // The pills, the badge on Mods, and the Pin and Reset buttons that come with mods.
+    // The plate of the selected mods (ADR-0324).
     assert!(with_mods > plain, "{with_mods} vs {plain}");
-    // The line of key hints begins after them, and at the buttons without mods.
-    for mods in [false, true] {
-        let (mut rig, screen) = (rig(true), make(mods));
-        shape_vertices(&mut rig, &screen);
-        let room = screen
-            .snapshot()
-            .footer_room(1280.0, 720.0, &Theme::default());
-        let left = rig.view.after_signs(room);
-        assert_eq!(left.x > room.x, mods);
-        assert!((left.x + left.width - room.x - room.width).abs() < 0.01);
-    }
     // Key hints are a chip on Mods, Random and Options.
     let hidden = shape_vertices(&mut rig(false), &make(false));
     assert!(plain > hidden, "{plain} vs {hidden}");
+}
+
+#[test]
+fn the_plate_of_the_selected_mods_does_not_allocate_as_they_come_and_go() {
+    use slam_ui::song_select::mod_select::TileDetail;
+    let mut rig = Rig::new();
+    let mut screen = SongSelect::new();
+    put(&mut screen, list_of(10));
+    *screen.mods_mut() = slam_ui::song_select::ModSelect::new(MOD_COLUMNS);
+    let tiles: Vec<_> = MOD_COLUMNS
+        .iter()
+        .enumerate()
+        .flat_map(|(column, mods)| (0..mods.len()).map(move |index| (column, index)))
+        .collect();
+    // One by one on, each with a setting, then off; frames in between, part of the way.
+    let mut round = |rig: &mut Rig| {
+        for on in [true, false] {
+            for (i, &(column, index)) in tiles.iter().enumerate() {
+                screen.mods_mut().set_active(column, index, on);
+                let speed = TileDetail::Speed(110 + i as u16);
+                screen.mods_mut().set_detail(column, index, speed);
+                screen
+                    .mods_mut()
+                    .set_total_multiplier(1.0 + i as f64 / 10.0);
+                for _ in 0..3 {
+                    rig.now_ns += 50_000_000;
+                    rig.frame(&screen.snapshot());
+                }
+            }
+        }
+    };
+    round(&mut rig);
+    assert_no_alloc(|| round(&mut rig));
 }
 
 #[test]

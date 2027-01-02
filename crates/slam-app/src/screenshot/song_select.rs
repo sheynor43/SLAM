@@ -138,7 +138,7 @@ const fn entering(name: &'static str, ms: f32) -> Variant {
     )
 }
 
-const VARIANTS: [Variant; 45] = [
+const VARIANTS: [Variant; 46] = [
     // Hidden and Double Time at 1.2x: the pill shows the speed.
     Variant {
         name: "custom-mods",
@@ -147,6 +147,13 @@ const VARIANTS: [Variant; 45] = [
     Variant {
         name: "custom-mods-ru",
         language: "ru",
+        ..staged("", Stage::Rest)
+    },
+    // Nine mods: six signs on the plate and "+3" (ADR-0324).
+    Variant {
+        name: "custom-mods-many-ru-0.8",
+        language: "ru",
+        ui_scale: 0.8,
         ..staged("", Stage::Rest)
     },
     // Next to `docs/design/mockups/songselect.png` pixel for pixel.
@@ -654,7 +661,13 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
             let mods = screen.mods_mut();
             mods.set_active(1, 0, false);
             mods.set_active(1, 1, false);
-            for acronym in ["HD", "DT"] {
+            let many: &[&str] = if variant.name.contains("many") {
+                &["NF", "HR", "FL", "CL", "WG", "AC", "BL"]
+            } else {
+                &[]
+            };
+            mods.set_total_multiplier(1.28);
+            for &acronym in ["HD", "DT"].iter().chain(many) {
                 let (column, index) = tile(acronym);
                 mods.set_active(column, index, true);
             }

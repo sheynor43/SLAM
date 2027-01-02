@@ -433,11 +433,6 @@ impl ModPanelView {
         .chain(self.value_slots.iter().map(|slot| &slot.line))
     }
 
-    /// The acronym lines, for the selected mods' pills under the list.
-    pub(super) fn acronyms(&self) -> &[Vec<Line>] {
-        &self.acronyms
-    }
-
     /// Lays the static texts out for `layout` and measures what the layout needs.
     pub(super) fn lay_out(
         &mut self,
