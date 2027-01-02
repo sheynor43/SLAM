@@ -104,6 +104,57 @@ fn a_built_in_results_layout_is_edited_into_an_own_one_and_used() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Asserts that `section` puts every part where the results screen's own SLAM has it in the
+/// window of `s` at its interface scale.
+fn assert_as_the_built_in(s: &ShellState, section: &[LayoutElement]) {
+    use slam_ui::results::parts::BoardLayout;
+    let [width, height] = s.size;
+    let own = BoardLayout::from_section(section, width, height, &s.theme);
+    let screen = BoardLayout::new(width, height, &s.theme);
+    assert_eq!(own.parts().len(), screen.parts().len());
+    for (a, b) in own.parts().iter().zip(screen.parts()) {
+        for (p, q) in [([0.0; 2], [0.0; 2]), (a.size, b.size)] {
+            let (p, q) = (a.map.apply(p), b.map.apply(q));
+            let close = (0..2).all(|i| (p[i] - q[i]).abs() < 0.5);
+            assert!(close, "{:?}: {p:?} {q:?}", a.part);
+        }
+    }
+}
+
+#[test]
+fn a_copy_of_slam_keeps_its_look_at_another_interface_scale() {
+    let (mut s, root) = shell("scale");
+    s.size = [1920.0, 1080.0];
+    s.settings.general.menu_scale = 0.8;
+    s.theme.set_ui_scale(0.8);
+    let _ = s.results_layouts_event(ScreenEvent::Edit(2));
+    pump(&mut s, |s| matches!(s.stack.top(), AppScreen::HudEditor(_)));
+    let opened = editor(&s).document().elements().to_vec();
+    assert_as_the_built_in(&s, &opened);
+    s.editor_event(EditorEvent::Leave, 0);
+    pump(&mut s, |s| {
+        matches!(s.stack.top(), AppScreen::HudLayouts(_))
+    });
+    // A new layout and a copy start from the same places.
+    for (event, count) in [(ScreenEvent::New, 4), (ScreenEvent::Duplicate(2), 5)] {
+        let _ = s.results_layouts_event(event);
+        pump(&mut s, |s| s.results_layouts.entries.len() == count);
+    }
+    let own: Vec<LayoutId> = s.results_layouts.entries[3..]
+        .iter()
+        .map(|e| e.id.clone())
+        .collect();
+    for id in own {
+        let file = root
+            .join("results-layouts")
+            .join(id.as_str())
+            .join("layout.json");
+        let layout = slam_ui::hud_layout::from_json(&std::fs::read_to_string(file).unwrap());
+        assert_as_the_built_in(&s, &layout.unwrap().results);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn a_skin_is_not_written_from_the_results_editor_yet() {
     let (mut s, root) = shell("skin");

@@ -395,7 +395,22 @@ impl LayoutStore {
 
     /// Copies any layout, built-in included, into a new user layout named `new_name`.
     pub fn duplicate(&self, id: &LayoutId, new_name: &str) -> Result<LayoutId> {
-        self.create(self.load(id)?, id, new_name, &[])
+        self.duplicate_with(id, new_name, None)
+    }
+
+    /// As [`duplicate`](Self::duplicate), with `elements` in the store's section in place
+    /// of the layout's own.
+    pub fn duplicate_with(
+        &self,
+        id: &LayoutId,
+        new_name: &str,
+        elements: Option<Vec<LayoutElement>>,
+    ) -> Result<LayoutId> {
+        let mut layout = self.load(id)?;
+        if let Some(elements) = elements {
+            *self.section.elements_mut(&mut layout) = elements;
+        }
+        self.create(layout, id, new_name, &[])
     }
 
     /// Makes a new user layout named `new_name` of `layout`, an edited `id`, with the

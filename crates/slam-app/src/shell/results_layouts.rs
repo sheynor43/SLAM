@@ -442,11 +442,14 @@ impl ShellState {
                 } else {
                     name
                 };
-                side.send(Request::Duplicate {
-                    from: LayoutId::parse(SLAM)?,
+                let from = LayoutId::parse(SLAM)?;
+                let elements = self.section_for_window(&from);
+                self.results_layouts.send(Request::Duplicate {
+                    from,
                     name,
                     skin: Default::default(),
                     sprites: false,
+                    elements,
                 });
             }
             ScreenEvent::Duplicate(i) => {
@@ -458,11 +461,13 @@ impl ShellState {
                 let name = rows.get(i)?.name.clone();
                 let taken: Vec<String> = rows.iter().map(|r| r.name.to_lowercase()).collect();
                 let name = self.copy_name(&name, &taken);
-                side.send(Request::Duplicate {
+                let elements = self.section_for_window(&from);
+                self.results_layouts.send(Request::Duplicate {
                     from,
                     name,
                     skin: Default::default(),
                     sprites: false,
+                    elements,
                 });
             }
             ScreenEvent::Edit(i) => {
@@ -715,6 +720,15 @@ impl ShellState {
             self.results_layouts.active = active;
             self.lay_out_results();
         }
+    }
+
+    /// What a copy of `id` starts from when that is the built-in "SLAM": its parts where the
+    /// results screen has them in this window at this interface scale, which the copy then
+    /// keeps (ADR-0301). `None` for the other layouts, which are copied as they are.
+    pub(super) fn section_for_window(&self, id: &LayoutId) -> Option<Vec<LayoutElement>> {
+        let [width, height] = self.size;
+        (id.as_str() == SLAM && width > 0.0 && height > 0.0)
+            .then(|| slam_ui::results::parts::builtin_section(width, height, &self.theme))
     }
 
     /// Keeps the pictures of the open screen on the selected row and the reads.

@@ -123,6 +123,37 @@ impl BoardPicture {
         BoardLayout::from_section(section, rect.width, rect.height, &self.theme)
     }
 
+    /// The editor's canvas: as [`push`](Self::push), but every part stands at its own
+    /// coordinates, where the editor's boxes are, also while the section still equals the
+    /// built-in one.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_edited(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        white: AtlasRegion,
+        rect: &Rect,
+        section: &[LayoutElement],
+        sample: &Sample,
+        images: &ImageFrames,
+        alpha: f32,
+    ) {
+        let layout = self.edited_layout(section, rect);
+        self.push_laid(
+            shapes, text, glyphs, white, rect, &layout, sample, images, alpha,
+        );
+    }
+
+    /// The parts of `section` as the editor's canvas shows them: at their own coordinates.
+    /// A section of stable's components shows SLAM's parts, as in [`layout`](Self::layout).
+    fn edited_layout(&self, section: &[LayoutElement], rect: &Rect) -> BoardLayout {
+        if super::legacy::is_stable_section(section) {
+            return BoardLayout::new(rect.width, rect.height, &self.theme);
+        }
+        BoardLayout::from_section(section, rect.width, rect.height, &self.theme)
+    }
+
     /// Writes `section` showing `sample` into `rect`, cut to it, at `alpha`.
     #[allow(clippy::too_many_arguments)]
     pub fn push(
@@ -137,17 +168,35 @@ impl BoardPicture {
         images: &ImageFrames,
         alpha: f32,
     ) {
+        let layout = self.layout(section, rect);
+        self.push_laid(
+            shapes, text, glyphs, white, rect, &layout, sample, images, alpha,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_laid(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        white: AtlasRegion,
+        rect: &Rect,
+        layout: &BoardLayout,
+        sample: &Sample,
+        images: &ImageFrames,
+        alpha: f32,
+    ) {
         if alpha <= 0.0 || rect.width <= 0.0 || rect.height <= 0.0 {
             return;
         }
-        let layout = self.layout(section, rect);
         let first = (shapes.len(), text.len());
         self.view.push(
             shapes,
             text,
             glyphs,
             white,
-            &layout,
+            layout,
             &sample.data,
             &sample.data.header,
             Some(&sample.detail),
