@@ -37,7 +37,6 @@ pub(super) fn info_labels() -> InfoLabels {
         clicks: ["clicks", "/sec"].map(String::from),
         longest_combo: ["longest", "combo"].map(String::from),
         black_box: "Big Black Box".into(),
-        default_text: "Circles!".into(),
     }
 }
 

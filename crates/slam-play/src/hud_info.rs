@@ -71,7 +71,6 @@ pub struct InfoLabels {
     pub clicks: [String; 2],
     pub longest_combo: [String; 2],
     pub black_box: String,
-    pub default_text: String,
 }
 
 /// What a beatmap text shows: the localised label and the value of each attribute.
@@ -648,7 +647,7 @@ impl InfoElement {
         let kind = match (&e.component, short_name(&e.component)) {
             _ if more.is_some() => more.map(Kind::More)?,
             (_, Some("TextElement")) => {
-                runs.push(text(string(e, "text", &texts.info.default_text).to_owned()));
+                runs.push(text(string(e, "text", "Circles!").to_owned()));
                 Kind::Text
             }
             (_, Some("BeatmapAttributeText")) => {

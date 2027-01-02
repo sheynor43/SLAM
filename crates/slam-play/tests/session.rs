@@ -877,7 +877,6 @@ fn labels() -> HudLabels {
             clicks: ["次", "/秒"].map(String::from),
             longest_combo: ["最长", "连击"].map(String::from),
             black_box: "大黑框".into(),
-            default_text: "打圈圈！".into(),
         },
         guest: "游客".into(),
         practice: Default::default(),

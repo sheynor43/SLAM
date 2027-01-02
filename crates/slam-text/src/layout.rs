@@ -1,5 +1,6 @@
 //! Shaping, fallback itemization, line breaking and alignment (ADR-0037).
 
+use std::cell::OnceCell;
 use std::ops::Range;
 
 use harfrust::{Buffer, Direction, Font, ShapeOptions, ShapePlan, ShaperFont};
@@ -280,9 +281,21 @@ pub struct LayoutContext {
 struct Slot<'a> {
     resolved: ResolvedFace,
     face: &'a Font,
-    shaper: ShaperFont<'a, 'static>,
-    charmap: skrifa::raw::model::charmap::Charmap<'a>,
+    // Made on first use: most texts need the first face alone, not the whole chain.
+    shaper: OnceCell<ShaperFont<'a, 'static>>,
     scale: f32,
+}
+
+impl<'a> Slot<'a> {
+    fn shaper(&self) -> &ShaperFont<'a, 'static> {
+        self.shaper.get_or_init(|| {
+            ShaperFont::new(self.face).with_scale(i32::from(self.face.units_per_em()))
+        })
+    }
+
+    fn has(&self, c: char) -> bool {
+        self.face.charmap().map_unicode(c).is_some()
+    }
 }
 
 impl LayoutContext {
@@ -377,13 +390,11 @@ impl LayoutContext {
                 return;
             };
             let face = &cached.face;
-            let upem = face.units_per_em();
             *slot = Some(Slot {
                 resolved: *r,
                 face,
-                shaper: ShaperFont::new(face).with_scale(i32::from(upem)),
-                charmap: face.charmap(),
-                scale: style.size / f32::from(upem),
+                shaper: OnceCell::new(),
+                scale: style.size / f32::from(face.units_per_em()),
             });
         }
         let slots = &slots[..n];
@@ -684,7 +695,7 @@ impl Scratch {
             let i = pick_slot(slots, text);
             slots[i]
                 .as_ref()
-                .is_some_and(|s| text.chars().all(|c| s.charmap.map_unicode(c).is_some()))
+                .is_some_and(|s| text.chars().all(|c| s.has(c)))
         };
         let text = if has("\u{2026}") { "\u{2026}" } else { "..." };
         self.shaped.clear();
@@ -817,7 +828,7 @@ impl Scratch {
             }
         };
         let options = ShapeOptions::new().plan(Some(&self.plans[pi].3));
-        if harfrust::shape(&slot.shaper, buf, options).is_err() {
+        if harfrust::shape(slot.shaper(), buf, options).is_err() {
             return;
         }
         for (info, pos) in buf.glyph_infos().iter().zip(buf.glyph_positions()) {
@@ -882,7 +893,7 @@ fn pick_slot(slots: &[Option<Slot<'_>>], unit: &str) -> usize {
             {
                 continue;
             }
-            if slot.charmap.map_unicode(c).is_none() {
+            if !slot.has(c) {
                 continue 'slot;
             }
         }

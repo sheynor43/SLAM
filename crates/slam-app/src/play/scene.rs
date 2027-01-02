@@ -388,8 +388,7 @@ pub fn hud_labels(localizer: &Localizer) -> HudLabels {
             combo: text("song-select-score-combo").to_uppercase(),
             clicks: ["hud-clicks", "hud-per-second"].map(text),
             longest_combo: ["hud-longest", "hud-combo"].map(text),
-            black_box: text("hud-editor-component-black-box"),
-            default_text: text("hud-default-text"),
+            black_box: text("hud-black-box"),
         },
         practice: slam_play::practice_view::PracticeLabels {
             title: text("play-practice-title"),
@@ -2391,6 +2390,8 @@ mod tests {
         assert_eq!(labels.info.combo, "连击");
         loc.set_language("en").unwrap();
         assert_eq!(hud_labels(&loc).info.score, "SCORE");
+        // As lazer writes it on the box, not as the editor lists the element.
+        assert_eq!(hud_labels(&loc).info.black_box, "Big Black Box");
     }
 
     #[test]

@@ -819,7 +819,7 @@ pub(crate) enum Control {
         default: f64,
     },
     Flag(bool),
-    Text(Option<&'static str>),
+    Text(&'static str),
     /// The colour it has without the property; `None`: the element's own ones.
     Colour(Option<&'static str>),
     /// An image of the skin or a file of the player's.
@@ -1006,7 +1006,7 @@ const LOOKS: [Setting; 5] = with([DIGITS], COLOURS);
 const NUMBER: [Setting; 6] = with([FONT], LOOKS);
 
 const TEXT: [Setting; 5] = [
-    setting("text", "hud-editor-setting-text", Control::Text(None)),
+    setting("text", "hud-editor-setting-text", Control::Text("Circles!")),
     FONT,
     TYPEFACE,
     WEIGHT,
@@ -1021,7 +1021,7 @@ const ATTRIBUTE: [Setting; 6] = [
     setting(
         "template",
         "hud-editor-setting-template",
-        Control::Text(Some("{Label}: {Value}")),
+        Control::Text("{Label}: {Value}"),
     ),
     FONT,
     TYPEFACE,
