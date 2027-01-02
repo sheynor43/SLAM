@@ -45,6 +45,7 @@ mod option_keys;
 mod options;
 mod rates;
 mod row;
+pub mod stable;
 
 pub use apply::round_for_save;
 pub use labels::latency_text;
@@ -112,9 +113,11 @@ mod section {
 pub fn group_keys() -> Vec<&'static str> {
     let mut keys: Vec<&'static str> = Vec::new();
     let rows = Row::ALL.iter().map(|row| row.group());
+    // The stable panel's own groups go last, SLAM's keep their numbers (ADR-0320).
     let rows = rows
         .chain(super::otd::OtdRow::ALL.iter().map(|row| row.group()))
-        .chain(super::sounds_page::SoundRow::all().map(|row| row.group()));
+        .chain(super::sounds_page::SoundRow::all().map(|row| row.group()))
+        .chain(stable::group_keys());
     for key in rows {
         if !keys.contains(&key) {
             keys.push(key);
@@ -445,6 +448,14 @@ impl Rows {
         }
         self.apply(settings, row, value);
         value
+    }
+
+    /// A screen of the rows showing `settings`, told where they stand in the stable
+    /// interface's panel too (ADR-0320). Allocates.
+    pub fn screen(&self, settings: &Settings) -> SettingsScreen {
+        let mut screen = SettingsScreen::new(&self.specs(settings), SECTIONS);
+        stable::place_rows(&mut screen);
+        screen
     }
 
     /// The rows for the screen, showing `settings`.

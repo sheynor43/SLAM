@@ -458,7 +458,9 @@ impl StableLoader {
 /// at 1920x1080 (`docs/handoff/stable-settings.md`): lengths are pixels at 1080 lines from
 /// the window's left and top (the list's from where it stands unscrolled), and grow with the
 /// window's height and the interface scale. A text's place is the middle of its capitals;
-/// text sizes are those of SLAM's font that give the measured cap heights.
+/// text sizes are those of SLAM's font that give the measured cap heights. The theme's
+/// colours come from its scheme's palette ([`StableSettings::in_palette`]); the measured
+/// ones stay in [`StableSettings::MEASURED`] to compare with.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StableSettings {
     /// The weight of the texts, and of the groups' headers.
@@ -591,7 +593,7 @@ pub mod stable_cells {
 }
 
 impl StableSettings {
-    /// As measured on stable.
+    /// As measured on stable, its colours too.
     pub const MEASURED: StableSettings = StableSettings {
         weight: typography::LIGHT,
         group_weight: typography::CAPS,
@@ -677,6 +679,35 @@ impl StableSettings {
         back_icon: 28.0,
         back_size: 26.0,
     };
+
+    /// [`StableSettings::MEASURED`] in the colours of palette `p` (ADR-0320), the sizes and
+    /// places kept: the panel takes SLAM's colours and follows the scheme. Stable's pink is
+    /// the main colour (the open section's bar, the subtitle, the checkboxes, the sliders,
+    /// the back button and the button that stands out), its titles take the main colour's
+    /// light shade, the changed bar the controls' accent, the strip, the veil and the hover
+    /// band the darkest background, the group line the lightest. With the Pink scheme it
+    /// reads as stable's.
+    fn in_palette(self, p: &Palette, danger: Color) -> StableSettings {
+        let dark = darker(p.bg[0], 0.55);
+        StableSettings {
+            strip_fill: dark,
+            tab_bar: p.primary,
+            veil: alpha(p.bg[0], self.veil.a),
+            subtitle: p.primary,
+            section: p.primary_light,
+            hover: alpha(dark, self.hover.a),
+            group_line_colour: p.bg[4],
+            changed: p.control_accent,
+            accent: p.primary,
+            ring_off: darker(p.primary.mix(p.primary_light, 0.5), 0.25),
+            strip_colour: darker(p.primary, 0.84),
+            button: darker(p.primary, 0.45),
+            button_primary: p.primary,
+            button_danger: danger,
+            back: p.primary,
+            ..self
+        }
+    }
 }
 
 const fn hex(v: u32) -> Color {
@@ -3279,7 +3310,7 @@ impl Theme {
             loader_stable_spinner_delay_ms: 1000.0,
             loader_stable_spinner_fade_ms: 400.0,
             ui_stable: false,
-            settings_stable: StableSettings::MEASURED,
+            settings_stable: StableSettings::MEASURED.in_palette(&p, error),
             skin_osd_in_ms: 300.0,
             skin_osd_hold_ms: 1500.0,
             skin_osd_out_ms: 700.0,
@@ -3790,6 +3821,48 @@ mod tests {
         for (i, a) in accents.iter().enumerate() {
             assert!(accents[i + 1..].iter().all(|b| b != a));
         }
+    }
+
+    #[test]
+    fn stables_settings_panel_takes_the_schemes_colours_and_keeps_its_sizes() {
+        // Colour distance, 0 to 1 per channel.
+        let far = |a: Color, b: Color| {
+            (a.r - b.r)
+                .abs()
+                .max((a.g - b.g).abs())
+                .max((a.b - b.b).abs())
+        };
+        let measured = StableSettings::MEASURED;
+        let pink = Theme::new(ColourScheme::Pink, 1.0).settings_stable;
+        // With the Pink scheme the panel reads as stable's: its pink, dark strip and veil,
+        // grey group line, a yellow bar for changed rows.
+        for (got, want) in [
+            (pink.strip_fill, measured.strip_fill),
+            (pink.group_line_colour, measured.group_line_colour),
+            (pink.strip_colour, measured.strip_colour),
+            (pink.ring_off, measured.ring_off),
+        ] {
+            assert!(far(got, want) < 0.12, "{got:?} {want:?}");
+        }
+        assert!(far(pink.accent, measured.accent) < 0.25);
+        assert!(far(pink.changed, measured.changed) < 0.25);
+        assert!((pink.veil.a - measured.veil.a).abs() < 1e-6);
+        for scheme in ColourScheme::ALL {
+            let theme = Theme::new(scheme, 1.0);
+            let m = theme.settings_stable;
+            // The sizes are stable's, the colours the scheme's.
+            assert_eq!(m.panel, measured.panel);
+            assert_eq!(m.row_pitch, measured.row_pitch);
+            assert_eq!(m.accent, theme.primary);
+            assert_eq!(m.tab_bar, theme.primary);
+            assert_eq!(m.section, theme.primary_light);
+            assert_eq!(m.changed, theme.control_accent);
+            assert_eq!(m.group_line_colour, theme.bg[4]);
+            assert_eq!(m.button_danger, theme.error);
+        }
+        let slam = Theme::new(ColourScheme::Slam, 1.0).settings_stable;
+        assert_ne!(slam.accent, pink.accent);
+        assert_ne!(slam.strip_fill, pink.strip_fill);
     }
 
     #[test]

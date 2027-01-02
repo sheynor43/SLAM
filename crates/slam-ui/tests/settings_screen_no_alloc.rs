@@ -95,6 +95,7 @@ fn labels() -> SettingsLabels {
         search_placeholder: "Type to search".into(),
         no_results: "Nothing found".into(),
         back: "Back".into(),
+        stable: Default::default(),
         sections: vec!["Audio".into(), "Frame".into(), "Keys".into()],
         rows: vec![
             row("Master", "%", &[]),
@@ -807,6 +808,7 @@ fn new_dynamic_names_lay_out_without_allocating() {
         search_placeholder: "Type to search".into(),
         no_results: "Nothing found".into(),
         back: "Back".into(),
+        stable: Default::default(),
         sections: vec!["Tablet".into()],
         rows: vec![row("Filter"), row("Filter"), row("Filter")],
         restart: "after restart".into(),

@@ -17,7 +17,6 @@ use slam_ui::i18n::Localizer;
 use slam_ui::menu::{LogoAudio, MainMenu, MenuInput, MenuLayout, MenuSnapshot, MenuStyle};
 use slam_ui::results::{Rank, ResultsData, ResultsMods, ResultsSnapshot, ResultsStat, StatKind};
 use slam_ui::screen::Pose;
-use slam_ui::settings_screen::SettingsScreen;
 use slam_ui::song_select::beat::{BeatPoint, BeatTiming};
 use slam_ui::song_select::{
     BeatmapDetails, DetailStats, DifficultyRow, LocalScores, MAX_LOCAL_SCORES, ScoreMods, ScoreRow,
@@ -34,8 +33,8 @@ use super::intro::{Gl, Gpu, draw_layers, settle, with_headless_gl};
 use super::{Frame, REFERENCE_RENDERER};
 use crate::ranking_skin::{MAX_RANKING_TEXTURES, RankingSkin, RankingView, load_chain};
 use crate::settings::Settings;
+use crate::shell::Rows;
 use crate::shell::language::{InterfaceViews, interface_views};
-use crate::shell::{Rows, SECTIONS};
 use slam_osu::RulesProfile;
 
 pub const USAGE: &str = "usage: slam-app ui-preview --out DIR [--size WxH] [--any-renderer] [--skin DIR] [--language LANG] [--ui-scale N] [--prefix NAME]";
@@ -1292,7 +1291,7 @@ impl State {
                 );
             }
             Scene::Settings | Scene::SettingsConflict => {
-                let mut screen = SettingsScreen::new(&self.rows.specs(&self.settings), SECTIONS);
+                let mut screen = self.rows.screen(&self.settings);
                 self.rows.refresh(&mut screen, &self.settings);
                 let mut panel_width = width;
                 if matches!(scene, Scene::SettingsConflict) {

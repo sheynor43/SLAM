@@ -441,6 +441,17 @@ pub enum RowKind {
     },
 }
 
+/// Where a row stands in the stable interface's panel (ADR-0320), which has its own
+/// sections and groups ([`SettingsScreen::set_stable_places`]): its section, its group (an
+/// index into [`SettingsLabels::groups`]) and its rank, the rows of the panel standing in
+/// the order of their ranks. A row of a page keeps its page section.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StablePlace {
+    pub section: usize,
+    pub group: u16,
+    pub rank: u16,
+}
+
 /// One row: where it is and what it edits.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RowSpec {

@@ -2,11 +2,13 @@
 //! open section's bar, the heading and the search over a veil, the sections' titles at the
 //! right and the groups' headers with a line down their left, and rows of one line each:
 //! checkboxes, inline sliders, dropdowns on a strip and buttons across the column. Every
-//! place and colour is a [`crate::theme::StableSettings`] token, as measured on stable; the
-//! rows stand where [`SettingsLayout`] puts them, so pointing at them works as in SLAM's.
+//! place and colour is a [`crate::theme::StableSettings`] token, the places as measured on
+//! stable, the colours the scheme's; the sections, their icons and the groups are stable's
+//! ([`SettingsLabels::stable`]). The rows stand where [`SettingsLayout`] puts them, so
+//! pointing at them works as in SLAM's.
 
 use super::*;
-use crate::settings_screen::{page_index, stable_row_cells};
+use crate::settings_screen::{is_page_section, page_index, stable_row_cells};
 use crate::widgets::{fill, optical_top};
 
 /// The share of its box the ink of SLAM's magnifier and of its chevron takes: their boxes
@@ -33,9 +35,13 @@ pub(super) struct StableLines {
     back: Line,
     /// The colon after the name of a row whose control is on its line.
     colon: Line,
-    /// The sections' titles and the groups' headers, in capitals.
+    /// The sections' titles and the groups' headers, in capitals, and the sections' icons.
     sections: Vec<Line>,
     groups: Vec<Line>,
+    icons: Vec<icons::Icon>,
+    /// Per group: its section's name and its own, the title of its rows in a search; empty
+    /// for a group the stable panel does not have, whose SLAM path stands.
+    paths: Vec<Line>,
     /// Per row: the text a button or a dropdown shows, in the panel's face; laid out again
     /// when the text changes.
     shown: Vec<Line>,
@@ -46,14 +52,42 @@ pub(super) struct StableLines {
 
 impl StableLines {
     pub(super) fn new(labels: &SettingsLabels, rows: usize) -> StableLines {
+        let own = &labels.stable;
+        let sections = if own.sections.is_empty() {
+            &labels.sections
+        } else {
+            &own.sections
+        };
+        let icons = if own.icons.is_empty() {
+            (0..sections.len()).map(icons::icon).collect()
+        } else {
+            own.icons.clone()
+        };
+        let paths = (0..labels.groups.len())
+            .map(|group| {
+                let section = own
+                    .places
+                    .iter()
+                    .filter(|place| !is_page_section(place.section))
+                    .find(|place| usize::from(place.group) == group)
+                    .and_then(|place| sections.get(place.section));
+                match section {
+                    Some(section) => {
+                        Line::new(&format!("{section} \u{203a} {}", labels.groups[group]))
+                    }
+                    None => Line::new(""),
+                }
+            })
+            .collect();
         StableLines {
+            icons,
+            paths,
             title: Line::new(&labels.title),
             subtitle: Line::new(&labels.subtitle),
             placeholder: Line::new(&labels.search_placeholder),
             back: Line::new(&labels.back),
             colon: Line::new(":"),
-            sections: labels
-                .sections
+            sections: sections
                 .iter()
                 .map(|s| Line::new(&s.to_uppercase()))
                 .collect(),
@@ -121,7 +155,13 @@ impl StableLines {
         .into_iter()
         .chain(&self.sections)
         .chain(&self.groups)
+        .chain(&self.paths)
         .chain(&self.shown)
+    }
+
+    /// The groups' paths, to be laid out with SLAM's.
+    pub(super) fn paths_mut(&mut self) -> &mut [Line] {
+        &mut self.paths
     }
 
     /// Row `i`'s shown text as `text`, laid out again only when it changed.
@@ -207,6 +247,11 @@ impl SettingsView {
             let room = self.layout.inner(0, crate::theme::stable_cells::ROW).width;
             self.stable
                 .lay_out(&mut self.type_setter, &self.theme, k, room);
+            // The paths of a search's groups, as SLAM's.
+            let note = self.theme.note_face(self.layout.scale);
+            for line in self.stable.paths_mut() {
+                self.type_setter.lay_out_face(line, note);
+            }
         }
     }
 
@@ -251,7 +296,7 @@ impl SettingsView {
         // The strip and its icons; the open section's bar at the strip's edge.
         fill(shapes, white, &layout.strip, faded(m.strip_fill, opacity));
         let icon = m.icon * k;
-        for i in 0..self.tabs.len().min(MAX_SECTIONS) {
+        for i in 0..self.stable.icons.len().min(MAX_SECTIONS) {
             let tab = layout.tabs[i];
             let middle = tab.y + tab.height / 2.0;
             let current = i == snapshot.section;
@@ -275,7 +320,7 @@ impl SettingsView {
                 &square,
                 1.0,
                 ink(alpha),
-                icons::icon(i),
+                self.stable.icons[i],
                 &theme,
             );
             if current {
@@ -510,7 +555,8 @@ impl SettingsView {
         let middle = title.y + title.height / 2.0;
         let group = usize::from(snapshot.groups[last]);
         let (line, colour) = if snapshot.searching {
-            (self.path_lines.get(group), self.theme.disabled_text)
+            let own = self.stable.paths.get(group).filter(|l| !l.text.is_empty());
+            (own.or(self.path_lines.get(group)), self.theme.disabled_text)
         } else {
             (self.stable.groups.get(group), self.theme.text)
         };

@@ -320,3 +320,132 @@ fn the_list_takes_the_grid_of_the_layout_it_is_given() {
     screen.tick(2, &stable);
     assert_eq!(screen.header(0), Some(usize::from(stable.lead())));
 }
+
+/// Rows in two SLAM sections, with a page opened by a nav row in section 0.
+fn placed_rows() -> Vec<RowSpec> {
+    let toggle = |section: usize, group: u16| RowSpec {
+        section,
+        kind: RowKind::Toggle { value: false },
+        restart_required: false,
+        group,
+    };
+    vec![
+        toggle(0, 0),
+        toggle(0, 0),
+        RowSpec {
+            section: 0,
+            kind: RowKind::Nav,
+            restart_required: false,
+            group: 1,
+        },
+        toggle(1, 2),
+        toggle(1, 2),
+        // The page's rows.
+        toggle(PAGE_SECTION, 3),
+        toggle(PAGE_SECTION, 3),
+    ]
+}
+
+/// Their places in a stable panel of three sections: the nav row and a row of SLAM's
+/// second section in the first, the others in the third, in another order.
+fn stable_places() -> Vec<StablePlace> {
+    let at = |section: usize, group: u16, rank: u16| StablePlace {
+        section,
+        group,
+        rank,
+    };
+    vec![
+        at(2, 5, 4),
+        at(2, 5, 3),
+        at(0, 4, 0),
+        at(0, 4, 1),
+        at(2, 6, 5),
+        at(PAGE_SECTION, 3, u16::MAX),
+        at(PAGE_SECTION, 3, u16::MAX),
+    ]
+}
+
+#[test]
+fn stables_panel_takes_its_own_sections_groups_and_order() {
+    let mut screen = SettingsScreen::new(&placed_rows(), 2);
+    screen.set_stable_places(&stable_places(), 3);
+    let slam = panel::panel_layout(1920.0, 1080.0, &Theme::default());
+    screen.tick(0, &slam);
+    // SLAM's panel is as given: two sections, the rows in their order.
+    assert_eq!(screen.sections(), 2);
+    assert!(screen.header(0).is_some() && screen.header(1).is_some());
+    assert!(screen.slot(0) < screen.slot(1) && screen.slot(2) < screen.slot(3));
+    assert_eq!(screen.snapshot().groups[3], 2);
+    let layout = stable_layout();
+    screen.tick(1, &layout);
+    assert_eq!(screen.sections(), 3);
+    // The second section has no rows: no title. The rows follow their ranks.
+    assert!(screen.header(1).is_none());
+    let (first, third) = (screen.header(0).unwrap(), screen.header(2).unwrap());
+    assert!(first < third);
+    assert!(screen.slot(2) > first && screen.slot(3) > screen.slot(2));
+    assert!(screen.slot(1) > third && screen.slot(0) > screen.slot(1));
+    assert!(screen.slot(4) > screen.slot(0));
+    let snap = screen.snapshot();
+    assert_eq!([snap.groups[0], snap.groups[3], snap.groups[4]], [5, 4, 6]);
+    // The page's rows take the nav row's new place in a search.
+    screen.set_search_texts(Arc::from(vec![Box::from("a"); 7]));
+    screen.input(SettingsInput::Type('a'), &layout);
+    let snap = screen.snapshot();
+    assert!(snap.searching && !snap.hidden[5]);
+    assert_eq!(snap.groups[5], 4);
+    // Down walks the list as it stands.
+    let mut screen = SettingsScreen::new(&placed_rows(), 2);
+    screen.set_stable_places(&stable_places(), 3);
+    screen.tick(0, &layout);
+    // The focus stays on its row when the panel changes: up to the list's top, then down.
+    assert_eq!(screen.focus(), 0);
+    let mut walked = vec![screen.focus()];
+    for input in [SettingsInput::Up; 3]
+        .into_iter()
+        .chain([SettingsInput::Down; 4])
+    {
+        screen.input(input, &layout);
+        walked.push(screen.focus());
+    }
+    assert_eq!(walked, [0, 1, 3, 2, 3, 1, 0, 4]);
+    // Back to SLAM's panel, its places come back.
+    screen.tick(2, &slam);
+    assert_eq!(screen.sections(), 2);
+    assert_eq!(screen.snapshot().groups[3], 2);
+    assert!(screen.slot(0) < screen.slot(1));
+}
+
+#[test]
+fn stables_strip_picks_its_own_sections() {
+    let layout = stable_layout();
+    let mut screen = SettingsScreen::new(&placed_rows(), 2);
+    screen.set_stable_places(&stable_places(), 3);
+    screen.tick(0, &layout);
+    // The third icon: the section with the rows of SLAM's first section.
+    let tab = layout.tabs[2];
+    screen.input(
+        SettingsInput::PointerPress {
+            x: 40.0,
+            y: tab.y + tab.height / 2.0,
+        },
+        &layout,
+    );
+    screen.input(SettingsInput::PointerRelease, &layout);
+    assert_eq!(screen.section(), 2);
+    assert_eq!(screen.focus(), 1);
+    // Tab goes on to the first again: the second has no rows.
+    screen.input(SettingsInput::NextSection, &layout);
+    assert_eq!(screen.section(), 0);
+}
+
+#[test]
+fn stable_places_told_while_stable_take_effect_at_once() {
+    let layout = stable_layout();
+    let mut screen = SettingsScreen::new(&placed_rows(), 2);
+    screen.tick(0, &layout);
+    assert_eq!(screen.sections(), 2);
+    screen.set_stable_places(&stable_places(), 3);
+    assert_eq!(screen.sections(), 3);
+    assert!(screen.header(1).is_none());
+}

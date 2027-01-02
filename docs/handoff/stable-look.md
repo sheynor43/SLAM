@@ -86,6 +86,8 @@ against stable itself), resources (never).
   inline sliders, dropdown strips, buttons and the back button. Screenshot variants `stable-ru`,
   `stable-en`, `stable-ru-audio` in `crates/slam-app/src/screenshot/settings.rs`. Still SLAM's:
   the open dropdown list, tooltips, help marks, hover animations, the other row kinds.
+- The stable panel's sections, groups and icons as stable's, SLAM's rows mapped into them in one
+  place (`crates/slam-app/src/shell/rows/stable.rs`); its colours from the scheme's palette.
 
 ## Next
 

@@ -82,6 +82,19 @@ pub struct SettingsLabels {
     pub keys: KeyLabels,
     /// The back button of the stable interface's panel (ADR-0320).
     pub back: String,
+    /// The sections of the stable interface's panel.
+    pub stable: StableLabels,
+}
+
+/// The sections of the stable interface's panel, which has its own (ADR-0320): their names
+/// and icons in its order, and where each row stands in it, as the screen is told
+/// ([`crate::settings_screen::SettingsScreen::set_stable_places`]). Empty, that panel shows
+/// SLAM's sections with SLAM's icons.
+#[derive(Clone, Debug, Default)]
+pub struct StableLabels {
+    pub sections: Vec<String>,
+    pub icons: Vec<icons::Icon>,
+    pub places: Vec<StablePlace>,
 }
 
 /// The cells a row of `view` takes with its hint `hinted` (as [`crate::settings_screen::row_cells`]).

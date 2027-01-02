@@ -19,7 +19,7 @@ use super::{
     AreaPreview, BUTTON_CELLS, Conflict, EDGE_FIRST, EDGE_LAST, FIELD_CELLS, FIELD_HINT_CELLS,
     Grow, KeyValue, LINE_CELLS, MAX_ROWS, MAX_SECTIONS, MouseKey, NAV_CELLS, NOTE_CELLS,
     PREVIEW_LINES, RowKind, RowSpec, RowWidget, SECTION_HEAD_CELLS, STRIP_CELLS, SettingsLayout,
-    SettingsScreen, SettingsSnapshot, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS,
+    SettingsScreen, SettingsSnapshot, StablePlace, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS,
     TOGGLE_SHORT_HINT_CELLS, UNBIND_CELLS, icons,
 };
 use super::{DIALOG_CARD_GAP, DIALOG_CARD_PAD, DIALOG_GAP, SKIN_ACTIONS_CELLS, rename_cells};
@@ -65,7 +65,8 @@ pub(super) use marks::find_marks;
 pub(super) use marks::{SEARCH_COUNTER_ROOM, SEARCH_GAP, SEARCH_ICON, SEARCH_ICON_INK};
 pub(crate) use marks::{find_ci, push_marks, visible_mark};
 pub use measure::{
-    RowLabels, SettingsLabels, measure_chip, measure_options, measure_rows, short_hints,
+    RowLabels, SettingsLabels, StableLabels, measure_chip, measure_options, measure_rows,
+    short_hints,
 };
 #[cfg(test)]
 pub(super) use outside::RowBoxes;

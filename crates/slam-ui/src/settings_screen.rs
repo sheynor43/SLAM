@@ -49,17 +49,17 @@ pub use model::{
     NAV_CELLS, NOTE_CELLS, PAGE_SECTION, PLATE_CELLS, PREVIEW_LINES, RENAME_CELLS,
     RENAME_ERROR_CELLS, Rename, RowKind, RowSpec, RowValue, RowWidget, SECTION_HEAD_CELLS,
     SEGMENT_BARE_CELLS, SKIN_ACTIONS_CELLS, SLIDER_CELLS, SLIDER_HINT_CELLS, SOUNDS_SECTION,
-    STRIP_CELLS, SettingsAction, SettingsInput, SkinAction, SkinButtons, TABLET_SECTION,
-    TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS, TOGGLE_SHORT_HINT_CELLS, UNBIND_CELLS,
-    WHEEL_CELLS, is_page_section, rename_cells, row_cells, row_cells_short, stable_row_cells,
-    widget_of,
+    STRIP_CELLS, SettingsAction, SettingsInput, SkinAction, SkinButtons, StablePlace,
+    TABLET_SECTION, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS, TOGGLE_SHORT_HINT_CELLS,
+    UNBIND_CELLS, WHEEL_CELLS, is_page_section, rename_cells, row_cells, row_cells_short,
+    stable_row_cells, widget_of,
 };
 pub(crate) use routing::route_slider;
 pub use routing::{route_value, route_value_at, route_value_grown};
 pub use tablet::{AreaEditor, AreaMap, FilterHead, NumberGrid, SlotKind, SlotRow, Tone};
 pub use view::{
-    FieldTexts, KeyLabels, PanelLayers, RowLabels, SettingsLabels, SettingsView, StripPlacement,
-    measure_chip, measure_options, measure_rows, short_hints,
+    FieldTexts, KeyLabels, PanelLayers, RowLabels, SettingsLabels, SettingsView, StableLabels,
+    StripPlacement, measure_chip, measure_options, measure_rows, short_hints,
 };
 
 use layout::layout_none;
@@ -357,6 +357,22 @@ pub struct SettingsScreen {
     /// section picked in its strip lands its title's middle, in cells.
     lead: u16,
     landing_cells: f32,
+    /// The rows' sections, groups and order in SLAM's panel, as given, and in the stable
+    /// panel once told ([`SettingsScreen::set_stable_places`]): the ones of the panel shown
+    /// are in `section_of`, `groups`, `sections` and `base`.
+    main_places: Box<Places>,
+    stable_places: Option<Box<Places>>,
+    /// The rows in the order they stand in the list, before the guests are put in.
+    base: [u16; MAX_ROWS],
+}
+
+/// The rows' sections, groups and order in one of the panels.
+#[derive(Clone, Debug, PartialEq)]
+struct Places {
+    section_of: [u8; MAX_ROWS],
+    groups: [u16; MAX_ROWS],
+    base: [u16; MAX_ROWS],
+    sections: usize,
 }
 
 impl SettingsScreen {
@@ -491,6 +507,14 @@ impl SettingsScreen {
             stable: false,
             lead: 0,
             landing_cells: 0.0,
+            main_places: Box::new(Places {
+                section_of,
+                groups,
+                base: std::array::from_fn(|row| row as u16),
+                sections,
+            }),
+            stable_places: None,
+            base: std::array::from_fn(|row| row as u16),
         };
         screen.recompute_slots();
         screen.focus = screen.first_shown().unwrap_or(0);
@@ -963,9 +987,74 @@ impl SettingsScreen {
         let (stable, lead) = (layout.is_stable(), layout.lead());
         self.landing_cells = layout.landing_cells();
         if (stable, lead) != (self.stable, self.lead) {
+            let swap = stable != self.stable;
             self.stable = stable;
             self.lead = lead;
+            if swap {
+                self.take_places();
+            }
             self.recompute_slots();
+        }
+    }
+
+    /// Gives the rows' places in the stable interface's panel (ADR-0320): `places[i]` is
+    /// row `i`'s, a row without one keeps its place; `sections` is the number of the
+    /// panel's sections. The list takes them while it is laid out for that panel. Call it
+    /// off the hot paths.
+    pub fn set_stable_places(&mut self, places: &[StablePlace], sections: usize) {
+        let sections = sections.clamp(1, MAX_SECTIONS);
+        let main = &self.main_places;
+        let mut section_of = main.section_of;
+        let mut groups = main.groups;
+        let mut ranks = [u16::MAX; MAX_ROWS];
+        for (row, place) in places.iter().enumerate().take(self.len) {
+            section_of[row] = if is_page_section(place.section) {
+                place.section as u8
+            } else {
+                place.section.min(sections - 1) as u8
+            };
+            groups[row] = place.group;
+            ranks[row] = place.rank;
+        }
+        let mut base = main.base;
+        // A stable sort: rows without a place after the others, in their own order.
+        base[..self.len].sort_by_key(|row| ranks[usize::from(*row)]);
+        self.stable_places = Some(Box::new(Places {
+            section_of,
+            groups,
+            base,
+            sections,
+        }));
+        if self.stable {
+            self.take_places();
+            self.recompute_slots();
+        }
+    }
+
+    /// Takes the places of the panel shown: the stable panel's when it is laid out for it
+    /// and was told them, SLAM's otherwise. The section picked in the strip is forgotten:
+    /// the other panel numbers its sections in its own way.
+    fn take_places(&mut self) {
+        let places = match &self.stable_places {
+            Some(places) if self.stable => places,
+            _ => &self.main_places,
+        };
+        self.section_of = places.section_of;
+        self.groups = places.groups;
+        self.base = places.base;
+        self.sections = places.sections;
+        self.pinned = None;
+        // The pages' rows take the section and group of the row that opens their page.
+        let mut found = [false; PAGE_COUNT];
+        for row in 0..self.len {
+            let page = usize::from(self.nav_page[row]);
+            if self.widgets[row] == RowWidget::Nav
+                && is_page_section(page)
+                && !found[page_index(page)]
+            {
+                found[page_index(page)] = true;
+                self.parents[page_index(page)] = (self.section_of[row], self.groups[row]);
+            }
         }
     }
 

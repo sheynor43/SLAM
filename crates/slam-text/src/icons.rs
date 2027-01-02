@@ -696,11 +696,15 @@ pub enum Icon {
     Star,
     /// A heart: support for the project.
     Heart,
+    /// A ring with a dot in the middle: a circle to hit (the stable panel's gameplay).
+    Ring,
+    /// A spanner: upkeep (the stable panel's maintenance).
+    Wrench,
 }
 
 impl Icon {
     /// Every icon, by glyph id.
-    pub const ALL: [Icon; 70] = [
+    pub const ALL: [Icon; 72] = [
         Icon::Audio,
         Icon::Offset,
         Icon::Keys,
@@ -771,6 +775,8 @@ impl Icon {
         Icon::Title,
         Icon::Star,
         Icon::Heart,
+        Icon::Ring,
+        Icon::Wrench,
     ];
 
     /// The glyph id of this icon.
@@ -922,6 +928,11 @@ impl Icon {
                 "M12 20.5C8.5 17.7 3 13.6 3 8.9C3 6.1 5.1 4 7.7 4C9.5 4 11.1 5 12 6.6",
                 "C12.9 5 14.5 4 16.3 4C18.9 4 21 6.1 21 8.9C21 13.6 15.5 17.7 12 20.5Z"
             )),
+            Icon::Ring => {
+                c.ring(12.0, 12.0, 8.0);
+                c.dot(12.0, 12.0, 2.5);
+            }
+            Icon::Wrench => wrench(&mut c),
         }
         c
     }
@@ -1149,6 +1160,14 @@ fn check(c: &mut Canvas) {
     c.path("M5 12.5l4.5 4.5L19 7.5");
 }
 
+/// A spanner lying from the bottom left to the top right: an open head at the top right,
+/// its gap turned outwards, a straight shaft and a ring at the handle's end.
+fn wrench(c: &mut Canvas) {
+    c.path("M20.4 7.2A4.5 4.5 0 1 1 16.8 3.6");
+    c.path("M12.8 11.2L6.6 17.4");
+    c.ring(5.2, 18.8, 2.0);
+}
+
 fn die(c: &mut Canvas) {
     c.rect(3.0, 3.0, 18.0, 18.0, 4.0);
     for (x, y) in [
@@ -1259,6 +1278,15 @@ mod tests {
         assert!(!inside(Icon::Chevron, 12.0, 10.0));
         assert!(inside(Icon::ChevronUp, 12.0, 9.0));
         assert!(!inside(Icon::ChevronUp, 12.0, 14.0));
+        // Ring: the rim and the dot in the middle, the space between is empty.
+        assert!(inside(Icon::Ring, 4.0, 12.0));
+        assert!(inside(Icon::Ring, 12.0, 12.0));
+        assert!(!inside(Icon::Ring, 7.5, 12.0));
+        // Wrench: the head's rim and the shaft, the head's gap and the middle are empty.
+        assert!(inside(Icon::Wrench, 11.5, 8.0));
+        assert!(inside(Icon::Wrench, 9.7, 14.3));
+        assert!(!inside(Icon::Wrench, 16.0, 8.0));
+        assert!(!inside(Icon::Wrench, 20.0, 4.0));
     }
 
     #[test]
