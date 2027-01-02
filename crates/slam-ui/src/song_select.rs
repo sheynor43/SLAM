@@ -31,6 +31,7 @@ pub mod geometry;
 pub mod info_panel;
 mod mod_anim;
 pub mod mod_select;
+mod mod_tip;
 mod mod_view;
 pub mod query;
 mod score_card;
