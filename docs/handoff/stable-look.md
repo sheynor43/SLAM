@@ -26,7 +26,7 @@ is moved to the same commit:
 git checkout stable-look/base
 git fetch origin
 git merge origin/main                 # resolve conflicts if any, then: git commit
-just check
+just cargo test -p slam-ui --lib      # and -p slam-app --lib; the full set runs in CI
 git push origin stable-look/base
 git push origin stable-look/base:stable-look/base-cc
 ```
@@ -91,15 +91,29 @@ against stable itself), resources (never).
 
 ## Next
 
-- Build the game and take screenshots of the stable screen before play (`just run`, or the
-  screenshot tool in `crates/slam-app/src/screenshot/loader.rs`: add a stable variant there).
-- Recordings received (2027-01-02): startup and intro, main menu, the options panel scrolled
-  through, song select (leaderboard, carousel, group/sort lists, beatmap options, collections),
-  mods window, the screen before play, gameplay HUD and the pause menu. Still missing: results,
-  fail menu, break, skip button. Extract frames
-  (`ffmpeg -i rec.mp4 -vf fps=10 frames/%05d.png`) and match each stable screen to them, writing
-  new elements and taking sizes, fonts and spacing from the frames (measurements of stable
-  itself, allowed by ADR-0250).
-- Next screens, all in this branch and PR #585 (merged only once the whole stable look is done):
-  main menu (check against g0v0's `LegacyButtonSystem`), song select, mod select, pause menu and
-  break, gameplay HUD.
+State at hand-over (2027-01-02): PR #585 is open and is merged only once the whole stable look is
+done. Everything below goes into this branch and this PR.
+
+- Screens still to do, in this order: main menu (check against g0v0's `LegacyButtonSystem`), song
+  select (carousel, leaderboard, group and sort lists, beatmap options, collections), mod select,
+  gameplay HUD, pause menu, fail menu, results, skip button, break.
+- Settings leftovers: the open dropdown list, tooltips, help marks and hover animations are still
+  SLAM's; the strip does not widen with names on hover.
+- Open question for the user: in the «Розовая» (pink) scheme the stable panel's section titles
+  and normal buttons are pink shades, where stable has cyan, teal and green. Adding those colours to
+  the pink palette (three lines in `StableSettings::in_palette`, `theme.rs`) would bring it closer to
+  stable and change no other scheme.
+- Keep pulling `main` in (see "Keeping up with main"); `main`'s ADR numbers move on, so check
+  `docs/adr/README.md` when adding an ADR.
+
+### Recordings of stable
+
+The user's four recordings of osu!stable at 1920x1080, Russian interface, default skin after the
+first minute: `2027-01-02_10-20-03.mp4` (startup, intro, main menu, the options panel scrolled
+through; the General section at about 14 s), `2027-01-02_10-20-55.mp4` (main menu hover, Solo and
+Multi, song select with the options over it, the group list), `2027-01-02_10-21-29.mp4` (song
+select's mode menu, mods window, beatmap options, collections, the delete confirmation) and
+`2027-01-02_10-22-05.mp4` (leaderboard type list, the screen before play, gameplay HUD, pause menu).
+Results, fail menu, break and skip button are not recorded yet. Extract frames with
+`ffmpeg -i rec.mp4 -vf fps=10 frames/%05d.png` and take sizes, fonts, spacing and colours from them
+(measurements of stable itself, allowed by ADR-0250); colours then come from the scheme's palette.

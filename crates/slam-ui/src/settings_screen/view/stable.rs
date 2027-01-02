@@ -99,11 +99,8 @@ impl StableLines {
             shown: (0..rows)
                 .map(|_| Line::with_capacity(DYNAMIC_LABEL_CAPACITY, 1))
                 .collect(),
-            face: Face {
-                size: 0.0,
-                weight: 0,
-                width: slam_text::NORMAL_WIDTH,
-            },
+            // Nothing is laid out in it before the first lay out sets it.
+            face: stable_face(&Theme::default(), 0.0),
             room: 0.0,
         }
     }
