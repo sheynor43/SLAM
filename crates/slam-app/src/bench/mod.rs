@@ -218,10 +218,9 @@ fn measure<B: Backend>(
     let end_ns = start_ns + to_ns(options.seconds);
     let recorder = Recorder::new(start_ns, end_ns, Recorder::capacity_for(options.seconds));
 
-    let refresh_hz = window.window_refresh().hz();
-    let draw = options.draw(refresh_hz);
+    let refresh = window.window_refresh();
     let mut config = EngineConfig {
-        draw,
+        draw: options.draw(refresh.hz()),
         ..EngineConfig::default()
     };
     if let Some(spin_us) = options.spin_us {
@@ -252,8 +251,21 @@ fn measure<B: Backend>(
     // Close the window shortly after the window ends; closing it earlier stops the
     // benchmark early.
     let quit = window.quit_handle();
+    let follow = options.vrr.then(|| (options.clone(), refresh.clone()));
+    let draw_rate = engine.draw_rate().clone();
     let timer = std::thread::spawn(move || {
         let until = end_ns + 100_000_000;
+        // The system may put the window on another display after it opened.
+        while let Some((options, refresh)) = &follow
+            && now_ns() < until
+        {
+            let wanted = options.draw(refresh.hz());
+            if wanted != draw_rate.mode() {
+                // Within the limiter's range by its formula.
+                let _ = draw_rate.set_mode(wanted);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         std::thread::sleep(Duration::from_nanos(until.saturating_sub(now_ns())));
         quit.request();
     });
@@ -271,7 +283,8 @@ fn measure<B: Backend>(
     });
     let report = scene.recorder.report(options.stall_us.saturating_mul(1000));
     let sprites = options.sprites;
-    let mode = match draw {
+    let refresh_hz = refresh.hz();
+    let mode = match options.draw(refresh_hz) {
         LimiterMode::Unlimited => "unlimited".to_owned(),
         LimiterMode::Hz(hz) => format!("{hz} Hz"),
         LimiterMode::Synced(hz) => format!("{hz:.2} Hz with vertical sync"),
