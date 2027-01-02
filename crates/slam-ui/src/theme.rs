@@ -3031,8 +3031,9 @@ impl Theme {
             loader_offset_line: 17.0,
             loader_scroll_step: 48.0,
             loader_stable: StableLoader::MEASURED,
+            // Measured on stable: the bar lets about half of the scene through.
             loader_stable_fill: Color {
-                a: 0.9,
+                a: 0.47,
                 ..Color::rgb(0.0, 0.0, 0.0)
             },
             loader_stable_in_ms: 400.0,
