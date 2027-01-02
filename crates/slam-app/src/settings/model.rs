@@ -1797,27 +1797,60 @@ impl PauseMenuStyle {
     }
 }
 
-/// Which interface the menus have (ADR-0210, ADR-0282). Stable's is to come: the settings show
-/// it, and it cannot be chosen.
+/// Which interface the menus have (ADR-0210, ADR-0282, ADR-0320).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UiStyle {
     #[default]
     Slam,
+    /// Laid out and behaving as stable's, drawn with SLAM's own look (ADR-0320). Choosing it
+    /// also turns the screens that have their own setting to their stable look
+    /// ([`UiStyle::apply_to`]); the screen before play follows it directly.
+    Stable,
 }
 
 impl UiStyle {
-    pub const ALL: [UiStyle; 1] = [UiStyle::Slam];
+    pub const ALL: [UiStyle; 2] = [UiStyle::Slam, UiStyle::Stable];
 
     /// The name in the settings file.
     pub fn name(self) -> &'static str {
         match self {
             UiStyle::Slam => "slam",
+            UiStyle::Stable => "stable",
         }
     }
 
     pub fn from_name(name: &str) -> Option<UiStyle> {
         UiStyle::ALL.into_iter().find(|style| style.name() == name)
+    }
+
+    /// Chooses this interface in `settings`, with the looks of the screens that have their
+    /// own setting: the main menu, the pause and fail menus, the skip button and the results
+    /// (ADR-0320). Each can still be changed on its own afterwards.
+    pub fn apply_to(self, settings: &mut Settings) {
+        settings.general.ui_style = self;
+        let stable = self == UiStyle::Stable;
+        settings.general.menu_style = if stable {
+            MenuStyle::Stable
+        } else {
+            MenuStyle::Slam
+        };
+        settings.gameplay.pause_menu_style = if stable {
+            PauseMenuStyle::Stable
+        } else {
+            PauseMenuStyle::Slam
+        };
+        settings.gameplay.skip_button = if stable {
+            SkipButtonStyle::Skin
+        } else {
+            SkipButtonStyle::Slam
+        };
+        let results = if stable {
+            slam_ui::results::choice::ResultsChoice::Stable
+        } else {
+            slam_ui::results::choice::ResultsChoice::Slam
+        };
+        settings.results.layout = results.id().to_string();
     }
 }
 

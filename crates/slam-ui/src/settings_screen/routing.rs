@@ -251,7 +251,16 @@ impl SettingsScreen {
         self.close_dropdowns();
         self.clear_search();
         if let Some(header) = self.header(section) {
-            self.scroll = (header as f32).clamp(0.0, self.max_scroll());
+            let target = if !self.stable {
+                header as f32
+            } else if self.headers.iter().flatten().next() == Some(&(header as u16)) {
+                // Stable's first section is the top of the list, its heading with it.
+                0.0
+            } else {
+                // Stable's section lands with its title below the pinned search.
+                header as f32 + f32::from(self.section_head()) / 2.0 - self.landing_cells
+            };
+            self.scroll = target.clamp(0.0, self.max_scroll());
             self.pinned = Some(section);
         }
         if let Some(row) = self.first_row(section) {
@@ -476,6 +485,7 @@ impl SettingsScreen {
         input: SettingsInput,
         layout: &SettingsLayout,
     ) -> Option<SettingsAction> {
+        self.follow_style(layout);
         self.visible_lines = layout.visible_rows();
         let layout = layout.scrolled(self.shown);
         self.sync_picker_rows(&layout);
@@ -750,6 +760,14 @@ impl SettingsScreen {
                 if self.searching() && layout.search_clear().contains(x, y) {
                     self.clear_search();
                     return None;
+                }
+                // Stable's back button closes the panel, or leaves a page for the list.
+                if layout.stable_back().contains(x, y) {
+                    if self.page {
+                        self.close_page();
+                        return None;
+                    }
+                    return Some(SettingsAction::Close);
                 }
                 if self.page {
                     if layout.back_button().contains(x, y) {

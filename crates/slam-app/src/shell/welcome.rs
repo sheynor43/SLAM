@@ -590,7 +590,21 @@ impl ShellState {
                 ));
                 MenuSound::Click
             }
-            pages::UI_SLAM => MenuSound::ClickSoft,
+            pages::UI_SLAM | pages::UI_STABLE => {
+                // With the interface, the screens that have their own look take it
+                // (ADR-0320).
+                let style = if id == pages::UI_STABLE {
+                    crate::settings::UiStyle::Stable
+                } else {
+                    crate::settings::UiStyle::Slam
+                };
+                self.edit_from_welcome(true, |settings, _| {
+                    if settings.general.ui_style != style {
+                        style.apply_to(settings);
+                    }
+                });
+                MenuSound::ClickSoft
+            }
             pages::USUAL | pages::SPORT => {
                 self.edit_from_welcome(true, |settings, _| {
                     pages::set_sport(settings, id == pages::SPORT);

@@ -376,6 +376,340 @@ impl Palette {
 }
 
 /// The colour `0xRRGGBB`.
+/// The bar of the stable interface's screen before play (ADR-0320), as measured on osu!stable
+/// recorded at 1920x1080: lengths are pixels at 1080 lines, from the bar's top (its line's
+/// top) or the window's left, and grow with the window's height and the interface scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StableLoader {
+    /// The line along the top, how tall the bar shows folded (line included) and open.
+    pub line: f32,
+    pub peek: f32,
+    pub open: f32,
+    pub line_colour: Color,
+    /// The heading's two words: «Visual» in `heading_colour`, «Settings» in white, each with
+    /// its top left corner and its text size.
+    pub heading_colour: Color,
+    pub visual_at: [f32; 2],
+    pub visual_size: f32,
+    pub settings_at: [f32; 2],
+    pub settings_size: f32,
+    /// The columns' captions: the slider's name and «Options», their top and size.
+    pub caption_top: f32,
+    pub caption_size: f32,
+    /// The sliders: their left end, length, the line's height below the bar's top and how
+    /// thick it is, the ring's size, and how far a next slider is below.
+    pub slider_x: f32,
+    pub slider_width: f32,
+    pub slider_y: f32,
+    pub slider_line: f32,
+    pub knob: f32,
+    pub slider_pitch: f32,
+    /// The toggles: their column's left edge (and its caption's), how far a next column is,
+    /// the first row's middle and how far apart rows are, three to a column; the dot's size
+    /// and middle from the column's edge, and where the name starts, with its size.
+    pub toggles_x: f32,
+    pub toggles_column: f32,
+    pub toggle_first: f32,
+    pub toggle_pitch: f32,
+    pub dot: f32,
+    pub dot_x: f32,
+    pub label_x: f32,
+    pub label_size: f32,
+    /// The ring of a slider and the dot of a toggle that is on; a toggle that is off is the
+    /// ring alone. A row stable cannot use is a dot and words in `unavailable`.
+    pub accent: Color,
+    pub unavailable: Color,
+}
+
+impl StableLoader {
+    /// As measured on stable.
+    pub const MEASURED: StableLoader = StableLoader {
+        line: 6.0,
+        peek: 60.0,
+        open: 338.0,
+        line_colour: hex(0x004e9b),
+        heading_colour: hex(0xb2d6dd),
+        visual_at: [8.0, 12.0],
+        visual_size: 46.0,
+        settings_at: [117.0, 44.0],
+        settings_size: 40.5,
+        caption_top: 110.0,
+        caption_size: 20.0,
+        slider_x: 45.0,
+        slider_width: 450.0,
+        slider_y: 154.0,
+        slider_line: 2.0,
+        knob: 20.0,
+        slider_pitch: 70.0,
+        toggles_x: 588.0,
+        toggles_column: 585.0,
+        toggle_first: 171.0,
+        toggle_pitch: 45.0,
+        dot: 16.0,
+        dot_x: 15.0,
+        label_x: 37.0,
+        label_size: 23.0,
+        accent: hex(0xe6788f),
+        unavailable: hex(0x808080),
+    };
+}
+
+/// The settings panel of the stable interface (ADR-0320), as measured on osu!stable recorded
+/// at 1920x1080 (`docs/handoff/stable-settings.md`): lengths are pixels at 1080 lines from
+/// the window's left and top (the list's from where it stands unscrolled), and grow with the
+/// window's height and the interface scale. A text's place is the middle of its capitals;
+/// text sizes are those of SLAM's font that give the measured cap heights. The theme's
+/// colours come from its scheme's palette ([`StableSettings::in_palette`]); the measured
+/// ones stay in [`StableSettings::MEASURED`] to compare with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StableSettings {
+    /// The weight of the texts, and of the groups' headers.
+    pub weight: u16,
+    pub group_weight: u16,
+    /// The strip of section icons at the left edge: its width and fill; the icons' size,
+    /// their middle across the strip, the first one's middle from the top and how far apart
+    /// they are; how lit an icon is that is neither open nor pointed at.
+    pub strip: f32,
+    pub strip_fill: Color,
+    pub icon: f32,
+    pub icon_x: f32,
+    pub first_icon: f32,
+    pub icon_pitch: f32,
+    pub icon_idle: f32,
+    /// The bar beside the open section's icon: its left edge (it runs to the strip's edge),
+    /// its height and colour.
+    pub tab_bar_x: f32,
+    pub tab_bar_height: f32,
+    pub tab_bar: Color,
+    /// The panel's right edge and the veil it lays over the scene, from the window's edge
+    /// to it.
+    pub panel: f32,
+    pub veil: Color,
+    /// The heading, centred on `head_x`: the title's middle and size, the subtitle's middle,
+    /// size and colour. Both scroll away with the list.
+    pub head_x: f32,
+    pub title_middle: f32,
+    pub title_size: f32,
+    pub subtitle_middle: f32,
+    pub subtitle_size: f32,
+    pub subtitle: Color,
+    /// The search line: the magnifier's left edge and size, the gap to the text after it,
+    /// the text's size, the line's middle unscrolled and once the list has scrolled it to
+    /// the top, where it stays.
+    pub search_x: f32,
+    pub search_glass: f32,
+    pub search_gap: f32,
+    pub search_size: f32,
+    pub search_middle: f32,
+    pub search_pinned: f32,
+    /// A section's title in capitals: its right edge, size and colour, the first section's
+    /// title's middle with the list unscrolled, and where a section picked in the strip
+    /// lands its title's middle.
+    pub section_right: f32,
+    pub section_size: f32,
+    pub section: Color,
+    pub first_section: f32,
+    pub section_landing: f32,
+    /// The list's column: its left edge (the group line's and the changed bar's), where the
+    /// texts start, and its right edge; rows `row_pitch` apart; the names' size and the
+    /// most of the line a name takes before the control after it; the band over the row
+    /// pointed at, across the panel.
+    pub column: f32,
+    pub text_x: f32,
+    pub right: f32,
+    pub row_pitch: f32,
+    pub label_size: f32,
+    pub name_share: f32,
+    pub hover: Color,
+    /// Group headers in bold capitals `group_size` big, spaced out by `group_tracking` of
+    /// it; the line down the group's left: its width, colour and how far above the header's
+    /// middle it starts.
+    pub group_size: f32,
+    pub group_tracking: f32,
+    pub group_line: f32,
+    pub group_line_colour: Color,
+    pub group_line_over: f32,
+    /// The bar left of a row changed from its default, from the column's edge: its width
+    /// and colour, fading out to its right.
+    pub changed_width: f32,
+    pub changed: Color,
+    /// Checkboxes: the ring's middle, size and stroke; where the name starts. On, the ring
+    /// is filled with `accent`; off, it is a ring in `ring_off`.
+    pub dot_x: f32,
+    pub ring: f32,
+    pub stroke: f32,
+    pub check_label_x: f32,
+    pub accent: Color,
+    pub ring_off: Color,
+    /// Sliders: the line starts `slider_gap` after the name, ends at `slider_end` and is
+    /// `slider_line` thick; its ring is `knob` across; past the ring the line keeps
+    /// `slider_rest` of its opacity.
+    pub slider_gap: f32,
+    pub slider_end: f32,
+    pub slider_line: f32,
+    pub knob: f32,
+    pub slider_rest: f32,
+    /// Dropdowns: the darker strip under the name and the value, its left and right edges,
+    /// height and fill; the value `value_gap` after the name; the chevron's size and right
+    /// edge.
+    pub strip_left: f32,
+    pub strip_right: f32,
+    pub strip_height: f32,
+    pub strip_colour: Color,
+    pub value_gap: f32,
+    pub chevron: f32,
+    pub chevron_right: f32,
+    /// Buttons across the column: their right edge and height; the fill of most, of the one
+    /// that stands out and of a dangerous one.
+    pub button_right: f32,
+    pub button_height: f32,
+    pub button: Color,
+    pub button_primary: Color,
+    pub button_danger: Color,
+    /// The back button at the bottom left: its width, top, height and fill; the circled
+    /// chevron's middle and size, and the word's size.
+    pub back_width: f32,
+    pub back_top: f32,
+    pub back_height: f32,
+    pub back: Color,
+    pub back_icon_x: f32,
+    pub back_icon: f32,
+    pub back_size: f32,
+}
+
+/// The list's grid in the stable interface's settings panel, in cells of a sixth of a row
+/// ([`StableSettings::row_pitch`]).
+pub mod stable_cells {
+    /// A row with its name and control on one line, and a line of text.
+    pub const ROW: u16 = 6;
+    /// A button row.
+    pub const BUTTON: u16 = 7;
+    /// A group's header line.
+    pub const GROUP_HEAD: u16 = 6;
+    /// After a group's last row.
+    pub const GROUP_TAIL: u16 = 5;
+    /// A section's title, over its first group's header.
+    pub const SECTION_HEAD: u16 = 11;
+}
+
+impl StableSettings {
+    /// As measured on stable, its colours too.
+    pub const MEASURED: StableSettings = StableSettings {
+        weight: typography::LIGHT,
+        group_weight: typography::CAPS,
+        strip: 90.0,
+        strip_fill: hex(0x080808),
+        icon: 32.0,
+        icon_x: 43.0,
+        first_icon: 177.0,
+        icon_pitch: 90.0,
+        icon_idle: 0.67,
+        tab_bar_x: 82.0,
+        tab_bar_height: 88.0,
+        tab_bar: hex(0xe2708b),
+        panel: 705.0,
+        veil: Color {
+            r: 0.0,
+            g: 0.0,
+            b: 0.0,
+            a: 0.7,
+        },
+        head_x: 397.0,
+        title_middle: 116.0,
+        title_size: 44.0,
+        subtitle_middle: 152.0,
+        subtitle_size: 24.0,
+        subtitle: hex(0xe16f8a),
+        search_x: 231.0,
+        search_glass: 32.0,
+        search_gap: 12.0,
+        search_size: 30.0,
+        search_middle: 249.0,
+        search_pinned: 45.0,
+        section_right: 672.0,
+        section_size: 45.0,
+        section: hex(0x39daf8),
+        first_section: 346.0,
+        section_landing: 234.0,
+        column: 124.0,
+        text_x: 140.0,
+        right: 704.0,
+        row_pitch: 53.0,
+        label_size: 22.0,
+        name_share: 0.6,
+        hover: Color {
+            a: 0.9,
+            ..hex(0x080808)
+        },
+        group_size: 26.0,
+        group_tracking: 0.12,
+        group_line: 2.0,
+        group_line_colour: hex(0x343434),
+        group_line_over: 16.0,
+        changed_width: 18.0,
+        changed: hex(0xfff542),
+        dot_x: 153.0,
+        ring: 18.0,
+        stroke: 2.0,
+        check_label_x: 175.0,
+        accent: hex(0xe6788f),
+        ring_off: hex(0xbe7687),
+        slider_gap: 16.0,
+        slider_end: 688.0,
+        slider_line: 2.0,
+        knob: 22.0,
+        slider_rest: 0.6,
+        strip_left: 139.0,
+        strip_right: 686.0,
+        strip_height: 32.0,
+        strip_colour: hex(0x281420),
+        value_gap: 22.0,
+        chevron: 22.0,
+        chevron_right: 676.0,
+        button_right: 680.0,
+        button_height: 36.0,
+        button: hex(0x0f80a6),
+        button_primary: hex(0x73a019),
+        button_danger: hex(0xe73399),
+        back_width: 130.0,
+        back_top: 998.0,
+        back_height: 62.0,
+        back: hex(0xe73399),
+        back_icon_x: 20.0,
+        back_icon: 28.0,
+        back_size: 26.0,
+    };
+
+    /// [`StableSettings::MEASURED`] in the colours of palette `p` (ADR-0320), the sizes and
+    /// places kept: the panel takes SLAM's colours and follows the scheme. Stable's pink is
+    /// the main colour (the open section's bar, the subtitle, the checkboxes, the sliders,
+    /// the back button and the button that stands out), its titles take the main colour's
+    /// light shade, the changed bar the controls' accent, the strip, the veil and the hover
+    /// band the darkest background, the group line the lightest. With the Pink scheme it
+    /// reads as stable's.
+    fn in_palette(self, p: &Palette, danger: Color) -> StableSettings {
+        let dark = darker(p.bg[0], 0.55);
+        StableSettings {
+            strip_fill: dark,
+            tab_bar: p.primary,
+            veil: alpha(p.bg[0], self.veil.a),
+            subtitle: p.primary,
+            section: p.primary_light,
+            hover: alpha(dark, self.hover.a),
+            group_line_colour: p.bg[4],
+            changed: p.control_accent,
+            accent: p.primary,
+            ring_off: darker(p.primary.mix(p.primary_light, 0.5), 0.25),
+            strip_colour: darker(p.primary, 0.84),
+            button: darker(p.primary, 0.45),
+            button_primary: p.primary,
+            button_danger: danger,
+            back: p.primary,
+            ..self
+        }
+    }
+}
+
 const fn hex(v: u32) -> Color {
     Color {
         r: (v >> 16 & 255) as f32 / 255.0,
@@ -2100,6 +2434,30 @@ pub struct Theme {
     pub loader_offset_button: f32,
     pub loader_offset_line: f32,
     pub loader_scroll_step: f32,
+    /// The screen before play in stable's interface (ADR-0320, after g0v0's
+    /// `LegacyPlayerLoaderOverlay`): a bar along the bottom laid out as `loader_stable`, on
+    /// `loader_stable_fill`. It rises over `loader_stable_in_ms` and stays open
+    /// `loader_stable_hold_ms`; then it shows only its top until the pointer, moved
+    /// `loader_stable_move` points since the screen came, goes down to it: it opens over
+    /// `loader_stable_in_ms` and falls back, bouncing, over `loader_stable_out_ms`. A loading
+    /// ring `loader_stable_spinner` points across turns in the middle once per
+    /// `loader_stable_spinner_turn_ms`, shown only when the play takes longer than
+    /// `loader_stable_spinner_delay_ms`, fading in over `loader_stable_spinner_fade_ms`.
+    pub loader_stable: StableLoader,
+    pub loader_stable_fill: Color,
+    pub loader_stable_in_ms: f32,
+    pub loader_stable_out_ms: f32,
+    pub loader_stable_hold_ms: f32,
+    pub loader_stable_move: f32,
+    pub loader_stable_spinner: f32,
+    pub loader_stable_spinner_turn_ms: f32,
+    pub loader_stable_spinner_delay_ms: f32,
+    pub loader_stable_spinner_fade_ms: f32,
+    /// The interface in stable's style (`general.ui_style = stable`, ADR-0320): the
+    /// screens without a setting of their own take their stable layout. The settings panel
+    /// is laid out as `settings_stable`.
+    pub ui_stable: bool,
+    pub settings_stable: StableSettings,
     /// The window of a skin change ([`crate::skin_osd`]): it fades in over
     /// `skin_osd_in_ms` rising `skin_osd_rise`, stays `skin_osd_hold_ms` from the last
     /// press and goes over `skin_osd_out_ms`; a new name takes the old one's place over
@@ -2951,6 +3309,22 @@ impl Theme {
             loader_offset_button: 26.0,
             loader_offset_line: 17.0,
             loader_scroll_step: 48.0,
+            loader_stable: StableLoader::MEASURED,
+            // Measured on stable: the bar lets about half of the scene through.
+            loader_stable_fill: Color {
+                a: 0.47,
+                ..Color::rgb(0.0, 0.0, 0.0)
+            },
+            loader_stable_in_ms: 400.0,
+            loader_stable_out_ms: 600.0,
+            loader_stable_hold_ms: 500.0,
+            loader_stable_move: 30.0,
+            loader_stable_spinner: 40.0,
+            loader_stable_spinner_turn_ms: 1500.0,
+            loader_stable_spinner_delay_ms: 1000.0,
+            loader_stable_spinner_fade_ms: 400.0,
+            ui_stable: false,
+            settings_stable: StableSettings::MEASURED.in_palette(&p, error),
             skin_osd_in_ms: 300.0,
             skin_osd_hold_ms: 1500.0,
             skin_osd_out_ms: 700.0,
@@ -3103,6 +3477,9 @@ impl Theme {
             loader_fold_ms,
             loader_card_fade_ms,
             loader_held_fade_ms,
+            loader_stable_in_ms,
+            loader_stable_out_ms,
+            loader_stable_spinner_fade_ms,
             skin_osd_in_ms,
             skin_osd_out_ms,
             skin_osd_slide_ms,
@@ -3460,6 +3837,48 @@ mod tests {
         for (i, a) in accents.iter().enumerate() {
             assert!(accents[i + 1..].iter().all(|b| b != a));
         }
+    }
+
+    #[test]
+    fn stables_settings_panel_takes_the_schemes_colours_and_keeps_its_sizes() {
+        // Colour distance, 0 to 1 per channel.
+        let far = |a: Color, b: Color| {
+            (a.r - b.r)
+                .abs()
+                .max((a.g - b.g).abs())
+                .max((a.b - b.b).abs())
+        };
+        let measured = StableSettings::MEASURED;
+        let pink = Theme::new(ColourScheme::Pink, 1.0).settings_stable;
+        // With the Pink scheme the panel reads as stable's: its pink, dark strip and veil,
+        // grey group line, a yellow bar for changed rows.
+        for (got, want) in [
+            (pink.strip_fill, measured.strip_fill),
+            (pink.group_line_colour, measured.group_line_colour),
+            (pink.strip_colour, measured.strip_colour),
+            (pink.ring_off, measured.ring_off),
+        ] {
+            assert!(far(got, want) < 0.12, "{got:?} {want:?}");
+        }
+        assert!(far(pink.accent, measured.accent) < 0.25);
+        assert!(far(pink.changed, measured.changed) < 0.25);
+        assert!((pink.veil.a - measured.veil.a).abs() < 1e-6);
+        for scheme in ColourScheme::ALL {
+            let theme = Theme::new(scheme, 1.0);
+            let m = theme.settings_stable;
+            // The sizes are stable's, the colours the scheme's.
+            assert_eq!(m.panel, measured.panel);
+            assert_eq!(m.row_pitch, measured.row_pitch);
+            assert_eq!(m.accent, theme.primary);
+            assert_eq!(m.tab_bar, theme.primary);
+            assert_eq!(m.section, theme.primary_light);
+            assert_eq!(m.changed, theme.control_accent);
+            assert_eq!(m.group_line_colour, theme.bg[4]);
+            assert_eq!(m.button_danger, theme.error);
+        }
+        let slam = Theme::new(ColourScheme::Slam, 1.0).settings_stable;
+        assert_ne!(slam.accent, pink.accent);
+        assert_ne!(slam.strip_fill, pink.strip_fill);
     }
 
     #[test]

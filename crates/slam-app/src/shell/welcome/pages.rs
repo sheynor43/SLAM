@@ -14,7 +14,7 @@ use super::super::rows::Row;
 use super::super::*;
 use crate::legal;
 use crate::settings::import::{Import, Item, Source};
-use crate::settings::{Combo, KeySlot, Settings};
+use crate::settings::{Combo, KeySlot, Settings, UiStyle};
 
 mod guide;
 mod ids;
@@ -26,7 +26,8 @@ pub(in crate::shell) use ids::DOCUMENTS_STEP;
 pub(super) use ids::{
     DEVICE, DOCUMENT, FOLDER, FULLSCREEN_SIZE, GAME_STEP, GUIDE_STEP, IMPORT_STEP, LANGUAGE, LAZER,
     LEFT_KEY, LOOK_STEP, NOTHING, OWN_STEP, PERFORMANCE, RIGHT_KEY, SCHEME, SCREEN_STEP, SKIN,
-    SPORT, STABLE, STANDARD, UI_SLAM, USUAL, key_slot, list_row, scheme_of, slider_row, toggle_row,
+    SPORT, STABLE, STANDARD, UI_SLAM, UI_STABLE, USUAL, key_slot, list_row, scheme_of, slider_row,
+    toggle_row,
 };
 pub(super) use profiles::{RATES, rate_of, rate_row, set_performance, set_sport};
 
@@ -197,6 +198,7 @@ impl ShellState {
     fn language_blocks(&self, words: &Words) -> Vec<Block> {
         let chosen = self.live_settings().general.language.as_deref();
         let chosen = chosen.unwrap_or(slam_ui::i18n::FALLBACK_LANGUAGE);
+        let ui = self.live_settings().general.ui_style;
         let languages = crate::i18n::language_choices(words.0, chosen, LANGUAGE);
         let sets = self.song_select.list().sets.len();
         let known = !self.songs_folder.is_empty();
@@ -231,16 +233,17 @@ impl ShellState {
                     title: words.of("settings-option-ui-style-slam"),
                     note: words.of("welcome-ui-slam-note"),
                     badge: Badge::None,
-                    selected: true,
+                    selected: ui == UiStyle::Slam,
                     enabled: true,
                 },
                 Choice {
-                    id: SOON,
+                    id: UI_STABLE,
                     mark: Mark::Text("st".into()),
                     title: words.of("settings-option-ui-style-stable"),
                     note: words.of("welcome-ui-stable-note"),
-                    badge: Badge::Quiet(words.of("welcome-soon")),
-                    ..Choice::default()
+                    badge: Badge::None,
+                    selected: ui == UiStyle::Stable,
+                    enabled: true,
                 },
             ]),
             Block::Caption(words.of("welcome-scale"), Badge::None),

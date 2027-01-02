@@ -814,13 +814,14 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             };
         let glass_radius = self.theme.toolbar_blur_radius * snapshot.toolbar.blur * scale;
         let glass_separate = glass_height > 0 && glass_radius != blur_radius;
-        // The screen before play blurs the background harder (`loader.png`, ADR-0246).
+        // The screen before play blurs the background harder (`loader.png`, ADR-0246);
+        // stable's leaves it sharp (ADR-0320).
         let loader_radius = self.theme.loader_blur * scale;
         let loader_shown = snapshot
             .layers
             .iter()
             .flatten()
-            .any(|layer| matches!(layer.view, ScreenView::Loader(_)));
+            .any(|layer| matches!(&layer.view, ScreenView::Loader(frame) if !frame.stable));
         if let Some((uploads, fade)) = &mut self.backgrounds {
             uploads.process(&mut r.device, &mut r.textures);
             fade.set_dim(snapshot.background_dim);
@@ -1283,7 +1284,14 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                     if let (Some(intro), Some((_, fade))) = (intro, &mut self.backgrounds) {
                         fade.set_dim(song_dim + (intro - song_dim) * out);
                     }
-                    let clear = if intro.is_some() { 1.0 - out } else { 1.0 };
+                    // Stable's screen leaves the background sharp, as stable does (ADR-0320).
+                    let clear = if frame.stable {
+                        0.0
+                    } else if intro.is_some() {
+                        1.0 - out
+                    } else {
+                        1.0
+                    };
                     let soft = clear
                         * if self.theme.effects {
                             slam_ui::anim::ease_out_cubic(slam_ui::anim::progress(

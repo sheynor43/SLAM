@@ -91,7 +91,11 @@ impl SettingsScreen {
             order[n] = row as u16;
             n += 1;
         };
-        for row in (0..self.len).filter(|row| !guests.contains(row)) {
+        for row in self.base[..self.len]
+            .iter()
+            .map(|row| usize::from(*row))
+            .filter(|row| !guests.contains(row))
+        {
             put(row);
             if owner == Some(row) {
                 guests.clone().for_each(&mut put);

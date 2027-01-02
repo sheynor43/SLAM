@@ -332,8 +332,12 @@ impl Rows {
             Row::MenuLinks => RowKind::Toggle {
                 value: s.general.menu_links,
             },
-            // SLAM's, and stable's, which cannot be chosen yet.
-            Row::UiStyle => choice(2, Some(0)),
+            Row::UiStyle => choice(
+                UiStyle::ALL.len(),
+                UiStyle::ALL
+                    .iter()
+                    .position(|style| *style == s.general.ui_style),
+            ),
             Row::MenuStyle => choice(
                 MenuStyle::ALL.len(),
                 MenuStyle::ALL

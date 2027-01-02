@@ -37,7 +37,7 @@ impl ShellState {
         // The screen's widgets take their values from the specs: a new screen, left where
         // the old one was.
         let (scroll, pinned) = panel.screen.position();
-        let mut screen = SettingsScreen::new(&self.rows.specs(settings), SECTIONS);
+        let mut screen = self.rows.screen(settings);
         self.rows.refresh(&mut screen, settings);
         skin_manage::set_picker(&self.rows, self.localizer.as_deref(), &mut screen);
         self.otd.refresh(&mut screen);
@@ -147,9 +147,17 @@ impl ShellState {
         self.panel.as_ref().is_some_and(|p| p.motion.is_open())
     }
 
-    /// The section of the settings the player is at.
-    pub(super) fn panel_section(&self) -> Option<usize> {
-        self.panel.as_ref().map(|p| p.screen.section())
+    /// Whether the settings panel is at the section of `row`, in the panel shown: SLAM's,
+    /// or stable's with its own sections (ADR-0320).
+    pub(super) fn panel_at(&self, row: Row) -> bool {
+        self.panel.as_ref().is_some_and(|p| {
+            let section = if p.screen.is_stable() {
+                rows::stable::section_index(row)
+            } else {
+                Some(row.section())
+            };
+            section == Some(p.screen.section())
+        })
     }
 
     /// Whether `events` press the settings panel's hotkey.
@@ -200,7 +208,7 @@ impl ShellState {
         }
         self.editing = Some(self.settings.clone());
         self.measure_hints();
-        let mut screen = SettingsScreen::new(&self.rows.specs(&self.settings), SECTIONS);
+        let mut screen = self.rows.screen(&self.settings);
         self.rows.refresh(&mut screen, &self.settings);
         skin_manage::set_picker(&self.rows, self.localizer.as_deref(), &mut screen);
         self.otd.panel_opened();

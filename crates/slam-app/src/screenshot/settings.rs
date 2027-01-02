@@ -551,6 +551,50 @@ fn draw_on(
             }
         }
     }
+    // The panel in the stable interface's style (ADR-0320), in the Pink scheme, which reads
+    // as stable's: the General section as it opens from the main menu, in Russian and
+    // English, and other sections picked in the strip; then the General section in other
+    // schemes, whose colours it takes.
+    if let Ok(frames) = &mut frames {
+        use crate::shell::rows::stable;
+        let at = |row: Row| stable::section_index(row);
+        let pink = ColourScheme::Pink;
+        for (name, language, scheme, tab) in [
+            ("stable-ru", "ru", pink, None),
+            ("stable-en", "en", pink, None),
+            ("stable-ru-audio", "ru", pink, at(Row::MasterVolume)),
+            ("stable-ru-graphics", "ru", pink, at(Row::DrawRate)),
+            ("stable-ru-input", "ru", pink, at(Row::Sensitivity)),
+            ("stable-ru-slam", "ru", ColourScheme::Slam, None),
+            ("stable-ru-blue", "ru", ColourScheme::Blue, None),
+            ("stable-ru-gruvbox", "ru", ColourScheme::Gruvbox, None),
+        ] {
+            if !wanted(name) {
+                continue;
+            }
+            let stable = Theme {
+                ui_stable: true,
+                ..Theme::new(scheme, theme.ui_scale)
+            };
+            match build_in(device, stable, size, language).and_then(|(mut scene, mut driver)| {
+                let mut snapshot = std::mem::take(&mut scene.snapshot);
+                driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+                driver.settle(&mut snapshot);
+                if let Some(tab) = tab {
+                    driver.tab_to(tab, &mut snapshot)?;
+                    driver.settle(&mut snapshot);
+                }
+                scene.snapshot = snapshot;
+                shoot_frame(device, &mut gpu, &mut scene, size)
+            }) {
+                Ok(frame) => frames.push((name.to_owned(), frame)),
+                Err(e) => {
+                    gpu.destroy(device);
+                    return Err(format!("{name}: {e}"));
+                }
+            }
+        }
+    }
     // The tablet page in Russian: its top and the empty state.
     if let Ok(frames) = &mut frames {
         for (name, empty) in [("ru-tablet-top", false), ("ru-tablet-empty", true)] {
@@ -2365,6 +2409,11 @@ fn build_in(
     settings.audio.menu_music = false;
     settings.window.minimise_on_focus_loss = !settings.window.minimise_on_focus_loss;
     settings.window.video_driver = slam_input::VideoDriver::Wayland;
+    // The settings say the scheme and the interface the panel is drawn in.
+    settings.general.colour_scheme = theme.scheme;
+    if theme.ui_stable {
+        settings.general.ui_style = crate::settings::UiStyle::Stable;
+    }
     let mut rows = Rows::new(&settings);
     // 48 skins, three of them with "monk" in their names: the skin list's search.
     let mut skins: Vec<String> = (1..=45).map(|i| format!("Skin number {i:02}")).collect();

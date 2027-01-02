@@ -111,6 +111,8 @@ fn labels() -> SettingsLabels {
         search_hints: vec![],
         search_placeholder: "Type to search".into(),
         no_results: "Nothing found".into(),
+        back: "Back".into(),
+        stable: Default::default(),
         sections: vec!["Audio".into()],
         rows: vec![
             row("Key bindings", "", &[]),

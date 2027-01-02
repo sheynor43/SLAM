@@ -3437,3 +3437,26 @@ fn the_inactive_windows_music_defaults_on_and_round_trips() {
     assert!(!loaded.settings.audio.quieter_unfocused);
     assert_eq!(loaded.settings.audio.unfocused_volume, 0.5);
 }
+
+#[test]
+fn stables_interface_is_read_back_and_takes_the_screens_with_it() {
+    use super::model::{MenuStyle, SkipButtonStyle, UiStyle};
+    use slam_ui::results::choice::ResultsChoice;
+    let loaded = file::from_toml_str("[general]\nui_style = \"stable\"\n");
+    assert_eq!(loaded.settings.general.ui_style, UiStyle::Stable);
+    let mut settings = Settings::default();
+    UiStyle::Stable.apply_to(&mut settings);
+    assert_eq!(settings.general.ui_style, UiStyle::Stable);
+    assert_eq!(settings.general.menu_style, MenuStyle::Stable);
+    assert_eq!(settings.gameplay.pause_menu_style, PauseMenuStyle::Stable);
+    assert_eq!(settings.gameplay.skip_button, SkipButtonStyle::Skin);
+    assert_eq!(settings.results.choice(), ResultsChoice::Stable);
+    let text = file::to_toml_string(&settings).unwrap();
+    assert!(text.contains("ui_style = \"stable\""), "{text}");
+    // And back to SLAM's.
+    UiStyle::Slam.apply_to(&mut settings);
+    assert_eq!(settings.general.menu_style, MenuStyle::Slam);
+    assert_eq!(settings.gameplay.pause_menu_style, PauseMenuStyle::Slam);
+    assert_eq!(settings.gameplay.skip_button, SkipButtonStyle::Slam);
+    assert_eq!(settings.results.choice(), ResultsChoice::Slam);
+}

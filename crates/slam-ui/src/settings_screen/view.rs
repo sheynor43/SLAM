@@ -19,7 +19,7 @@ use super::{
     AreaPreview, BUTTON_CELLS, Conflict, EDGE_FIRST, EDGE_LAST, FIELD_CELLS, FIELD_HINT_CELLS,
     Grow, KeyValue, LINE_CELLS, MAX_ROWS, MAX_SECTIONS, MouseKey, NAV_CELLS, NOTE_CELLS,
     PREVIEW_LINES, RowKind, RowSpec, RowWidget, SECTION_HEAD_CELLS, STRIP_CELLS, SettingsLayout,
-    SettingsScreen, SettingsSnapshot, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS,
+    SettingsScreen, SettingsSnapshot, StablePlace, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS,
     TOGGLE_SHORT_HINT_CELLS, UNBIND_CELLS, icons,
 };
 use super::{DIALOG_CARD_GAP, DIALOG_CARD_PAD, DIALOG_GAP, SKIN_ACTIONS_CELLS, rename_cells};
@@ -51,6 +51,7 @@ mod marks;
 mod measure;
 mod outside;
 mod parts;
+mod stable;
 
 pub use field::FieldTexts;
 use field::{FieldPose, FieldView};
@@ -64,7 +65,8 @@ pub(super) use marks::find_marks;
 pub(super) use marks::{SEARCH_COUNTER_ROOM, SEARCH_GAP, SEARCH_ICON, SEARCH_ICON_INK};
 pub(crate) use marks::{find_ci, push_marks, visible_mark};
 pub use measure::{
-    RowLabels, SettingsLabels, measure_chip, measure_options, measure_rows, short_hints,
+    RowLabels, SettingsLabels, StableLabels, measure_chip, measure_options, measure_rows,
+    short_hints,
 };
 #[cfg(test)]
 pub(super) use outside::RowBoxes;
@@ -374,6 +376,8 @@ pub struct SettingsView {
     /// Per row: how far an accordion's or the unsaved bar's animation holds it off its
     /// place, pixels.
     shift: Vec<f32>,
+    /// The texts of the stable interface's panel (ADR-0320), laid out in that style only.
+    stable: stable::StableLines,
 }
 
 impl std::fmt::Debug for SettingsView {
@@ -690,6 +694,7 @@ impl SettingsView {
             frame: Frame { width, height },
             layout: SettingsLayout::new(width, height, &theme),
             placeholder: Line::new(&labels.search_placeholder),
+            stable: stable::StableLines::new(labels, rows.len()),
             no_results: Line::new(&labels.no_results),
             search: EditLineView::new(),
             search_seen: SearchQuery::default(),
@@ -1045,6 +1050,7 @@ impl SettingsView {
         .chain(self.hints.iter().flatten())
         .chain(&self.rename_keys)
         .chain(&self.rename_texts)
+        .chain(self.stable_lines())
         .flat_map(|line| line.layout.glyphs())
         .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
         .count();

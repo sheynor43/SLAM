@@ -16,6 +16,22 @@ fn settings_frames() {
     // `SLAM_SHOTS=tablet,general` draws only the frames whose names start so.
     let some = std::env::var("SLAM_SHOTS").is_ok_and(|v| !v.is_empty());
     assert!(some || frames.len() >= 15);
+    // The stable interface's panel (ADR-0320) is among them.
+    for stable in [
+        "stable-ru",
+        "stable-en",
+        "stable-ru-audio",
+        "stable-ru-graphics",
+        "stable-ru-input",
+        "stable-ru-slam",
+        "stable-ru-blue",
+        "stable-ru-gruvbox",
+    ] {
+        assert!(
+            some || frames.iter().any(|(name, _)| name == stable),
+            "{stable}"
+        );
+    }
     for (name, frame) in &frames {
         frame.write_png(&out.join(format!("{name}.png"))).unwrap();
     }

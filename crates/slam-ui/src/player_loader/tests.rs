@@ -558,3 +558,136 @@ fn a_column_that_does_not_fit_scrolls_under_the_wheel() {
     s.pointer(x, y, &l);
     assert_eq!(s.key(SettingsInput::Scroll { lines: 2.0 }, &l), None);
 }
+
+fn stable() -> PlayerLoader {
+    PlayerLoader::stable(&rows(), 0.3, 0)
+}
+
+/// The stable screen as it stands at `now_ns`.
+fn stable_at(s: &mut PlayerLoader, now_ns: u64, theme: &Theme) -> LoaderLayout {
+    s.advance(now_ns, theme);
+    s.layout(1920.0, 1080.0, theme)
+}
+
+#[test]
+fn stables_bar_rises_open_and_holds_a_moment_then_shows_only_its_top() {
+    let theme = Theme::default();
+    let mut s = stable();
+    assert!(s.is_stable());
+    // Out of sight as the screen comes, open once it has risen.
+    let start = stable_at(&mut s, 0, &theme);
+    assert!(start.bar().y >= 1080.0 - 1e-3, "{:?}", start.bar());
+    let open = stable_at(&mut s, 450 * MS, &theme);
+    assert!((open.bar().y + open.bar().height - 1080.0).abs() < 1e-3);
+    // Sliders at the left, the other rows at the right, all on the bar, where stable has
+    // them at 1080 lines.
+    assert!(open.slots[0].x < open.slots[1].x);
+    let m = theme.loader_stable;
+    assert!((open.slots[1].x - m.toggles_x * theme.ui_scale).abs() < 1e-3);
+    let track = open.stable_slider(0).track;
+    assert!((track.x - m.slider_x * theme.ui_scale).abs() < 1e-3);
+    assert!(
+        (track.y + track.height / 2.0 - (open.bar().y + m.slider_y * theme.ui_scale)).abs() < 1e-3
+    );
+    for i in 0..3 {
+        assert!(
+            open.bar()
+                .contains(centre(open.slots[i])[0], centre(open.slots[i])[1])
+        );
+    }
+    // After the hold, with the pointer away, it falls back to its top.
+    let _ = stable_at(&mut s, 600 * MS, &theme);
+    let shut = stable_at(&mut s, 1400 * MS, &theme);
+    let top = theme.loader_stable.peek * theme.ui_scale;
+    assert!(
+        (shut.bar().y - (1080.0 - top)).abs() < 1e-2,
+        "{:?}",
+        shut.bar()
+    );
+}
+
+#[test]
+fn stables_bar_opens_under_a_pointer_that_has_moved_and_holds_play_back() {
+    let theme = Theme::default();
+    let mut s = stable();
+    s.set_prepared(true, 0);
+    let _ = stable_at(&mut s, 600 * MS, &theme);
+    let l = stable_at(&mut s, 1400 * MS, &theme);
+    // The first look at the pointer is where it starts: no opening yet.
+    let _ = s.pointer(960.0, 1075.0, &l);
+    let l = stable_at(&mut s, 1500 * MS, &theme);
+    assert!(
+        l.bar().y > 1000.0,
+        "not open before the pointer moves: {:?}",
+        l.bar()
+    );
+    // Moved enough, down on the bar's top: it opens and play waits.
+    let _ = s.pointer(700.0, 1075.0, &l);
+    assert!(s.holds());
+    assert!(!s.may_leave(1500 * MS, &theme));
+    let l = stable_at(&mut s, 2000 * MS, &theme);
+    assert!((l.bar().y + l.bar().height - 1080.0).abs() < 1e-3);
+    // Away from it, it falls back and play may start.
+    let _ = s.pointer(700.0, 300.0, &l);
+    let _ = stable_at(&mut s, 2100 * MS, &theme);
+    assert!(!s.holds());
+    let resume = (theme.loader_resume_ms as u64) * MS;
+    assert!(s.may_leave(2100 * MS + resume, &theme));
+}
+
+#[test]
+fn stables_screen_has_no_logo_and_a_ring_only_when_the_play_takes_long() {
+    let theme = Theme::default();
+    let s = stable();
+    let l = s.layout(1920.0, 1080.0, &theme);
+    assert_eq!(l.logo_place().opacity, 0.0);
+    assert_eq!(l.back(), Rect::default());
+    // The ring pops in from half its size past its own and back.
+    assert!((stable_spinner_pop(0) - 0.5).abs() < 1e-3);
+    assert!((stable_spinner_pop(200 * MS) - 1.3).abs() < 1e-3);
+    assert!((stable_spinner_pop(400 * MS) - 0.9).abs() < 1e-3);
+    assert!((stable_spinner_pop(900 * MS) - 1.0).abs() < 1e-3);
+}
+
+#[test]
+fn stables_bar_goes_out_of_sight_going_to_play() {
+    let theme = Theme::default();
+    let mut s = stable();
+    s.set_prepared(true, 0);
+    let _ = stable_at(&mut s, 700 * MS, &theme);
+    assert!(s.may_leave(700 * MS, &theme));
+    s.leave(700 * MS);
+    let l = stable_at(&mut s, 700 * MS + 500 * MS, &theme);
+    assert!(l.bar().y >= 1080.0 - 1e-3, "{:?}", l.bar());
+}
+
+#[test]
+fn a_press_anywhere_on_a_stable_toggles_row_turns_it() {
+    let theme = Theme::default();
+    let mut s = stable();
+    let l = stable_at(&mut s, 450 * MS, &theme);
+    // Well right of the dot, on the name.
+    let slot = l.slots[1];
+    let event = s.press(slot.x + slot.width * 0.6, slot.y + slot.height / 2.0, &l);
+    assert_eq!(
+        event,
+        Some(LoaderEvent::Changed {
+            row: 41,
+            value: RowValue::Toggle(false)
+        })
+    );
+}
+
+#[test]
+fn stables_rows_with_nothing_behind_them_take_no_press() {
+    let theme = Theme::default();
+    let rows = [QuickRow {
+        row: STABLE_VIDEO_ROW,
+        group: QuickGroup::Visual,
+        widget: RowWidget::Toggle(Toggle::new(true)),
+    }];
+    let mut s = PlayerLoader::stable(&rows, 0.0, 0);
+    let l = stable_at(&mut s, 450 * MS, &theme);
+    let [x, y] = centre(l.slots[0]);
+    assert_eq!(s.press(x, y, &l), Some(LoaderEvent::Absorbed));
+}

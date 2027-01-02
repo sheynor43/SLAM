@@ -187,6 +187,8 @@ pub fn interface_theme(live: &Settings, ui_scale: f32) -> Theme {
     } else {
         0.0
     };
+    // The screens without a style of their own follow the interface's (ADR-0320).
+    theme.ui_stable = general.ui_style == crate::settings::UiStyle::Stable;
     theme.toolbar_style = general.toolbar_style;
     theme.toolbar_fade_length =
         (general.toolbar_fade_length as f32).clamp(0.0, slam_ui::toolbar::MAX_FADE_LENGTH);

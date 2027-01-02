@@ -16,7 +16,7 @@ use slam_osu::mods::GameplayMod;
 use slam_ui::i18n::FluentArgs;
 use slam_ui::player_loader::{
     BEATMAP_OFFSET_RANGE, BEATMAP_OFFSET_ROW, CARD_MODS, LoaderCard, LoaderEvent, LoaderLayout,
-    LoaderOffset, PlayerLoader, QuickGroup, QuickRow,
+    LoaderOffset, PlayerLoader, QuickGroup, QuickRow, STABLE_STORYBOARD_ROW, STABLE_VIDEO_ROW,
 };
 use slam_ui::settings_screen::{RowValue, RowWidget, SettingsInput};
 use slam_ui::song_select::ScoreMods;
@@ -68,6 +68,55 @@ const QUICK: [(Row, QuickGroup); 10] = [
     (Row::MouseButtons, QuickGroup::Input),
 ];
 
+/// The quick settings of the screen before play in stable's interface, on its bar, as stable
+/// has them (ADR-0320): the background dim, then «Disable storyboard», «Ignore beatmap skin»,
+/// «Ignore beatmap hitsounds» and «Disable video». SLAM has no storyboards or videos yet:
+/// those two rows are shown greyed.
+const STABLE_QUICK: [Option<Row>; 5] = [
+    Some(Row::Dim),
+    None,
+    Some(Row::BeatmapSkins),
+    Some(Row::BeatmapHitsounds),
+    None,
+];
+
+/// The quick settings of stable's screen before play with their widgets at `settings`'
+/// values. Allocates (navigation).
+pub(crate) fn stable_quick_rows(rows: &Rows, settings: &Settings) -> Vec<QuickRow> {
+    let mut stand_ins = [STABLE_STORYBOARD_ROW, STABLE_VIDEO_ROW].into_iter();
+    STABLE_QUICK
+        .iter()
+        .filter_map(|&row| {
+            let Some(row) = row else {
+                return Some(QuickRow {
+                    row: stand_ins.next()?,
+                    group: QuickGroup::Visual,
+                    widget: RowWidget::Toggle(slam_ui::widgets::Toggle::new(true)),
+                });
+            };
+            let widget = rows.quick_widget(row, settings)?;
+            let index = Row::ALL.iter().position(|r| *r == row)?;
+            Some(QuickRow {
+                row: index as u16,
+                group: QuickGroup::Visual,
+                widget,
+            })
+        })
+        .collect()
+}
+
+/// How much darker the scene gets going from the song select to the play: the song select's
+/// dim to the play's (ADR-0246).
+fn scene_dim(settings: &Settings) -> f32 {
+    let song = settings.song_select.background_dim as f32;
+    let play = settings.gameplay.dim as f32;
+    if song >= 1.0 {
+        0.0
+    } else {
+        (1.0 - (1.0 - play) / (1.0 - song)).clamp(0.0, 1.0)
+    }
+}
+
 /// The quick settings of the screen before play with their widgets at `settings`' values,
 /// and the beatmap's offset at `beatmap_offset`, first in the offset's card. Allocates
 /// (navigation).
@@ -116,13 +165,7 @@ impl ShellState {
     ) -> Option<Nav<AppScreen>> {
         if !self.settings.gameplay.player_loader {
             // The scene darkens from the song select's dim to the play's.
-            let song = self.settings.song_select.background_dim as f32;
-            let play = self.settings.gameplay.dim as f32;
-            let dim = if song >= 1.0 {
-                0.0
-            } else {
-                (1.0 - (1.0 - play) / (1.0 - song)).clamp(0.0, 1.0)
-            };
+            let dim = scene_dim(&self.settings);
             return Some(Nav::Push(AppScreen::Loader(PlayerLoader::direct(
                 dim, now_ns,
             ))));
@@ -176,12 +219,23 @@ impl ShellState {
             mod_details,
             offset: offset_texts,
         };
-        let quick = quick_rows(&self.rows, &self.settings, offset);
+        // Stable's interface has its own screen: a bar of settings along the bottom, no card
+        // (ADR-0320).
+        let stable = self.settings.general.ui_style == crate::settings::UiStyle::Stable;
+        let quick = if stable {
+            stable_quick_rows(&self.rows, &self.settings)
+        } else {
+            quick_rows(&self.rows, &self.settings, offset)
+        };
         self.close_popup();
         self.editing = Some(self.settings.clone());
         self.loader_editing = true;
         self.loader_dirty = false;
-        let mut loader = PlayerLoader::new(&quick, self.loader_collapsed, now_ns);
+        let mut loader = if stable {
+            PlayerLoader::stable(&quick, scene_dim(&self.settings), now_ns)
+        } else {
+            PlayerLoader::new(&quick, self.loader_collapsed, now_ns)
+        };
         loader.set_suggestion(last.map(|last| last.suggested()));
         Some(Nav::Push(AppScreen::Loader(loader)))
     }

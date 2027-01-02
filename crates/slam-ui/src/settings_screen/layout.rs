@@ -1,6 +1,7 @@
 //! Where everything of the panel is, in window pixels.
 
 use super::*;
+use crate::theme::stable_cells;
 
 /// Space between the subtitle and search, and between search and the list.
 pub(super) const SEARCH_GAP_CELLS: f32 = 1.5;
@@ -60,6 +61,11 @@ pub struct SettingsLayout {
     pub scale: f32,
     /// Cells scrolled off the top of the content area.
     pub(super) scroll: f32,
+    /// Laid out as stable's panel ([`Theme::ui_stable`], ADR-0320): the list on stable's
+    /// grid ([`crate::theme::stable_cells`]) after `lead` empty cells, under a heading that
+    /// scrolls with it.
+    pub(super) stable: bool,
+    pub(super) lead: u16,
 }
 
 /// The share of a stacked row its name's line takes (ADR-0246); the track and the value's
@@ -77,6 +83,9 @@ pub(super) fn layout_none() -> SliderLayout {
 
 impl SettingsLayout {
     pub fn new(width: f32, height: f32, theme: &Theme) -> SettingsLayout {
+        if theme.ui_stable {
+            return Self::stable(width, height, theme);
+        }
         let scale = theme.scale(height);
         let margin = theme.settings_margin * scale;
         let top = margin * 0.75;
@@ -145,6 +154,248 @@ impl SettingsLayout {
             theme: *theme,
             scale,
             scroll: 0.0,
+            stable: false,
+            lead: 0,
+        }
+    }
+
+    /// The panel of stable's interface (ADR-0320), as measured on stable
+    /// ([`crate::theme::StableSettings`]): the strip of icons at the left, the heading and
+    /// the search centred over the panel, the list's rows on a grid of sixths of a row
+    /// ([`stable_cells`]). The list takes the panel's whole height: the heading stands in
+    /// the empty cells over its first section ([`Self::lead`]) and scrolls away with it,
+    /// the search stays at the top ([`Self::search`]).
+    fn stable(width: f32, height: f32, theme: &Theme) -> SettingsLayout {
+        let m = theme.settings_stable;
+        let k = super::panel::stable_unit(height, theme);
+        let cell = m.row_pitch / f32::from(stable_cells::ROW) * k;
+        let strip_width = (m.strip * k).min(width);
+        // A line of the heading: across the panel beside the strip, as high as its text,
+        // about the measured middle.
+        let band = |middle: f32, size: f32| Rect {
+            x: strip_width,
+            y: (middle - size / 2.0) * k,
+            width: (width - strip_width).max(0.0),
+            height: size * k,
+        };
+        let mut tabs = [Rect::default(); MAX_SECTIONS];
+        for (i, tab) in tabs.iter_mut().enumerate() {
+            let middle = (m.first_icon + i as f32 * m.icon_pitch) * k;
+            *tab = Rect {
+                x: 0.0,
+                y: middle - m.icon_pitch * k / 2.0,
+                width: strip_width,
+                height: m.icon_pitch * k,
+            };
+        }
+        // The first section's title stands where stable's does with the list unscrolled:
+        // whole cells over it, and the list itself a part of a cell down.
+        let over = if cell > 0.0 {
+            (m.first_section * k / cell - f32::from(stable_cells::SECTION_HEAD) / 2.0).max(0.0)
+        } else {
+            0.0
+        };
+        let lead = over.floor();
+        let top = (over - lead) * cell;
+        let left = (m.column * k).min(width);
+        let content = Rect {
+            x: left,
+            y: top,
+            width: ((m.right * k).min(width) - left).max(0.0),
+            height: (height - top).max(0.0),
+        };
+        SettingsLayout {
+            title: band(m.title_middle, m.title_size),
+            subtitle: band(m.subtitle_middle, m.subtitle_size),
+            search_box: band(m.search_middle, m.search_glass),
+            strip: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: strip_width,
+                height,
+            },
+            tabs,
+            content,
+            width,
+            window_height: height,
+            cell,
+            single: false,
+            stacked: false,
+            pin_row: false,
+            row_height: f32::from(stable_cells::ROW) * cell,
+            label_width: content.width * theme.settings_label_ratio,
+            theme: *theme,
+            scale: theme.scale(height),
+            scroll: 0.0,
+            stable: true,
+            lead: lead as u16,
+        }
+    }
+
+    /// Whether this is stable's panel ([`Theme::ui_stable`]).
+    pub fn is_stable(&self) -> bool {
+        self.stable
+    }
+
+    /// The empty cells over the list's first section in stable's panel; none in SLAM's.
+    pub fn lead(&self) -> u16 {
+        self.lead
+    }
+
+    /// How far down the list a section picked in stable's strip lands its title's middle,
+    /// in cells; 0 in SLAM's panel.
+    pub fn landing_cells(&self) -> f32 {
+        if !self.stable || self.cell <= 0.0 {
+            return 0.0;
+        }
+        let k = self.stable_unit();
+        (self.theme.settings_stable.section_landing * k - self.content.y) / self.cell
+    }
+
+    /// Stable's pixels at 1080 lines in this window, with the interface scale.
+    pub fn stable_unit(&self) -> f32 {
+        super::panel::stable_unit(self.window_height, &self.theme)
+    }
+
+    /// How far stable's heading has scrolled up with the list, pixels.
+    pub fn head_scroll(&self) -> f32 {
+        (self.scroll * self.cell).max(0.0)
+    }
+
+    /// The middle of the line of the item of `cells` cells at `slot`.
+    pub fn line_middle(&self, slot: usize, cells: u16) -> f32 {
+        self.top(slot) + f32::from(cells) * self.cell / 2.0
+    }
+
+    /// Stable's pixels `x` from the panel's left edge, as the panel stands now.
+    fn stable_x(&self, x: f32) -> f32 {
+        self.strip.x + x * self.stable_unit()
+    }
+
+    /// The back button of stable's panel at its bottom left; none in SLAM's.
+    pub fn stable_back(&self) -> Rect {
+        if !self.stable {
+            return Rect::default();
+        }
+        let m = self.theme.settings_stable;
+        let k = self.stable_unit();
+        Rect {
+            x: self.strip.x,
+            y: m.back_top * k,
+            width: m.back_width * k,
+            height: m.back_height * k,
+        }
+    }
+
+    /// The title of the section whose header is at `slot` in stable's panel: the header's
+    /// cells, from the column's inside to the title's right edge.
+    pub fn stable_section(&self, slot: usize) -> Rect {
+        let header = self.section_header(slot);
+        let left = self.stable_x(self.theme.settings_stable.text_x);
+        Rect {
+            x: left,
+            width: (self.stable_x(self.theme.settings_stable.section_right) - left).max(0.0),
+            ..header
+        }
+    }
+
+    /// The line down the left of a group in stable's panel: from the header whose first row
+    /// is at `first` (`head` cells over it) to the bottom of its last row, at `last`.
+    pub fn stable_group_line(&self, first: usize, head: u16, last: usize, last_cells: u16) -> Rect {
+        let m = self.theme.settings_stable;
+        let k = self.stable_unit();
+        let header = first.saturating_sub(usize::from(head));
+        let top = self.line_middle(header, head) - m.group_line_over * k;
+        let bottom = self.top(last) + f32::from(last_cells) * self.cell;
+        Rect {
+            x: self.stable_x(m.column),
+            y: top,
+            width: m.group_line * k,
+            height: (bottom - top).max(0.0),
+        }
+    }
+
+    /// The bar left of a changed row of `cells` cells at `slot` in stable's panel: a row's
+    /// pitch high about its line, from the column's edge.
+    pub fn stable_changed(&self, slot: usize, cells: u16) -> Rect {
+        let m = self.theme.settings_stable;
+        let k = self.stable_unit();
+        let height = (m.row_pitch - 2.0) * k;
+        Rect {
+            x: self.stable_x(m.column),
+            y: self.line_middle(slot, cells) - height / 2.0,
+            width: m.changed_width * k,
+            height,
+        }
+    }
+
+    /// The ring of a checkbox at `slot` in stable's panel: its middle and size.
+    pub fn stable_ring(&self, slot: usize) -> ([f32; 2], f32) {
+        let m = self.theme.settings_stable;
+        let middle = self.line_middle(slot, stable_cells::ROW);
+        (
+            [self.stable_x(m.dot_x), middle],
+            m.ring * self.stable_unit(),
+        )
+    }
+
+    /// Where a stable row's control starts: past its name (`name` cells, [`Grow::inline`],
+    /// which counts a part cell whole: half a cell less, as near as the grid knows; a share
+    /// of the line when it was not measured) and `gap` stable pixels.
+    fn stable_after_name(&self, line: Rect, name: u8, gap: f32) -> f32 {
+        let name = if name > 0 {
+            (f32::from(name) - 0.5) * self.cell
+        } else {
+            line.width * self.theme.settings_label_ratio
+        };
+        line.x + name + gap * self.stable_unit()
+    }
+
+    /// The darker strip of a dropdown at `slot` in stable's panel, its name and value on
+    /// it: the box that opens the list.
+    fn stable_strip(&self, slot: usize) -> Rect {
+        let m = self.theme.settings_stable;
+        let k = self.stable_unit();
+        let left = self.stable_x(m.strip_left);
+        Rect {
+            x: left,
+            y: self.line_middle(slot, stable_cells::ROW) - m.strip_height * k / 2.0,
+            width: (self.stable_x(m.strip_right) - left).max(0.0),
+            height: m.strip_height * k,
+        }
+    }
+
+    /// The slider of the row at `slot` in stable's panel: a line from after its name to the
+    /// measured end, the ring travelling it; the whole row's height takes a press.
+    fn stable_slider(&self, slot: usize, grow: Grow) -> SliderLayout {
+        let m = self.theme.settings_stable;
+        let k = self.stable_unit();
+        let line = self.inner(slot, stable_cells::ROW);
+        let start = self.stable_after_name(line, grow.inline, m.slider_gap);
+        let end = self.stable_x(m.slider_end).max(start);
+        let knob = m.knob * k;
+        let middle = self.line_middle(slot, stable_cells::ROW);
+        let thickness = m.slider_line * k;
+        SliderLayout {
+            bounds: Rect {
+                x: start,
+                width: end - start,
+                ..line
+            },
+            track: Rect {
+                x: start + knob / 2.0,
+                y: middle - thickness / 2.0,
+                width: (end - start - knob).max(0.0),
+                height: thickness,
+            },
+            hit: Rect {
+                x: start,
+                width: end - start,
+                ..line
+            },
+            value: Rect::default(),
+            value_pad: 0.0,
+            scale: self.scale,
         }
     }
 
@@ -191,6 +442,8 @@ impl SettingsLayout {
             theme: *theme,
             scale,
             scroll: 0.0,
+            stable: false,
+            lead: 0,
         }
     }
 
@@ -241,13 +494,34 @@ impl SettingsLayout {
 
     /// Where the search box is: under the title and subtitle.
     pub fn search(&self) -> Rect {
+        if self.stable {
+            // Stable's search scrolls up with the list till the top, and stays there.
+            let m = self.theme.settings_stable;
+            let pinned = (m.search_pinned - m.search_glass / 2.0) * self.stable_unit();
+            let y = (self.search_box.y - self.head_scroll()).max(pinned.min(self.search_box.y));
+            return Rect {
+                y,
+                ..self.search_box
+            };
+        }
         self.search_box
     }
 
     /// Where the search text shows: after the magnifier, before the results counter and the
     /// clear button, which are always given room. Text longer than this is cut and scrolls.
     pub fn search_text(&self) -> Rect {
-        let search = self.search_box;
+        let search = self.search();
+        if self.stable {
+            // After the magnifier, where stable's centred placeholder starts; the clear
+            // button keeps its room at the right end.
+            let m = self.theme.settings_stable;
+            let left = self.stable_x(m.search_x + m.search_glass + m.search_gap);
+            return Rect {
+                x: left,
+                width: (search.x + search.width - search.height - left).max(0.0),
+                ..search
+            };
+        }
         let pad = self.theme.widget_pad * self.scale;
         let em = search.height * view::SEARCH_ICON;
         let left = search.x + pad + em * view::SEARCH_ICON_INK + view::SEARCH_GAP * self.scale;
@@ -262,10 +536,11 @@ impl SettingsLayout {
 
     /// The clear button at the right end of the search box (a square the box's height).
     pub fn search_clear(&self) -> Rect {
-        let side = self.search_box.height;
+        let search = self.search();
+        let side = search.height;
         Rect {
-            x: self.search_box.x + self.search_box.width - side,
-            y: self.search_box.y,
+            x: search.x + search.width - side,
+            y: search.y,
             width: side,
             height: side,
         }
@@ -289,6 +564,21 @@ impl SettingsLayout {
     }
 
     pub fn button_g(&self, slot: usize, grow: Grow) -> Rect {
+        if self.stable {
+            // Across the column, half a cell low in its row: nearer the row after it, as
+            // stable's stand.
+            let m = self.theme.settings_stable;
+            let k = self.stable_unit();
+            let row = self.row_cells(slot, stable_cells::BUTTON);
+            let left = self.stable_x(m.text_x);
+            let height = m.button_height * k;
+            return Rect {
+                x: left,
+                y: row.y + (row.height + self.cell - height) / 2.0,
+                width: (self.stable_x(m.button_right) - left).max(0.0),
+                height,
+            };
+        }
         let extra = u16::from(grow.value);
         let inner = self.inner(slot, BUTTON_CELLS + extra);
         let height = (self.theme.settings_button_height * self.scale
@@ -394,6 +684,9 @@ impl SettingsLayout {
 
     /// The compact link tile of the row at `slot`.
     pub fn tile(&self, slot: usize) -> Rect {
+        if self.stable {
+            return self.button(slot);
+        }
         let inner = self.inner(slot, TILE_CELLS);
         Rect {
             height: (self.theme.link_tile_height * self.scale).min(inner.height),
@@ -463,6 +756,10 @@ impl SettingsLayout {
     /// The strip at the list's left edge, in the gap to the tab strip, where the scrollbar
     /// answers (ADR-0173, ADR-0179).
     pub fn scrollbar_track(&self) -> Rect {
+        if self.stable {
+            // Stable's panel has no scrollbar: the wheel scrolls it.
+            return Rect::default();
+        }
         let width =
             (self.theme.scrollbar_active_width + 2.0 * self.theme.scrollbar_margin) * self.scale;
         Rect {
@@ -528,6 +825,11 @@ impl SettingsLayout {
 
     /// The card's inner padding, pixels.
     pub fn card_pad(&self) -> f32 {
+        if self.stable {
+            // From the column's edge to where its texts start, on both sides.
+            let m = self.theme.settings_stable;
+            return (m.text_x - m.column) * self.stable_unit();
+        }
         self.theme.settings_card_pad * self.scale
     }
 
@@ -566,6 +868,11 @@ impl SettingsLayout {
 
     /// The title line of the group whose first row is at `first`.
     pub fn group_title(&self, first: usize) -> Rect {
+        if self.stable {
+            // The header's line, over the group's first row.
+            let head = stable_cells::GROUP_HEAD;
+            return self.inner(first.saturating_sub(usize::from(head)), head);
+        }
         let pad = self.card_pad();
         Rect {
             x: self.content.x + pad,
@@ -578,8 +885,13 @@ impl SettingsLayout {
 
     /// The header of the section whose header is at `slot`: the whole line.
     pub fn section_header(&self, slot: usize) -> Rect {
+        let cells = if self.stable {
+            stable_cells::SECTION_HEAD
+        } else {
+            SECTION_HEAD_CELLS
+        };
         Rect {
-            height: f32::from(SECTION_HEAD_CELLS) * self.cell,
+            height: f32::from(cells) * self.cell,
             ..self.row(slot)
         }
     }
@@ -603,6 +915,10 @@ impl SettingsLayout {
                 width: self.label_width,
                 ..self.row(slot)
             };
+        }
+        if self.stable {
+            // The name on its row's line; a checkbox's after its ring (the view's choice).
+            return self.inner(slot, stable_cells::ROW);
         }
         let inner = self.inner(slot, FIELD_CELLS);
         if grow.tight {
@@ -644,6 +960,10 @@ impl SettingsLayout {
 
     /// The width of the reset pill: the panel's right gutter.
     pub fn reset_pill_width(&self) -> f32 {
+        if self.stable {
+            // Stable has no reset button: a changed row shows its bar alone.
+            return 0.0;
+        }
         (self.width - (self.content.x + self.content.width)).clamp(0.0, 2.5 * self.cell)
     }
 
@@ -676,6 +996,21 @@ impl SettingsLayout {
                 x: row.x + self.label_width + gap,
                 width: (row.width - self.label_width - gap).max(0.0),
                 ..row
+            };
+        }
+        if self.stable {
+            // After the name, as high as a dropdown's strip, about the line's middle.
+            let m = self.theme.settings_stable;
+            let k = self.stable_unit();
+            let line = self.inner(slot, stable_cells::ROW);
+            let left = self.stable_after_name(line, grow.inline, m.value_gap);
+            let right = self.stable_x(m.strip_right);
+            let height = m.strip_height * k;
+            return Rect {
+                x: left.min(right),
+                y: self.line_middle(slot, stable_cells::ROW) - height / 2.0,
+                width: (right - left).max(0.0),
+                height,
             };
         }
         let inner = self.inner(slot, FIELD_CELLS);
@@ -768,6 +1103,9 @@ impl SettingsLayout {
 
     /// Slider geometry shared by drawing, hit-testing and pointer-to-value mapping.
     pub fn slider(&self, slot: usize, grow: Grow) -> SliderLayout {
+        if self.stable {
+            return self.stable_slider(slot, grow);
+        }
         if self.stacked {
             // As in the settings list: the track under the name, the value's chip to its
             // right.
@@ -792,6 +1130,12 @@ impl SettingsLayout {
     /// In the panel the list always opens below the box, whatever room there is: the panel
     /// scrolls to show it (see [`SettingsScreen`]).
     pub(super) fn dropdown(&self, slot: usize, count: usize, grow: Grow) -> DropdownLayout {
+        if self.stable {
+            // The whole strip opens the list, which drops under it.
+            return DropdownLayout::new(self.stable_strip(slot), count, self.scale)
+                .below(self.window_height)
+                .capped(self.dropdown_max_height());
+        }
         let list = DropdownLayout::new(self.widget_g(slot, grow), count, self.scale);
         // A pinned list and a single row show the names alone.
         if grow.notes[0] != 0 && !self.pin_row && !self.single {

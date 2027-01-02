@@ -33,7 +33,7 @@ use crate::settings::{
     BreakDisplay, DrawRate, FpsScreens, HitsoundDelay, InputSettings, KeyOverlayAnimation, KeySlot,
     MenuBackground, MenuSounds, MenuStyle, PauseMenuStyle, PlayfieldBorder, RendererChoice,
     ResultsToolbar, ScalingMode, ScreenshotFormat, Settings, SkipButtonStyle, ThumbnailStyle,
-    Thumbnails, Timing, skins,
+    Thumbnails, Timing, UiStyle, skins,
 };
 use crate::update::Channel;
 use slam_ui::results::choice::ResultsChoice;
@@ -45,6 +45,7 @@ mod option_keys;
 mod options;
 mod rates;
 mod row;
+pub mod stable;
 
 pub use apply::round_for_save;
 pub use labels::latency_text;
@@ -112,9 +113,11 @@ mod section {
 pub fn group_keys() -> Vec<&'static str> {
     let mut keys: Vec<&'static str> = Vec::new();
     let rows = Row::ALL.iter().map(|row| row.group());
+    // The stable panel's own groups go last, SLAM's keep their numbers (ADR-0320).
     let rows = rows
         .chain(super::otd::OtdRow::ALL.iter().map(|row| row.group()))
-        .chain(super::sounds_page::SoundRow::all().map(|row| row.group()));
+        .chain(super::sounds_page::SoundRow::all().map(|row| row.group()))
+        .chain(stable::group_keys());
     for key in rows {
         if !keys.contains(&key) {
             keys.push(key);
@@ -447,6 +450,14 @@ impl Rows {
         value
     }
 
+    /// A screen of the rows showing `settings`, told where they stand in the stable
+    /// interface's panel too (ADR-0320). Allocates.
+    pub fn screen(&self, settings: &Settings) -> SettingsScreen {
+        let mut screen = SettingsScreen::new(&self.specs(settings), SECTIONS);
+        stable::place_rows(&mut screen);
+        screen
+    }
+
     /// The rows for the screen, showing `settings`.
     pub fn specs(&self, settings: &Settings) -> Vec<RowSpec> {
         let groups = group_keys();
@@ -689,7 +700,7 @@ impl Rows {
                     screen.set_skin_actions(i, skin_actions_enabled(selected));
                 }
                 Row::FileAssociations => screen.set_hint(i, true),
-                Row::UiStyle => screen.set_available(i, crate::settings::UiStyle::ALL.len()),
+                Row::UiStyle => screen.set_available(i, UiStyle::ALL.len()),
                 Row::DiscordPresence => screen.set_disabled(i, !crate::discord::registered()),
                 Row::Sensitivity => {
                     screen.set_disabled(i, !high_precision);

@@ -169,20 +169,16 @@ fn the_thread_lays_out_views_and_frees_the_ones_given_back() {
 
 #[test]
 fn take_keeps_the_newest_views_and_gives_the_older_back() {
+    on_big_stack(take_keeps_the_newest_views_and_gives_the_older_back_on_a_big_stack);
+}
+
+fn take_keeps_the_newest_views_and_gives_the_older_back_on_a_big_stack() {
     let registry = Arc::new(FontRegistry::with_builtin());
     let settings = Settings::default();
     let rows = Rows::new(&settings);
     let localizer = localizer();
     let (_link, mut views, (_requests, mut out, mut old)) = rings();
-    let make = || {
-        Box::new(interface_views(
-            &registry,
-            theme_of(&Settings::default()),
-            &localizer,
-            &rows,
-            &settings,
-        ))
-    };
+    let make = || boxed_views(&registry, &localizer, &rows, &settings);
     let (first, second) = (make(), make());
     let newest: *const InterfaceViews = &*second;
     assert!(out.push(first).is_ok());
@@ -214,6 +210,7 @@ fn an_unknown_language_asks_for_no_views() {
 
 /// The views, on the heap once made: two of them would fill a test thread's stack.
 #[inline(never)]
+/// The views, boxed. Tests that make them run on [`on_big_stack`].
 fn boxed_views(
     registry: &Arc<FontRegistry>,
     localizer: &Localizer,
@@ -229,8 +226,24 @@ fn boxed_views(
     ))
 }
 
+/// Runs a test on a thread with the language thread's stack: a debug build's copies of the
+/// views while they are made outgrow a test thread's stack on Windows.
+fn on_big_stack(test: fn()) {
+    let thread = std::thread::Builder::new()
+        .stack_size(super::LANGUAGE_STACK)
+        .spawn(test)
+        .expect("test thread");
+    if let Err(panic) = thread.join() {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 #[test]
 fn dropdowns_that_came_before_the_new_screen_move_to_it() {
+    on_big_stack(dropdowns_that_came_before_the_new_screen_move_to_it_on_a_big_stack);
+}
+
+fn dropdowns_that_came_before_the_new_screen_move_to_it_on_a_big_stack() {
     let registry = Arc::new(FontRegistry::with_builtin());
     let settings = Settings::default();
     let localizer = localizer();
