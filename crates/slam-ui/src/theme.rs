@@ -1698,26 +1698,15 @@ pub struct Theme {
     pub settings_trail_stagger_ms: f32,
     /// How long the exit hold's window fades in, ms (ADR-0245).
     pub exit_fade_ms: f32,
-    /// The song select's footer bar (ADR-0175): its height, fill, the buttons' height share
-    /// (of the bar), their widths (back and reset, mods, a preset, the pin), the gap between
-    /// them, and how long the bar takes to slide in.
-    pub footer_height: f32,
-    pub footer_fill: Color,
-    pub footer_button_share: f32,
-    pub footer_button_width: f32,
-    pub footer_mods_width: f32,
-    pub footer_preset_width: f32,
-    pub footer_pin_width: f32,
-    pub footer_gap: f32,
+    /// How long the song select's footer bar takes to slide in (ADR-0175).
     pub footer_slide_ms: f32,
     /// The footer buttons' feedback (lazer's `OsuAnimatedButton`): the hover fade, the press
-    /// pop in and out, a button's place sliding in and out, the Mods button's flash when the
+    /// pop in and out, the Mods button's flash when the
     /// selection changes (milliseconds), the pop's growth (share of the button) and the
     /// flash's strength (share of the accent mixed in).
     pub footer_hover_ms: f32,
     pub footer_press_ms: f32,
     pub footer_release_ms: f32,
-    pub footer_slot_ms: f32,
     pub footer_flash_ms: f32,
     pub footer_pop: f32,
     pub footer_flash_mix: f32,
@@ -2674,24 +2663,10 @@ impl Theme {
             settings_trail: 44.0,
             settings_trail_stagger_ms: 28.0,
             exit_fade_ms: 250.0,
-            footer_height: 50.0,
-            footer_fill: Color {
-                r: 0.04,
-                g: 0.04,
-                b: 0.06,
-                a: 0.9,
-            },
-            footer_button_share: 0.76,
-            footer_button_width: 120.0,
-            footer_mods_width: 118.0,
-            footer_preset_width: 96.0,
-            footer_pin_width: 44.0,
-            footer_gap: 10.0,
             footer_slide_ms: 400.0,
             footer_hover_ms: 150.0,
             footer_press_ms: 60.0,
             footer_release_ms: 260.0,
-            footer_slot_ms: 220.0,
             footer_flash_ms: 450.0,
             footer_pop: 0.04,
             footer_flash_mix: 0.55,
@@ -3055,7 +3030,6 @@ impl Theme {
             footer_hover_ms,
             footer_press_ms,
             footer_release_ms,
-            footer_slot_ms,
             footer_flash_ms,
             toolbar_popup_open_ms,
             toolbar_popup_close_ms,
