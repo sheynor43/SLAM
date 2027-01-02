@@ -105,6 +105,19 @@ fn values(effect: &ModEffect, multiplier: f64) -> [f64; VALUES] {
     ]
 }
 
+/// `effect` with the values after the mods from `at`, and the multiplier: [`values`] back.
+fn with_values(effect: &ModEffect, at: impl Fn(usize) -> f64) -> (ModEffect, f64) {
+    let mut shown = *effect;
+    shown.stars[1] = at(0);
+    shown.approach_rate[1] = at(1);
+    shown.overall_difficulty[1] = at(2);
+    shown.circle_size[1] = at(3);
+    shown.drain_rate[1] = at(4);
+    shown.bpm[1] = at(5);
+    shown.length_ms[1] = at(6);
+    (shown, at(7))
+}
+
 /// The values before the mods: another beatmap has other ones, and nothing counts then.
 fn beatmap_of(effect: &ModEffect) -> [u64; 7] {
     [
@@ -191,16 +204,13 @@ impl EffectRoll {
                 self.harder[chip] = up[i];
             }
         }
-        let at = |i: usize| self.value(i, now_ns, duration);
-        let mut shown = *effect;
-        shown.stars[1] = at(0);
-        shown.approach_rate[1] = at(1);
-        shown.overall_difficulty[1] = at(2);
-        shown.circle_size[1] = at(3);
-        shown.drain_rate[1] = at(4);
-        shown.bpm[1] = at(5);
-        shown.length_ms[1] = at(6);
-        (shown, at(7))
+        with_values(effect, |i| self.value(i, now_ns, duration))
+    }
+
+    /// The effect and the multiplier the numbers count to, as the last
+    /// [`EffectRoll::update`] had them.
+    pub fn settled(&self, effect: &ModEffect) -> (ModEffect, f64) {
+        with_values(effect, |i| self.to[i])
     }
 
     /// Chip `chip`'s pulse, 0 to 1 and back, and whether it got harder.
@@ -225,10 +235,15 @@ pub(super) struct ChipShapes {
 }
 
 impl ChipShapes {
+    /// Aims each chip at `widths`, its width once its numbers have counted to the end: aimed
+    /// at the numbers on their way, it would start over every frame and only grow after
+    /// them. `least` is the width chip `i`'s texts take now, with that much of its value
+    /// before shown: a chip is never narrower.
     pub fn update(
         &mut self,
         now_ns: u64,
         widths: [f32; CHIP_COUNT],
+        least: impl Fn(usize, f32) -> f32,
         befores: [bool; CHIP_COUNT],
         snap: bool,
         theme: &Theme,
@@ -244,8 +259,10 @@ impl ChipShapes {
                 self.width[i].aim(widths[i], now_ns, grow, ease_in_out_cubic);
                 self.before[i].aim(before, now_ns, fade, ease_in_out_cubic);
             }
-            self.widths[i] = self.width[i].at(now_ns, grow, ease_in_out_cubic);
             self.befores[i] = self.before[i].at(now_ns, fade, ease_in_out_cubic);
+            self.widths[i] = self.width[i]
+                .at(now_ns, grow, ease_in_out_cubic)
+                .max(least(i, self.befores[i]));
         }
         self.started = !snap;
     }
@@ -631,6 +648,57 @@ mod tests {
         other.stars[0] = 2.0;
         let (at_once, _) = roll.update(MS + 4 * d, &other, 1.0, false, &theme);
         assert_eq!(at_once.stars[1], 2.0);
+    }
+
+    #[test]
+    fn a_chip_grows_while_its_numbers_count_and_always_holds_them() {
+        let theme = Theme::default();
+        let d = Theme::ns(theme.mod_effect_ms);
+        let mut shapes = ChipShapes::default();
+        // The texts go from 60 to 100 wide in steps, as digits come in.
+        let text = |t: u64| 60.0 + (40.0 * t as f32 / d as f32).min(40.0).floor();
+        let mut step = |t: u64, to: f32, text: f32| {
+            shapes.update(
+                MS + t,
+                [to; CHIP_COUNT],
+                |_, _| text,
+                [false; CHIP_COUNT],
+                false,
+                &theme,
+            );
+            shapes.width(1)
+        };
+        assert_eq!(step(0, 60.0, 60.0), 60.0);
+        let mut last = 60.0;
+        for t in (0..=d).step_by((d / 50) as usize) {
+            let width = step(t, 100.0, text(t));
+            assert!(width >= text(t), "{width} holds {} at {t}", text(t));
+            assert!(width >= last, "{last} to {width} at {t}");
+            last = width;
+        }
+        // It arrives with the numbers, not as long after them.
+        assert_eq!(step(d, 100.0, 100.0), 100.0);
+        // Back: it shrinks, no narrower than what is still shown.
+        assert_eq!(step(d, 60.0, 100.0), 100.0);
+        assert_eq!(step(d + d / 2, 60.0, 90.0), 90.0);
+        assert_eq!(step(2 * d, 60.0, 60.0), 60.0);
+    }
+
+    #[test]
+    fn the_settled_effect_is_where_the_numbers_go() {
+        let theme = Theme::default();
+        let mut roll = EffectRoll::default();
+        roll.update(0, &effect(5.0, 9.0), 1.0, false, &theme);
+        let target = effect(7.0, 10.0);
+        let (shown, _) = roll.update(MS, &target, 1.06, false, &theme);
+        assert_eq!(shown.stars[1], 5.0);
+        let (settled, multiplier) = roll.settled(&target);
+        assert_eq!((settled.stars[1], multiplier), (7.0, 1.06));
+        assert_eq!(settled.approach_rate[1], 10.0);
+        // Stars not known yet: the ones shown stay, and so does their width.
+        let waiting = effect(f64::NAN, 10.0);
+        roll.update(2 * MS, &waiting, 1.06, false, &theme);
+        assert_eq!(roll.settled(&waiting).0.stars[1], 7.0);
     }
 
     #[test]

@@ -160,6 +160,17 @@ struct EffectChip {
     after: Line,
 }
 
+impl EffectChip {
+    /// The width of the chip's texts with `before` of its value before shown.
+    fn width(&self, before: f32, gap: f32) -> f32 {
+        let value = self.after.layout.width() + (self.before.layout.width() + gap) * before;
+        value.max(self.caption.layout.width())
+    }
+}
+
+/// The gap between an effect chip's value before and after, mockup units.
+const BEFORE_GAP: f32 = 4.0;
+
 /// The texts of the panel.
 pub(super) struct ModPanelView {
     labels: ModPanelLabels,
@@ -171,6 +182,10 @@ pub(super) struct ModPanelView {
     placeholder: Line,
     effect: [EffectChip; 5],
     effect_for: Option<[u64; 16]>,
+    /// Each effect chip's width without its padding once its numbers have counted to the
+    /// end, and what it was measured for.
+    settled: [f32; CHIP_COUNT],
+    settled_for: Option<[u64; 16]>,
     /// Whether each chip shows its value before the mods.
     changed: [bool; CHIP_COUNT],
     roll: EffectRoll,
@@ -291,6 +306,8 @@ impl ModPanelView {
                 after: line(""),
             }),
             effect_for: None,
+            settled: [0.0; CHIP_COUNT],
+            settled_for: None,
             changed: [false; CHIP_COUNT],
             roll: EffectRoll::default(),
             chips: ChipShapes::default(),
@@ -501,6 +518,7 @@ impl ModPanelView {
         }
         self.search_for = None;
         self.effect_for = None;
+        self.settled_for = None;
         self.multipliers_for = None;
         self.hotkeys_for = None;
         self.reasons_for = None;
@@ -604,14 +622,29 @@ impl ModPanelView {
             !snapshot.open,
             theme,
         );
+        // Where they count to is measured first, in the same lines: the chips grow towards it.
+        let (settled, settled_multiplier) = self.roll.settled(&snapshot.effect);
+        let settled_key = effect_key(&snapshot.effect, &settled, settled_multiplier);
+        if self.settled_for != Some(settled_key) {
+            self.settled_for = Some(settled_key);
+            self.effect_for = None;
+            self.changed = write_effect(
+                &mut self.effect,
+                &snapshot.effect,
+                &settled,
+                settled_multiplier,
+            );
+            lay_out_effect(ts, &mut self.effect, faces);
+            let gap = BEFORE_GAP * layout.scale;
+            self.settled = std::array::from_fn(|i| {
+                self.effect[i].width(f32::from(u8::from(self.changed[i])), gap)
+            });
+        }
         let effect_key = effect_key(&snapshot.effect, &shown, multiplier);
         if self.effect_for != Some(effect_key) {
             self.effect_for = Some(effect_key);
             self.changed = write_effect(&mut self.effect, &snapshot.effect, &shown, multiplier);
-            for chip in &mut self.effect {
-                ts.lay_out_face(&mut chip.before, faces.value_small);
-                ts.lay_out_face(&mut chip.after, faces.value);
-            }
+            lay_out_effect(ts, &mut self.effect, faces);
         }
         if self.multipliers_for != Some(snapshot.multipliers) {
             self.multipliers_for = Some(snapshot.multipliers);
@@ -750,9 +783,13 @@ impl ModPanelView {
         now_ns: u64,
     ) {
         self.anim.update(now_ns, snapshot, theme);
+        let pad = 2.0 * theme.mod_mock.effect_pad * layout.scale;
+        let gap = BEFORE_GAP * layout.scale;
+        let effect = &self.effect;
         self.chips.update(
             now_ns,
-            self.chip_widths(layout, theme),
+            self.settled.map(|width| width + pad),
+            |i, before| effect[i].width(before, gap) + pad,
             self.changed,
             !snapshot.open,
             theme,
@@ -796,19 +833,6 @@ impl ModPanelView {
     /// How far below its place the panel is, `back` of the way in.
     pub(super) fn rise(layout: &ModSelectLayout, back: f32) -> f32 {
         (1.0 - back.clamp(0.0, 1.0)) * (layout.panel.height + layout.panel.y * 0.25)
-    }
-
-    /// Each effect chip's width for its texts.
-    fn chip_widths(&self, layout: &ModSelectLayout, theme: &Theme) -> [f32; CHIP_COUNT] {
-        let pad = theme.mod_mock.effect_pad * layout.scale;
-        std::array::from_fn(|i| {
-            let chip = &self.effect[i];
-            let mut value = chip.after.layout.width();
-            if self.changed[i] {
-                value += chip.before.layout.width() + 4.0 * layout.scale;
-            }
-            2.0 * pad + value.max(chip.caption.layout.width())
-        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1226,7 +1250,7 @@ impl ModPanelView {
             let before = self.chips.before(i);
             if before > 0.0 && !chip.before.text.is_empty() {
                 (p.text)(&chip.before, x, value_y, faded(theme.text, 0.42 * before));
-                x += (chip.before.layout.width() + 4.0 * s) * before;
+                x += (chip.before.layout.width() + BEFORE_GAP * s) * before;
             }
             let ink = if score {
                 theme.text
@@ -2239,6 +2263,14 @@ fn write_effect(
     push_multiplier(&mut score.after.text, multiplier);
     score.after.text.pop();
     with_before
+}
+
+/// Lays out what [`write_effect`] wrote.
+fn lay_out_effect(ts: &mut Typesetter, chips: &mut [EffectChip; 5], faces: &Faces) {
+    for chip in chips {
+        ts.lay_out_face(&mut chip.before, faces.value_small);
+        ts.lay_out_face(&mut chip.after, faces.value);
+    }
 }
 
 /// A difficulty value with one decimal, without a trailing ".0".
