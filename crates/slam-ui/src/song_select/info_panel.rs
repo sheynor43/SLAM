@@ -171,7 +171,9 @@ impl InfoLayout {
             width: scores_width,
             height: m.score_row * scale * k,
         });
-        let bottom = info.y + info.height;
+        // The plate of the selected mods stands under the list (ADR-0324), there or not: the
+        // rows do not change with the mods.
+        let bottom = info.y + info.height - m.plate_height * scale;
         let row_count = (((bottom - top + m.score_row_gap * scale) / pitch)
             .floor()
             .max(0.0) as usize)

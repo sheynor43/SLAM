@@ -4359,13 +4359,13 @@ fn a_preset_with_classic_applies_without_it_in_the_stable_profile() {
 }
 
 #[test]
-fn right_clicking_a_mod_with_settings_opens_them_under_its_tile() {
+fn right_clicking_a_mod_with_settings_opens_them_beside_its_tile() {
     use slam_ui::song_select::CustomisationState;
     let (mut s, mut snap, _producer) = in_song_select();
     s.tick(at(1), &[key(KEY_F1)], &mut snap);
     let dt = tile_of(&s, "DT");
     let [x, y] = tile_centre(&s, dt.0, dt.1);
-    // Not selected yet: the right click selects it and opens its settings under it,
+    // Not selected yet: the right click selects it and opens its settings beside it,
     // with its rows only.
     s.tick(
         at(2),

@@ -41,11 +41,7 @@ fn screen() -> SongSelect {
 }
 
 fn centre_of(s: &SongSelect, button: FooterButton) -> (f32, f32) {
-    let [x, y] = s
-        .footer_buttons(&layout())
-        .rect(button)
-        .unwrap_or_else(|| panic!("{button:?} is not shown"))
-        .centre();
+    let [x, y] = s.footer_buttons(&layout()).rect(button).centre();
     (x, y)
 }
 
@@ -60,18 +56,6 @@ fn click(s: &mut SongSelect, button: FooterButton) -> Option<SongSelectAction> {
 
 fn select_a_mod(s: &mut SongSelect) {
     s.mods_mut().set_active(0, 0, true);
-}
-
-#[test]
-fn back_and_mods_are_always_there_and_the_rest_waits_for_mods() {
-    let mut s = screen();
-    assert_eq!(s.footer_state(), FooterState::default());
-    let buttons = s.footer_buttons(&layout());
-    assert!(buttons.pin.is_none() && buttons.reset.is_none());
-    assert_eq!(buttons.preset_count, 0);
-    // The presets, the pin and the reset are in the mod select panel now (ADR-0242).
-    select_a_mod(&mut s);
-    assert_eq!(s.footer_state(), FooterState::default());
 }
 
 #[test]
@@ -158,6 +142,12 @@ fn the_content_stands_above_the_footer_at_common_sizes() {
             assert!(l.list.y + l.list.height <= bar.y, "{at}");
             assert!(l.info.y + l.info.height <= bar.y, "{at}");
             assert!(l.hint.y + l.hint.height <= bar.y, "{at}");
+            // The score rows end over the place of the selected mods' plate (ADR-0324).
+            let m = &theme.song_select().song_mock;
+            let plate = bar.y - m.plate_height * l.scale;
+            let last = &l.info_parts.rows[l.info_parts.row_count - 1];
+            let bottom = last.y + last.height + m.scores_pad_bottom * l.scale;
+            assert!(bottom <= plate, "{at}: {bottom} over {plate}");
             // The search line is right under the toolbar, as lazer's filter control.
             let toolbar = theme.toolbar_height * l.scale;
             assert!(l.search.y >= toolbar, "{at}");
@@ -219,7 +209,7 @@ fn random_and_options_follow_mods_in_order_inside_the_bar() {
     ] {
         let [x, y] = area.centre();
         assert_eq!(b.at(x, y), Some(button));
-        assert_eq!(b.rect(button), Some(area));
+        assert_eq!(b.rect(button), area);
     }
 }
 
@@ -276,12 +266,7 @@ fn the_buttons_have_room_for_their_words_and_keys_in_every_language() {
     let theme = Theme::default().song_select();
     let layout = FooterLayout::new(1920.0, 1080.0, &theme);
     let scale = theme.scale(1080.0);
-    let state = FooterState {
-        pin: true,
-        reset: true,
-        ..FooterState::default()
-    };
-    let buttons = layout.buttons(state);
+    let buttons = layout.buttons();
     let registry = Arc::new(slam_text::FontRegistry::with_builtin());
     let mut ts = Typesetter::new(registry, theme.font_weight);
     let mut width = |text: &str| {
@@ -292,13 +277,9 @@ fn the_buttons_have_room_for_their_words_and_keys_in_every_language() {
     // The key's chip, its gap and the least room at both sides.
     let key = width("F3") + 10.0 * scale + 8.0 * scale;
     let localizer = crate::i18n::Localizer::builtin().unwrap();
-    for (name, area, hint) in [
-        ("random", buttons.random, key),
-        ("options", buttons.options, key),
-        ("reset", buttons.reset.unwrap(), 0.0),
-    ] {
+    for (name, area) in [("random", buttons.random), ("options", buttons.options)] {
         for word in localizer.format_every_language(&format!("song-select-footer-{name}")) {
-            let wanted = width(&word) + hint + 2.0 * 8.0 * scale;
+            let wanted = width(&word) + key + 2.0 * 8.0 * scale;
             assert!(wanted <= area.width, "{word}: {wanted} in {}", area.width);
         }
     }

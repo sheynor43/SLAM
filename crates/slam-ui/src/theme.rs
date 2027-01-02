@@ -1003,9 +1003,8 @@ pub struct SongMock {
     pub score_badge_pad: f32,
     pub score_badge_pad_y: f32,
     pub score_badge_radius: f32,
-    /// The footer's key chips' radius and the Mods count badge's.
+    /// The footer's key chips' radius.
     pub chip_radius: f32,
-    pub count_radius: f32,
     /// The range's gap between its star and number.
     pub range_gap: f32,
     /// The corner logo: its glow under it, the ring's glow and width, and the bars' base
@@ -1031,6 +1030,13 @@ pub struct SongMock {
     pub button_font: f32,
     /// The key chips' text.
     pub key_font: f32,
+    /// The plate of the selected mods over the Mods button (ADR-0324): its height, upper
+    /// corners, side padding, the gap between what stands on it and its font.
+    pub plate_height: f32,
+    pub plate_radius: f32,
+    pub plate_pad: f32,
+    pub plate_gap: f32,
+    pub plate_font: f32,
     /// The widths of the footer's Back, Random/Options and Mods buttons.
     pub footer_back_width: f32,
     pub footer_action_width: f32,
@@ -1254,7 +1260,6 @@ impl SongMock {
         score_badge_pad_y: units(1.0),
         score_badge_radius: units(4.0),
         chip_radius: units(4.0),
-        count_radius: units(6.0),
         range_gap: units(4.0),
         logo_glow: units(22.0),
         logo_glow_alpha: 0.45,
@@ -1273,6 +1278,11 @@ impl SongMock {
         button_pad: units(18.0),
         button_font: typography::BASE,
         key_font: typography::XS,
+        plate_height: units(42.0),
+        plate_radius: units(12.0),
+        plate_pad: units(9.0),
+        plate_gap: units(5.5),
+        plate_font: units(14.2),
         footer_back_width: units(72.0),
         footer_action_width: units(144.0),
         footer_mods_width: units(144.0),
@@ -1349,6 +1359,8 @@ pub struct ModMock {
     pub column_max: f32,
     pub column_min: f32,
     pub column_gap: f32,
+    /// The bar beside a column that scrolls: its width and its thumb's least height.
+    pub column_scroll: [f32; 2],
     /// A column: radius, the colour bar on top, its header's height (bar included), the
     /// header's font and the padding around its tiles (sides, top, bottom).
     pub column_radius: f32,
@@ -1400,7 +1412,7 @@ pub struct ModMock {
     pub menu_width: f32,
     pub menu_pad: f32,
     pub menu_row: f32,
-    /// The settings under a tile: padding (sides, top, bottom), a number row's and a
+    /// The settings of a mod: padding (sides, top, bottom), a number row's and a
     /// one-line row's height, the label's size, the toggle's size.
     pub setting_pad_x: f32,
     pub setting_pad_top: f32,
@@ -1409,6 +1421,14 @@ pub struct ModMock {
     pub setting_line_height: f32,
     pub setting_font: f32,
     pub setting_toggle: [f32; 2],
+    /// The window of a mod's settings beside its tile: its width, the gap to the tile and the
+    /// side of its arrow (ADR-0323).
+    pub popup_width: f32,
+    pub popup_gap: f32,
+    pub popup_arrow: f32,
+    /// The plate of a number in the settings: its least width, height and corners.
+    pub setting_value: [f32; 2],
+    pub setting_value_radius: f32,
     /// The bottom row: height, the buttons' padding, gap and font, the key badges' font.
     pub bar_height: f32,
     pub bar_pad: f32,
@@ -1465,6 +1485,7 @@ impl ModMock {
         column_max: units(412.0),
         column_min: units(290.0),
         column_gap: units(22.0),
+        column_scroll: [units(6.0), units(36.0)],
         column_radius: units(13.0),
         column_bar: units(4.0),
         column_header: units(54.0),
@@ -1508,6 +1529,11 @@ impl ModMock {
         setting_line_height: units(45.0),
         setting_font: units(17.0),
         setting_toggle: [units(50.0), units(27.5)],
+        popup_width: units(480.0),
+        popup_gap: units(18.0),
+        popup_arrow: units(18.0),
+        setting_value: [units(64.0), units(27.0)],
+        setting_value_radius: units(8.0),
         bar_height: units(52.0),
         bar_pad: units(22.0),
         bar_gap: units(12.0),
@@ -1741,6 +1767,8 @@ pub struct Theme {
     /// Fill over the screen under the mod select panel: the song list stays seen under it,
     /// as in lazer (ADR-0152).
     pub mod_backdrop_fill: Color,
+    /// Fill over the mod panel under the open settings of a mod (ADR-0323).
+    pub mod_settings_dim: Color,
     /// A column of the mod select panel: its plate, the height of its header in the
     /// column's colour (lazer's 42) and the padding around its tiles (lazer's 7) (ADR-0152).
     pub mod_column_fill: Color,
@@ -2032,27 +2060,18 @@ pub struct Theme {
     pub settings_trail_stagger_ms: f32,
     /// How long the exit hold's window fades in, ms (ADR-0245).
     pub exit_fade_ms: f32,
-    /// The song select's footer bar (ADR-0175): its height, fill, the buttons' height share
-    /// (of the bar), their widths (back and reset, mods, a preset, the pin), the gap between
-    /// them, and how long the bar takes to slide in.
-    pub footer_height: f32,
-    pub footer_fill: Color,
-    pub footer_button_share: f32,
-    pub footer_button_width: f32,
-    pub footer_mods_width: f32,
-    pub footer_preset_width: f32,
-    pub footer_pin_width: f32,
-    pub footer_gap: f32,
+    /// How long the song select's footer bar takes to slide in (ADR-0175).
     pub footer_slide_ms: f32,
     /// The footer buttons' feedback (lazer's `OsuAnimatedButton`): the hover fade, the press
-    /// pop in and out, a button's place sliding in and out, the Mods button's flash when the
+    /// pop in and out, the Mods button's flash when the
     /// selection changes (milliseconds), the pop's growth (share of the button) and the
     /// flash's strength (share of the accent mixed in).
     pub footer_hover_ms: f32,
     pub footer_press_ms: f32,
     pub footer_release_ms: f32,
-    pub footer_slot_ms: f32,
     pub footer_flash_ms: f32,
+    /// The plate of the selected mods rising, and a mod coming on it or going.
+    pub mods_plate_ms: f32,
     pub footer_pop: f32,
     pub footer_flash_mix: f32,
     /// The menus' toolbar (ADR-0168): its height, the share of a button an icon takes, the gap
@@ -2469,12 +2488,14 @@ pub struct Theme {
     /// The line of key hints fades in over this when what it says changes.
     pub key_hints_fade_ms: f32,
     /// The mod panel's motion: the effect chips' numbers counting to new values and their
-    /// pulse, and the settings under a tile opening and closing.
+    /// pulse, and the settings of a mod opening, closing and gliding to another tile.
     pub mod_effect_ms: f32,
     pub mod_effect_pulse_ms: f32,
     pub mod_settings_ms: f32,
     /// The mod panel's columns scrolling to the other page (ADR-0300).
     pub mod_page_ms: f32,
+    /// How quickly a scrolled column of the mod panel follows the wheel.
+    pub mod_scroll_ms: f32,
     /// A mod tile\'s tooltip: how long it fades in, glides on to another tile or fades away,
     /// ms, and how far below its place it starts, mockup units.
     pub mod_tip_ms: f32,
@@ -2862,6 +2883,12 @@ impl Theme {
             // Harder, scores more: red; easier: green, as lazer's.
             mod_multiplier_up: error,
             mod_multiplier_down: success,
+            mod_settings_dim: Color {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.4,
+            },
             mod_backdrop_fill: Color {
                 r: 0.0,
                 g: 0.0,
@@ -3032,25 +3059,12 @@ impl Theme {
             settings_trail: 44.0,
             settings_trail_stagger_ms: 28.0,
             exit_fade_ms: 250.0,
-            footer_height: 50.0,
-            footer_fill: Color {
-                r: 0.04,
-                g: 0.04,
-                b: 0.06,
-                a: 0.9,
-            },
-            footer_button_share: 0.76,
-            footer_button_width: 120.0,
-            footer_mods_width: 118.0,
-            footer_preset_width: 96.0,
-            footer_pin_width: 44.0,
-            footer_gap: 10.0,
             footer_slide_ms: 400.0,
             footer_hover_ms: 150.0,
             footer_press_ms: 60.0,
             footer_release_ms: 260.0,
-            footer_slot_ms: 220.0,
             footer_flash_ms: 450.0,
+            mods_plate_ms: 240.0,
             footer_pop: 0.04,
             footer_flash_mix: 0.55,
             toolbar_height: 40.0,
@@ -3331,7 +3345,8 @@ impl Theme {
             mod_effect_ms: 420.0,
             mod_effect_pulse_ms: 420.0,
             mod_settings_ms: 240.0,
-            mod_page_ms: 420.0,
+            mod_page_ms: 220.0,
+            mod_scroll_ms: 50.0,
             mod_tip_ms: 200.0,
             mod_tip_rise: 8.0,
             mod_wave_rise: 40.0,
@@ -3429,8 +3444,8 @@ impl Theme {
             footer_hover_ms,
             footer_press_ms,
             footer_release_ms,
-            footer_slot_ms,
             footer_flash_ms,
+            mods_plate_ms,
             toolbar_popup_open_ms,
             toolbar_popup_close_ms,
             toolbar_slide_ms,
@@ -3523,6 +3538,7 @@ impl Theme {
             mod_effect_pulse_ms,
             mod_settings_ms,
             mod_page_ms,
+            mod_scroll_ms,
             mod_tip_ms,
         );
         if mode != Animations::Full {

@@ -201,8 +201,6 @@ pub fn song_select_labels(localizer: &Localizer, settings: &Settings) -> SongSel
         choose_folder: text("song-select-choose-folder"),
         no_audio: text("song-select-no-audio"),
         footer_back: text("song-select-footer-back"),
-        footer_pin: text("song-select-footer-pin"),
-        footer_reset: text("song-select-footer-reset"),
         footer_random: text("song-select-footer-random"),
         footer_options: text("song-select-footer-options"),
         key_hints: song_select_keys(settings).map(|combo| {

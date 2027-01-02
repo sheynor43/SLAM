@@ -194,7 +194,7 @@ fn a_long_column_stands_two_tiles_wide_and_a_narrow_window_one() {
 }
 
 #[test]
-fn the_panel_is_as_high_as_its_content_and_grows_with_open_settings() {
+fn the_panel_is_as_high_as_its_content_and_stands_still_with_open_settings() {
     let mut panel = open_panel();
     let l = layout_at(1920.0, 1080.0);
     let at = l.arranged(panel.flow());
@@ -209,14 +209,16 @@ fn the_panel_is_as_high_as_its_content_and_grows_with_open_settings() {
     panel.input(I::Find, &l);
     panel.input(I::Type('z'), &l);
     assert_eq!(l.lift(panel.flow()), l.lift(open_panel().flow()));
-    // Settings under a tile of the tallest column raise the top by their height.
-    let mut panel = open_panel();
-    panel.set_configurable(1, 0, true);
-    panel.set_setting_rows(&[number_row()]);
-    panel.open_settings(1, 0);
-    let grown = l.arranged(panel.flow());
-    let height = panel.flow().settings.expect("open").2 * l.scale;
-    assert!((at.panel.y - grown.panel.y - height).abs() < 0.01);
+    // Nor do a mod's settings (ADR-0323), beside any tile of the page.
+    for (column, index) in [(0, 0), (1, 0), (1, 6), (2, 0), (3, 0)] {
+        let mut panel = open_panel();
+        panel.set_setting_rows(&[number_row(); 6]);
+        let before = tile(&panel, &l, column, index);
+        panel.open_settings(column, index);
+        let open = l.arranged(panel.flow());
+        assert_eq!(open.panel, at.panel, "{column} {index}");
+        assert_eq!(tile(&panel, &l, column, index), before);
+    }
 }
 
 #[test]
@@ -308,46 +310,164 @@ fn tab_without_a_hovered_tile_opens_the_first_active_mod_with_settings() {
     );
 }
 
-#[test]
-fn the_settings_open_under_their_tile_and_push_the_rest_down() {
-    let l = layout();
+/// A panel with the settings of the tile `index` of `column` open.
+fn with_settings(column: usize, index: usize, rows: &[SettingRow]) -> ModSelect {
     let mut panel = open_panel();
-    panel.set_configurable(1, 3, true);
-    panel.set_active(1, 3, true);
-    // Where a tile stands below its column's top: the panel itself rises as it grows.
-    let under_top = |panel: &ModSelect, column, index| {
-        tile(panel, &l, column, index).y - at(panel, &l).column_clip(column).y
-    };
-    // The tile under it in its lane, and the one beside that in the other lane.
-    let cells = at(&panel, &l).cells(1);
-    assert_eq!(cells, 2, "the test wants two lanes");
-    let (under, beside) = (3 + cells, 4);
-    let below = under_top(&panel, 1, under);
-    let side = under_top(&panel, 1, beside);
-    let other = under_top(&panel, 0, 1);
-    panel.set_setting_rows(&[number_row(), toggle_row()]);
-    panel.open_settings(1, 3);
-    let snap = panel.snapshot();
-    assert_eq!(snap.customise.open_tile(), Some((1, 3)));
-    let dt = tile(&panel, &l, 1, 3);
-    let area = at(&panel, &l)
-        .settings_rect(panel.flow())
-        .expect("settings shown");
-    assert!((area.y - (dt.y + dt.height)).abs() < 0.01);
-    assert!(area.height > 0.0);
-    let pushed = under_top(&panel, 1, under);
-    assert!((pushed - below - area.height).abs() < 0.01);
-    // A lane runs by itself: the tile beside stays where it was (#8 of 2026-12-27).
-    if cells > 1 {
-        assert!((under_top(&panel, 1, beside) - side).abs() < 0.01);
+    panel.set_configurable(column, index, true);
+    panel.set_active(column, index, true);
+    panel.set_setting_rows(rows);
+    panel.open_settings(column, index);
+    panel
+}
+
+#[test]
+fn the_settings_stand_beside_their_tile_inside_the_window() {
+    for (w, h) in [(1920.0, 1080.0), (1280.0, 720.0), (2560.0, 1440.0)] {
+        let l = layout_at(w, h);
+        for (column, index) in [(0, 0), (0, 1), (1, 0), (1, 3), (1, 6), (2, 0), (3, 0)] {
+            for count in [1, 3, 6] {
+                let panel = with_settings(column, index, &[number_row(); 6][..count]);
+                let name = format!("{w}x{h} {column}/{index} {count}");
+                let shown = at(&panel, &l);
+                let place = shown.settings_place(panel.flow()).expect("open");
+                let (area, tile) = (place.area, tile(&panel, &l, column, index));
+                assert!(area.x >= 0.0 && area.x + area.width <= w, "{name}");
+                assert!(area.y >= 0.0, "{name}");
+                assert!(area.y + area.height < shown.deselect.y, "{name}");
+                if place.on_left {
+                    assert!(area.x + area.width < tile.x, "{name}");
+                } else {
+                    assert!(area.x > tile.x + tile.width, "{name}");
+                }
+                let centre = tile.y + tile.height / 2.0;
+                assert!((place.arrow - centre).abs() < 0.01, "{name}");
+                if count <= 3 {
+                    // The effect chips stay in sight.
+                    assert!(area.y >= shown.title.y + shown.title.height, "{name}");
+                }
+            }
+        }
     }
-    // The other columns' tiles keep their places in them.
-    assert!((under_top(&panel, 0, 1) - other).abs() < 0.01);
-    // The same gear closes them.
-    let (x, y) = centre(l.gear_rect(&dt));
-    assert_eq!(panel.input(I::PointerPress { x, y }, &l), None);
+    // At the right edge it opens to the left.
+    let l = layout_at(1920.0, 1080.0);
+    let last = with_settings(3, 0, &[number_row()]);
+    assert!(at(&last, &l).settings_place(last.flow()).unwrap().on_left);
+}
+
+#[test]
+fn every_settings_label_ends_before_its_toggle_in_every_language() {
+    use crate::menu::view::{Line, Typesetter};
+    let theme = Theme::default().song_select();
+    let mut l = ModSelectLayout::new(1920.0, 1080.0, &theme);
+    l.place(column_counts(&COLUMNS));
+    let panel = with_settings(3, 0, &[toggle_row()]);
+    let rows = at(&panel, &l).settings_layout(panel.flow()).unwrap();
+    let row = rows.row_rect(&[toggle_row()], 0);
+    let room = rows.toggle(&row).track.x - rows.label_rect(&row, false).x;
+    let registry = Arc::new(slam_text::FontRegistry::with_builtin());
+    let mut ts = Typesetter::new(registry, theme.font_weight);
+    let localizer = crate::i18n::Localizer::builtin().unwrap();
+    let keys = include_str!("../../../../../locales/en/common.ftl")
+        .lines()
+        .filter_map(|line| line.split_once(" = "))
+        .map(|(key, _)| key)
+        .filter(|key| key.starts_with("song-select-mods-setting-"));
+    let mut seen = 0;
+    for key in keys {
+        for word in localizer.format_every_language(key) {
+            let mut line = Line::new(&word);
+            ts.lay_out(&mut line, theme.mod_mock.setting_font * l.scale);
+            let width = line.layout.width();
+            assert!(width + 4.0 * l.scale <= room, "{word}: {width} in {room}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 60, "{seen}");
+}
+
+#[test]
+fn a_press_beside_the_settings_only_closes_them() {
+    let l = layout();
+    let open = || with_settings(1, 3, &[number_row()]);
+    let shown = at(&open(), &l);
+    let points = [
+        // Another mod, the settings' own tile and its gear, the deselect button, the search,
+        // and the screen over the panel.
+        centre(tile(&open(), &l, 0, 0)),
+        centre(tile(&open(), &l, 1, 3)),
+        centre(shown.gear_rect(&tile(&open(), &l, 1, 3))),
+        centre(shown.deselect),
+        centre(shown.search),
+        (shown.panel.width / 2.0, shown.panel.y / 2.0),
+    ];
+    for (x, y) in points {
+        let mut panel = open();
+        assert_eq!(panel.input(I::PointerPress { x, y }, &l), None);
+        assert_eq!(panel.snapshot().customise.open_tile(), None, "{x} {y}");
+        assert!(panel.is_open() && !panel.is_searching(), "{x} {y}");
+        assert!(panel.is_active(1, 3));
+    }
+    // In their window, between the rows, it does not.
+    let mut panel = open();
+    let area = shown.settings_place(panel.flow()).unwrap().area;
+    let (x, y) = (area.x + 1.0, area.y + 1.0);
+    for press in [I::PointerPress { x, y }, I::SecondaryPress { x, y }] {
+        panel.input(press, &l);
+        assert!(panel.snapshot().customise.open_tile().is_some());
+    }
+}
+
+#[test]
+fn a_right_click_goes_over_to_another_mods_settings() {
+    let l = layout();
+    let mut panel = with_settings(1, 3, &[number_row()]);
+    panel.set_configurable(3, 0, true);
+    let (x, y) = centre(tile(&panel, &l, 3, 0));
+    let wanted = Some(ModSelectAction::Settings {
+        column: 3,
+        index: 0,
+    });
+    assert_eq!(panel.input(I::SecondaryPress { x, y }, &l), wanted);
+    // They stay open until the others take their place: nothing blinks.
+    assert_eq!(panel.snapshot().customise.open_tile(), Some((1, 3)));
+    panel.open_settings(3, 0);
+    assert_eq!(panel.snapshot().customise.open_tile(), Some((3, 0)));
+    // The same tile, or one without settings, closes them.
+    let (x, y) = centre(tile(&panel, &l, 3, 0));
+    assert_eq!(panel.input(I::SecondaryPress { x, y }, &l), None);
     assert_eq!(panel.snapshot().customise.open_tile(), None);
-    assert!((under_top(&panel, 1, under) - below).abs() < 0.01);
+    panel.open_settings(3, 0);
+    let (x, y) = centre(tile(&panel, &l, 0, 0));
+    assert_eq!(panel.input(I::SecondaryPress { x, y }, &l), None);
+    assert_eq!(panel.snapshot().customise.open_tile(), None);
+}
+
+#[test]
+fn the_wheel_rests_over_the_settings_and_the_pages_and_the_search_close_them() {
+    let l = layout();
+    let mut panel = with_settings(1, 3, &[number_row()]);
+    let (x, y) = centre(tile(&panel, &l, 0, 0));
+    panel.input(I::PointerMove { x, y }, &l);
+    assert_eq!(panel.hover(), ModHover::None, "the tiles are under the dim");
+    panel.input(I::Scroll { lines: 1.0 }, &l);
+    assert_eq!(panel.snapshot().customise.open_tile(), Some((1, 3)));
+    for key in [I::Find, I::PageDown] {
+        let mut panel = with_settings(1, 3, &[number_row()]);
+        panel.input(key, &l);
+        assert_eq!(panel.snapshot().customise.open_tile(), None, "{key:?}");
+        assert!(panel.is_open());
+    }
+    // Opened from a search, they have the keys and the search keeps its text.
+    let mut panel = open_panel();
+    panel.set_configurable(1, 0, true);
+    panel.input(I::Find, &l);
+    panel.input(I::Type('h'), &l);
+    panel.set_setting_rows(&[number_row()]);
+    panel.open_settings(1, 0);
+    assert!(!panel.is_searching());
+    panel.input(I::Back, &l);
+    assert_eq!(panel.snapshot().customise.open_tile(), None);
+    assert_eq!(panel.snapshot().search.as_str(), "h");
 }
 
 #[test]
@@ -916,15 +1036,33 @@ fn the_search_box_follows_the_title_and_the_buttons_their_texts() {
 
 #[test]
 fn a_column_taller_than_its_room_scrolls_under_the_pointer() {
-    // Many settings open under a tile: the increase column's content does not fit.
-    let l = layout();
-    let mut panel = open_panel();
-    panel.set_configurable(1, 6, true);
-    panel.set_setting_rows(&[number_row(); 12]);
-    panel.open_settings(1, 6);
+    // More mods than the window has room for: the increase column's content does not fit.
+    const MANY: ModColumns = [
+        &["EZ"],
+        &["HR"; 24],
+        &["AT"],
+        &["DA"],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+    ];
+    let mut l = ModSelectLayout::new(1280.0, 720.0, &Theme::default());
+    l.place(column_counts(&MANY));
+    let mut panel = ModSelect::new(MANY);
+    panel.open();
     let max = l.max_scroll(1, panel.flow());
     assert!(max > 0.0, "{max}");
     let first = tile(&panel, &l, 1, 0).y;
+    // A bar beside it says so, beside none of the others.
+    let bar = |panel: &ModSelect| at(panel, &l).scroll_bar(1, panel.flow()).unwrap();
+    let (track, thumb) = bar(&panel);
+    assert_eq!(thumb.y, track.y);
+    assert!(thumb.height < track.height);
+    assert!(track.x >= at(&panel, &l).column_clip(1).x + at(&panel, &l).column_clip(1).width);
+    assert_eq!(at(&panel, &l).scroll_bar(0, panel.flow()), None);
     let (x, y) = centre(at(&panel, &l).column_clip(1));
     panel.input(I::PointerMove { x, y }, &l);
     panel.input(I::Scroll { lines: 1.0 }, &l);
@@ -932,6 +1070,8 @@ fn a_column_taller_than_its_room_scrolls_under_the_pointer() {
     assert!(scrolled < first);
     panel.input(I::Scroll { lines: 1000.0 }, &l);
     assert!((panel.flow().scroll[1] - max).abs() < 0.01);
+    let (track, thumb) = bar(&panel);
+    assert!((thumb.y + thumb.height - track.y - track.height).abs() < 0.01);
     panel.input(I::Scroll { lines: -1000.0 }, &l);
     assert_eq!(panel.flow().scroll[1], 0.0);
     // A tile scrolled out of the column's view is not hit.

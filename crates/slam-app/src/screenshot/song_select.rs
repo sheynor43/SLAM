@@ -73,7 +73,7 @@ enum Panel {
     Closed,
     /// Open: Hidden and Hard Rock on, the presets column with a skin and a missing one.
     Open,
-    /// Open, with Double Time on and its settings under its tile.
+    /// Open, with Double Time on and its settings beside its tile (ADR-0323).
     Settings,
     /// Open, with a search typed.
     Search,
@@ -83,8 +83,12 @@ enum Panel {
     Menu,
     /// Open on the second page (ADR-0300), with Flashlight and Hidden on.
     SecondPage,
-    /// Open on the second page with Wind Up on and its settings under its tile (ADR-0306).
+    /// Open on the second page with Wind Up on and its settings beside its tile (ADR-0306).
     WindUp,
+    /// Open, with the settings of Difficulty Adjust (the most rows) and of Classic (the
+    /// longest labels) beside their tiles.
+    Adjust,
+    Classic,
     /// Open, with the pointer on the first tile, and on the next one from
     /// [`Variant::flip_at`] on.
     Tip,
@@ -134,7 +138,7 @@ const fn entering(name: &'static str, ms: f32) -> Variant {
     )
 }
 
-const VARIANTS: [Variant; 43] = [
+const VARIANTS: [Variant; 46] = [
     // Hidden and Double Time at 1.2x: the pill shows the speed.
     Variant {
         name: "custom-mods",
@@ -143,6 +147,13 @@ const VARIANTS: [Variant; 43] = [
     Variant {
         name: "custom-mods-ru",
         language: "ru",
+        ..staged("", Stage::Rest)
+    },
+    // Nine mods: six signs on the plate and "+3" (ADR-0324).
+    Variant {
+        name: "custom-mods-many-ru-0.8",
+        language: "ru",
+        ui_scale: 0.8,
         ..staged("", Stage::Rest)
     },
     // Next to `docs/design/mockups/songselect.png` pixel for pixel.
@@ -401,6 +412,19 @@ const VARIANTS: [Variant; 43] = [
         ..staged("", Stage::Rest)
     },
     Variant {
+        name: "mods-panel-adjust-ru-0.8",
+        language: "ru",
+        ui_scale: 0.8,
+        panel: Panel::Adjust,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
+        name: "mods-panel-classic-ru",
+        language: "ru",
+        panel: Panel::Classic,
+        ..staged("", Stage::Rest)
+    },
+    Variant {
         name: "mods-panel-search",
         // The keys show, as on the mockup.
         hints: true,
@@ -637,7 +661,13 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
             let mods = screen.mods_mut();
             mods.set_active(1, 0, false);
             mods.set_active(1, 1, false);
-            for acronym in ["HD", "DT"] {
+            let many: &[&str] = if variant.name.contains("many") {
+                &["NF", "HR", "FL", "CL", "WG", "AC", "BL"]
+            } else {
+                &[]
+            };
+            mods.set_total_multiplier(1.28);
+            for &acronym in ["HD", "DT"].iter().chain(many) {
                 let (column, index) = tile(acronym);
                 mods.set_active(column, index, true);
             }
@@ -959,6 +989,8 @@ fn open_mod_panel(
         Panel::Settings => &["HD", "DT"],
         Panel::SecondPage => &["HD", "FL"],
         Panel::WindUp => &["HD", "WU"],
+        Panel::Adjust => &["HD", "DA"],
+        Panel::Classic => &["HD", "CL"],
         _ => &["HD", "HR"],
     };
     let selected = ModSet::new(on.iter().map(|a| slam_osu::Mod::from_acronym(a)).collect())
@@ -1007,17 +1039,26 @@ fn open_mod_panel(
     screen.set_skin_in_use(Some(Arc::from("Rafis")));
     screen.input(SongSelectInput::ToggleMods, &layout);
     match panel {
-        Panel::Settings => {
+        Panel::Settings | Panel::WindUp | Panel::Adjust | Panel::Classic => {
+            let acronym = match panel {
+                Panel::WindUp => "WU",
+                Panel::Adjust => "DA",
+                Panel::Classic => "CL",
+                _ => "DT",
+            };
+            if panel == Panel::WindUp {
+                screen.input(SongSelectInput::PageDown, &layout);
+            }
             let mut rows = crate::shell::mod_settings::SettingRows::default();
-            rows.build(&selected, Some("DT"), &SliderBounds::default(), None);
-            let dt = columns
+            rows.build(&selected, Some(acronym), &SliderBounds::default(), None);
+            let (column, index) = columns
                 .iter()
                 .enumerate()
-                .find_map(|(c, a)| a.iter().position(|m| *m == "DT").map(|i| (c, i)))
-                .expect("Double Time has a tile");
+                .find_map(|(c, a)| a.iter().position(|m| *m == acronym).map(|i| (c, i)))
+                .expect("the mod has a tile");
             let mods = screen.mods_mut();
             mods.set_setting_rows(rows.rows());
-            mods.open_settings(dt.0, dt.1);
+            mods.open_settings(column, index);
         }
         Panel::Search => {
             screen.input(SongSelectInput::Find, &layout);
@@ -1025,19 +1066,6 @@ fn open_mod_panel(
         }
         Panel::SecondPage => {
             screen.input(SongSelectInput::PageDown, &layout);
-        }
-        Panel::WindUp => {
-            screen.input(SongSelectInput::PageDown, &layout);
-            let mut rows = crate::shell::mod_settings::SettingRows::default();
-            rows.build(&selected, Some("WU"), &SliderBounds::default(), None);
-            let wu = columns
-                .iter()
-                .enumerate()
-                .find_map(|(c, a)| a.iter().position(|m| *m == "WU").map(|i| (c, i)))
-                .expect("Wind Up has a tile");
-            let mods = screen.mods_mut();
-            mods.set_setting_rows(rows.rows());
-            mods.open_settings(wu.0, wu.1);
         }
         Panel::Save => {
             let flow = *screen.mods().flow();
