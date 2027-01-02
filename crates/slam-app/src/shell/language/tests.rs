@@ -174,15 +174,7 @@ fn take_keeps_the_newest_views_and_gives_the_older_back() {
     let rows = Rows::new(&settings);
     let localizer = localizer();
     let (_link, mut views, (_requests, mut out, mut old)) = rings();
-    let make = || {
-        Box::new(interface_views(
-            &registry,
-            theme_of(&Settings::default()),
-            &localizer,
-            &rows,
-            &settings,
-        ))
-    };
+    let make = || boxed_views(&registry, &localizer, &rows, &settings);
     let (first, second) = (make(), make());
     let newest: *const InterfaceViews = &*second;
     assert!(out.push(first).is_ok());
@@ -214,19 +206,30 @@ fn an_unknown_language_asks_for_no_views() {
 
 /// The views, on the heap once made: two of them would fill a test thread's stack.
 #[inline(never)]
+/// The views, made on a thread with the language thread's stack: a debug build's copies of
+/// them outgrow a test thread's stack on Windows.
 fn boxed_views(
     registry: &Arc<FontRegistry>,
     localizer: &Localizer,
     rows: &Rows,
     settings: &Settings,
 ) -> Box<InterfaceViews> {
-    Box::new(interface_views(
-        registry,
-        theme_of(&Settings::default()),
-        localizer,
-        rows,
-        settings,
-    ))
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(super::LANGUAGE_STACK)
+            .spawn_scoped(scope, || {
+                Box::new(interface_views(
+                    registry,
+                    theme_of(&Settings::default()),
+                    localizer,
+                    rows,
+                    settings,
+                ))
+            })
+            .expect("views thread")
+            .join()
+            .expect("views made")
+    })
 }
 
 #[test]

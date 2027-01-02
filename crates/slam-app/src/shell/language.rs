@@ -639,6 +639,10 @@ fn rings() -> (
     )
 }
 
+/// The `slam-language` thread's stack: the views take a few hundred kilobytes, and a debug
+/// build's copies of them while they are made outgrow the default 2 MiB on Windows.
+const LANGUAGE_STACK: usize = 16 << 20;
+
 /// Starts the `slam-language` thread, laying out views with `registry` in the language of
 /// `localizer` at the time each request is taken, for the window size in `surface` (packed
 /// as [`crate::play::pack_size`]).
@@ -652,6 +656,7 @@ pub fn spawn(
     let flag = Arc::clone(&stop);
     let thread = std::thread::Builder::new()
         .name("slam-language".to_owned())
+        .stack_size(LANGUAGE_STACK)
         .spawn(move || {
             let mut waiting: Option<Box<Rebuild>> = None;
             while !flag.load(Ordering::Relaxed) {
