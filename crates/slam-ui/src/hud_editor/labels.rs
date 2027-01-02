@@ -24,7 +24,6 @@ pub(crate) const KEYS: &[&str] = &[
     "hud-editor-action-failed",
     "hud-editor-name-taken",
     "hud-editor-components",
-    "hud-default-text",
     "hud-editor-layers",
     "hud-editor-search",
     "hud-editor-layers-top",

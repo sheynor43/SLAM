@@ -94,6 +94,7 @@ use crate::settings::{Combo, Dirs, InputSettings, KeySlot, MenuBackground, Mods,
 use crate::songs::{FolderChange, SongFiles, SongsLink};
 
 mod audio_log;
+mod audio_trouble;
 mod blur;
 mod data_move;
 mod draw_rate;
@@ -157,12 +158,13 @@ pub(crate) use tick::PlayerView;
 pub use tick::{LayerSnapshot, PanelView, ScreenView, ShellSnapshot};
 pub(crate) use welcome::WelcomePreview;
 
+use audio_trouble::AudioTrouble;
 use blur::{
     BlurKey, BlurSlot, blur_backgrounds, blurred_region, push_around, toolbar_glass_height,
 };
 use host::{
     AppOpener, Ending, MissPreview, Pending, PlayHost, PlayInput, open_audio, output_devices,
-    style_menu,
+    silent_audio, style_menu,
 };
 use host_music::background_source;
 use input::{
@@ -421,6 +423,10 @@ pub struct ShellState {
     notifications: notifications::NotificationSide,
     /// The data folder on its way to another place (ADR-0270).
     data_move: data_move::DataMoveSide,
+    /// What happened to the audio output, to tell the player (ADR-0318).
+    audio_trouble: Option<(AudioTrouble, output::Reason)>,
+    /// The settings closed: without an output the host asks for one again (ADR-0318).
+    settings_closed: bool,
     /// The welcome window over the screens (ADR-0269).
     welcome: welcome::WelcomeSide,
     /// What the skin toast says, and the xorshift that picks the random skin (ADR-0201).
@@ -722,6 +728,8 @@ impl ShellState {
             notifications: notifications::NotificationSide::default(),
             welcome: welcome::WelcomeSide::default(),
             data_move: data_move::DataMoveSide::default(),
+            audio_trouble: None,
+            settings_closed: false,
             toast_text: slam_ui::toast::ToastText::default(),
             skin_rng: now_ns() | 1,
             skin_osd: slam_ui::skin_osd::SkinOsd::default(),

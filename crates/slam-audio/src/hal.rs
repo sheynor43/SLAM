@@ -144,6 +144,12 @@ pub trait AudioCallback: Send + 'static {
 pub enum AudioError {
     #[error("audio backend unavailable: {0}")]
     Unavailable(String),
+    /// Another program holds the device (WASAPI; PipeWire does not tell, ADR-0318).
+    #[error("audio device in use: {0}")]
+    Busy(String),
+    /// The device is not there, or there is none at all.
+    #[error("audio device not found: {0}")]
+    NotFound(String),
     #[error("invalid stream config: {0}")]
     InvalidConfig(&'static str),
     #[error("audio stream failed: {0}")]

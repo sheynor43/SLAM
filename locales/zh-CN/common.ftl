@@ -1010,7 +1010,7 @@ hud-clicks = 次
 hud-per-second = /秒
 hud-longest = 最长
 hud-combo = 连击
-hud-default-text = 打圈圈！
+hud-black-box = 大黑框
 hud-attribute-circle-size = 圆圈大小
 hud-attribute-hp-drain = 掉血速度
 hud-attribute-accuracy = 判定难度
@@ -1660,6 +1660,7 @@ notification-downloading = 正在下载更新
 notification-use-skin-layout = 使用皮肤布局
 notification-enable-associations = 启用文件关联
 notification-go-to-map = 前往谱面
+notification-open-audio-settings = 音频设置
 volume-pill-hitsounds = 打击音效
 volume-pill-effects = 音效
 volume-pill-master = 主音量
@@ -2316,6 +2317,15 @@ data-move-same = 选择了同一文件夹或其子文件夹
 data-move-taken = 此处已存在非空的 SLAM 文件夹
 data-move-name = 路径中包含无法保存的字符
 data-move-gone = 新文件夹已不存在：{ $folder }
+
+audio-trouble-failed = 没有声音
+audio-trouble-lost = 声音已中断
+audio-trouble-previous = 无法打开所选输出设备，继续使用之前的设备
+audio-trouble-substitute = 找不到所选输出设备，正在使用系统默认设备
+audio-trouble-busy = 设备正被其他程序占用
+audio-trouble-not-found = 找不到设备
+audio-trouble-other = 无法打开设备，详情请查看日志
+audio-trouble-lost-hint = 音频设备已断开或停止工作
 
 # The installer (ADR-0284)
 setup-title = SLAM 安装程序

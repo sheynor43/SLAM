@@ -1750,13 +1750,13 @@ impl PauseMenuStyle {
     }
 }
 
-/// Which interface the menus have (ADR-0210, ADR-0282, ADR-0318).
+/// Which interface the menus have (ADR-0210, ADR-0282, ADR-0319).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UiStyle {
     #[default]
     Slam,
-    /// Laid out and behaving as stable's, drawn with SLAM's own look (ADR-0318). Choosing it
+    /// Laid out and behaving as stable's, drawn with SLAM's own look (ADR-0319). Choosing it
     /// also turns the screens that have their own setting to their stable look
     /// ([`UiStyle::apply_to`]); the screen before play follows it directly.
     Stable,
@@ -1779,7 +1779,7 @@ impl UiStyle {
 
     /// Chooses this interface in `settings`, with the looks of the screens that have their
     /// own setting: the main menu, the pause and fail menus, the skip button and the results
-    /// (ADR-0318). Each can still be changed on its own afterwards.
+    /// (ADR-0319). Each can still be changed on its own afterwards.
     pub fn apply_to(self, settings: &mut Settings) {
         settings.general.ui_style = self;
         let stable = self == UiStyle::Stable;

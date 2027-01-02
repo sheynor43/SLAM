@@ -2081,7 +2081,7 @@ pub struct Theme {
     pub loader_offset_button: f32,
     pub loader_offset_line: f32,
     pub loader_scroll_step: f32,
-    /// The screen before play in stable's interface (ADR-0318, after g0v0's
+    /// The screen before play in stable's interface (ADR-0319, after g0v0's
     /// `LegacyPlayerLoaderOverlay`): a bar along the bottom under a `loader_stable_line`
     /// line of the scheme's main colour, on `loader_stable_fill`. It rises over
     /// `loader_stable_in_ms` and stays open `loader_stable_hold_ms`; then it shows only its

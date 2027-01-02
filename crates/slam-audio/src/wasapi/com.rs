@@ -36,8 +36,8 @@ use windows::Win32::System::Threading::{
 use windows::core::{HRESULT, HSTRING, Interface, PWSTR, w};
 
 use super::{
-    CALIBRATION_EVENTS, CALIBRATION_WARMUP, EnginePeriods, MAX_EXCLUSIVE_ATTEMPTS, SampleFormat,
-    aligned_period_hns, calibrates, calibration_verdict, channel_mask, convert,
+    CALIBRATION_EVENTS, CALIBRATION_WARMUP, EnginePeriods, MAX_EXCLUSIVE_ATTEMPTS, Refusal,
+    SampleFormat, aligned_period_hns, calibrates, calibration_verdict, channel_mask, convert,
     exclusive_period_hns, fallback_chain, frames_from_hns, latency_ns, lead_frames,
     low_latency_period, median_ns, next_exclusive_period_hns, qpc_hns_to_ns,
     shared_frames_to_write, stalls, underrun,
@@ -110,7 +110,11 @@ impl Drop for Event {
 }
 
 fn unavailable(err: windows::core::Error) -> AudioError {
-    AudioError::Unavailable(format!("WASAPI: {err}"))
+    Refusal::of(err.code().0).error(format!("WASAPI: {err}"), AudioError::Unavailable)
+}
+
+fn not_started(err: windows::core::Error) -> AudioError {
+    Refusal::of(err.code().0).error(format!("WASAPI: starting: {err}"), AudioError::Stream)
 }
 
 fn enumerator() -> windows::core::Result<IMMDeviceEnumerator> {
@@ -326,20 +330,15 @@ fn open_started(
     let exclusive = session.mode == WasapiMode::Exclusive;
     render.fit(&session);
     render.written = 0;
-    session
-        .start(render)
-        .map_err(|err| AudioError::Stream(format!("WASAPI: starting: {err}")))?;
+    session.start(render).map_err(not_started)?;
     match settle_exclusive(session, render, config, quit) {
         Ok(session) => Ok(session),
         Err(err) if exclusive => {
             tracing::warn!(%err, "WASAPI exclusive: reopening failed, falling back");
-            open_started(WasapiMode::LowLatency, config, render, quit).map_err(|fallback| {
-                AudioError::Stream(format!(
-                    "WASAPI: exclusive failed while settling its period ({err}); {fallback}"
-                ))
-            })
+            // The fallback's error has the reason; the log has both.
+            open_started(WasapiMode::LowLatency, config, render, quit)
         }
-        Err(err) => Err(AudioError::Stream(format!("WASAPI: starting: {err}"))),
+        Err(err) => Err(not_started(err)),
     }
 }
 
@@ -515,19 +514,21 @@ fn open_session(mode: WasapiMode, config: &StreamConfig) -> Result<Session, Audi
     let device = endpoint(config.device.as_deref()).map_err(unavailable)?;
 
     let mut failures = Vec::new();
+    let mut refusals = Vec::new();
     for &candidate in fallback_chain(mode) {
         match init_mode(&device, candidate, config) {
             Ok(session) => return Ok(session),
             Err(err) => {
                 tracing::warn!(mode = ?candidate, %err, "WASAPI mode unavailable");
+                refusals.push(Refusal::of(err.code().0));
                 failures.push(format!("{candidate:?}: {err}"));
             }
         }
     }
-    Err(AudioError::Unavailable(format!(
-        "WASAPI: {}",
-        failures.join("; ")
-    )))
+    Err(Refusal::of_chain(refusals).error(
+        format!("WASAPI: {}", failures.join("; ")),
+        AudioError::Unavailable,
+    ))
 }
 
 /// `WAVEFORMATEXTENSIBLE` for interleaved `format` samples.

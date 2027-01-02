@@ -451,6 +451,11 @@ pub fn toast_keys() -> &'static [(&'static str, Option<&'static str>)] {
         ("data-move-missing", None),
         // `TOAST_RESULTS_LAYOUT_IMPORTED` (ADR-0305).
         ("import-results-layout-imported", None),
+        // The audio output's (ADR-0318), `TOAST_AUDIO_*`; the hint line is the reason.
+        ("audio-trouble-failed", None),
+        ("audio-trouble-lost", None),
+        ("audio-trouble-previous", None),
+        ("audio-trouble-substitute", None),
     ]
 }
 
@@ -497,6 +502,12 @@ pub const TOAST_DATA_FAILED: u8 = 30;
 pub const TOAST_DATA_MISSING: u8 = 31;
 /// The toast of an imported results layout (ADR-0305).
 pub const TOAST_RESULTS_LAYOUT_IMPORTED: u8 = 32;
+/// The toasts of the audio output (ADR-0318): none opened, the open one failed, the one
+/// before the chosen one plays, the system's default plays. A press opens its settings.
+pub const TOAST_AUDIO_FAILED: u8 = 33;
+pub const TOAST_AUDIO_LOST: u8 = 34;
+pub const TOAST_AUDIO_PREVIOUS: u8 = 35;
+pub const TOAST_AUDIO_SUBSTITUTE: u8 = 36;
 /// The toast of a failed import.
 pub const TOAST_IMPORT_FAILED: u8 = 4;
 
@@ -983,14 +994,19 @@ pub(crate) mod tests {
 
     #[test]
     fn every_variant_has_toast_keys() {
-        assert_eq!(toast_keys().len(), 33);
+        assert_eq!(toast_keys().len(), 37);
         assert_eq!(usize::from(TOAST_SKIN), 14);
         assert_eq!(usize::from(TOAST_ASSOC_FAILED), 18);
         assert_eq!(usize::from(TOAST_SKIN_FAILED), 24);
         assert_eq!(usize::from(TOAST_PRESET_SKIN), 25);
+        assert_eq!(usize::from(TOAST_AUDIO_SUBSTITUTE), toast_keys().len() - 1);
         assert_eq!(
-            usize::from(TOAST_RESULTS_LAYOUT_IMPORTED),
-            toast_keys().len() - 1
+            toast_keys()[usize::from(TOAST_RESULTS_LAYOUT_IMPORTED)].0,
+            "import-results-layout-imported"
+        );
+        assert_eq!(
+            toast_keys()[usize::from(TOAST_AUDIO_FAILED)].0,
+            "audio-trouble-failed"
         );
         assert_eq!(usize::from(TOAST_SCREENSHOT_UNSUPPORTED), 21);
         assert_eq!(

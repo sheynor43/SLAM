@@ -32,13 +32,13 @@ impl Opener for Fake {
     type Audio = Option<String>;
     type Stream = FakeStream;
 
-    fn open(&mut self, settings: &AudioSettings) -> Result<(Self::Audio, FakeStream), String> {
+    fn open(&mut self, settings: &AudioSettings) -> Result<(Self::Audio, FakeStream), OpenError> {
         self.log
             .lock()
             .unwrap()
             .push(format!("open {:?}", settings.device));
         if self.fails.contains(&settings.device) {
-            return Err("busy".to_owned());
+            return Err(AudioError::Busy("taken".to_owned()).into());
         }
         Ok((
             settings.device.clone(),
@@ -125,7 +125,9 @@ fn an_output_that_does_not_open_gives_the_previous_one_again() {
     let (mut worker, mut link, log) = worker(Some("speakers"), &[Some("hdmi")]);
     open(&mut link, Some("hdmi"));
     worker.serve();
-    assert!(matches!(link.opened(), Some(Opened::Previous(a)) if a.as_deref() == Some("speakers")));
+    assert!(
+        matches!(link.opened(), Some(Opened::Previous(a, Reason::Busy)) if a.as_deref() == Some("speakers"))
+    );
     assert_eq!(
         log.lock().unwrap().last().unwrap(),
         "open Some(\"speakers\")"
@@ -139,7 +141,7 @@ fn without_either_output_there_is_none() {
     let (mut worker, mut link, _) = worker(Some("speakers"), &[Some("hdmi"), Some("speakers")]);
     open(&mut link, Some("hdmi"));
     worker.serve();
-    assert!(matches!(link.opened(), Some(Opened::Lost)));
+    assert!(matches!(link.opened(), Some(Opened::Lost(Reason::Busy))));
     assert!(worker.stream.is_none());
     // The next change opens from nothing.
     open(&mut link, None);
@@ -183,9 +185,34 @@ fn the_thread_closes_the_output_when_it_stops() {
         fails: Vec::new(),
         log: Arc::clone(&log),
     };
-    let (_link, _views, thread) = spawn(opener, stream, audio(None)).expect("thread");
+    let (_link, _views, thread) = spawn(opener, Some(stream), audio(None)).expect("thread");
     drop(thread);
     assert_eq!(*log.lock().unwrap(), ["close None"]);
+}
+
+#[test]
+fn without_an_output_at_the_start_the_next_one_asked_for_opens() {
+    let (mut worker, mut link, log) = worker(Some("hdmi"), &[Some("hdmi")]);
+    worker.stream = None;
+    log.lock().unwrap().clear();
+    // The same settings once more: tried once, not again as the previous ones.
+    open(&mut link, Some("hdmi"));
+    worker.serve();
+    assert!(matches!(link.opened(), Some(Opened::Lost(Reason::Busy))));
+    assert_eq!(*log.lock().unwrap(), ["open Some(\"hdmi\")"]);
+    open(&mut link, Some("usb"));
+    worker.serve();
+    assert!(matches!(link.opened(), Some(Opened::Asked(a)) if a.as_deref() == Some("usb")));
+}
+
+#[test]
+fn the_reason_comes_from_the_audio_error() {
+    let reason = |e: AudioError| OpenError::from(e).reason;
+    assert_eq!(reason(AudioError::Busy("x".into())), Reason::Busy);
+    assert_eq!(reason(AudioError::NotFound("x".into())), Reason::NotFound);
+    assert_eq!(reason(AudioError::Stream("x".into())), Reason::Other);
+    let text = OpenError::from(AudioError::Busy("x".into())).to_string();
+    assert_eq!(text, "audio device in use: x");
 }
 
 #[test]

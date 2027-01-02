@@ -8,7 +8,7 @@ impl PlayHost {
     /// output's rate, ADR-0102): the track plays on from where the old output left it, with its
     /// rate. The old handles go to the output thread to be freed: their player joins its
     /// decoder. Allocates only then.
-    pub(super) fn switch_output(&mut self) {
+    pub(super) fn switch_output(&mut self, state: &mut ShellState) {
         let Some(link) = &mut self.output else {
             return;
         };
@@ -26,15 +26,33 @@ impl PlayHost {
         }
         let mut new = match link.opened() {
             None => return,
-            Some(output::Opened::Lost) => {
+            Some(output::Opened::Lost(reason)) => {
                 self.switching = false;
                 self.no_output = true;
+                tell(&mut self.told, state, AudioTrouble::NotOpened, reason);
                 return;
             }
-            Some(output::Opened::Asked(new) | output::Opened::Previous(new)) => new,
+            Some(output::Opened::Asked(new)) => {
+                if new.substitute {
+                    tell(
+                        &mut self.told,
+                        state,
+                        AudioTrouble::Substitute,
+                        output::Reason::NotFound,
+                    );
+                } else {
+                    self.told = None;
+                }
+                new
+            }
+            Some(output::Opened::Previous(new, reason)) => {
+                tell(&mut self.told, state, AudioTrouble::Previous, reason);
+                new
+            }
         };
         self.switching = false;
         self.no_output = false;
+        self.retry_output = false;
         let music = self
             .audio
             .music
@@ -61,6 +79,31 @@ impl PlayHost {
         self.menu_music = MenuMusic::default();
         if let Err(Request::Retire(old)) = link.request(Request::Retire(new)) {
             self.retired = Some(old);
+        }
+    }
+
+    /// Notices an output that failed while open (a device unplugged or taken away), and the
+    /// settings closing without one, which asks for it once more (ADR-0318). One relaxed
+    /// load a tick; allocates only when there is something to tell.
+    pub(super) fn watch_output(&mut self, now_ns: u64, state: &mut ShellState) {
+        if state.take_settings_closed() && self.no_output && !self.switching {
+            self.retry_output = true;
+        }
+        if !self.switching && !self.no_output && self.audio.counters.failed.load(Ordering::Relaxed)
+        {
+            tracing::warn!("audio: the output failed; no sound until another opens");
+            self.no_output = true;
+            tell(
+                &mut self.told,
+                state,
+                AudioTrouble::Lost,
+                output::Reason::Other,
+            );
+            // A play on its way would start on a clock that stands still.
+            if !matches!(self.pending, Pending::Idle) {
+                self.free_pending();
+                state.finish_loading(now_ns, None);
+            }
         }
     }
 
@@ -414,6 +457,19 @@ impl PlayHost {
         }
         let frame = music.track_frame_at(output.output_frame_at(now_ns));
         deck.spectrum().read(deck.generation(), frame, out)
+    }
+}
+
+/// Tells the player of `trouble`, unless that was the last thing `told`.
+fn tell(
+    told: &mut Option<(AudioTrouble, output::Reason)>,
+    state: &mut ShellState,
+    trouble: AudioTrouble,
+    reason: output::Reason,
+) {
+    if *told != Some((trouble, reason)) {
+        *told = Some((trouble, reason));
+        state.note_audio_trouble(trouble, reason);
     }
 }
 

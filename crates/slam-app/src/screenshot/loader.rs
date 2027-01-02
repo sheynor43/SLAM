@@ -52,7 +52,7 @@ struct Variant {
     long: bool,
     /// A last play of the beatmap to match its offset to.
     matching: bool,
-    /// Stable's interface (ADR-0318); `shut`: its bar down to its top.
+    /// Stable's interface (ADR-0319); `shut`: its bar down to its top.
     stable: bool,
     shut: bool,
 }

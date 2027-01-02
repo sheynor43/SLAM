@@ -678,7 +678,7 @@ impl PlayerLoader {
     }
 
     // Ported from g0v0 12930cb: osu.Game/Screens/Play/LegacyPlayerLoaderOverlay.cs (BeginLoading, Update, setExtended)
-    /// The screen in stable's interface (ADR-0318), after g0v0's `LegacyPlayerLoaderOverlay`:
+    /// The screen in stable's interface (ADR-0319), after g0v0's `LegacyPlayerLoaderOverlay`:
     /// no card and no logo, the scene going `dim` darker, a loading ring in the middle when
     /// the play takes long, and the quick settings `rows` on a bar along the bottom. The bar
     /// rises open, stays so a moment, then shows only its top until the pointer goes down
@@ -1669,7 +1669,7 @@ impl PlayerLoaderView {
         }
     }
 
-    /// Stable's interface (ADR-0318): the loading ring in the middle, and the bar along the
+    /// Stable's interface (ADR-0319): the loading ring in the middle, and the bar along the
     /// bottom with its heading and the quick settings. The bar moves itself; going to play,
     /// the ring fades with the screen.
     #[allow(clippy::too_many_arguments)]

@@ -166,7 +166,7 @@ impl Rows {
             (Row::MenuLinks, RowValue::Toggle(v)) => settings.general.menu_links = v,
             (Row::UiStyle, RowValue::Choice(i)) => {
                 // The screens with their own setting take the interface's look with it
-                // (ADR-0318); choosing the one in force changes nothing.
+                // (ADR-0319); choosing the one in force changes nothing.
                 if let Some(style) = UiStyle::ALL.get(i)
                     && settings.general.ui_style != *style
                 {

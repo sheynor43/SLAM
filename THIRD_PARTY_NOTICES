@@ -120,7 +120,7 @@ full text is in LICENSE.
 g0v0 (https://github.com/g0v0-team/g0v0), commit 12930cb1
 ================================================================================
 
-Files: the stable interface's screens (ADR-0318), marked "Ported from g0v0";
+Files: the stable interface's screens (ADR-0319), marked "Ported from g0v0";
 behaviour only, with SLAM's own drawing. Its resources are not used.
 
 Copyright (c) 2026 GooGuTeam

@@ -68,7 +68,7 @@ const QUICK: [(Row, QuickGroup); 10] = [
     (Row::MouseButtons, QuickGroup::Input),
 ];
 
-/// The quick settings of the screen before play in stable's interface, on its bar (ADR-0318):
+/// The quick settings of the screen before play in stable's interface, on its bar (ADR-0319):
 /// the background dim at the left, as stable's visual settings have it, and the beatmap's
 /// own skin, colours and hitsounds at the right.
 const STABLE_QUICK: [Row; 4] = [
@@ -210,7 +210,7 @@ impl ShellState {
             offset: offset_texts,
         };
         // Stable's interface has its own screen: a bar of settings along the bottom, no card
-        // (ADR-0318).
+        // (ADR-0319).
         let stable = self.settings.general.ui_style == crate::settings::UiStyle::Stable;
         let quick = if stable {
             stable_quick_rows(&self.rows, &self.settings)

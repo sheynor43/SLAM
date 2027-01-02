@@ -233,6 +233,7 @@ impl ShellState {
             return;
         };
         panel.motion.close(now_ns);
+        self.settings_closed = true;
         self.toolbar_drag = None;
         self.toolbar_parting = None;
         let associations = self.settings.general.file_associations;
