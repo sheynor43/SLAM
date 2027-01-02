@@ -1,5 +1,6 @@
 use slam_audio::PositionSnapshot;
 
+use super::super::host::ready_to_open;
 use super::super::tests::{
     HostFixture, SAMPLE_RATE, SETTLE_NS, advance_until, detached_audio, host, key, listing, state,
 };
@@ -244,4 +245,27 @@ fn an_output_gone_after_a_play_is_told_and_stops_the_next_play() {
         fixture.host.told,
         Some((AudioTrouble::NotOpened, output::Reason::Busy))
     );
+}
+
+#[test]
+fn a_system_that_is_not_ready_is_waited_for() {
+    let hdmi = [slam_audio::DeviceInfo {
+        id: "hdmi".to_owned(),
+        name: "HDMI".to_owned(),
+    }];
+    let reason = |listed, missing, default, patient| {
+        ready_to_open(listed, missing, default, patient)
+            .map_err(|e| output::OpenError::from(e).reason)
+    };
+    let not_found = Err(output::Reason::NotFound);
+    // No device at all.
+    assert_eq!(reason(Some(&[]), None, None, false), not_found);
+    // The chosen one may be on its way, until patience runs out.
+    assert_eq!(reason(Some(&hdmi), Some("usb"), None, true), not_found);
+    assert_eq!(reason(Some(&hdmi), Some("usb"), None, false), Ok(()));
+    // It is unplugged: the system's one plays.
+    assert_eq!(reason(Some(&hdmi), Some("usb"), Some("hdmi"), true), Ok(()));
+    assert_eq!(reason(Some(&hdmi), None, None, true), Ok(()));
+    // A backend that cannot list them is tried all the same.
+    assert_eq!(reason(None, None, None, true), Ok(()));
 }

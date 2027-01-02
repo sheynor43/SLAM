@@ -9,7 +9,13 @@ pub(super) struct AppOpener {
     pub(super) theme: Theme,
     pub(super) localizer: Arc<Localizer>,
     pub(super) watch: Watch,
+    /// Opens that may still fail for a system that is not ready.
+    pub(super) patience: u8,
 }
+
+/// How many opens in a row wait for the chosen device while the system names no default.
+/// Some systems never name one.
+pub(super) const PATIENCE: u8 = 3;
 
 /// How long a device watch that did not start is left alone.
 const WATCH_RETRY: Duration = Duration::from_secs(5);
@@ -71,7 +77,12 @@ impl output::Opener for AppOpener {
         settings: &crate::settings::Audio,
         rate: Option<u32>,
     ) -> Result<(Audio, OpenOutput), output::OpenError> {
-        open_audio(settings, rate)
+        let opened = open_audio(settings, rate, self.patience > 0);
+        self.patience = match &opened {
+            Ok(_) => PATIENCE,
+            Err(_) => self.patience.saturating_sub(1),
+        };
+        opened
     }
 
     fn failed(&self, output: &OpenOutput) -> bool {

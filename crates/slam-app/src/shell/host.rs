@@ -1078,11 +1078,32 @@ pub(super) fn silent_audio(
     Ok(build_audio(settings, rate)?.audio)
 }
 
+/// Fails while there is no right device to open. With no device at all, a PipeWire stream
+/// opens and plays to nothing. And as the server starts, some devices are there before the
+/// chosen one (`missing`) and before the system has named its `default`:
+/// whoever can wait (`patient`) should, rather than take another (ADR-0319).
+pub(super) fn ready_to_open(
+    listed: Option<&[slam_audio::DeviceInfo]>,
+    missing: Option<&str>,
+    default: Option<&str>,
+    patient: bool,
+) -> Result<(), slam_audio::AudioError> {
+    let not_found = |what: String| Err(slam_audio::AudioError::NotFound(what));
+    match (listed, missing) {
+        (Some([]), _) => not_found("the system has no output device".to_owned()),
+        (_, Some(missing)) if patient && default.is_none() => {
+            not_found(format!("{missing}; the system names no default yet"))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Opens the output the settings name with the mixer and music player, at `rate` if given: a
-/// play's sounds are made for it (ADR-0319).
+/// play's sounds are made for it (ADR-0319). See [`ready_to_open`] for `patient`.
 pub(super) fn open_audio(
     settings: &crate::settings::Audio,
     rate: Option<u32>,
+    patient: bool,
 ) -> Result<(Audio, OpenOutput), output::OpenError> {
     let backend =
         pick_backend(settings.backend.as_deref(), Backend::available()).ok_or_else(|| {
@@ -1096,6 +1117,12 @@ pub(super) fn open_audio(
     let device_id = device
         .clone()
         .or_else(|| slam_audio::default_device(backend).ok().flatten());
+    ready_to_open(
+        listed.as_deref(),
+        settings.device.as_deref().filter(|_| substitute),
+        device_id.as_deref(),
+        patient,
+    )?;
     // The device's own rate spares the system a resampler and lets WASAPI LowLatency
     // and Exclusive open (ADR-0102).
     let sample_rate = rate.unwrap_or_else(|| {
@@ -1113,15 +1140,7 @@ pub(super) fn open_audio(
             name: "SLAM".to_owned(),
         },
         Box::new(mixer),
-    )
-    .map_err(|e| {
-        let mut error = output::OpenError::from(e);
-        // A backend that only says it failed, with no device to play to.
-        if error.reason == output::Reason::Other && listed.as_ref().is_some_and(Vec::is_empty) {
-            error.reason = output::Reason::NotFound;
-        }
-        error
-    })?;
+    )?;
     let output = output_device(backend, device_id.as_deref(), listed.as_deref());
     // The stream's own backend is the mode opened after any fallback.
     tracing::info!(

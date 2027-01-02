@@ -833,7 +833,7 @@ pub(super) fn run_with<B: render::Backend>(
     // The output thread owns the output from here on and closes it when it is dropped,
     // after the engine (ADR-0089). Without the thread there is no output.
     let mut start_trouble = None;
-    let opened = match open_audio(&settings.audio, None) {
+    let opened = match open_audio(&settings.audio, None, false) {
         Ok((audio, stream)) => {
             if audio.substitute {
                 start_trouble = Some((AudioTrouble::Substitute, output::Reason::NotFound));
@@ -862,6 +862,7 @@ pub(super) fn run_with<B: render::Backend>(
                 theme,
                 localizer: Arc::clone(&localizer),
                 watch: opener::Watch::default(),
+                patience: opener::PATIENCE,
             };
             match output::spawn(opener, stream, settings.audio.clone()) {
                 Ok((link, views, thread)) => (Some(audio), Some(link), Some(views), Some(thread)),
