@@ -1,12 +1,12 @@
 # Handoff: stable look (#470, milestone «Stable look»)
 
 Working notes for the stable UI style, kept up to date on the branch so the work can be continued
-from any machine or tool (for example Claude Code).
+from any machine.
 
 ## Branches
 
 - `stable-look/base`: working branch, PR to `main`.
-- `stable-look/base-cc`: the same commits, reserved for continuing in Claude Code.
+- `stable-look/base-cc`: the same commits, a second branch to continue from.
 
 Both are kept at the same commit. To continue:
 
