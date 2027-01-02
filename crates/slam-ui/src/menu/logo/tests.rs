@@ -123,3 +123,34 @@ fn joining_the_music_mid_beat_does_not_fire_it() {
     run(&mut motion, &timing, 700, 701, &[0.0; 256]);
     assert_eq!(motion.snapshot(700 * MS).ripple_alpha, 0.0);
 }
+
+#[test]
+fn a_logo_between_screens_is_each_ones_own_at_its_end() {
+    let logo = |scale: f32, bar: f32, offset: f32| LogoSnapshot {
+        scale,
+        bars: [bar; BARS],
+        particles: [Particle {
+            offset: [offset, 0.0],
+            alpha: 1.0,
+            ..Particle::default()
+        }; PARTICLES],
+        sides: [0.5; 2],
+        ..LogoSnapshot::default()
+    };
+    let (corner, menu) = (logo(0.9, 0.2, 1.0), logo(1.1, 0.4, 2.0));
+    assert_eq!(LogoSnapshot::between(&corner, &menu, 1.0), menu);
+    // Only the menu has the side flashes.
+    let start = LogoSnapshot::between(&corner, &menu, 0.0);
+    assert_eq!(
+        start,
+        LogoSnapshot {
+            sides: [0.0; 2],
+            ..corner
+        }
+    );
+    let middle = LogoSnapshot::between(&corner, &menu, 0.5);
+    assert!((middle.scale - 1.0).abs() < 1e-6);
+    assert!((middle.bars[0] - 0.3).abs() < 1e-6);
+    // The triangles change over unseen.
+    assert!(middle.particles.iter().all(|p| p.alpha == 0.0));
+}

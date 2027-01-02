@@ -98,6 +98,35 @@ impl Default for LogoSnapshot {
     }
 }
 
+impl LogoSnapshot {
+    /// The logo on its way between a screen's corner and the main menu: `corner`'s at `share`
+    /// 0, `menu`'s at 1. The triangles of the two fly apart, so one's fade out before the
+    /// other's fade in. Only the menu has flashes at the window's sides.
+    pub fn between(corner: &LogoSnapshot, menu: &LogoSnapshot, share: f32) -> LogoSnapshot {
+        let share = share.clamp(0.0, 1.0);
+        let mix = |a: f32, b: f32| a * (1.0 - share) + b * share;
+        let (nearer, alpha) = if share < 0.5 {
+            (corner, 1.0 - 2.0 * share)
+        } else {
+            (menu, 2.0 * share - 1.0)
+        };
+        LogoSnapshot {
+            scale: mix(corner.scale, menu.scale),
+            ripple_scale: mix(corner.ripple_scale, menu.ripple_scale),
+            ripple_alpha: mix(corner.ripple_alpha, menu.ripple_alpha),
+            flash: mix(corner.flash, menu.flash),
+            visualiser_alpha: mix(corner.visualiser_alpha, menu.visualiser_alpha),
+            bars: std::array::from_fn(|i| mix(corner.bars[i], menu.bars[i])),
+            particles: nearer.particles.map(|p| Particle {
+                alpha: p.alpha * alpha,
+                ..p
+            }),
+            sides: menu.sides.map(|side| side * share),
+            hovered: nearer.hovered,
+        }
+    }
+}
+
 /// The logo's animation lengths in ms, the theme's tokens (ADR-0210).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct LogoTimes {

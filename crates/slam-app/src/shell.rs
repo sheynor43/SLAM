@@ -180,7 +180,10 @@ use library::{ChipFit, FilterFit, PasteTarget, moved_to};
 use live::{AppliedUpdateRate, AppliedVolumes, Volumes};
 use menu_music::{MenuMusic, Picked, Want};
 use mod_choice::SELECTED_MODS_CAPACITY;
-use navigation::{choreographs, menu_song_progress, play_over, shown_logo, unchoreographed_fade};
+use navigation::{
+    choreographs, flying_logo_centre, menu_song_progress, play_over, shown_logo,
+    unchoreographed_fade,
+};
 use next_track::{NextTrack, PlayerCommand};
 use opener::{AppOpener, OpenOutput};
 use output::{DeviceList, OutputLink, Request};
