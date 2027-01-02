@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 """Takes the pictures of the welcome window's guide (ADR-0269) from the real game: a profile
 of its own with made up beatmaps, walked through by `SLAM_TOUR_SCRIPT=guide` in each language.
-Needs a 1920x1080 screen, ffmpeg and ImageMagick, and `target/release/slam`.
+Needs ffmpeg, ImageMagick and a release build of slam. On Windows the capture uses
+a hidden OpenGL window. On Linux use a 1920x1080 screen and Mesa EGL.
 
-scripts/guide-pictures.py [--keep]  ->  assets/guide/<language>/<screen>.jpg"""
+scripts/guide-pictures.py [--language zh-CN] [--keep]  ->  assets/guide/<language>/<screen>.jpg"""
+import argparse
+import json
 import math
 import os
 import random
 import shutil
 import subprocess
-import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LANGUAGES = ["en", "ru"]
+LANGUAGES = ["en", "ru", "zh-CN"]
 SCREENS = ["menu", "songs", "game", "options", "skins", "pins", "builder", "hud", "presets", "sounds"]
 # Those the guide comes closer to; they are kept in full size as well.
 CLOSE = ["menu", "songs", "game", "options", "skins"]
@@ -105,7 +107,9 @@ def library(folder):
 
 
 def settings(language, work):
-    return f"""version = 2
+    window = ('mode = "windowed"\nwindowed_size = "1920x1080"'
+              if os.name == "nt" else 'mode = "fullscreen"\nfullscreen_size = "1920x1080"')
+    return f"""version = 3
 [general]
 language = "{language}"
 intro = false
@@ -114,58 +118,83 @@ legal_accepted = 1
 discord_presence = false
 file_associations_offered = true
 [window]
-mode = "fullscreen"
-fullscreen_size = "1920x1080"
+{window}
 [audio]
 menu_sounds_volume = 0.0
 [updates]
 check = false
 [paths]
-songs = "{work}/Songs"
+songs = {json.dumps(os.path.join(work, "Songs"), ensure_ascii=False)}
 """
 
 
-def main():
-    work = tempfile.mkdtemp(prefix="slam-guide-")
-    library(work)
-    for language in LANGUAGES:
-        base = os.path.join(work, language)
-        os.makedirs(os.path.join(base, "config", "slam"))
-        with open(os.path.join(base, "config", "slam", "slam.toml"), "w") as file:
-            file.write(settings(language, work))
-        env = dict(os.environ, XDG_CONFIG_HOME=f"{base}/config", XDG_DATA_HOME=f"{base}/data",
-                   SLAM_TOUR=f"{base}/out", SLAM_TOUR_SCRIPT="guide")
-        slam = f"{ROOT}/target/release/slam"
-        # A tiling window manager may give the window another size at first.
-        for _ in range(4):
-            with open(f"{base}/log", "w") as log:
-                subprocess.run([slam], env=env, stdout=log, stderr=log, timeout=60, check=True)
-            size = subprocess.run(["magick", "identify", "-format", "%wx%h", f"{base}/out/songs.png"],
-                                  capture_output=True, text=True, check=True).stdout
-            if size == "1920x1080":
-                break
-        else:
-            sys.exit(f"the window was {size}, not 1920x1080")
-        # Practice is not for a watched play: this one is drawn without a window.
-        folder = f"{work}/Songs/5 Violet Static - Afterimage"
-        subprocess.run([slam, "screenshot", f"{folder}/Violet Static - Afterimage (marrow) [Hard].osu",
-                        "--time", "21400", "--practice", "--size", "1920x1080", "--dim", "60",
-                        "--language", language, "--any-renderer",
-                        "--out", f"{base}/game"], env=env, stdout=subprocess.DEVNULL, check=True)
-        shot = os.path.join(base, "game", os.listdir(f"{base}/game")[0])
-        shutil.move(shot, f"{base}/out/game.png")
-        place = os.path.join(ROOT, "assets", "guide", language)
-        os.makedirs(place, exist_ok=True)
-        for screen in SCREENS:
-            sizes = [("", "960x540")] + [("-close", "1920x1080")] * (screen in CLOSE)
-            for ending, size in sizes:
-                subprocess.run(["magick", f"{base}/out/{screen}.png", "-filter", "Lanczos", "-resize", size,
-                                "-quality", "90", "-sampling-factor", "4:4:4",
-                                f"{place}/{screen}{ending}.jpg"], check=True)
-            print(f"{place}/{screen}.jpg")
-    if "--keep" in sys.argv:
-        print(work)
+def size_of(path):
+    return subprocess.run(["magick", "identify", "-format", "%wx%h", path],
+                          capture_output=True, text=True, check=True).stdout
+
+
+def capture(language, work):
+    base = os.path.join(work, language)
+    os.makedirs(base)
+    env = dict(os.environ, XDG_CONFIG_HOME=f"{base}/config", XDG_DATA_HOME=f"{base}/data",
+               SLAM_TOUR_SCRIPT="guide")
+    slam = os.path.join(ROOT, "target", "release", "slam")
+    if os.name == "nt":
+        # The running game and the generator must never share a profile or a log.
+        env.update(APPDATA=f"{base}/roaming", LOCALAPPDATA=f"{base}/local")
+        slam = shutil.copyfile(slam + ".exe", os.path.join(base, "slam.exe"))
+        open(os.path.join(base, "portable"), "w").close()
+        config = base
     else:
+        config = os.path.join(base, "config", "slam")
+        os.makedirs(config)
+    with open(os.path.join(config, "slam.toml"), "w", encoding="utf-8") as file:
+        file.write(settings(language, work))
+
+    # A tiling window manager may give the window another size at first.
+    for attempt in range(4):
+        out = os.path.join(base, f"out-{attempt}")
+        env["SLAM_TOUR"] = out
+        with open(f"{base}/log", "w") as log:
+            subprocess.run([slam], env=env, stdout=log, stderr=log, timeout=60, check=True)
+        if all(size_of(f"{out}/{screen}.png") == "1920x1080" for screen in SCREENS if screen != "game"):
+            break
+    else:
+        raise RuntimeError(f"{language}: expected 1920x1080 captures in {out}")
+
+    # Practice is drawn separately so that the controls are available.
+    folder = f"{work}/Songs/5 Violet Static - Afterimage"
+    subprocess.run([slam, "screenshot", f"{folder}/Violet Static - Afterimage (marrow) [Hard].osu",
+                    "--time", "21400", "--practice", "--size", "1920x1080", "--dim", "60",
+                    "--language", language, "--any-renderer",
+                    "--out", f"{base}/game"], env=env, stdout=subprocess.DEVNULL, check=True)
+    shot, = os.listdir(f"{base}/game")
+    if size_of(f"{base}/game/{shot}") != "1920x1080":
+        raise RuntimeError(f"{language}: wrong practice capture size")
+    shutil.move(f"{base}/game/{shot}", f"{out}/game.png")
+    place = os.path.join(ROOT, "assets", "guide", language)
+    os.makedirs(place, exist_ok=True)
+    for screen in SCREENS:
+        sizes = [("", "960x540")] + [("-close", "1920x1080")] * (screen in CLOSE)
+        for ending, size in sizes:
+            subprocess.run(["magick", f"{out}/{screen}.png", "-filter", "Lanczos", "-resize", size,
+                            "-quality", "90", "-sampling-factor", "4:4:4",
+                            f"{place}/{screen}{ending}.jpg"], check=True)
+        print(f"{place}/{screen}.jpg")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--language", choices=LANGUAGES, help="generate only this language")
+    parser.add_argument("--keep", action="store_true", help="keep the profile and original captures")
+    args = parser.parse_args()
+    work = tempfile.mkdtemp(prefix="slam-guide-")
+    print(work, flush=True)
+    os.makedirs(os.path.join(work, "Skins"))
+    library(work)
+    for language in [args.language] if args.language else LANGUAGES:
+        capture(language, work)
+    if not args.keep:
         shutil.rmtree(work)
 
 

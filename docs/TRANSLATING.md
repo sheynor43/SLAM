@@ -135,7 +135,7 @@ If it prints characters, choose another word where that is natural, or name the 
 
 ## Known limits
 
-- **Guide pictures** are available in English and Russian. Other languages see the English versions.
+- **Guide pictures** are embedded for English, Russian and Simplified Chinese. Other languages see the English versions. After building the release binary, run `python scripts/guide-pictures.py --language zh-CN` to refresh just the Chinese set. This uses a temporary profile with sample beatmaps. It needs FFmpeg and ImageMagick, plus a 1920×1080 display and Mesa EGL on Linux or desktop OpenGL on Windows. Check the ten scenes and five close-ups in `assets/guide/zh-CN/`, then rebuild to embed them. For a new language, add its tag to the script and register the pictures in `crates/slam-app/src/guide_pictures.rs`.
 - **Privacy policy and user agreement** are separate Markdown files in `docs/legal/<tag>/`. The game and installer include English, Russian and Simplified Chinese offline. Other languages fall back to English. For a new translation, keep the source version and date, section order, paragraph breaks and list items. Register both files in `crates/slam-app/src/legal.rs`. Check that every section fits in both windows and that the GitHub button leads to a published copy.
 
 ## Sending your work

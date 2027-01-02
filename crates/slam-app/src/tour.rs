@@ -339,7 +339,7 @@ pub const GUIDE: &[(u64, Step)] = &[
     (12_500, Step::Move(34.0, 166.0)),
     (12_600, PRESS),
     (12_650, LIFT),
-    (13_800, Step::Move(267.0, 677.0)),
+    (13_800, Step::Move(267.0, 782.0)),
     (13_900, PRESS),
     (13_950, LIFT),
     (15_300, Step::Capture("sounds")),
@@ -357,7 +357,7 @@ pub const GUIDE: &[(u64, Step)] = &[
     (19_600, Step::Move(152.0, 752.0)),
     (19_700, PRESS),
     (19_750, LIFT),
-    (20_200, Step::Text("Speed")),
+    (20_200, Step::Text("DT")),
     (20_700, Step::Keys(&[KEY_ENTER])),
     (21_200, Step::Move(1500.0, 900.0)),
     (21_800, Step::Capture("presets")),
@@ -662,7 +662,7 @@ mod tests {
 
     #[test]
     fn the_script_runs_in_time_order_and_ends() {
-        for script in [SCRIPT, LAYOUTS, EDITOR, BUILDER, FRAMES] {
+        for script in [SCRIPT, LAYOUTS, EDITOR, BUILDER, FRAMES, GUIDE] {
             assert!(script.windows(2).all(|w| w[0].0 < w[1].0));
             assert_eq!(script.last().map(|s| s.1), Some(Step::Exit));
         }

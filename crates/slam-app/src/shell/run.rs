@@ -107,15 +107,32 @@ pub fn run(settings: Settings, open: Vec<PathBuf>) -> Result<(), Failure> {
     // Read once, before SDL starts; a change at runtime waits for a restart (ADR-0097).
     slam_input::set_video_driver(settings.window.video_driver);
     let (state, position) = (settings.window.state(), settings.window.windowed_position);
+    // The guide generator uses a fixed-size window without taking over the desktop.
+    #[cfg(windows)]
+    let guide = std::env::var_os("SLAM_TOUR").is_some()
+        && std::env::var("SLAM_TOUR_SCRIPT").as_deref() == Ok("guide");
     let window = |kind| {
         match kind {
+            #[cfg(windows)]
+            WindowKind::OpenGl if guide => {
+                let [width, height] = state.windowed_size.map(i32::from);
+                InputWindow::new_hidden_opengl("SLAM guide", width, height)
+            }
             WindowKind::OpenGl => InputWindow::new_opengl_behind_intro("SLAM", state, position),
             WindowKind::Native => InputWindow::new_native_in("SLAM", state, position),
         }
         .map_err(|e| e.to_string())
     };
+    let renderer = settings.window.renderer.to_backend();
+    // Do not fall back to a visible Direct3D window on a machine without OpenGL.
+    #[cfg(windows)]
+    let renderer = if guide {
+        render::Renderer::OpenGl
+    } else {
+        renderer
+    };
     render::run(
-        settings.window.renderer.to_backend(),
+        renderer,
         slam_input::PriorityRequest::High,
         window,
         App(settings, open),

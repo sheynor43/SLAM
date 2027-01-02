@@ -426,6 +426,19 @@ impl InputWindow {
         Self::create(title, width, height, SDL_WINDOW_OPENGL, false)
     }
 
+    /// A capture surface on the Windows desktop driver, without displaying a window
+    /// or requiring SDL's offscreen EGL driver.
+    #[cfg(windows)]
+    pub fn new_hidden_opengl(title: &str, width: i32, height: i32) -> Result<Self, WindowError> {
+        Self::create(
+            title,
+            width,
+            height,
+            SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN,
+            false,
+        )
+    }
+
     /// A window for the OpenGL 3.3 core renderer that is never shown: SDL's offscreen
     /// driver on Mesa's software EGL device (llvmpipe), so it needs neither a display nor a
     /// GPU and draws the same pixels on every machine with the same Mesa. For screenshot
