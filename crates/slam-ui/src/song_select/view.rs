@@ -141,6 +141,7 @@ pub struct SongSelectLabels {
 /// The names of the selected difficulty's details (ADR-0067).
 #[derive(Clone, Debug, Default)]
 pub struct DetailLabels {
+    pub guest: String,
     /// The words before a mapper's name: "mapped by" (on the set cards and the panel).
     pub mapped_by: String,
     /// The tabs of the scores card (ADR-0210).

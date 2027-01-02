@@ -1081,6 +1081,7 @@ pub const MAX_PLAYER_BYTES: usize = 32;
 /// character boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScorePlayer {
+    guest: bool,
     bytes: [u8; MAX_PLAYER_BYTES],
     len: u8,
 }
@@ -1100,9 +1101,22 @@ impl ScorePlayer {
         let mut bytes = [0; MAX_PLAYER_BYTES];
         bytes[..end].copy_from_slice(&name.as_bytes()[..end]);
         ScorePlayer {
+            guest: false,
             bytes,
             len: end as u8,
         }
+    }
+
+    /// Only the local score reader knows which names are offline placeholders.
+    pub fn local_guest(name: &str) -> ScorePlayer {
+        ScorePlayer {
+            guest: true,
+            ..Self::new(name)
+        }
+    }
+
+    pub fn display<'a>(&'a self, guest: &'a str) -> &'a str {
+        if self.guest { guest } else { self.as_str() }
     }
 
     pub fn as_str(&self) -> &str {

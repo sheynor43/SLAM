@@ -963,6 +963,44 @@ impl OtdSection {
         self.names = self.row_names(profile.as_ref());
     }
 
+    /// Keep identifiers intact in the draft. Unknown plugins retain their own names.
+    fn filter_words(&self, name: &str) -> String {
+        let Some(localizer) = &self.localizer else {
+            return split_words(name);
+        };
+        let key = match name {
+            "RadialFollowSmoothingScreenSpace" => {
+                "settings-otd-radial-follow-smoothing-screen-space"
+            }
+            "RadialFollowSmoothingTabletSpace" => {
+                "settings-otd-radial-follow-smoothing-tablet-space"
+            }
+            "NoiseReduction" => "settings-otd-noise-reduction",
+            "Smoothing" => "settings-otd-smoothing",
+            "Antichatter" => "settings-otd-antichatter",
+            "OuterRadius" => "settings-otd-outer-radius",
+            "InnerRadius" => "settings-otd-inner-radius",
+            "SmoothingCoefficient" => "settings-otd-smoothing-coefficient",
+            "SoftKneeScale" => "settings-otd-soft-knee-scale",
+            "SmoothingLeakCoefficient" => "settings-otd-smoothing-leak-coefficient",
+            "Samples" => "settings-otd-samples",
+            "DistanceThreshold" => "settings-otd-distance-threshold",
+            "Latency" => "settings-otd-latency",
+            "Frequency" => "settings-otd-frequency",
+            "AntichatterStrength" => "settings-otd-antichatter-strength",
+            "AntichatterMultiplier" => "settings-otd-antichatter-multiplier",
+            "AntichatterOffsetX" => "settings-otd-antichatter-offset-x",
+            "AntichatterOffsetY" => "settings-otd-antichatter-offset-y",
+            "PredictionEnabled" => "settings-otd-prediction-enabled",
+            "PredictionStrength" => "settings-otd-prediction-strength",
+            "PredictionSharpness" => "settings-otd-prediction-sharpness",
+            "PredictionOffsetX" => "settings-otd-prediction-offset-x",
+            "PredictionOffsetY" => "settings-otd-prediction-offset-y",
+            _ => return split_words(name),
+        };
+        localizer.format(key, None).into_owned()
+    }
+
     /// A filter setting's value as its summary shows it.
     fn value_text(&self, value: &SettingValue) -> String {
         let number = |v: f64| {
@@ -991,9 +1029,9 @@ impl OtdSection {
                 .map(|s| {
                     let value = self.value_text(&s.value);
                     if value.is_empty() {
-                        split_words(&s.property)
+                        self.filter_words(&s.property)
                     } else {
-                        format!("{} {value}", split_words(&s.property))
+                        format!("{} {value}", self.filter_words(&s.property))
                     }
                 })
                 .collect::<Vec<_>>()
@@ -1039,7 +1077,7 @@ impl OtdSection {
             for (f, filter) in p.filters.iter().take(MAX_FILTERS).enumerate() {
                 let mut text = format!(
                     "{}\n{}",
-                    split_words(short_type_name(&filter.path)),
+                    self.filter_words(short_type_name(&filter.path)),
                     self.filter_summary(filter)
                 );
                 if f == 0 {
@@ -1051,7 +1089,7 @@ impl OtdSection {
                 }
                 set(OtdRow::Filter(f as u8), &text);
                 for (s, setting) in filter.settings.iter().take(MAX_PARAMS).enumerate() {
-                    let words = split_words(&setting.property);
+                    let words = self.filter_words(&setting.property);
                     set(OtdRow::ParamNumber(f as u8, s as u8), &words);
                     set(OtdRow::ParamFlag(f as u8, s as u8), &words);
                 }
@@ -1662,7 +1700,7 @@ impl OtdSection {
         let Some(snapshot) = self.draft.as_ref().and_then(|d| d.profile_preset(index)) else {
             return;
         };
-        let name = presets::auto_name(&self.presets);
+        let name = presets::auto_name(&self.presets, self.localizer.as_deref());
         self.presets.push(Preset {
             name,
             profile: snapshot,

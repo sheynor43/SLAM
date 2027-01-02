@@ -866,9 +866,20 @@ fn ticks_and_frames_do_not_allocate() {
     assert_eq!(hud.texts()[0], format!("{:06}", snapshot.hud.score));
 }
 
-/// The HUD's texts in Russian: the longest.
+/// The HUD's long Russian texts and Chinese counter labels exercise the fallback fonts.
 fn labels() -> HudLabels {
     HudLabels {
+        info: slam_play::hud_info::InfoLabels {
+            judgements: ["优", "良", "可", "失误"].map(String::from),
+            score: "得分".into(),
+            accuracy: "准确率".into(),
+            combo: "连击".into(),
+            clicks: ["次", "/秒"].map(String::from),
+            longest_combo: ["最长", "连击"].map(String::from),
+            black_box: "大黑框".into(),
+            default_text: "打圈圈！".into(),
+        },
+        guest: "游客".into(),
         practice: Default::default(),
         skip: "Пропустить".to_owned(),
         skip_hint: "Пробел".to_owned(),
@@ -968,9 +979,10 @@ fn the_hud_shows_the_score_of_the_play() {
 /// A HUD of `layout` for a play of `map`.
 fn hud_view(registry: Arc<FontRegistry>, map: &Beatmap, layout: &[LayoutElement]) -> HudView {
     let windows = slam_osu::hit_windows::HitWindows::new(map.difficulty.overall_difficulty);
+    let labels = labels();
     HudView::new(
         registry,
-        &labels(),
+        &labels,
         HudSetup {
             layout,
             windows: &windows,
@@ -978,12 +990,13 @@ fn hud_view(registry: Arc<FontRegistry>, map: &Beatmap, layout: &[LayoutElement]
             song_progress: slam_play::song_progress::SongProgress::new(map),
             key_overlay: Some(slam_play::key_overlay::KeyAnimation::Stable.into()),
             beatmap: &slam_play::hud_info::BeatmapTexts {
+                info: labels.info.clone(),
                 mods: vec![slam_play::hud_info::HudMod {
                     acronym: "DT".into(),
                     colour: slam_render::Color::WHITE,
                     extended: "1.30x".into(),
                 }],
-                player: "Guest".into(),
+                player: labels.guest.clone(),
                 scores: (0..15)
                     .map(|i| slam_play::hud_info::BoardScore {
                         player: format!("Player {i}"),

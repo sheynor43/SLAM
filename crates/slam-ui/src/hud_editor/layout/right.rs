@@ -456,7 +456,9 @@ fn control(
         }
         Control::Text(default) => {
             let r = rect(left, y, inner, 36.0 * s);
-            let shown = stored.unwrap_or(default);
+            let shown = stored
+                .or(default)
+                .unwrap_or_else(|| b.l.t("hud-default-text"));
             b.field(r, FieldId::Setting(at), snapshot, shown, "", 12.0 * s);
             y += r.height;
         }

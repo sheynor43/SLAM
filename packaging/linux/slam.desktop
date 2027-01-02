@@ -2,6 +2,8 @@
 Type=Application
 Name=SLAM
 Comment=Rhythm game client for osu!standard beatmaps
+Comment[ru]=Клиент ритм-игры для карт osu!standard
+Comment[zh_CN]=支持 osu!standard 谱面的节奏游戏客户端
 Exec=slam %F
 Icon=slam
 Categories=Game;

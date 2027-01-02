@@ -133,9 +133,9 @@ fn the_input_section_opens_the_tablet_page_and_the_old_section_is_gone() {
 }
 
 #[test]
-fn labels_cover_every_row_in_both_languages() {
+fn labels_cover_every_row_in_all_languages() {
     let localizer = Localizer::builtin().unwrap();
-    for language in ["en", "ru"] {
+    for language in slam_ui::i18n::BUILTIN_LANGUAGES.iter().map(|l| l.langid) {
         localizer.set_language(language).unwrap();
         let rows = Rows::new(&AppSettings::default());
         let labels = rows.labels(&localizer);
@@ -724,9 +724,32 @@ fn auto_names_skip_taken_ones() {
         name: n.into(),
         profile: serde_json::Value::Null,
     };
-    assert_eq!(presets::auto_name(&[]), "Preset 1");
-    assert_eq!(presets::auto_name(&[mk("Preset 1"), mk("x")]), "Preset 2");
-    assert_eq!(presets::auto_name(&[mk("Preset 2")]), "Preset 1");
+    assert_eq!(presets::auto_name(&[], None), "Preset 1");
+    assert_eq!(
+        presets::auto_name(&[mk("Preset 1"), mk("x")], None),
+        "Preset 2"
+    );
+    assert_eq!(presets::auto_name(&[mk("Preset 2")], None), "Preset 1");
+}
+
+#[test]
+fn tablet_names_follow_the_language_but_saved_names_and_settings_do_not() {
+    let (mut otd, _) = ready();
+    let loc = Arc::new(Localizer::builtin().unwrap());
+    loc.set_language("zh-CN").unwrap();
+    otd.set_text_sources(Arc::clone(&loc), None);
+    let profile = otd.profile().unwrap().1;
+    assert!(otd.names[OtdRow::Filter(2).index()].starts_with("降噪\n"));
+    assert_eq!(&*otd.names[OtdRow::ParamNumber(2, 0).index()], "采样数");
+    assert_eq!(otd.filter_words("ExternalPlugin"), "External Plugin");
+    otd.press(OtdRow::ChipAdd);
+    otd.press(OtdRow::ChipAdd);
+    assert_eq!(otd.presets[1].name, "预设 2");
+    loc.set_language("ru").unwrap();
+    otd.set_text_sources(loc, None);
+    assert!(otd.names[OtdRow::Filter(2).index()].starts_with("Подавление шума\n"));
+    assert_eq!(&*otd.names[OtdRow::Chip(0).index()], "预设 1");
+    assert_eq!(otd.profile().unwrap().1.filters, profile.filters);
 }
 
 #[test]

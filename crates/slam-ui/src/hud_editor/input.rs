@@ -33,6 +33,9 @@ impl EditorScreen {
     }
 
     fn sync(&mut self, layout: &EditorLayout) {
+        if self.default_text != layout.default_text {
+            self.default_text.clone_from(&layout.default_text);
+        }
         let settled = layout.canvas_settled();
         let canvas = super::Canvas {
             width: settled.width,
@@ -139,7 +142,7 @@ impl EditorScreen {
                 .and_then(|e| {
                     let setting = settings_of(e).get(usize::from(at))?;
                     let default = match setting.control {
-                        Control::Text(text) => text,
+                        Control::Text(text) => text.unwrap_or(&self.default_text),
                         Control::Colour(default) => default.unwrap_or("#FFFFFF"),
                         _ => "",
                     };
@@ -221,7 +224,7 @@ impl EditorScreen {
                 serde_json::Number::from_f64(default).map(Value::from)
             }
             Control::Flag(on) => Some(on.into()),
-            Control::Text(text) => Some(text.into()),
+            Control::Text(text) => Some(text.unwrap_or(&self.default_text).into()),
             Control::Image => None,
             Control::Colour(default) => default.map(Value::from),
         };

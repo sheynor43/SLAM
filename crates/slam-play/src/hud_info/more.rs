@@ -56,11 +56,11 @@ pub(super) enum What {
 }
 
 impl What {
-    fn label(self) -> &'static str {
+    fn label(self, labels: &super::InfoLabels) -> &str {
         match self {
-            What::Score => "SCORE",
-            What::Accuracy => "ACCURACY",
-            What::Combo => "COMBO",
+            What::Score => &labels.score,
+            What::Accuracy => &labels.accuracy,
+            What::Combo => &labels.combo,
             What::Pp => "PP",
             What::UnstableRate => "UR",
         }
@@ -326,7 +326,11 @@ impl More {
         Some(
             match (&e.component, what, style, short_name(&e.component)) {
                 (_, Some(what), "argon", _) => {
-                    runs.push(torus(LABEL_LINE, LABEL_COLOUR, what.label().into()));
+                    runs.push(torus(
+                        LABEL_LINE,
+                        LABEL_COLOUR,
+                        what.label(&texts.info).into(),
+                    ));
                     runs.push(argon_digits(1.0, wire));
                     runs.push(argon_digits(1.0, Color::WHITE));
                     if what == What::Accuracy {
@@ -372,7 +376,7 @@ impl More {
                         _ => [true; 4],
                     };
                     shown[0] &= flag(e, "show_max_judgement", true);
-                    for (result, name) in SHOWN_RESULTS {
+                    for (result, name) in SHOWN_RESULTS.into_iter().zip(&texts.info.judgements) {
                         let own = colour_for(result);
                         let text = if label { Color::WHITE } else { own };
                         runs.push(torus(LABEL_LINE, own, name.into()));
@@ -407,7 +411,7 @@ impl More {
                         REGULAR,
                         40.0,
                         Color::WHITE,
-                        "Big Black Box",
+                        &texts.info.black_box,
                     ));
                     More::BlackBox {
                         // `box_alpha` before 2026.1215.0, renamed as layouts are read.

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use super::catalogue::{CATALOGUE, Group};
+use super::catalogue::{CATALOGUE, Group, Sample};
 use crate::i18n::{FluentArgs, Localizer};
 
 /// Where an element's name goes in a text.
@@ -24,6 +24,7 @@ pub(crate) const KEYS: &[&str] = &[
     "hud-editor-action-failed",
     "hud-editor-name-taken",
     "hud-editor-components",
+    "hud-default-text",
     "hud-editor-layers",
     "hud-editor-search",
     "hud-editor-layers-top",
@@ -233,10 +234,15 @@ impl EditorLabels {
     /// Resolves every key of the screen. Allocates: not for the hot path.
     pub fn from_localizer(loc: &Localizer) -> EditorLabels {
         let components = CATALOGUE.iter().flat_map(|c| [c.name_key, c.detail_key]);
+        let samples = CATALOGUE.iter().filter_map(|c| match c.sample {
+            Sample::Label(key) => Some(key),
+            _ => None,
+        });
         let texts = KEYS
             .iter()
             .copied()
             .chain(components)
+            .chain(samples)
             .chain(Group::EVERY.map(Group::key))
             .map(|key| {
                 // The plate's name is filled in as the screen is laid out.

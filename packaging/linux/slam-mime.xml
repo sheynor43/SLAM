@@ -2,26 +2,36 @@
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="application/x-osu-skin-archive">
     <comment>osu! skin archive</comment>
+    <comment xml:lang="ru">Архив скина osu!</comment>
+    <comment xml:lang="zh-CN">osu! 皮肤压缩包</comment>
     <sub-class-of type="application/zip"/>
     <glob pattern="*.osk" weight="60"/>
   </mime-type>
   <mime-type type="application/x-osu-beatmap-archive">
     <comment>osu! beatmap archive</comment>
+    <comment xml:lang="ru">Архив карт osu!</comment>
+    <comment xml:lang="zh-CN">osu! 谱面压缩包</comment>
     <sub-class-of type="application/zip"/>
     <glob pattern="*.osz" weight="60"/>
     <glob pattern="*.olz" weight="60"/>
   </mime-type>
   <mime-type type="application/x-osu-replay">
     <comment>osu! replay</comment>
+    <comment xml:lang="ru">Повтор osu!</comment>
+    <comment xml:lang="zh-CN">osu! 回放</comment>
     <glob pattern="*.osr" weight="60"/>
   </mime-type>
   <mime-type type="application/x-slam-hud-layout">
     <comment>SLAM HUD layout</comment>
+    <comment xml:lang="ru">Раскладка HUD в SLAM</comment>
+    <comment xml:lang="zh-CN">SLAM HUD 布局</comment>
     <sub-class-of type="application/zip"/>
     <glob pattern="*.slamhud" weight="60"/>
   </mime-type>
   <mime-type type="application/x-slam-results-layout">
     <comment>SLAM results layout</comment>
+    <comment xml:lang="ru">Раскладка результатов SLAM</comment>
+    <comment xml:lang="zh-CN">SLAM 结算界面布局</comment>
     <sub-class-of type="application/zip"/>
     <glob pattern="*.slamresults" weight="60"/>
   </mime-type>

@@ -10,6 +10,7 @@ use super::*;
 
 fn labels() -> DetailLabels {
     DetailLabels {
+        guest: "Guest".into(),
         mapped_by: "mapped by".into(),
         tab_local: "Local".into(),
         tab_replays: "Replays".into(),

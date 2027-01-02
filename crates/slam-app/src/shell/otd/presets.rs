@@ -91,9 +91,18 @@ pub fn write_in_background(path: PathBuf, presets: Vec<Preset>) {
 }
 
 /// The first "Preset N" not taken by a name in `presets`.
-pub fn auto_name(presets: &[Preset]) -> String {
-    (1..)
-        .map(|n| format!("Preset {n}"))
+pub fn auto_name(presets: &[Preset], localizer: Option<&slam_ui::i18n::Localizer>) -> String {
+    (1..=presets.len() + 1)
+        .map(|n| {
+            let Some(localizer) = localizer else {
+                return format!("Preset {n}");
+            };
+            let mut args = slam_ui::i18n::FluentArgs::new();
+            args.set("number", n.to_string());
+            localizer
+                .format("settings-otd-preset-name", Some(&args))
+                .replace(['\u{2068}', '\u{2069}'], "")
+        })
         .find(|name| presets.iter().all(|p| &p.name != name))
         .unwrap_or_default()
 }

@@ -182,6 +182,10 @@ fn rows_carry_what_the_results_of_a_score_show() {
     assert_eq!(row.maximums[StatKind::Great.index()], 302);
     assert_eq!(row.maximum_combo, 400);
     assert_eq!(row.player.as_str(), "Guest");
+    assert_eq!(row.player.display("游客"), "游客");
+    assert_eq!(row.player.display("Гость"), "Гость");
+    // A player named Guest outside the local record reader keeps their name.
+    assert_eq!(ScorePlayer::new("Guest").display("游客"), "Guest");
 }
 
 #[test]

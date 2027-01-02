@@ -283,7 +283,11 @@ pub fn rows_of(records: &[Record]) -> LocalScores {
             hits: StatKind::ALL.map(|k| count_in(&r.statistics, hit_result(k))),
             maximums: StatKind::ALL.map(|k| count_in(&r.maximum_statistics, hit_result(k))),
             maximum_combo: r.maximum_statistics.get(COMBO_KEY).copied().unwrap_or(0),
-            player: ScorePlayer::new(&r.player),
+            player: if r.player == crate::replays::PLAYER_NAME {
+                ScorePlayer::local_guest(&r.player)
+            } else {
+                ScorePlayer::new(&r.player)
+            },
         });
     }
     scores

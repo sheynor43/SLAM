@@ -375,6 +375,17 @@ impl ShellState {
         }
     }
 
+    /// Refresh cached names immediately, without reopening the panel or touching the draft.
+    pub(super) fn refresh_tablet_language(&mut self) {
+        if self.panel.is_none() {
+            return;
+        }
+        self.otd_text_sources();
+        if let Some(panel) = &mut self.panel {
+            self.otd.refresh(&mut panel.screen);
+        }
+    }
+
     /// Gives the tablet page the language and the fonts its texts are built and measured
     /// with, and the tablet name for the input section's button.
     fn otd_text_sources(&mut self) {

@@ -84,6 +84,7 @@ fn current_year() -> i64 {
 pub fn detail_labels(localizer: &Localizer) -> DetailLabels {
     let text = |key: &str| localizer.format(key, None).into_owned();
     DetailLabels {
+        guest: text("player-guest"),
         mapped_by: text("song-select-details-mapped-by"),
         tab_local: text("song-select-tab-local"),
         tab_replays: text("song-select-tab-replays"),

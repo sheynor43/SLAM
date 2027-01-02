@@ -53,7 +53,7 @@ fn value<'a>(entries: &'a [RegEntry], key: &str, name: Option<&str>) -> Option<&
 #[test]
 fn the_windows_entries_quote_a_path_with_spaces() {
     let exe = Path::new(r"C:\Games\My SLAM\slam.exe");
-    let entries = windows_entries(exe);
+    let entries = windows_entries_for(exe, "en");
     assert_eq!(
         value(&entries, "SLAM.osk\\shell\\open\\command", None),
         Some(r#""C:\Games\My SLAM\slam.exe" "%1""#)
@@ -68,6 +68,25 @@ fn the_windows_entries_quote_a_path_with_spaces() {
         value(&entries, ".osk\\OpenWithProgids", Some("SLAM.osk")),
         Some("")
     );
+}
+
+#[test]
+fn localised_file_types_preserve_prog_ids_extensions_and_commands() {
+    let exe = Path::new("slam.exe");
+    let en = windows_entries_for(exe, "en");
+    for language in ["ru", "zh-CN"] {
+        let entries = windows_entries_for(exe, language);
+        assert_eq!(entries.len(), en.len());
+        for (original, translated) in en.iter().zip(&entries) {
+            if KINDS.iter().any(|kind| kind.prog_id() == original.key) {
+                assert_eq!(translated.key, original.key);
+                assert_ne!(translated.data, original.data);
+                assert!(mime_xml().contains(&translated.data));
+            } else {
+                assert_eq!(original, translated);
+            }
+        }
+    }
 }
 
 #[test]

@@ -1578,7 +1578,10 @@ fn sample_extra(localizer: &Localizer) -> slam_ui::results::ResultsExtra {
         beatmap_by: text("results-beatmap-by", &[("mapper", "Jounzan")]),
         played_by: text(
             "results-played-by",
-            &[("player", "Guest"), ("date", "2026-11-20 21:55:12")],
+            &[
+                ("player", &text("player-guest", &[])),
+                ("date", "2026-11-20 21:55:12"),
+            ],
         ),
         health,
         details: vec![

@@ -57,13 +57,17 @@ pub fn run() -> Result<(), String> {
         .video_driver;
     let localizer = Localizer::builtin().map_err(|e| e.to_string())?;
     let setup = Setup::new(&env, folder);
+    localizer
+        .set_language(setup.language)
+        .map_err(|e| e.to_string())?;
+    let title = localizer.format("setup-title", None).into_owned();
     let work = Work::spawn(env).map_err(|e| e.to_string())?;
     // As in the game, if the player has it set.
     slam_input::set_video_driver(video_driver);
     let window = |kind| {
         match kind {
-            WindowKind::OpenGl => InputWindow::new_opengl("SLAM Setup", WIDTH, HEIGHT),
-            WindowKind::Native => InputWindow::new("SLAM Setup", WIDTH, HEIGHT),
+            WindowKind::OpenGl => InputWindow::new_opengl(&title, WIDTH, HEIGHT),
+            WindowKind::Native => InputWindow::new(&title, WIDTH, HEIGHT),
         }
         .map_err(|e| e.to_string())
     };
@@ -123,10 +127,11 @@ impl WithBackend for App {
         let drawn = Arc::new(AtomicBool::new(false));
         let (pick_tx, picks) = channel();
         let host = Host {
+            language: self.setup.language,
+            settings: window.window_settings(),
             setup: self.setup,
             work: self.work,
             localizer: self.localizer,
-            language: "",
             registry,
             theme,
             window: Welcome::default(),
@@ -235,6 +240,7 @@ struct Shown {
 }
 
 struct Host {
+    settings: slam_input::WindowSettings,
     setup: Setup,
     work: Work,
     localizer: Localizer,
@@ -324,6 +330,9 @@ impl Host {
             self.language = language;
             if let Err(e) = self.localizer.set_language(language) {
                 tracing::warn!("install: {e}");
+            } else {
+                self.settings
+                    .set_title(&self.localizer.format("setup-title", None));
             }
         }
         let page = self.setup.page(&self.localizer);

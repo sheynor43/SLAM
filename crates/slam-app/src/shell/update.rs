@@ -257,6 +257,8 @@ impl Shell {
         {
             // The open screen's device list in the new language too.
             self.state.relist_devices();
+            self.state.refresh_tablet_language();
+            self.state.refresh_hud_language();
             self.state.measure_pin_menu();
         }
         // Update the input layout while the view thread prepares the matching draw layout.

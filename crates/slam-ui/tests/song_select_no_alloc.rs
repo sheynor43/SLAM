@@ -246,6 +246,7 @@ fn labels() -> SongSelectLabels {
         }),
         // The longest labels: Russian.
         details: slam_ui::song_select::DetailLabels {
+            guest: "Гость".into(),
             mapped_by: "маппер".into(),
             tab_local: "Локальные".into(),
             tab_replays: "Реплеи".into(),

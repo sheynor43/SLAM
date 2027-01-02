@@ -1716,7 +1716,7 @@ fn write_score(
     for &b in row.rank.iter().take_while(|&&b| b != 0) {
         lines.rank.text.push(char::from(b));
     }
-    lines.name.text.push_str(row.player.as_str());
+    lines.name.text.push_str(row.player.display(&labels.guest));
     push_grouped(&mut lines.score.text, row.total_score);
     if let Some(pp) = extra.pp {
         super::push_pp(&mut lines.pp.text, pp, &labels.pp_suffix);

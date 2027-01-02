@@ -1,5 +1,6 @@
 //! Window modes, the wished window state and the window's scale (ADR-0070).
 
+use std::ffi::CString;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -154,6 +155,9 @@ struct Shared {
     minimise_on_focus_loss: AtomicBool,
     /// Height of the window's top border in points, as the window last read it.
     title_bar: AtomicI32,
+    /// Only the installer changes its title. Keep the event loop lock-free otherwise.
+    title_pending: AtomicBool,
+    title: Mutex<Option<CString>>,
     /// Whether SDL is up, as [`crate::QuitHandle`]; `None` for a handle of no window.
     alive: Option<Arc<Mutex<bool>>>,
     /// The registered SDL event type that wakes the window; 0 when SDL had none left.
@@ -178,6 +182,8 @@ impl WindowSettings {
                 position: AtomicU64::new(pack_position(DEFAULT_POSITION)),
                 minimise_on_focus_loss: AtomicBool::new(true),
                 title_bar: AtomicI32::new(0),
+                title_pending: AtomicBool::new(false),
+                title: Mutex::new(None),
                 alive,
                 wake_event,
             }),
@@ -296,6 +302,33 @@ impl WindowSettings {
                 Some(state.pack())
             });
         next
+    }
+
+    /// Asks the SDL thread to set a new title. Ignores strings with an interior NUL.
+    pub fn set_title(&self, text: &str) {
+        let Ok(title) = CString::new(text) else {
+            return;
+        };
+        *self
+            .shared
+            .title
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(title);
+        self.shared.title_pending.store(true, Ordering::Release);
+        self.wake();
+    }
+
+    pub(crate) fn take_title(&self) -> Option<CString> {
+        if !self.shared.title_pending.load(Ordering::Acquire) {
+            return None;
+        }
+        let mut title = self
+            .shared
+            .title
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.shared.title_pending.store(false, Ordering::Release);
+        title.take()
     }
 
     fn wake(&self) {
@@ -760,6 +793,20 @@ mod tests {
             assert!(!minimise_hint(mode, false));
             assert_eq!(minimise_hint(mode, true), mode == WindowMode::Fullscreen);
         }
+    }
+
+    #[test]
+    fn the_window_receives_only_the_latest_valid_title() {
+        let window = WindowSettings::default();
+        let host = window.clone();
+        host.set_title("SLAM Setup");
+        host.set_title("SLAM 安装程序");
+        host.set_title("bad\0title");
+        assert_eq!(
+            window.take_title().unwrap().to_str().unwrap(),
+            "SLAM 安装程序"
+        );
+        assert!(window.take_title().is_none());
     }
 
     #[test]

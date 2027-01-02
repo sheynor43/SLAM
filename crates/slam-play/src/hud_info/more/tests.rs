@@ -38,6 +38,7 @@ impl Bench {
             context: LayoutContext::new(),
             registry: FontRegistry::with_builtin(),
             texts: BeatmapTexts {
+                info: crate::hud_info::tests::info_labels(),
                 mods: vec![hud_mod("HD", ""), hud_mod("DT", "1.30x")],
                 player: "Guest".into(),
                 ..BeatmapTexts::default()
