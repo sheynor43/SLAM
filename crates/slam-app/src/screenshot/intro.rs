@@ -6,12 +6,12 @@ use std::time::{Duration, Instant};
 
 use slam_engine::gl::SdlGlSurface;
 use slam_input::{InputWindow, PriorityRequest};
-use slam_render::atlas::{Atlas, AtlasRegion};
+use slam_render::atlas::AtlasRegion;
 use slam_render::gl::{GlDebug, GlDevice};
 use slam_render::shape::{SHAPE_LAYOUT, ShapeBatch};
 use slam_render::sprite::{DEFAULT_SLOTS, Projection, SpriteBatch, SpriteRenderer};
 use slam_render::textures::Textures;
-use slam_render::{Color, Device, Extent, TextureFormat, shaders};
+use slam_render::{Color, Device, Extent, shaders};
 use slam_text::{FontRegistry, GlyphAtlasConfig, GlyphCache, glyph_atlas};
 use slam_ui::i18n::Localizer;
 use slam_ui::intro::{IntroFrame, IntroKind, IntroSnapshot, IntroView};
@@ -94,6 +94,7 @@ pub(super) const DRAW_STACK: usize = 32 << 20;
 pub(crate) struct Gpu {
     pub(crate) textures: Textures<<Gl as Device>::Texture>,
     pub(crate) white: AtlasRegion,
+    pub(crate) flags: slam_ui::welcome::Flags,
     /// The logo's images (ADR-0186).
     pub(crate) logo: Option<slam_ui::menu::LogoArt>,
     pub(crate) shapes: SpriteRenderer<Gl>,
@@ -104,10 +105,8 @@ pub(crate) struct Gpu {
 impl Gpu {
     pub(crate) fn new(device: &mut Gl) -> Result<Gpu, String> {
         let mut textures = Textures::with_capacity(8);
-        let mut atlas = Atlas::new(Extent::new(64, 64), TextureFormat::Rgba8);
-        let white = atlas
-            .add(device, &mut textures, Extent::new(8, 8), &[255; 8 * 8 * 4])
-            .map_err(|e| e.to_string())?;
+        let (white, flags) =
+            crate::ui_atlas::upload(device, &mut textures).map_err(|e| e.to_string())?;
         let logo = crate::logo_art::upload(device, &mut textures).map(|(_, art)| art);
         let renderer = |device: &mut Gl, shader| {
             SpriteRenderer::with_shader(device, DEFAULT_SLOTS, shader).map_err(|e| e.to_string())
@@ -115,6 +114,7 @@ impl Gpu {
         Ok(Gpu {
             textures,
             white,
+            flags,
             logo,
             shapes: SpriteRenderer::with_layout(
                 device,

@@ -99,6 +99,8 @@ pub struct Targets {
     pub hud_layouts: Option<PathBuf>,
     /// The results layouts folder (ADR-0305).
     pub results_layouts: Option<PathBuf>,
+    /// Default name for unnamed layouts in the language active at drop time.
+    pub unnamed_layout: Option<String>,
 }
 
 /// The outcome of one dropped file.
@@ -128,6 +130,7 @@ pub fn import(path: &Path, targets: &Targets) -> Result<Kind, ImportError> {
 pub fn import_named(path: &Path, targets: &Targets) -> Result<(Kind, Option<String>), ImportError> {
     let kind = classify(path).ok_or(ImportError::Unsupported)?;
     let mut folder = None;
+    let unnamed_layout = targets.unnamed_layout.as_deref().unwrap_or("Layout");
     match kind {
         Kind::Beatmap => {
             let songs = targets.songs.as_deref().ok_or(ImportError::NoFolder)?;
@@ -158,7 +161,7 @@ pub fn import_named(path: &Path, targets: &Targets) -> Result<(Kind, Option<Stri
             let limits = slam_render::image::ImageLimits::default();
             let image_ok = |bytes: &[u8]| slam_render::image::decode_image(bytes, limits).is_ok();
             store
-                .import(path, &image_ok)
+                .import(path, &image_ok, unnamed_layout)
                 .map_err(ImportError::HudLayout)?;
             // A layout file is kept: it is made to be shared, not a download.
             return Ok((kind, None));
@@ -174,7 +177,7 @@ pub fn import_named(path: &Path, targets: &Targets) -> Result<(Kind, Option<Stri
                 slam_render::animation::decode_animation(bytes, Default::default()).is_ok()
             };
             store
-                .import(path, &image_ok)
+                .import(path, &image_ok, unnamed_layout)
                 .map_err(ImportError::HudLayout)?;
             return Ok((kind, None));
         }
@@ -687,6 +690,7 @@ pub(crate) mod tests {
             replays: Some(root.join("replays")),
             hud_layouts: Some(root.join("hud-layouts")),
             results_layouts: Some(root.join("results-layouts")),
+            unnamed_layout: None,
         }
     }
 

@@ -75,8 +75,8 @@ impl ShellState {
         self.show_dynamic_notice(variant, text.to_owned(), now_ns);
     }
 
-    fn skin_failed(&mut self, reason: &str, now_ns: u64) {
-        self.skin_toast(crate::import::TOAST_SKIN_FAILED, reason, now_ns);
+    fn skin_failed(&mut self, reason: crate::failure::Failure, now_ns: u64) {
+        self.show_failure(crate::import::TOAST_SKIN_FAILED, reason, now_ns);
     }
 
     /// A button of the skin action row was pressed (delete: held to the end).
@@ -95,15 +95,15 @@ impl ShellState {
             }
             SkinAction::Export => {
                 let Some(data) = self.data_dir.clone() else {
-                    let reason = self.text("skin-action-no-folder");
-                    return self.skin_failed(&reason, now_ns);
+                    let reason = crate::failure::Failure::new("skin-action-no-folder");
+                    return self.skin_failed(reason, now_ns);
                 };
                 let skin = match &name {
                     Some(name) => match skin_path(songs.as_deref(), Some(name)) {
                         Some(path) => Some(path),
                         None => {
-                            let reason = self.text("skin-action-no-folder");
-                            return self.skin_failed(&reason, now_ns);
+                            let reason = crate::failure::Failure::new("skin-action-no-folder");
+                            return self.skin_failed(reason, now_ns);
                         }
                     },
                     // The default skin is unpacked by the thread.
@@ -139,8 +139,8 @@ impl ShellState {
             .skins_worker()
             .is_some_and(|worker| worker.submit(task));
         if !sent {
-            let reason = self.text("skin-action-failed-thread");
-            self.skin_failed(&reason, now_ns);
+            let reason = crate::failure::Failure::new("skin-action-failed-thread");
+            self.skin_failed(reason, now_ns);
         }
     }
 
@@ -166,8 +166,8 @@ impl ShellState {
                     return;
                 }
                 let Some(root) = skins_root_of(&self.settings) else {
-                    let reason = self.text("skin-action-no-folder");
-                    return self.skin_failed(&reason, now_ns);
+                    let reason = crate::failure::Failure::new("skin-action-no-folder");
+                    return self.skin_failed(reason, now_ns);
                 };
                 let profiles = self.data_dir.as_ref().map(|d| d.join("skin-profiles"));
                 let task = Task::Rename {
@@ -251,7 +251,7 @@ impl ShellState {
                     };
                     self.skin_toast(crate::import::TOAST_SKIN_TRASHED, &text, now_ns);
                 }
-                Err(reason) => self.skin_failed(&reason, now_ns),
+                Err(reason) => self.skin_failed(reason, now_ns),
             }
         }
     }

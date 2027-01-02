@@ -618,13 +618,36 @@ fn flags_segments_sprites_and_the_play_bar() {
 }
 
 #[test]
-fn every_component_has_a_name_in_both_languages() {
-    for language in ["en", "ru"] {
+fn the_localised_text_default_does_not_become_a_user_property() {
+    let mut bed = Bed::at(
+        Source::Own,
+        three(),
+        [1280.0, 720.0],
+        Theme::default(),
+        "zh-CN",
+    );
+    bed.screen.state.doc.select(2, false);
+    bed.screen.focus(FieldId::Setting(0));
+    assert_eq!(bed.screen.state.field.as_ref().unwrap().text, "打圈圈！");
+    bed.screen.commit_field();
+    assert!(!bed.elements()[2].properties.contains_key("text"));
+    bed.screen.focus(FieldId::Setting(0));
+    bed.screen.state.field.as_mut().unwrap().text = "Circles!".into();
+    bed.screen.commit_field();
+    assert_eq!(bed.elements()[2].properties["text"], "Circles!");
+}
+
+#[test]
+fn every_component_has_a_name_in_all_languages() {
+    for language in crate::i18n::BUILTIN_LANGUAGES.iter().map(|l| l.langid) {
         let labels = labels(language);
         for key in labels::KEYS {
             assert_ne!(labels.t(key), *key, "{language} {key}");
         }
         for c in &CATALOGUE {
+            if let catalogue::Sample::Label(key) = c.sample {
+                assert_ne!(labels.t(key), key);
+            }
             assert_ne!(labels.t(c.name_key), c.name_key);
             assert_ne!(labels.t(c.detail_key), c.detail_key);
             assert_eq!(component_name_key(&c.element()), c.name_key);
@@ -692,7 +715,7 @@ fn texts_stay_in_their_places_at_every_size_scale_and_language() {
         [2560.0, 1080.0],
     ] {
         for scale in [0.75, 1.0, 1.4] {
-            for language in ["en", "ru"] {
+            for language in crate::i18n::BUILTIN_LANGUAGES.iter().map(|l| l.langid) {
                 let mut theme = Theme::default();
                 theme.set_ui_scale(scale);
                 let elements = vec![

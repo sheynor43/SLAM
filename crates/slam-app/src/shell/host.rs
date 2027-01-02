@@ -715,6 +715,7 @@ impl PlayHost {
             // The results come from the session before it retires.
             let results = game.session.results().map(|r| {
                 let date = crate::local_time::now_text();
+                let guest = self.localizer.format("player-guest", None);
                 results::results_data(
                     game.id,
                     std::mem::take(&mut game.title),
@@ -723,7 +724,7 @@ impl PlayHost {
                     &self.localizer,
                     results::extra(
                         &game.info,
-                        crate::replays::PLAYER_NAME,
+                        &guest,
                         &date,
                         game.session.health_curve(),
                         game.session.hit_offsets(),
@@ -731,7 +732,7 @@ impl PlayHost {
                     ),
                     results::header(
                         &game.info,
-                        crate::replays::PLAYER_NAME,
+                        &guest,
                         &if game.session.practised() {
                             self.localizer
                                 .format("results-b-practice", None)

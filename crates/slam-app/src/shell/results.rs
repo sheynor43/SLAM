@@ -155,6 +155,8 @@ pub fn score_data(
 ) -> ResultsData {
     let mods = ResultsMods::new(row.mods.iter());
     let known = row.maximum_combo > 0;
+    let guest = localizer.format("player-guest", None);
+    let player = row.player.display(&guest);
     let beatmap_by = if info.creator.is_empty() {
         String::new()
     } else {
@@ -167,10 +169,7 @@ pub fn score_data(
     let played_by = format_text(
         localizer,
         "results-played-by",
-        &[
-            ("player", row.player.as_str().to_owned()),
-            ("date", date.to_owned()),
-        ],
+        &[("player", player.to_owned()), ("date", date.to_owned())],
     );
     let mut details = Vec::new();
     if let Some(stars) = info.stars {
@@ -180,7 +179,7 @@ pub fn score_data(
             &[("stars", format!("{stars:.2}"))],
         ));
     }
-    let header = header(info, row.player.as_str(), date, &mods);
+    let header = header(info, player, date, &mods);
     // The mods are in the details' table.
     ResultsData {
         id,
@@ -352,6 +351,22 @@ mod tests {
     use slam_osu::judgement::Statistics;
 
     use super::*;
+
+    #[test]
+    fn saved_local_scores_show_the_guest_in_the_current_language() {
+        let loc = localizer();
+        let row = ScoreRow {
+            player: slam_ui::song_select::ScorePlayer::local_guest(crate::replays::PLAYER_NAME),
+            ..ScoreRow::default()
+        };
+        for (tag, name) in [("zh-CN", "游客"), ("ru", "Гость"), ("en", "Guest")] {
+            loc.set_language(tag).unwrap();
+            let data = score_data(1, String::new(), &row, &PlayInfo::default(), "2026", &loc);
+            assert_eq!(data.header.player, name);
+            assert!(data.extra.played_by.contains(name));
+            assert_eq!(row.player.as_str(), "Guest");
+        }
+    }
 
     #[test]
     fn mods_are_shown_in_lazers_order() {

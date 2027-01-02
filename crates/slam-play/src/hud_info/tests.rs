@@ -28,6 +28,19 @@ const FRAME: InfoFrame = InfoFrame {
     playing: true,
 };
 
+pub(super) fn info_labels() -> InfoLabels {
+    InfoLabels {
+        judgements: ["GREAT", "OK", "MEH", "MISS"].map(String::from),
+        score: "SCORE".into(),
+        accuracy: "ACCURACY".into(),
+        combo: "COMBO".into(),
+        clicks: ["clicks", "/sec"].map(String::from),
+        longest_combo: ["longest", "combo"].map(String::from),
+        black_box: "Big Black Box".into(),
+        default_text: "Circles!".into(),
+    }
+}
+
 struct Bench {
     context: LayoutContext,
     registry: FontRegistry,
@@ -36,7 +49,10 @@ struct Bench {
 
 impl Bench {
     fn new() -> Bench {
-        let mut texts = BeatmapTexts::default();
+        let mut texts = BeatmapTexts {
+            info: info_labels(),
+            ..BeatmapTexts::default()
+        };
         texts.labels[5] = "Title".into();
         texts.values[5] = "Song".into();
         texts.values[6] = "Band".into();
@@ -109,6 +125,25 @@ fn a_text_has_lazers_line_height_and_letters() {
     let run = &info.runs[0];
     let baseline = run.position()[1] + run.layout.lines()[0].baseline;
     assert!((baseline - 0.84 * 40.0 * 1.5).abs() < 1e-3, "{baseline}");
+}
+
+#[test]
+fn both_judgement_styles_warm_the_localised_glyphs_in_order() {
+    let mut bench = Bench::new();
+    bench.texts.info.judgements = ["优", "良", "可", "失误"].map(String::from);
+    for (class, stride, start) in [
+        ("JudgementCounterDisplay", 2, 1),
+        ("ArgonJudgementCounterDisplay", 3, 0),
+    ] {
+        let info = bench.info(&element(class, json!({})));
+        for (i, expected) in bench.texts.info.judgements.iter().enumerate() {
+            let run = &info.runs[start + i * stride];
+            assert_eq!(run.fixed_text.as_ref(), Some(expected));
+            let glyphs = run.warm.glyphs();
+            assert_eq!(glyphs.len(), expected.chars().count());
+            assert!(glyphs.iter().all(|g| g.glyph_id != 0), "{class} {expected}");
+        }
+    }
 }
 
 #[test]

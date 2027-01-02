@@ -94,7 +94,7 @@ fn work(setup: &mut Setup, env: &Env) {
             Job::Measure => Answer::Measured(super::super::data::size(&env.dirs(), &env.usual)),
             Job::Run(action) => {
                 let done = perform(env, &action, &AtomicBool::new(false), &|_, _| {});
-                Answer::Done(Some(done.map_err(|e| e.to_string())))
+                Answer::Done(Some(done.map_err(Into::into)))
             }
         };
         setup.answered(answer);
@@ -138,6 +138,26 @@ fn an_install_ends_with_the_game_its_answers_and_its_place_known() {
     assert_eq!(installed(&env.usual.config)[0].exe(), exe);
     assert_eq!(setup.event(WelcomeEvent::Back), Some(Request::Close));
     assert_eq!(setup.event(WelcomeEvent::Next), Some(Request::Start(exe)));
+}
+
+#[test]
+fn simplified_chinese_is_selectable_and_remembered() {
+    let (_temp, env) = env("zh-cn");
+    let mut setup = start(&env);
+    let localizer = Localizer::builtin().unwrap();
+    let page = setup.page(&localizer);
+    let Block::Options(options) = &page.blocks[1] else {
+        panic!("language choices")
+    };
+    let chinese = options
+        .iter()
+        .find(|item| item.title == "简体中文")
+        .unwrap();
+    setup.event(WelcomeEvent::Control(chinese.id));
+    assert_eq!(setup.language, "zh-CN");
+    let file = env.usual.config.join(crate::settings::FILE_NAME);
+    crate::settings::saver::write_setup_answers(&file, setup.language, legal::VERSION).unwrap();
+    assert_eq!(Setup::new(&env, setup.usual_folder).language, "zh-CN");
 }
 
 #[test]
@@ -232,7 +252,7 @@ fn a_cancelled_work_goes_back_where_it_was_asked_for() {
     assert_eq!(setup.screen, Screen::Folder);
 }
 
-/// Every screen in both languages: worded, inside the window, with the button it needs.
+/// Every screen in all built-in languages: worded, inside the window, with the button it needs.
 #[test]
 fn every_screen_has_its_words_and_fits() {
     let (_temp, env) = env("screens");
@@ -269,18 +289,48 @@ fn every_screen_has_its_words_and_fits() {
         Refusal::Same,
         Refusal::Data,
     ];
-    for language in ["en", "ru"] {
+    for source in slam_ui::i18n::BUILTIN_LANGUAGES {
+        let language = source.langid;
         let mut setup = start(&env);
         setup.language = language;
         setup.cards = 2;
         setup.has_desktop = true;
         look(&setup);
         setup.screen = Screen::Documents;
-        for document in 0..legal::Document::ALL.len() {
-            setup.document = document;
-            for section in 0..8 {
-                setup.section = section;
-                look(&setup);
+        for (tab, document) in legal::Document::ALL.into_iter().enumerate() {
+            setup.document = tab;
+            let source = legal::sections(document.text(language));
+            for (index, expected) in source.iter().enumerate() {
+                setup.section = index;
+                let page = look(&setup);
+                let Block::Document {
+                    sections,
+                    section,
+                    text,
+                    open,
+                    ..
+                } = &page.blocks[0]
+                else {
+                    panic!("document")
+                };
+                assert_eq!(*section, index);
+                assert_eq!(sections[index], expected.heading);
+                assert_eq!(text.len(), expected.text.len());
+                assert!(open.1.is_empty());
+                for [width, height] in [[920.0, 580.0], [644.0, 406.0]] {
+                    let content =
+                        WelcomeContent::new(&page, Arc::clone(&registry), &theme, width, height);
+                    // Keep the document above the footer and the 42-unit buttons.
+                    let end = content.place_of(Hit::Next).unwrap()[1];
+                    assert!(
+                        content.text_bottom() < end - 21.0 * height / 580.0,
+                        "{language} {document:?} {index} at {width}x{height}"
+                    );
+                }
+                for ((item, line), paragraph) in text.iter().zip(&expected.text) {
+                    assert_eq!(*item, paragraph.item);
+                    assert_eq!(*line, paragraph.text.replace("**", ""));
+                }
             }
         }
         setup.screen = Screen::Folder;
@@ -351,7 +401,13 @@ fn every_screen_has_its_words_and_fits() {
                 setup.screen = Screen::Done(trouble);
                 look(&setup);
             }
-            setup.screen = Screen::Failed("Permission denied (os error 13)".into());
+            setup.screen = Screen::Failed(
+                crate::failure::Failure::new("setup-error-conflict")
+                    .with_argument("name", "测试.exe"),
+            );
+            let page = look(&setup);
+            assert!(format!("{page:?}").contains("测试.exe"));
+            setup.screen = Screen::Failed(std::io::Error::from_raw_os_error(13).into());
             look(&setup);
         }
     }
@@ -452,13 +508,4 @@ fn a_game_that_cannot_be_removed_keeps_its_shortcuts() {
         }
     }
     mode(0o755);
-}
-
-#[test]
-fn windows_language_ids_are_russian_whatever_the_country() {
-    // ru-RU, ru-MD, en-US, uk-UA.
-    assert!(is_russian_language_id(0x0419));
-    assert!(is_russian_language_id(0x0819));
-    assert!(!is_russian_language_id(0x0409));
-    assert!(!is_russian_language_id(0x0422));
 }

@@ -129,11 +129,24 @@ impl ShellState {
     }
 
     pub(super) fn show_notice(&mut self, variant: u8, now_ns: u64) {
-        self.show_notice_with(variant, None, None, false, now_ns);
+        self.show_notice_with(variant, None, None, false, now_ns, None);
     }
 
     pub(super) fn show_dynamic_notice(&mut self, variant: u8, detail: String, now_ns: u64) {
-        self.show_notice_with(variant, Some(detail), None, false, now_ns);
+        self.show_notice_with(variant, Some(detail), None, false, now_ns, None);
+    }
+
+    pub(super) fn show_failure(
+        &mut self,
+        variant: u8,
+        failure: crate::failure::Failure,
+        now_ns: u64,
+    ) {
+        let detail = self
+            .localizer
+            .as_ref()
+            .map_or_else(|| failure.to_string(), |l| failure.render(l));
+        self.show_notice_with(variant, Some(detail), None, false, now_ns, Some(failure));
     }
 
     pub(super) fn show_file_notice(
@@ -144,7 +157,7 @@ impl ShellState {
         button: bool,
         now_ns: u64,
     ) {
-        self.show_notice_with(variant, detail, Some(path), button, now_ns);
+        self.show_notice_with(variant, detail, Some(path), button, now_ns, None);
     }
 
     fn show_notice_with(
@@ -154,6 +167,7 @@ impl ShellState {
         path: Option<PathBuf>,
         button: bool,
         now_ns: u64,
+        failure: Option<crate::failure::Failure>,
     ) {
         if let Some(detail) = &detail {
             self.toast_text = slam_ui::toast::ToastText {
@@ -183,11 +197,15 @@ impl ShellState {
             self.toast.set_icon(slam_text::Icon::Monitor);
         }
         self.notifications.toast_language = None;
+        self.notifications.toast_id = self.notifications.history.push_with_failure(
+            variant,
+            detail,
+            path,
+            now_seconds(),
+            false,
+            failure,
+        );
         self.refresh_toast_geometry();
-        self.notifications.toast_id =
-            self.notifications
-                .history
-                .push(variant, detail, path, now_seconds(), false);
         self.notifications.badge.note_arrival();
         match variant {
             updates::TOAST_AVAILABLE | updates::TOAST_READY => {
@@ -218,6 +236,16 @@ impl ShellState {
         let generation = localizer.generation();
         if self.notifications.toast_language == Some(generation) {
             return;
+        }
+        if self.notifications.toast_language.is_some()
+            && let Some(reason) = self
+                .notifications
+                .history
+                .get(self.notifications.toast_id)
+                .and_then(|record| record.failure.as_ref())
+        {
+            self.toast_text.key = self.toast_text.key.wrapping_add(1);
+            self.toast_text.text = Arc::from(reason.render(localizer));
         }
         self.notifications.toast_language = Some(generation);
         let title = localizer.format(title, None);
@@ -449,8 +477,10 @@ impl ShellState {
                 stamp.get(..10).unwrap_or_default().to_owned()
             };
             let body = record
-                .detail
-                .clone()
+                .failure
+                .as_ref()
+                .map(|e| e.render(localizer))
+                .or_else(|| record.detail.clone())
                 .or_else(|| {
                     record
                         .path
@@ -663,6 +693,29 @@ impl ShellState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_visible_failure_follows_the_language_without_changing_its_path() {
+        let mut state = ShellState::new(Theme::default(), 1280.0, 720.0, 1.0)
+            .with_fonts(Arc::new(slam_text::FontRegistry::with_builtin()));
+        let loc = Arc::new(Localizer::builtin().unwrap());
+        state.set_localizer(Arc::clone(&loc));
+        state.show_failure(
+            import::TOAST_DATA_FAILED,
+            crate::failure::Failure::new("data-move-gone").with_argument("folder", "D:/游戏"),
+            1,
+        );
+        let before = state.toast_text.key;
+        assert!(state.toast_text.text.contains("D:/游戏"));
+        loc.set_language("zh-CN").unwrap();
+        state.refresh_toast_geometry();
+        assert_ne!(before, state.toast_text.key);
+        assert_eq!(&*state.toast_text.text, "新文件夹已不存在：D:/游戏");
+        state.show_dynamic_notice(import::TOAST_SKIN, "User skin".into(), 2);
+        loc.set_language("en").unwrap();
+        state.refresh_toast_geometry();
+        assert_eq!(&*state.toast_text.text, "User skin");
+    }
 
     #[test]
     fn each_toast_reaches_history_and_bell_and_the_centre_takes_its_input() {

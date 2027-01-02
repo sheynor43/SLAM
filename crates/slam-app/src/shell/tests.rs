@@ -3581,6 +3581,24 @@ fn a_saved_replay_shows_a_toast_that_takes_its_click() {
     );
 }
 
+#[test]
+fn the_skin_export_notice_explains_the_exports_folder_in_chinese() {
+    let mut s = state();
+    let loc = Arc::new(slam_ui::i18n::Localizer::builtin().unwrap());
+    loc.set_language("zh-CN").unwrap();
+    s.set_localizer(loc);
+    s.skin_exported(PathBuf::from("exports/我的皮肤.osk"), 1);
+    let notice = s
+        .notifications
+        .history
+        .get(s.notifications.toast_id)
+        .unwrap();
+    assert_eq!(
+        notice.detail.as_deref(),
+        Some("已将 我的皮肤.osk 保存到 exports 文件夹")
+    );
+}
+
 /// The export toast has a "Show in folder" button: a click on it hides the toast and does not
 /// reach the screen under it.
 #[test]

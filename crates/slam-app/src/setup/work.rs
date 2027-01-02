@@ -188,11 +188,6 @@ mod shortcuts {
     }
 }
 
-/// A folder that will not do after all, as an error.
-fn refused(refusal: Refusal) -> io::Error {
-    io::Error::other(format!("the folder will not do: {refusal:?}"))
-}
-
 /// Does `action`. An error means the game is as it was before; a trouble, that it is in place
 /// and something beside it is not. `cancel` stops it until the first thing has changed.
 pub fn perform(
@@ -220,7 +215,7 @@ pub fn perform(
             language,
         } => {
             // Again: the folder may have changed since it was looked at.
-            env.check(folder, None, 0).map_err(refused)?;
+            env.check(folder, None, 0).map_err(Refusal::error)?;
             files::install(&env.payload, folder, *links, cancel, &copied)?;
             tell(Step::Links, 1.0);
             minor(note(config, Some(folder), None), Trouble::Links);
@@ -272,7 +267,8 @@ pub fn perform(
                     .collect(),
             };
             let links = from.record.links;
-            env.check(to, Some(&from.folder), 0).map_err(refused)?;
+            env.check(to, Some(&from.folder), 0)
+                .map_err(Refusal::error)?;
             files::can_remove(&from.folder)?;
             files::install(&payload, to, links, cancel, &copied)?;
             tell(Step::Links, 1.0);
@@ -331,7 +327,7 @@ pub enum Answer {
     Busy(bool),
     At(Step, f32),
     /// `None`: the player cancelled.
-    Done(Option<Result<Option<Trouble>, String>>),
+    Done(Option<Result<Option<Trouble>, crate::failure::Failure>>),
 }
 
 /// The window's end of the thread. Dropped, it cancels the work and waits until the disk is
@@ -430,7 +426,7 @@ fn answer(env: &Env, job: Job, cancel: &AtomicBool, tell: &Sender<Answer>) -> An
                 Err(e) if files::is_cancel(&e) => Answer::Done(None),
                 Err(e) => {
                     tracing::error!("install: {e}");
-                    Answer::Done(Some(Err(e.to_string())))
+                    Answer::Done(Some(Err(e.into())))
                 }
                 Ok(trouble) => Answer::Done(Some(Ok(trouble))),
             }

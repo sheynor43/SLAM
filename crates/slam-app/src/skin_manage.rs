@@ -60,7 +60,11 @@ pub fn rename_folder(root: &Path, old: &str, new: &str) -> io::Result<()> {
     if target.exists() && !old.eq_ignore_ascii_case(new) {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
-            format!("a skin named {new} already exists"),
+            crate::failure::Failure::known(
+                "settings-skin-rename-taken",
+                format!("a skin named {new} already exists"),
+            )
+            .with_argument("name", new),
         ));
     }
     std::fs::rename(root.join(old), target)
@@ -201,10 +205,12 @@ fn system_trash(path: &Path) -> Result<(), String> {
 /// Moves the skin folder `skin` into `trash` under its own name (`name (2)`… when taken),
 /// creating `trash`. Returns where it went.
 pub fn move_to_trash(skin: &Path, trash: &Path) -> io::Result<PathBuf> {
-    let name = skin
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the skin has no name"))?;
+    let name = skin.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            crate::failure::Failure::known("skin-error-name", "the skin has no name"),
+        )
+    })?;
     std::fs::create_dir_all(trash)?;
     let target = (1u32..)
         .map(|i| {
@@ -289,7 +295,7 @@ pub enum Done {
 }
 
 /// The outcome of one task: what it did, or the error's text.
-pub type Report = Result<Done, String>;
+pub type Report = Result<Done, crate::failure::Failure>;
 
 /// Does `task`; the work of the thread, a function of its own for tests.
 pub fn run(task: Task) -> Report {
@@ -300,7 +306,7 @@ pub fn run(task: Task) -> Report {
             new,
             profiles,
         } => {
-            rename_folder(&root, &old, &new).map_err(|e| e.to_string())?;
+            rename_folder(&root, &old, &new)?;
             if let Some(dir) = profiles {
                 rename_in_profiles(&dir, &old, &new);
             }
@@ -313,15 +319,15 @@ pub fn run(task: Task) -> Report {
         } => {
             let folder = match skin {
                 Some(folder) => folder,
-                None => crate::default_skin::dir()?,
+                None => crate::default_skin::dir_for_ui()?,
             };
             export_osk(&folder, &exports, &name)
                 .map(|file| Done::Exported { file })
-                .map_err(|e| e.to_string())
+                .map_err(Into::into)
         }
         Task::Trash { skin, trash, name } => trash_skin(&skin, &trash, system_trash)
             .map(|to| Done::Trashed { name, to })
-            .map_err(|e| e.to_string()),
+            .map_err(Into::into),
     }
 }
 
@@ -422,7 +428,11 @@ mod tests {
         let root = temp_dir("rename");
         skin_in(&root, "Old");
         skin_in(&root, "Other");
-        assert!(rename_folder(&root, "Old", "Other").is_err());
+        let failure =
+            crate::failure::Failure::from(rename_folder(&root, "Old", "Other").unwrap_err());
+        let loc = slam_ui::i18n::Localizer::builtin().unwrap();
+        loc.set_language("zh-CN").unwrap();
+        assert_eq!(failure.render(&loc), "名为“Other”的皮肤已存在");
         assert!(root.join("Old/skin.ini").exists());
         rename_folder(&root, "Old", "New").unwrap();
         assert!(!root.join("Old").exists());

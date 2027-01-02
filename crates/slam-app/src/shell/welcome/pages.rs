@@ -2,7 +2,7 @@
 
 use slam_osu::replay::Actions;
 use slam_text::Icon;
-use slam_ui::i18n::{BUILTIN_LANGUAGES, FluentArgs, Localizer};
+use slam_ui::i18n::{FluentArgs, Localizer};
 use slam_ui::theme::{Animations, ColourScheme};
 use slam_ui::welcome::{
     Action, Badge, Block, Choice, Fact, Feature, Frame, Id, Mark, Page, STEPS, Scene, Setting,
@@ -100,7 +100,12 @@ impl ShellState {
         ];
         let blocks = match step {
             0 => self.language_blocks(&words),
-            DOCUMENTS_STEP => self.document_blocks(&words),
+            DOCUMENTS_STEP => vec![legal::block(
+                localizer,
+                self.welcome.document,
+                self.welcome.section,
+                Some(DOCUMENT),
+            )],
             IMPORT_STEP => self.import_blocks(&words),
             SCREEN_STEP => self.screen_blocks(&words, localizer),
             OWN_STEP => self.own_blocks(&words, localizer),
@@ -192,22 +197,7 @@ impl ShellState {
     fn language_blocks(&self, words: &Words) -> Vec<Block> {
         let chosen = self.live_settings().general.language.as_deref();
         let chosen = chosen.unwrap_or(slam_ui::i18n::FALLBACK_LANGUAGE);
-        let languages = BUILTIN_LANGUAGES
-            .iter()
-            .enumerate()
-            .map(|(i, language)| {
-                let tag = language.langid;
-                Choice {
-                    id: LANGUAGE + i as Id,
-                    mark: Mark::Text(tag.to_uppercase()),
-                    title: words.of(&format!("welcome-language-{tag}")),
-                    note: words.of(&format!("welcome-language-{tag}-note")),
-                    badge: Badge::None,
-                    selected: tag == chosen,
-                    enabled: true,
-                }
-            })
-            .collect();
+        let languages = crate::i18n::language_choices(words.0, chosen, LANGUAGE);
         let sets = self.song_select.list().sets.len();
         let known = !self.songs_folder.is_empty();
         let place = if known {
@@ -270,29 +260,6 @@ impl ShellState {
     /// Whether the documents of now were accepted.
     fn legal_accepted(&self) -> bool {
         self.live_settings().general.legal_accepted >= legal::VERSION
-    }
-
-    fn document_blocks(&self, words: &Words) -> Vec<Block> {
-        let language = self.live_settings().general.language.as_deref();
-        let language = language.unwrap_or(slam_ui::i18n::FALLBACK_LANGUAGE);
-        let document = legal::Document::ALL[self.welcome.document];
-        let sections = legal::sections(document.text(language));
-        let section = self.welcome.section.min(sections.len().saturating_sub(1));
-        let text = sections.get(section).map_or(Vec::new(), |section| {
-            let text = section.text.iter();
-            text.map(|p| (p.item, p.text.replace("**", ""))).collect()
-        });
-        vec![Block::Document {
-            tabs: vec![
-                words.of("welcome-document-privacy"),
-                words.of("welcome-document-agreement"),
-            ],
-            tab: self.welcome.document,
-            sections: sections.iter().map(|s| s.heading.to_owned()).collect(),
-            section,
-            text,
-            open: (DOCUMENT, words.of("welcome-document-open")),
-        }]
     }
 
     /// The list `id` as a stepper: its option as picked, or as the settings have it. `None`

@@ -84,6 +84,7 @@ fn current_year() -> i64 {
 pub fn detail_labels(localizer: &Localizer) -> DetailLabels {
     let text = |key: &str| localizer.format(key, None).into_owned();
     DetailLabels {
+        guest: text("player-guest"),
         mapped_by: text("song-select-details-mapped-by"),
         tab_local: text("song-select-tab-local"),
         tab_replays: text("song-select-tab-replays"),
@@ -358,11 +359,7 @@ pub fn interface_views(
             },
         ),
         skin_osd: slam_ui::skin_osd::SkinOsdView::new(Arc::clone(registry), theme),
-        key_hints: slam_ui::key_hints::KeyHintsView::new(
-            Arc::clone(registry),
-            theme,
-            &slam_ui::key_hints::HintLabel::ALL.map(|label| text(label.key())),
-        ),
+        key_hints: slam_ui::key_hints::KeyHintsView::new(Arc::clone(registry), theme, localizer),
         loader: slam_ui::player_loader::PlayerLoaderView::new(
             Arc::clone(registry),
             theme,

@@ -73,6 +73,7 @@ impl Group {
 pub(crate) enum Sample {
     /// A text sample; not localised (numbers and symbols).
     Text(&'static str),
+    Label(&'static str),
     Bar,
     Pie,
     Meter,
@@ -186,7 +187,7 @@ pub const CATALOGUE: [Component; 69] = [
         Counters,
         "clicks",
         "text",
-        Sample::Text("8 /s")
+        Sample::Label("hud-editor-sample-clicks")
     ),
     component!(
         Is::Class("osu.Game.Screens.Play.HUD.JudgementCounter.JudgementCounterDisplay"),
@@ -404,7 +405,7 @@ pub const CATALOGUE: [Component; 69] = [
         Player,
         "player-name",
         "text",
-        Sample::Text("Guest")
+        Sample::Label("player-guest")
     ),
     component!(
         Is::Class("osu.Game.Screens.Play.HUD.PlayerAvatar"),
@@ -502,7 +503,7 @@ pub const CATALOGUE: [Component; 69] = [
         Results,
         "results-local",
         "results-local",
-        Sample::Text("#2 of 5")
+        Sample::Label("hud-editor-sample-place")
     ),
     component!(
         Is::Kind("results_footer"),
@@ -579,7 +580,7 @@ pub const CATALOGUE: [Component; 69] = [
         Stable,
         "stable-perfect",
         "stable-perfect",
-        Sample::Text("PERFECT")
+        Sample::Label("results-b-argon-perfect")
     ),
     component!(
         Is::Class("osu.Game.Screens.RankingV2.Legacy.LegacyRankingRetryButton"),
@@ -818,7 +819,7 @@ pub(crate) enum Control {
         default: f64,
     },
     Flag(bool),
-    Text(&'static str),
+    Text(Option<&'static str>),
     /// The colour it has without the property; `None`: the element's own ones.
     Colour(Option<&'static str>),
     /// An image of the skin or a file of the player's.
@@ -1005,7 +1006,7 @@ const LOOKS: [Setting; 5] = with([DIGITS], COLOURS);
 const NUMBER: [Setting; 6] = with([FONT], LOOKS);
 
 const TEXT: [Setting; 5] = [
-    setting("text", "hud-editor-setting-text", Control::Text("Circles!")),
+    setting("text", "hud-editor-setting-text", Control::Text(None)),
     FONT,
     TYPEFACE,
     WEIGHT,
@@ -1020,7 +1021,7 @@ const ATTRIBUTE: [Setting; 6] = [
     setting(
         "template",
         "hud-editor-setting-template",
-        Control::Text("{Label}: {Value}"),
+        Control::Text(Some("{Label}: {Value}")),
     ),
     FONT,
     TYPEFACE,

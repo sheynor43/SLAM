@@ -1113,18 +1113,20 @@ impl State {
                     state.set_localizer(Arc::new(localizer));
                 }
                 if let Some(shown) = state.preview_welcome(preview, NOW_NS) {
-                    slam_ui::welcome::WelcomeView::new(self.views.theme).push(
-                        &mut self.shapes,
-                        &mut self.text,
-                        &mut self.glyphs,
-                        &shown.frame,
-                        &shown.content,
-                        shown.leaving.as_deref(),
-                        None,
-                        gpu.logo.as_ref(),
-                        &|_, _| None,
-                        white,
-                    );
+                    slam_ui::welcome::WelcomeView::new(self.views.theme)
+                        .with_flags(gpu.flags)
+                        .push(
+                            &mut self.shapes,
+                            &mut self.text,
+                            &mut self.glyphs,
+                            &shown.frame,
+                            &shown.content,
+                            shown.leaving.as_deref(),
+                            None,
+                            gpu.logo.as_ref(),
+                            &|_, _| None,
+                            white,
+                        );
                 }
             }
             Scene::Installer(index) => {
@@ -1139,18 +1141,20 @@ impl State {
                 ));
                 let mut window = slam_ui::welcome::Welcome::default();
                 window.open(Arc::clone(&content), 0, &theme);
-                slam_ui::welcome::WelcomeView::new(theme).push(
-                    &mut self.shapes,
-                    &mut self.text,
-                    &mut self.glyphs,
-                    &window.frame(NOW_NS, &theme),
-                    &content,
-                    None,
-                    None,
-                    gpu.logo.as_ref(),
-                    &|_, _| None,
-                    white,
-                );
+                slam_ui::welcome::WelcomeView::new(theme)
+                    .with_flags(gpu.flags)
+                    .push(
+                        &mut self.shapes,
+                        &mut self.text,
+                        &mut self.glyphs,
+                        &window.frame(NOW_NS, &theme),
+                        &content,
+                        None,
+                        None,
+                        gpu.logo.as_ref(),
+                        &|_, _| None,
+                        white,
+                    );
             }
             Scene::Notifications {
                 empty,
@@ -1574,7 +1578,10 @@ fn sample_extra(localizer: &Localizer) -> slam_ui::results::ResultsExtra {
         beatmap_by: text("results-beatmap-by", &[("mapper", "Jounzan")]),
         played_by: text(
             "results-played-by",
-            &[("player", "Guest"), ("date", "2026-11-20 21:55:12")],
+            &[
+                ("player", &text("player-guest", &[])),
+                ("date", "2026-11-20 21:55:12"),
+            ],
         ),
         health,
         details: vec![

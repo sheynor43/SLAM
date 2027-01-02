@@ -101,17 +101,7 @@ impl Pen {
             self.put(Piece::Radio { rect, control });
             left += 38.0;
         }
-        if item.mark != Mark::None {
-            self.plate([left, centre - 21.0, 42.0, 42.0], 11.0, Ink::Bg(2), None);
-            let at = [left + 21.0, centre];
-            match &item.mark {
-                Mark::Icon(icon) => self.icon(*icon, at, 20.0, Ink::Text),
-                Mark::Text(text) => {
-                    self.label(text, (16.0, CAPS), at, Align::Middle, Ink::Text);
-                }
-                Mark::None => {}
-            }
-        }
+        self.choice_mark(item, [left, centre]);
         self.badge(&item.badge, [x + w - 18.0, centre]);
         let (left, room) = self.choice_room(item, w);
         self.two_lines(&item.title, &item.note, [x + left, centre], room);

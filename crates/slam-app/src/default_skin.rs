@@ -5,6 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use crate::failure::Failure;
 use crate::settings::Dirs;
 
 mod embedded {
@@ -13,13 +14,22 @@ mod embedded {
 
 /// The folder with the unpacked default skin; unpacks it on the first call in the process.
 pub fn dir() -> Result<PathBuf, String> {
-    static DIR: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+    dir_for_ui().map_err(|e| e.to_string())
+}
+
+/// Keep the path and OS diagnostic separate from the translated description.
+pub(crate) fn dir_for_ui() -> Result<PathBuf, Failure> {
+    static DIR: OnceLock<Result<PathBuf, Failure>> = OnceLock::new();
     DIR.get_or_init(|| {
         let root = cache_root();
-        unpack(&root, embedded::FILES, embedded::HASH)
-            .map_err(|e| format!("default skin {}: {e}", root.display()))
+        unpack(&root, embedded::FILES, embedded::HASH).map_err(|e| unpack_failure(&root, e))
     })
     .clone()
+}
+
+fn unpack_failure(root: &Path, error: io::Error) -> Failure {
+    let detail = format!("{}: {error}", root.display());
+    Failure::known("skin-error-default", format!("default skin {detail}")).with_detail(detail)
 }
 
 /// Where the skin versions live: `<data>/cache/default-skin`, or the OS temporary folder when

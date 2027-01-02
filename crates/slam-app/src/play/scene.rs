@@ -374,6 +374,23 @@ pub fn hud_labels(localizer: &Localizer) -> HudLabels {
             .collect()
     };
     HudLabels {
+        guest: text("player-guest"),
+        info: slam_play::hud_info::InfoLabels {
+            judgements: [
+                "results-great-label",
+                "results-ok-label",
+                "results-meh-label",
+                "results-miss-label",
+            ]
+            .map(|key| text(key).to_uppercase()),
+            score: text("results-score-title").to_uppercase(),
+            accuracy: text("results-accuracy-title").to_uppercase(),
+            combo: text("song-select-score-combo").to_uppercase(),
+            clicks: ["hud-clicks", "hud-per-second"].map(text),
+            longest_combo: ["hud-longest", "hud-combo"].map(text),
+            black_box: text("hud-editor-component-black-box"),
+            default_text: text("hud-default-text"),
+        },
         practice: slam_play::practice_view::PracticeLabels {
             title: text("play-practice-title"),
             note: text("play-practice-note"),
@@ -527,7 +544,11 @@ fn hud_layers(
 
 /// The saved scores of the beatmap `hash` for the table of them. Read even if the layout has
 /// none: the editor's maker may be given one later.
-fn board_scores(settings: &PlaySettings, hash: &str) -> Vec<slam_play::hud_info::BoardScore> {
+fn board_scores(
+    settings: &PlaySettings,
+    hash: &str,
+    guest: &str,
+) -> Vec<slam_play::hud_info::BoardScore> {
     let Some(dir) = &settings.scores else {
         return Vec::new();
     };
@@ -536,7 +557,11 @@ fn board_scores(settings: &PlaySettings, hash: &str) -> Vec<slam_play::hud_info:
     crate::scores::load_top(dir, hash, count, settings.scores_profile)
         .into_iter()
         .map(|r| slam_play::hud_info::BoardScore {
-            player: r.player,
+            player: if r.player == crate::replays::PLAYER_NAME {
+                guest.to_owned()
+            } else {
+                r.player
+            },
             score: r.total_score,
             accuracy: r.accuracy,
             max_combo: r.max_combo,
@@ -915,11 +940,12 @@ pub fn prepare_with_huds(
         meter_hiding: slam_play::hit_error::SpinnerHiding::new(beatmap),
         song_progress: slam_play::song_progress::SongProgress::new(beatmap),
         beatmap: BeatmapTexts {
+            info: labels.info.clone(),
             labels: labels.attributes.clone(),
             values: loaded.attributes,
             mods: hud_mods(&loaded.mods),
-            player: crate::replays::PLAYER_NAME.to_owned(),
-            scores: board_scores(settings, &loaded.beatmap_hash),
+            player: labels.guest.clone(),
+            scores: board_scores(settings, &loaded.beatmap_hash, &labels.guest),
             watched: loaded.mods.is_autoplay(),
         },
         key_overlay: settings.key_overlay,
@@ -2352,6 +2378,22 @@ mod tests {
     }
 
     #[test]
+    fn the_hud_and_preview_get_the_current_counter_labels() {
+        let loc = Localizer::builtin().unwrap();
+        loc.set_language("zh-CN").unwrap();
+        let labels = hud_labels(&loc);
+        assert_eq!(labels.guest, "游客");
+        assert_eq!(labels.info.judgements, ["优", "良", "可", "失误"]);
+        assert_eq!(labels.info.clicks, ["次", "/秒"]);
+        assert_eq!(labels.info.longest_combo, ["最长", "连击"]);
+        assert_eq!(labels.info.score, "得分");
+        assert_eq!(labels.info.accuracy, "准确率");
+        assert_eq!(labels.info.combo, "连击");
+        loc.set_language("en").unwrap();
+        assert_eq!(hud_labels(&loc).info.score, "SCORE");
+    }
+
+    #[test]
     fn the_table_of_scores_takes_those_of_the_profile() {
         let dir = std::env::temp_dir().join(format!("slam-board-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2364,15 +2406,17 @@ mod tests {
         };
         let lazer = slam_osu::RulesProfile::Lazer.name();
         let stable = slam_osu::RulesProfile::Stable.name();
-        let scores = [record(10, lazer), record(30, stable), record(20, lazer)];
+        let mut scores = [record(10, lazer), record(30, stable), record(20, lazer)];
+        scores[0]["player"] = crate::replays::PLAYER_NAME.into();
         let file = serde_json::json!({"version": crate::scores::VERSION, "scores": scores});
         std::fs::write(dir.join(format!("{hash}.json")), file.to_string()).unwrap();
         let mut settings = PlaySettings::default();
-        assert!(board_scores(&settings, hash).is_empty());
+        assert!(board_scores(&settings, hash, "游客").is_empty());
         settings.scores = Some(dir.clone());
         settings.scores_profile = slam_osu::RulesProfile::Lazer;
-        let found = board_scores(&settings, hash);
+        let found = board_scores(&settings, hash, "游客");
         std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found[1].player, "游客");
         assert_eq!(found.iter().map(|s| s.score).collect::<Vec<_>>(), [20, 10]);
         assert_eq!(
             (

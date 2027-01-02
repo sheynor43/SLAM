@@ -99,7 +99,7 @@ fn a_plain_copy_stays_with_the_skin_and_a_package_takes_the_sprites() {
         .with_sprites_of(root.skin())
         .export(&from, "Shared", &root.0.join("out"))
         .unwrap();
-    let id = store.import(&file, &|_| true).unwrap();
+    let id = store.import(&file, &|_| true, "Layout").unwrap();
     assert!(independent(&store.load(&id).unwrap().gameplay));
     let score = Skin::load(store.sprites_dir(&id).unwrap().join("score")).unwrap();
     let zero = score.texture("slam-hud-0").unwrap();

@@ -92,30 +92,29 @@ pub(super) fn page(index: usize, language: &str) -> Page {
     );
     match index {
         0 => {
-            page.title = t("SLAM Setup", "Установка SLAM").into();
-            page.lead = t(
-                "A few steps and you can play. No administrator rights needed.",
-                "Пара шагов, и можно играть. Права администратора не нужны.",
-            )
+            let localizer = slam_ui::i18n::Localizer::builtin().expect("built-in languages");
+            localizer.set_language(language).expect("preview language");
+            let text = |key: &str| localizer.format(key, None).into_owned();
+            page.title = text("setup-title");
+            page.lead = text("setup-language-lead");
+            page.subtitle = text("setup-subtitle");
+            let mut args = slam_ui::i18n::FluentArgs::new();
+            args.set("version", env!("CARGO_PKG_VERSION"));
+            page.again = localizer
+                .format("setup-version", Some(&args))
+                .replace(['\u{2068}', '\u{2069}'], "");
+            page.next = text("setup-next");
+            page.steps = [
+                "setup-step-language",
+                "setup-step-documents",
+                "setup-step-folder",
+                "setup-step-work",
+            ]
+            .map(text)
             .into();
             page.blocks = vec![
-                caption("Language", "Язык"),
-                Block::Options(vec![
-                    option(
-                        10,
-                        Mark::Text("RU".into()),
-                        "Русский",
-                        t("Installer and game in Russian", "Язык системы"),
-                        ru,
-                    ),
-                    option(
-                        11,
-                        Mark::Text("EN".into()),
-                        "English",
-                        "Installer and game in English",
-                        !ru,
-                    ),
-                ]),
+                Block::Caption(text("setup-language"), Badge::None),
+                Block::Options(crate::i18n::language_choices(&localizer, language, 10)),
             ];
             page.back.clear();
         }

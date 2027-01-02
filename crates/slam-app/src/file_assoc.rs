@@ -20,8 +20,10 @@ pub struct AssocKind {
     pub extensions: &'static [&'static str],
     /// The freedesktop MIME type.
     pub mime: &'static str,
-    /// What the OS shows as the file's type. English: it is an OS-level string.
+    /// What the OS shows as the file's type, in its own language.
     pub description: &'static str,
+    description_ru: &'static str,
+    description_zh_cn: &'static str,
     /// Whether the files are zip archives (the MIME type is a subclass of zip).
     pub archive: bool,
 }
@@ -33,6 +35,8 @@ pub const KINDS: [AssocKind; 5] = [
         extensions: &["osk"],
         mime: "application/x-osu-skin-archive",
         description: "osu! skin archive",
+        description_ru: "Архив скина osu!",
+        description_zh_cn: "osu! 皮肤压缩包",
         archive: true,
     },
     AssocKind {
@@ -40,6 +44,8 @@ pub const KINDS: [AssocKind; 5] = [
         extensions: &["osz", "olz"],
         mime: "application/x-osu-beatmap-archive",
         description: "osu! beatmap archive",
+        description_ru: "Архив карт osu!",
+        description_zh_cn: "osu! 谱面压缩包",
         archive: true,
     },
     AssocKind {
@@ -47,6 +53,8 @@ pub const KINDS: [AssocKind; 5] = [
         extensions: &["osr"],
         mime: "application/x-osu-replay",
         description: "osu! replay",
+        description_ru: "Повтор osu!",
+        description_zh_cn: "osu! 回放",
         archive: false,
     },
     AssocKind {
@@ -54,6 +62,8 @@ pub const KINDS: [AssocKind; 5] = [
         extensions: &["slamhud"],
         mime: "application/x-slam-hud-layout",
         description: "SLAM HUD layout",
+        description_ru: "Раскладка HUD в SLAM",
+        description_zh_cn: "SLAM HUD 布局",
         archive: true,
     },
     AssocKind {
@@ -61,6 +71,8 @@ pub const KINDS: [AssocKind; 5] = [
         extensions: &["slamresults"],
         mime: "application/x-slam-results-layout",
         description: "SLAM results layout",
+        description_ru: "Раскладка результатов SLAM",
+        description_zh_cn: "SLAM 结算界面布局",
         archive: true,
     },
 ];
@@ -98,11 +110,20 @@ fn entry(key: impl Into<String>, name: Option<&str>, data: impl Into<String>) ->
 
 /// Everything the Windows registration of `exe` writes (ADR-0204).
 pub fn windows_entries(exe: &Path) -> Vec<RegEntry> {
+    windows_entries_for(exe, crate::i18n::system_language())
+}
+
+fn windows_entries_for(exe: &Path, language: &str) -> Vec<RegEntry> {
     let exe = exe.to_string_lossy();
     let mut entries = Vec::new();
     for kind in KINDS {
         let prog = kind.prog_id();
-        entries.push(entry(prog.clone(), None, kind.description));
+        let description = match language {
+            "ru" => kind.description_ru,
+            "zh-CN" => kind.description_zh_cn,
+            _ => kind.description,
+        };
+        entries.push(entry(prog.clone(), None, description));
         entries.push(entry(
             format!("{prog}\\DefaultIcon"),
             None,
@@ -207,6 +228,14 @@ pub fn mime_xml() -> String {
     for kind in KINDS {
         xml.push_str(&format!("  <mime-type type=\"{}\">\n", kind.mime));
         xml.push_str(&format!("    <comment>{}</comment>\n", kind.description));
+        for (lang, text) in [
+            ("ru", kind.description_ru),
+            ("zh-CN", kind.description_zh_cn),
+        ] {
+            xml.push_str(&format!(
+                "    <comment xml:lang=\"{lang}\">{text}</comment>\n"
+            ));
+        }
         if kind.archive {
             xml.push_str("    <sub-class-of type=\"application/zip\"/>\n");
         }
@@ -244,6 +273,8 @@ pub fn desktop_entry_with_exec(exec: &str) -> String {
          Type=Application\n\
          Name=SLAM\n\
          Comment=Rhythm game client for osu!standard beatmaps\n\
+         Comment[ru]=Клиент ритм-игры для карт osu!standard\n\
+         Comment[zh_CN]=支持 osu!standard 谱面的节奏游戏客户端\n\
          Exec={exec}\n\
          Icon=slam\n\
          Categories=Game;\n\
@@ -295,7 +326,10 @@ mod unsupported {
     pub fn register(_exe: &Path) -> io::Result<()> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "file associations are not supported on this platform",
+            crate::failure::Failure::known(
+                "error-unsupported",
+                "file associations are not supported on this platform",
+            ),
         ))
     }
 
@@ -330,15 +364,18 @@ pub enum Outcome {
     Healed,
     /// A self-heal found them as they should be (silent).
     Current,
-    /// The reason it failed, as the OS told it.
-    Failed(String),
+    /// The reason and any system details.
+    Failed(crate::failure::Failure),
 }
 
 /// Does `job` for real: on the OS, for the current executable.
 pub fn execute(job: Job) -> Outcome {
-    let failed = |e: io::Error| Outcome::Failed(e.to_string());
+    let failed = |e: io::Error| Outcome::Failed(e.into());
     let Some(exe) = exe_path() else {
-        return Outcome::Failed("the path of the executable is unknown".to_owned());
+        return Outcome::Failed(crate::failure::Failure::known(
+            "file-assoc-error-exe",
+            "the path of the executable is unknown",
+        ));
     };
     match job {
         Job::Register => register(&exe).map_or_else(failed, |()| Outcome::Registered),

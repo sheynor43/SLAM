@@ -9,8 +9,8 @@ use slam_text::{FontRegistry, Icon, NORMAL_WIDTH};
 
 use super::scenes::{ASPECT, Scene};
 use super::{
-    Action, Badge, Block, Camera, Choice, Fact, Feature, Frame, Hit, Id, MAX_BLOCKS, MAX_CONTROLS,
-    Mark, Page, PathState, Setting, Stage, Swatch, Tone, Value,
+    Action, Badge, Block, Camera, Choice, Fact, Feature, Flag, Frame, Hit, Id, MAX_BLOCKS,
+    MAX_CONTROLS, Mark, Page, PathState, Setting, Stage, Swatch, Tone, Value,
 };
 use crate::menu::Rect;
 use crate::menu::view::{Face, Line, Typesetter};
@@ -85,6 +85,10 @@ pub(super) enum Piece {
         rect: Rect,
         radius: f32,
         control: usize,
+    },
+    Flag {
+        rect: Rect,
+        flag: Flag,
     },
     /// A plate in a colour that is not the theme's.
     Paint {

@@ -10,6 +10,16 @@ use slam_input::{InputWindow, PriorityOutcome, PriorityRequest};
 use slam_render::gl::{GlDebug, GlDevice};
 use slam_render::{Device, DeviceError, Extent, Limits};
 
+use crate::failure::Failure;
+
+fn display_failure(detail: String) -> Failure {
+    Failure::known("error-display", &detail).with_detail(detail)
+}
+
+fn device_failure<B: Backend>(error: impl std::fmt::Display) -> Failure {
+    display_failure(format!("{}: {error}", B::NAME))
+}
+
 /// Which backend to use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Renderer {
@@ -66,7 +76,7 @@ pub trait Backend: Send + Sized + 'static {
     /// (D3D11: hardware adapter, debug layer in debug builds), to fall back before the
     /// draw thread starts and to read its limits, and released again for the draw
     /// thread. A failure here is what `--renderer d3d11` reports.
-    fn open(window: &mut InputWindow, priority: PriorityRequest) -> Result<Opened<Self>, String>;
+    fn open(window: &mut InputWindow, priority: PriorityRequest) -> Result<Opened<Self>, Failure>;
 
     /// Makes the device on the draw thread.
     fn create_device(self) -> Result<Self::Device, DeviceError>;
@@ -121,16 +131,16 @@ impl Backend for SdlGlSurface {
     const NAME: &str = "OpenGL 3.3";
     const WINDOW: WindowKind = WindowKind::OpenGl;
 
-    fn open(window: &mut InputWindow, priority: PriorityRequest) -> Result<Opened<Self>, String> {
+    fn open(window: &mut InputWindow, priority: PriorityRequest) -> Result<Opened<Self>, Failure> {
         let context = window
             .create_gl_context_with(priority)
-            .map_err(|e| e.to_string())?;
+            .map_err(device_failure::<Self>)?;
         let priority = context.priority().clone();
         let size_in_pixels = context.size_in_pixels();
         let device = GlDevice::new(SdlGlSurface(context), GlDebug::for_build())
-            .map_err(|e| e.to_string())?;
+            .map_err(device_failure::<Self>)?;
         let limits = device.limits();
-        let mut surface = device.into_surface().map_err(|e| e.to_string())?;
+        let mut surface = device.into_surface().map_err(device_failure::<Self>)?;
         hand_off(&mut surface)?;
         Ok(Opened {
             surface,
@@ -215,7 +225,7 @@ fn dissolve(mut surface: SdlGlSurface, window: &mut InputWindow) -> Result<(), D
 /// Makes the context current on another thread and releases it there, as the draw
 /// thread will (ADR-0105): on Windows `wglMakeCurrent` has failed there although the
 /// window thread made the context current, and that failure can still fall back.
-fn hand_off(surface: &mut SdlGlSurface) -> Result<(), String> {
+fn hand_off(surface: &mut SdlGlSurface) -> Result<(), Failure> {
     let context = &mut surface.0;
     std::thread::scope(|scope| {
         std::thread::Builder::new()
@@ -224,11 +234,23 @@ fn hand_off(surface: &mut SdlGlSurface) -> Result<(), String> {
                 context.make_current()?;
                 context.release_current()
             })
-            .map_err(|e| e.to_string())?
+            .map_err(|e| handoff_failure(Some(e.to_string())))?
             .join()
-            .map_err(|_| "the thread panicked".to_owned())?
+            .map_err(|_| handoff_failure(None))?
+            .map_err(|e| handoff_failure(Some(e)))
     })
-    .map_err(|e| format!("handing the GL context to another thread: {e}"))
+}
+
+fn handoff_failure(reason: Option<String>) -> Failure {
+    let diagnostic = format!(
+        "{}: handing the GL context to another thread: {}",
+        SdlGlSurface::NAME,
+        reason.as_deref().unwrap_or("the thread panicked")
+    );
+    match reason {
+        Some(detail) => Failure::known("error-gl-handoff", diagnostic).with_detail(detail),
+        None => Failure::known("error-gl-handoff-panic", diagnostic),
+    }
 }
 
 #[cfg(windows)]
@@ -238,7 +260,7 @@ mod d3d11 {
     use slam_render::d3d11::{D3d11Adapter, D3d11Debug, D3d11Device, SwapchainSurface};
     use slam_render::{Device, DeviceError, Extent};
 
-    use super::{Backend, Opened, WindowKind};
+    use super::{Backend, Failure, Opened, WindowKind, device_failure};
 
     fn create(
         window: SdlNativeWindow,
@@ -254,15 +276,15 @@ mod d3d11 {
         const NAME: &str = "Direct3D 11";
         const WINDOW: WindowKind = WindowKind::Native;
 
-        fn open(window: &mut InputWindow, _: PriorityRequest) -> Result<Opened<Self>, String> {
-            let handle = window.native_handle().map_err(|e| e.to_string())?;
+        fn open(window: &mut InputWindow, _: PriorityRequest) -> Result<Opened<Self>, Failure> {
+            let handle = window.native_handle().map_err(device_failure::<Self>)?;
             let size_in_pixels = handle.size_in_pixels();
-            let device = create(SdlNativeWindow(handle)).map_err(|e| e.to_string())?;
+            let device = create(SdlNativeWindow(handle)).map_err(device_failure::<Self>)?;
             let limits = device.limits();
             // Releases the swapchain and its handle (`Drop` flushes the release), so the
             // draw thread can make its own on the window.
             drop(device);
-            let handle = window.native_handle().map_err(|e| e.to_string())?;
+            let handle = window.native_handle().map_err(device_failure::<Self>)?;
             Ok(Opened {
                 surface: SdlNativeWindow(handle),
                 limits,
@@ -323,11 +345,23 @@ pub fn run<W: WithBackend>(
     window: impl Fn(WindowKind) -> Result<InputWindow, String>,
     then: W,
 ) -> Result<W::Output, String> {
+    run_for_ui(renderer, priority, window, then).map_err(|e| e.to_string())
+}
+
+/// Preserve structured startup failures for the game and installer.
+pub(crate) fn run_for_ui<W: WithBackend>(
+    renderer: Renderer,
+    priority: PriorityRequest,
+    window: impl Fn(WindowKind) -> Result<InputWindow, String>,
+    then: W,
+) -> Result<W::Output, Failure> {
     #[cfg(windows)]
     let d3d11 = || open::<slam_engine::d3d11::SdlNativeWindow>(&window, priority);
     #[cfg(not(windows))]
-    let d3d11 = || -> Result<(InputWindow, Opened<SdlGlSurface>), String> {
-        Err("Direct3D 11 is only available on Windows".into())
+    let d3d11 = || -> Result<(InputWindow, Opened<SdlGlSurface>), Failure> {
+        Err(display_failure(
+            "Direct3D 11 is only available on Windows".into(),
+        ))
     };
     let opened = choose(renderer, cfg!(windows), d3d11, || {
         open::<SdlGlSurface>(&window, priority)
@@ -341,9 +375,9 @@ pub fn run<W: WithBackend>(
 fn open<B: Backend>(
     window: &impl Fn(WindowKind) -> Result<InputWindow, String>,
     priority: PriorityRequest,
-) -> Result<(InputWindow, Opened<B>), String> {
-    let mut window = window(B::WINDOW)?;
-    let opened = B::open(&mut window, priority).map_err(|e| format!("{}: {e}", B::NAME))?;
+) -> Result<(InputWindow, Opened<B>), Failure> {
+    let mut window = window(B::WINDOW).map_err(display_failure)?;
+    let opened = B::open(&mut window, priority)?;
     tracing::info!("render backend: {}", B::NAME);
     Ok((window, opened))
 }
@@ -357,12 +391,12 @@ enum Chosen<D, G> {
 
 /// Opens the backend `renderer` asks for. `has_d3d11`: the platform has Direct3D 11,
 /// which [`Renderer::Auto`] tries first and [`Renderer::PreferOpenGl`] falls back to.
-fn choose<D, G>(
+fn choose<D, G, E: std::fmt::Display>(
     renderer: Renderer,
     has_d3d11: bool,
-    d3d11: impl FnOnce() -> Result<D, String>,
-    opengl: impl FnOnce() -> Result<G, String>,
-) -> Result<Chosen<D, G>, String> {
+    d3d11: impl FnOnce() -> Result<D, E>,
+    opengl: impl FnOnce() -> Result<G, E>,
+) -> Result<Chosen<D, G>, E> {
     match renderer {
         Renderer::OpenGl => opengl().map(Chosen::OpenGl),
         Renderer::D3d11 => d3d11().map(Chosen::D3d11),
@@ -399,6 +433,21 @@ mod tests {
 
     fn failing() -> Result<u32, String> {
         Err("no context".into())
+    }
+
+    #[test]
+    fn gl_handoff_translates_the_operation_and_keeps_the_driver_detail() {
+        let loc = slam_ui::i18n::Localizer::builtin().unwrap();
+        loc.set_language("zh-CN").unwrap();
+        let failed = handoff_failure(Some("WGL 123".into()));
+        assert_eq!(
+            failed.render(&loc),
+            "无法将 OpenGL 上下文移交给另一线程。 WGL 123"
+        );
+        assert!(failed.to_string().contains("handing the GL context"));
+        let panic = handoff_failure(None);
+        assert_eq!(panic.render(&loc), "移交 OpenGL 上下文时，线程异常退出。");
+        assert!(panic.to_string().contains("the thread panicked"));
     }
 
     #[test]

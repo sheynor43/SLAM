@@ -16,7 +16,13 @@ use slam_render::upload::{
 use slam_render::{Device, Limits};
 use slam_ui::welcome::Scene;
 
+// The handle for each scene must occupy the same slot in every language.
 macro_rules! pictures {
+    ($language:literal) => {
+        pictures!($language: "menu", "songs", "game", "options", "skins", "pins",
+            "builder", "hud", "presets", "sounds", "menu-close", "songs-close", "game-close",
+            "options-close", "skins-close")
+    };
     ($language:literal: $($name:literal),*) => {
         &[$(($name, include_bytes!(concat!(
             "../../../assets/guide/", $language, "/", $name, ".jpg"
@@ -26,23 +32,21 @@ macro_rules! pictures {
 
 type Files = &'static [(&'static str, &'static [u8])];
 
-const ENGLISH: Files = pictures!("en": "menu", "songs", "game", "options", "skins", "pins",
-    "builder", "hud", "presets", "sounds", "menu-close", "songs-close", "game-close",
-    "options-close", "skins-close");
-const RUSSIAN: Files = pictures!("ru": "menu", "songs", "game", "options", "skins", "pins",
-    "builder", "hud", "presets", "sounds", "menu-close", "songs-close", "game-close",
-    "options-close", "skins-close");
+const ENGLISH: Files = pictures!("en");
+const RUSSIAN: Files = pictures!("ru");
+const SIMPLIFIED_CHINESE: Files = pictures!("zh-CN");
 /// What the names of the pictures to see from near end with.
 const CLOSE: &str = "-close";
 /// How many files a language has.
 const FILES: usize = ENGLISH.len();
-const _: () = assert!(RUSSIAN.len() == FILES);
 
 /// The pictures asked for, by their place among the files.
 pub type Handles = [Option<TextureHandle>; FILES];
 
 fn files(language: &str) -> Files {
-    if language.starts_with("ru") {
+    if language.eq_ignore_ascii_case("zh-CN") {
+        SIMPLIFIED_CHINESE
+    } else if language.starts_with("ru") {
         RUSSIAN
     } else {
         ENGLISH
@@ -111,7 +115,7 @@ impl PictureLink {
 /// Starts the loader for a device with `limits`.
 pub fn spawn(limits: Limits) -> io::Result<(PictureLink, TextureUploads)> {
     let config = TextureLoaderConfig {
-        // Two languages, while one takes the other's place.
+        // The outgoing set and its replacement can coexist during a language change.
         max_textures: 2 * FILES as u32,
         max_pages: 1,
         request_capacity: 4 * FILES,
@@ -158,7 +162,8 @@ mod tests {
 
     #[test]
     fn every_scene_has_its_picture_in_every_language() {
-        for files in [ENGLISH, RUSSIAN] {
+        for tag in ["en", "ru", "zh-CN"] {
+            let files = files(tag);
             for scene in Scene::ALL {
                 let size = |file: String| {
                     let (_, bytes) = files.iter().find(|(name, _)| *name == file)?;
@@ -177,7 +182,53 @@ mod tests {
                 }
             }
         }
-        let names = |files: Files| files.iter().map(|(name, _)| *name).collect::<Vec<_>>();
-        assert_eq!(names(ENGLISH), names(RUSSIAN));
+    }
+
+    #[test]
+    fn changing_language_replaces_the_handles_including_the_close_ups() {
+        let (mut link, _uploads) = spawn(Limits {
+            max_texture_size: 4096,
+            max_uniform_block_size: 16384,
+            max_uniform_buffer_slots: 16,
+            max_texture_slots: 16,
+        })
+        .unwrap();
+        let before = link.show("ru");
+        let after = link.show("zh-CN");
+        assert_eq!(link.show("zh-CN"), after);
+        for scene in Scene::ALL {
+            for close in [false, true] {
+                let handle = picture_of(&after, scene, close);
+                // Practice shares both pictures with Play, even though it has no places.
+                let expected = !close || scene == Scene::Practice || !scene.places().is_empty();
+                assert_eq!(handle.is_some(), expected, "{scene:?} close={close}");
+                if let Some(handle) = handle {
+                    assert_ne!(picture_of(&before, scene, close).unwrap(), handle);
+                }
+            }
+        }
+        for close in [false, true] {
+            assert_eq!(
+                picture_of(&after, Scene::Play, close),
+                picture_of(&after, Scene::Practice, close)
+            );
+        }
+        link.hide();
+        assert!(link.shown.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn the_guide_uses_the_selected_language_and_falls_back_to_english() {
+        for (tag, expected) in [
+            ("en", ENGLISH),
+            ("ru", RUSSIAN),
+            ("ru-RU", RUSSIAN),
+            ("zh-CN", SIMPLIFIED_CHINESE),
+            ("zh-cn", SIMPLIFIED_CHINESE),
+            ("zh-TW", ENGLISH),
+            ("fr", ENGLISH),
+        ] {
+            assert!(files(tag) == expected, "{tag}");
+        }
     }
 }

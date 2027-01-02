@@ -2102,11 +2102,13 @@ pub fn save(path: &Path, settings: &Settings) -> io::Result<()> {
 /// Loads settings; when the file is missing, writes the defaults. A broken or recovered
 /// file is never overwritten.
 pub fn load_or_create(path: &Path) -> Loaded {
-    let loaded = load(path);
-    if loaded.status == LoadStatus::Missing
-        && let Err(e) = save(path, &loaded.settings)
-    {
-        tracing::warn!("settings: cannot write {}: {e}", path.display());
+    let mut loaded = load(path);
+    if loaded.status == LoadStatus::Missing {
+        // Set the language once so restarting partway through the welcome keeps it.
+        loaded.settings.general.language = Some(crate::i18n::system_language().to_owned());
+        if let Err(e) = save(path, &loaded.settings) {
+            tracing::warn!("settings: cannot write {}: {e}", path.display());
+        }
     }
     loaded
 }

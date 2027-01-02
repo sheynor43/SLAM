@@ -151,7 +151,10 @@ pub fn add_menu_in(data: &Path, exe: &Path, menu: Menu, runner: &mut dyn Runner)
     let files = files(data);
     let before = fs::read_to_string(&files.desktop).unwrap_or_default();
     if !before.is_empty() && !is_ours(&before) {
-        return Err(io::Error::other("a menu entry of that name is not ours"));
+        return Err(io::Error::other(crate::failure::Failure::known(
+            "file-assoc-error-entry",
+            "a menu entry of that name is not ours",
+        )));
     }
     let opens = before.lines().any(|line| line.starts_with("MimeType="));
     write(&files.icon, ICON)?;
@@ -185,7 +188,10 @@ pub fn write_shortcut(data: &Path, path: &Path, exe: &Path, menu: Menu) -> io::R
     if let Ok(entry) = fs::read_to_string(path)
         && (Menu::of(&entry).is_none() || !is_ours(&entry))
     {
-        return Err(io::Error::other("a shortcut of that name is not ours"));
+        return Err(io::Error::other(crate::failure::Failure::known(
+            "file-assoc-error-shortcut",
+            "a shortcut of that name is not ours",
+        )));
     }
     write(&files(data).icon, ICON)?;
     write(path, entry_text(exe, false, Some(menu)).as_bytes())?;
@@ -314,7 +320,10 @@ pub fn is_current_in(data: &Path, exe: &Path) -> bool {
 fn no_data_home() -> io::Error {
     io::Error::new(
         io::ErrorKind::NotFound,
-        "neither XDG_DATA_HOME nor HOME is set to an absolute path",
+        crate::failure::Failure::known(
+            "file-assoc-error-home",
+            "neither XDG_DATA_HOME nor HOME is set to an absolute path",
+        ),
     )
 }
 

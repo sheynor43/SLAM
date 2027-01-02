@@ -216,22 +216,7 @@ impl Pen {
                 control,
             });
             let centre = top + height / 2.0;
-            let (plate, ink) = if item.selected {
-                (Ink::Primary, Ink::OnPrimary)
-            } else {
-                (Ink::Bg(2), Ink::Text)
-            };
-            if item.mark != Mark::None {
-                self.plate([x + 16.0, centre - 19.0, 38.0, 38.0], 10.0, plate, None);
-                let at = [x + 35.0, centre];
-                match &item.mark {
-                    Mark::Icon(icon) => self.icon(*icon, at, 19.0, ink),
-                    Mark::Text(text) => {
-                        self.label(text, (14.0, CAPS), at, Align::Middle, ink);
-                    }
-                    Mark::None => {}
-                }
-            }
+            self.choice_mark(item, [x + 16.0, centre]);
             self.badge(&item.badge, [x + room - 17.0, centre]);
             let first = centre - (a + b) / 2.0;
             self.text_at(title, [x + 68.0, first], Ink::Text);

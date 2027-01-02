@@ -676,6 +676,7 @@ pub struct EditorFrame {
 /// The screen on the update thread.
 #[derive(Clone, Debug)]
 pub struct EditorScreen {
+    default_text: String,
     pub(crate) state: State,
     pub(crate) frame: EditorFrame,
     pub(crate) pointer: [f32; 2],
@@ -782,6 +783,7 @@ impl EditorScreen {
             menu_scroll: Scroll::default(),
         };
         EditorScreen {
+            default_text: String::new(),
             state,
             frame,
             pointer: [-1.0; 2],

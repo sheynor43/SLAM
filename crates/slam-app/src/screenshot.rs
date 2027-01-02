@@ -137,9 +137,16 @@ pub struct Shots {
 pub fn render(shots: &Shots) -> Result<Vec<Frame>, String> {
     let (width, height) = shots.size;
     let to_i32 = |v: u32| i32::try_from(v).map_err(|_| format!("size {v} is too large"));
+    let create = InputWindow::new_headless_opengl;
+    // Keep reference captures on Mesa. Native Windows guide captures opt in to the host GPU.
+    #[cfg(windows)]
+    let create = if shots.any_renderer {
+        InputWindow::new_hidden_opengl
+    } else {
+        create
+    };
     let mut window =
-        InputWindow::new_headless_opengl("SLAM screenshot", to_i32(width)?, to_i32(height)?)
-            .map_err(|e| e.to_string())?;
+        create("SLAM screenshot", to_i32(width)?, to_i32(height)?).map_err(|e| e.to_string())?;
     let context = window
         .create_gl_context_with(PriorityRequest::Default)
         .map_err(|e| e.to_string())?;

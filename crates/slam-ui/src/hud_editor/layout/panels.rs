@@ -472,7 +472,12 @@ fn sample(b: &mut Build<'_>, sample: Sample, r: Rect) {
     let s = b.s;
     let [cx, cy] = r.centre();
     match sample {
-        Sample::Text(content) => {
+        Sample::Text(content) | Sample::Label(content) => {
+            let content = if matches!(sample, Sample::Label(_)) {
+                b.l.t(content)
+            } else {
+                content
+            };
             let line = b.line(content, 13.0, 700, r.width - 6.0 * s);
             b.centred(line, r, t.text);
         }

@@ -9,7 +9,6 @@ use slam_ui::welcome::{
     Progress, Setting, Stage, Status, Tone, Value,
 };
 
-use super::super::files::Refusal;
 use super::super::work::{Action, Step, Trouble};
 use super::*;
 
@@ -154,7 +153,7 @@ pub(super) fn page(setup: &Setup, localizer: &Localizer) -> Page {
             page.blocks = vec![Block::Message {
                 tone: Tone::Error,
                 title: words.of("setup-failed"),
-                note: e.clone(),
+                note: e.render(words.localizer),
             }];
             page.next = words.of("setup-back");
             page.back.clear();
@@ -166,18 +165,13 @@ pub(super) fn page(setup: &Setup, localizer: &Localizer) -> Page {
 fn language(setup: &Setup, words: &Words<'_>, page: &mut Page) {
     page.title = words.of("setup-title");
     page.lead = words.of("setup-language-lead");
-    let one = |id, mark: &str, name: &str| {
-        item(
-            id,
-            Mark::Text(mark.to_uppercase()),
-            words.of(&format!("setup-language-{name}")),
-            words.of(&format!("setup-language-{name}-note")),
-            setup.language == name,
-        )
-    };
     page.blocks = vec![
         Block::Caption(words.of("setup-language"), Badge::None),
-        Block::Options(vec![one(RUSSIAN, "ru", "ru"), one(ENGLISH, "en", "en")]),
+        Block::Options(crate::i18n::language_choices(
+            words.localizer,
+            setup.language,
+            LANGUAGES,
+        )),
     ];
     page.back.clear();
 }
@@ -186,23 +180,12 @@ fn documents(setup: &Setup, words: &Words<'_>, page: &mut Page) {
     page.title = words.of("setup-documents-title");
     page.lead = words.of("setup-documents-lead");
     page.next = words.of("setup-documents-next");
-    let sections = legal::sections(legal::Document::ALL[setup.document].text(setup.language));
-    let section = setup.section.min(sections.len().saturating_sub(1));
-    let text = sections.get(section).map_or(Vec::new(), |section| {
-        let text = section.text.iter();
-        text.map(|p| (p.item, p.text.replace("**", ""))).collect()
-    });
-    page.blocks = vec![Block::Document {
-        tabs: vec![
-            words.of("welcome-document-privacy"),
-            words.of("welcome-document-agreement"),
-        ],
-        tab: setup.document,
-        sections: sections.iter().map(|s| s.heading.to_owned()).collect(),
-        section,
-        text,
-        open: (0, String::new()),
-    }];
+    page.blocks = vec![legal::block(
+        words.localizer,
+        setup.document,
+        setup.section,
+        None,
+    )];
 }
 
 /// The folder's field, and whether it will do.
@@ -239,15 +222,7 @@ fn place(setup: &Setup, words: &Words<'_>, caption: &str, page: &mut Page) {
             }));
         }
         Some(Err(refusal)) => {
-            let key = match refusal {
-                Refusal::Relative => "setup-folder-relative",
-                Refusal::NotFolder => "setup-folder-not-folder",
-                Refusal::ReadOnly => "setup-folder-read-only",
-                Refusal::Taken => "setup-folder-taken",
-                Refusal::Full => "setup-folder-full",
-                Refusal::Same => "setup-folder-same",
-                Refusal::Data => "setup-folder-data",
-            };
+            let key = refusal.key();
             page.blocks.push(Block::Message {
                 tone: Tone::Error,
                 title: words.of(key),

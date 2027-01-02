@@ -28,6 +28,27 @@ pub enum Refusal {
     Data,
 }
 
+impl Refusal {
+    pub(super) fn key(self) -> &'static str {
+        match self {
+            Refusal::Relative => "setup-folder-relative",
+            Refusal::NotFolder => "setup-folder-not-folder",
+            Refusal::ReadOnly => "setup-folder-read-only",
+            Refusal::Taken => "setup-folder-taken",
+            Refusal::Full => "setup-folder-full",
+            Refusal::Same => "setup-folder-same",
+            Refusal::Data => "setup-folder-data",
+        }
+    }
+
+    pub(super) fn error(self) -> io::Error {
+        io::Error::other(crate::failure::Failure::known(
+            self.key(),
+            format!("the folder will not do: {self:?}"),
+        ))
+    }
+}
+
 /// The files to install, by the name they get.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Payload {
@@ -177,7 +198,10 @@ pub fn check_move(from: &Path, to: &Path, needed: u64) -> Result<u64, Refusal> {
 /// has the right to.
 pub fn can_remove(folder: &Path) -> io::Result<()> {
     if Record::read(folder).is_none() {
-        return Err(io::Error::other("the installer's list is not there"));
+        return Err(io::Error::other(crate::failure::Failure::known(
+            "setup-error-record",
+            "the installer's list is not there",
+        )));
     }
     if !writable(folder) {
         return Err(io::ErrorKind::PermissionDenied.into());
@@ -289,7 +313,10 @@ fn copy_checked(
     drop(output);
     let (mut a, mut b) = (File::open(source)?, File::open(to)?);
     if a.metadata()?.len() != b.metadata()?.len() {
-        return Err(io::Error::other("the copy is not whole"));
+        return Err(io::Error::other(crate::failure::Failure::known(
+            "setup-error-short",
+            "the copy is not whole",
+        )));
     }
     loop {
         let n = read_some(&mut a, &mut chunk)?;
@@ -298,7 +325,10 @@ fn copy_checked(
         }
         b.read_exact(&mut back[..n])?;
         if chunk[..n] != back[..n] {
-            return Err(io::Error::other("the copy is not the same"));
+            return Err(io::Error::other(crate::failure::Failure::known(
+                "setup-error-verify",
+                "the copy is not the same",
+            )));
         }
         step(0)?;
     }
@@ -327,15 +357,24 @@ pub fn install(
     progress: &dyn Fn(f32),
 ) -> io::Result<Record> {
     let total = payload.size()?.max(1);
-    check(folder, 0).map_err(|refusal| io::Error::other(format!("{refusal:?}")))?;
+    check(folder, 0).map_err(Refusal::error)?;
     if !payload.files.iter().all(|(name, _)| is_plain(name)) {
-        return Err(io::Error::other("a file's name leads elsewhere"));
+        return Err(io::Error::other(crate::failure::Failure::known(
+            "setup-error-path",
+            "a file's name leads elsewhere",
+        )));
     }
     let before = Record::read(folder);
     for (name, _) in &payload.files {
         let known = before.as_ref().is_some_and(|record| record.has(name));
         if !known && fs::symlink_metadata(folder.join(name)).is_ok() {
-            return Err(io::Error::other(format!("{name} is there and is not ours")));
+            return Err(io::Error::other(
+                crate::failure::Failure::known(
+                    "setup-error-conflict",
+                    format!("{name} is there and is not ours"),
+                )
+                .with_argument("name", name),
+            ));
         }
     }
     let made = make_folder(folder)?;
@@ -428,8 +467,12 @@ fn remove_file(path: &Path) -> io::Result<()> {
 /// Takes the installer's files out of `folder`, and the folder if nothing else is in it.
 /// Whether the folder is gone.
 pub fn remove(folder: &Path) -> io::Result<bool> {
-    let record = Record::read(folder)
-        .ok_or_else(|| io::Error::other("the installer's list is not there"))?;
+    let record = Record::read(folder).ok_or_else(|| {
+        io::Error::other(crate::failure::Failure::known(
+            "setup-error-record",
+            "the installer's list is not there",
+        ))
+    })?;
     for name in &record.files {
         remove_file(&folder.join(name))?;
         remove_file(&staged(folder, name))?;

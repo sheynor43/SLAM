@@ -293,6 +293,16 @@ impl ShellState {
         }
     }
 
+    /// The worker caches the localised counters and player name along with the scene.
+    pub(super) fn refresh_hud_language(&mut self) {
+        self.layouts.preview.clear();
+        self.layouts.preview_of = None;
+        self.editor.forget_texts();
+        self.editor.forget_picture();
+        self.builder.forget_picture();
+        self.lay_out_layouts(true);
+    }
+
     /// Keeps the pictures on the beatmap that is heard and on its place in it.
     fn follow_music(&mut self, now_ns: u64) {
         let file = self

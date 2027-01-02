@@ -33,8 +33,8 @@ use sdl3_sys::video::{
     SDL_GetDisplayForWindow, SDL_GetWindowBordersSize, SDL_GetWindowFlags, SDL_GetWindowID,
     SDL_GetWindowPosition, SDL_GetWindowSize, SDL_GetWindowSizeInPixels, SDL_HideWindow,
     SDL_RaiseWindow, SDL_RestoreWindow, SDL_SetWindowFullscreen, SDL_SetWindowMinimumSize,
-    SDL_SetWindowResizable, SDL_ShowWindow, SDL_WINDOW_FULLSCREEN, SDL_WINDOW_HIDDEN,
-    SDL_WINDOW_HIGH_PIXEL_DENSITY, SDL_WINDOW_INPUT_FOCUS, SDL_WINDOW_MAXIMIZED,
+    SDL_SetWindowResizable, SDL_SetWindowTitle, SDL_ShowWindow, SDL_WINDOW_FULLSCREEN,
+    SDL_WINDOW_HIDDEN, SDL_WINDOW_HIGH_PIXEL_DENSITY, SDL_WINDOW_INPUT_FOCUS, SDL_WINDOW_MAXIMIZED,
     SDL_WINDOW_MINIMIZED, SDL_WINDOW_MOUSE_FOCUS, SDL_WINDOW_OCCLUDED, SDL_WINDOW_OPENGL,
     SDL_WINDOW_RESIZABLE, SDL_Window, SDL_WindowFlags,
 };
@@ -424,6 +424,19 @@ impl InputWindow {
     /// [`InputWindow::create_gl_context`].
     pub fn new_opengl(title: &str, width: i32, height: i32) -> Result<Self, WindowError> {
         Self::create(title, width, height, SDL_WINDOW_OPENGL, false)
+    }
+
+    /// A capture surface on the Windows desktop driver, without displaying a window
+    /// or requiring SDL's offscreen EGL driver.
+    #[cfg(windows)]
+    pub fn new_hidden_opengl(title: &str, width: i32, height: i32) -> Result<Self, WindowError> {
+        Self::create(
+            title,
+            width,
+            height,
+            SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN,
+            false,
+        )
     }
 
     /// A window for the OpenGL 3.3 core renderer that is never shown: SDL's offscreen
@@ -925,6 +938,10 @@ impl InputWindow {
     /// Applies the wished [`WindowState`] if it changed since the last time, and the
     /// minimise-on-focus-loss hint for the mode.
     fn apply_window_state(&mut self) {
+        if let Some(title) = self.window_settings.take_title() {
+            // SAFETY: the SDL thread owns the live window. The C string lasts through the call.
+            unsafe { SDL_SetWindowTitle(self.window, title.as_ptr()) };
+        }
         let word = self.window_settings.word();
         if word != self.state_applied {
             self.state_applied = word;

@@ -153,6 +153,9 @@ const WARM_OFFSET: &str = "-0123456789.";
 /// The HUD's localised texts.
 #[derive(Debug, Clone)]
 pub struct HudLabels {
+    pub info: crate::hud_info::InfoLabels,
+    /// Localised name of the offline player, for display only.
+    pub guest: String,
     /// The skip button's text.
     pub skip: String,
     /// The fixed keyboard shortcut (Space), localised.
@@ -2185,6 +2188,8 @@ mod tests {
 
     fn labels() -> HudLabels {
         HudLabels {
+            info: Default::default(),
+            guest: "Guest".into(),
             practice: Default::default(),
             skip: "Skip".to_owned(),
             skip_hint: "Space".to_owned(),

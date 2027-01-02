@@ -60,9 +60,24 @@ pub use more::{BoardScore, HudMod, MAX_BOARD_SCORES};
 pub use more::{FIRST_PROPERTY, OTHERS_PROPERTY, OWN_PROPERTY, PLATE_PROPERTY};
 pub(crate) use more::{KeyNow, MAX_ARGON_BAR, MAX_BOARD_SHAPES};
 
+/// Fixed words resolved before the HUD is built. The two small units each occupy two lines.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InfoLabels {
+    /// Great, Ok, Meh and Miss in counter order.
+    pub judgements: [String; 4],
+    pub score: String,
+    pub accuracy: String,
+    pub combo: String,
+    pub clicks: [String; 2],
+    pub longest_combo: [String; 2],
+    pub black_box: String,
+    pub default_text: String,
+}
+
 /// What a beatmap text shows: the localised label and the value of each attribute.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BeatmapTexts {
+    pub info: InfoLabels,
     /// The mods of the play, in the order shown.
     pub mods: Vec<HudMod>,
     /// The player's name.
@@ -633,7 +648,7 @@ impl InfoElement {
         let kind = match (&e.component, short_name(&e.component)) {
             _ if more.is_some() => more.map(Kind::More)?,
             (_, Some("TextElement")) => {
-                runs.push(text(string(e, "text", "Circles!").to_owned()));
+                runs.push(text(string(e, "text", &texts.info.default_text).to_owned()));
                 Kind::Text
             }
             (_, Some("BeatmapAttributeText")) => {
@@ -652,7 +667,7 @@ impl InfoElement {
                     _ => [true; 4],
                 };
                 shown[0] &= flag(e, "show_max_judgement", true);
-                for (result, name) in SHOWN_RESULTS {
+                for (result, name) in SHOWN_RESULTS.into_iter().zip(&texts.info.judgements) {
                     let colour = colour_for(result);
                     runs.push(Run::number(16.0, colour));
                     if names {
@@ -699,8 +714,9 @@ impl InfoElement {
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/ClicksPerSecond/ClicksPerSecondCounter.cs
             (_, Some("ClicksPerSecondCounter")) => {
                 runs.push(Run::number(16.0, BLUE_LIGHTER));
-                runs.push(unit(6.0, "clicks"));
-                runs.push(unit(6.0, "/sec"));
+                for line in &texts.info.clicks {
+                    runs.push(unit(6.0, line));
+                }
                 Kind::Clicks
             }
             // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Screens/Play/HUD/LongestComboCounter.cs
@@ -709,7 +725,7 @@ impl InfoElement {
                     fixed: false,
                     ..Run::number(20.0, YELLOW_LIGHTER)
                 });
-                for name in ["longest", "combo"] {
+                for name in &texts.info.longest_combo {
                     let face = Face::Venera;
                     runs.push(Run::label(face, LAZER_BOLD, 8.0, YELLOW_LIGHTER, name));
                 }
@@ -1189,12 +1205,12 @@ fn dim(runs: &mut [Run], dim: bool) {
     }
 }
 
-/// The judgements lazer counts as basic, with their names on the counter.
-const SHOWN_RESULTS: [(HitResult, &str); 4] = [
-    (HitResult::Great, "GREAT"),
-    (HitResult::Ok, "OK"),
-    (HitResult::Meh, "MEH"),
-    (HitResult::Miss, "MISS"),
+/// The judgements lazer counts as basic, in the order of [`InfoLabels::judgements`].
+const SHOWN_RESULTS: [HitResult; 4] = [
+    HitResult::Great,
+    HitResult::Ok,
+    HitResult::Meh,
+    HitResult::Miss,
 ];
 
 /// `v` as .NET rounds it to show a whole number: to 15 significant digits first, then halves

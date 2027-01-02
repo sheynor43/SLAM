@@ -27,17 +27,14 @@ The steps use Simplified Chinese (`zh-CN`) as the example. For another language,
        files: builtin_files!("zh-CN": "common.ftl"),
    },
    ```
-   This is the only code change. The language then appears in the settings and in the welcome window.
+   This is the only code change. The language then appears in the settings, the welcome window and the installer.
 4. **Name the language** in its own words, near the top of your file:
    ```ftl
    settings-language-name = 简体中文
    ```
-5. **Add it to the welcome window.** The welcome window lists every language with a line under it. Add these two messages to **every** language file (`en`, `ru` and yours), next to `welcome-language-ru-note`. They are written in your language in all files, because a player picks the language they can read:
-   ```ftl
-   welcome-language-zh-CN = 简体中文
-   welcome-language-zh-CN-note = 菜单和提示使用简体中文
-   ```
-6. **Translate** the rest of `locales/zh-CN/common.ftl`.
+   All three language pickers read this name directly from your file. The welcome window and installer use a globe for languages without a flag in `crates/slam-app/src/i18n.rs`.
+
+5. **Translate** the rest of `locales/zh-CN/common.ftl`.
 
 ## Fluent in five rules
 
@@ -111,31 +108,39 @@ Then choose your language in **Settings → Layout → Language**. The switch ap
 
 SLAM draws Chinese and Japanese text with a built-in font, Noto Sans SC ([ADR-0315](adr/0315-cjk-font-original-metadata-ime.md)). Latin, Cyrillic and digits stay in SLAM's own font, and each character takes the font that has it, so mixed text works.
 
-- **What is in the font:** the 6,763 simplified hanzi of GB2312, the kanji of JIS X 0208, kana, CJK punctuation and full-width forms. This covers ordinary Simplified Chinese text.
+- **What is in the font:** the 6,763 simplified hanzi of GB2312, the kanji of JIS X 0208, kana, CJK punctuation and full-width forms. It also includes Greek letters and symbols used in song titles, such as ☆, ★, ♪ and ♭. Inter covers symbols such as ❤. Two small Noto Sans Symbols subsets follow Inter for corners (⌜⌝⌞⌟) and ornamental brackets (❮❯).
 - **What is not:** a rare character outside that set shows as an empty box, and Korean (Hangul) is not included yet. SLAM does not use the system's fonts.
 - **Typing:** input methods such as Pinyin can be used in SLAM's text fields.
 
-To list the characters of your file that the font does not have, run this with [fontTools](https://pypi.org/project/fonttools/) installed (`pip install fonttools`):
+To check a UTF-8 file against all six fonts in the UI fallback chain, run this from the repository root with [fontTools](https://pypi.org/project/fonttools/) installed (`pip install fonttools`):
 
 ```sh
 python3 -c '
-import sys; from fontTools.ttLib import TTFont
-cmap = TTFont(sys.argv[1]).getBestCmap()
-text = open(sys.argv[2], encoding="utf-8").read()
-missing = sorted({c for c in text if ord(c) >= 0x2E80 and ord(c) not in cmap})
-print("".join(missing) or "all characters are in the font")
-' assets/fonts/noto-sans-sc/NotoSansSC-Subset.ttf locales/zh-CN/common.ftl
+import sys
+from pathlib import Path
+from fontTools.ttLib import TTFont
+families = ["onest", "nunito-sans", "noto-sans-sc", "inter", "noto-sans-symbols", "noto-sans-symbols-2"]
+cmap = set()
+for family in families:
+    path = next((Path("assets/fonts") / family).glob("*.ttf"))
+    with TTFont(path) as font:
+        cmap.update(font.getBestCmap())
+text = Path(sys.argv[1]).read_text(encoding="utf-8-sig")
+missing = sorted({c for c in text if not c.isspace() and ord(c) not in cmap})
+print("".join(missing) or "all characters are covered")
+' locales/zh-CN/common.ftl
 ```
 
-If it prints characters, choose another word where that is natural, or name the characters in your pull request and they will be added. The font is made by `tools/cjk-font/subset.py` from the full Noto Sans SC of [google/fonts](https://github.com/google/fonts/tree/main/ofl/notosanssc): to add characters yourself, add them to the set the script keeps, run it as its header describes, and include the new font file in your pull request.
+If it prints characters, choose another word where that is natural, or name the characters in your pull request and they will be added. To extend Noto Sans SC, update the character set in `tools/cjk-font/subset.py` and run the script as its header describes. The [built-in font list](../assets/fonts/README.md) gives the source revisions and commands for rebuilding the two symbol subsets. Include any updated font files in your pull request.
 
 ## Known limits
 
-- **Not everything is in the `.ftl` files.** The in-game guide pictures, the privacy policy and the user agreement exist only in English and Russian; other languages see the English versions.
+- **Guide pictures** are embedded for English, Russian and Simplified Chinese. Other languages see the English versions. After building the release binary, run `python scripts/guide-pictures.py --language zh-CN` to refresh just the Chinese set. This uses a temporary profile with sample beatmaps. It needs FFmpeg and ImageMagick, plus a 1920×1080 display and Mesa EGL on Linux or desktop OpenGL on Windows. Check the ten scenes and five close-ups in `assets/guide/zh-CN/`, then rebuild to embed them. For a new language, add its tag to the script and register the pictures in `crates/slam-app/src/guide_pictures.rs`.
+- **Privacy policy and user agreement** are separate Markdown files in `docs/legal/<tag>/`. The game and installer include English, Russian and Simplified Chinese offline. Other languages fall back to English. For a new translation, keep the source version and date, section order, paragraph breaks and list items. Register both files in `crates/slam-app/src/legal.rs`. Check that every section fits in both windows and that the GitHub button leads to a published copy.
 
 ## Sending your work
 
-- **One pull request per language.** It contains `locales/<tag>/common.ftl`, the entry in `crates/slam-ui/src/i18n/mod.rs`, and the two welcome-window messages in the `en` and `ru` files.
+- **One pull request per language.** It contains `locales/<tag>/common.ftl` and the entry in `crates/slam-ui/src/i18n/mod.rs`.
 - **Partial translations.** While messages are missing, the localization check in CI fails. Open the pull request as a **draft** and mark it ready once the check is clean, or ask in the pull request if you would like a partial translation merged earlier.
 - **Keeping up.** SLAM is in active development and new texts are added in English. After your language is merged, start each update from the latest `main`; the localization check lists the new messages as `missing key`. One pull request per update is fine.
 - **Questions.** Ask in your pull request or in an [issue](https://github.com/sheynor43/SLAM/issues). English is fine.

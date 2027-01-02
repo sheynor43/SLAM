@@ -14,11 +14,11 @@ use slam_input::{
     FolderDialog, FolderPick, FreeSizeHandle, InputEvent, InputKind, InputWindow, MouseButton,
     PriorityRequest, QuitHandle, TickMapper, WindowScale, event_ring, sdl_ticks_ns,
 };
-use slam_render::atlas::{Atlas, AtlasRegion};
+use slam_render::atlas::AtlasRegion;
 use slam_render::shape::{SHAPE_LAYOUT, ShapeBatch};
 use slam_render::sprite::{DEFAULT_SLOTS, Projection, SpriteBatch, SpriteRenderer};
 use slam_render::textures::Textures;
-use slam_render::{Device, Extent, TextureFormat, shaders};
+use slam_render::{Device, shaders};
 use slam_text::{FontRegistry, GlyphAtlasConfig, GlyphCache, glyph_atlas};
 use slam_ui::i18n::Localizer;
 use slam_ui::menu::LogoArt;
@@ -33,6 +33,7 @@ use super::tour::Tour;
 use super::work::{Answer, Env, Work};
 use crate::backend::{self as render, Backend, Opened, Renderer, WindowKind, WithBackend};
 use crate::bench::QuitOnDrop;
+use crate::failure::Failure;
 use crate::play::{pack_size, unpack_size};
 
 const WIDTH: i32 = 920;
@@ -48,33 +49,47 @@ const KEY_ESCAPE: u16 = 41;
 const KEY_KEYPAD_ENTER: u16 = 88;
 
 /// Opens the installer and runs it to its end.
-pub fn run() -> Result<(), String> {
-    let env = Env::detect().ok_or("the player's folders are unknown")?;
-    let folder = super::default_folder().ok_or("the usual folder is unknown")?;
+pub fn run() -> Result<(), (Failure, &'static str)> {
+    let mut language = crate::i18n::system_language();
+    run_in(&mut language).map_err(|error| (error, language))
+}
+
+fn run_in(language: &mut &'static str) -> Result<(), Failure> {
+    let env = Env::detect()
+        .ok_or_else(|| Failure::known("setup-error-dirs", "the player's folders are unknown"))?;
+    let folder = super::default_folder()
+        .ok_or_else(|| Failure::known("setup-error-folder", "the usual folder is unknown"))?;
     let video_driver = crate::settings::load(&env.usual.config.join(crate::settings::FILE_NAME))
         .settings
         .window
         .video_driver;
-    let localizer = Localizer::builtin().map_err(|e| e.to_string())?;
     let setup = Setup::new(&env, folder);
-    let work = Work::spawn(env).map_err(|e| e.to_string())?;
+    *language = setup.language;
+    let localizer =
+        Localizer::builtin().map_err(|e| Failure::new("error-language").with_detail(e))?;
+    localizer
+        .set_language(setup.language)
+        .map_err(|e| Failure::new("error-language").with_detail(e))?;
+    let title = localizer.format("setup-title", None).into_owned();
+    let work = Work::spawn(env).map_err(|e| Failure::new("setup-error-worker").with_detail(e))?;
     // As in the game, if the player has it set.
     slam_input::set_video_driver(video_driver);
     let window = |kind| {
         match kind {
-            WindowKind::OpenGl => InputWindow::new_opengl("SLAM Setup", WIDTH, HEIGHT),
-            WindowKind::Native => InputWindow::new("SLAM Setup", WIDTH, HEIGHT),
+            WindowKind::OpenGl => InputWindow::new_opengl(&title, WIDTH, HEIGHT),
+            WindowKind::Native => InputWindow::new(&title, WIDTH, HEIGHT),
         }
         .map_err(|e| e.to_string())
     };
     let app = App {
+        language,
         setup,
         work,
         localizer,
     };
-    let start = render::run(Renderer::Auto, PriorityRequest::Default, window, app)??;
+    let start = render::run_for_ui(Renderer::Auto, PriorityRequest::Default, window, app)??;
     if let Some(exe) = start {
-        launch(&exe).map_err(|e| format!("cannot start {}: {e}", exe.display()))?;
+        launch(&exe).map_err(|e| Failure::new("setup-error-launch").with_detail(e).at(&exe))?;
     }
     Ok(())
 }
@@ -100,19 +115,20 @@ fn launch(exe: &Path) -> std::io::Result<()> {
     command.spawn().map(drop)
 }
 
-struct App {
+struct App<'a> {
+    language: &'a mut &'static str,
     setup: Setup,
     work: Work,
     localizer: Localizer,
 }
 
-impl WithBackend for App {
-    type Output = Result<Option<std::path::PathBuf>, String>;
+impl WithBackend for App<'_> {
+    type Output = Result<Option<std::path::PathBuf>, Failure>;
 
     fn run<B: Backend>(self, mut window: InputWindow, opened: Opened<B>) -> Self::Output {
         let registry = Arc::new(FontRegistry::with_builtin());
         let glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(opened.limits))
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| Failure::new("error-fonts").with_detail(e))?;
         let theme = Theme::default();
         let (tour, shots) = Tour::from_env().unzip();
         let (width, height) = opened.size_in_pixels;
@@ -123,10 +139,11 @@ impl WithBackend for App {
         let drawn = Arc::new(AtomicBool::new(false));
         let (pick_tx, picks) = channel();
         let host = Host {
+            language: self.setup.language,
+            settings: window.window_settings(),
             setup: self.setup,
             work: self.work,
             localizer: self.localizer,
-            language: "",
             registry,
             theme,
             window: Welcome::default(),
@@ -168,7 +185,7 @@ impl WithBackend for App {
             Shown::default(),
             source,
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| Failure::new("error-engine").with_detail(e))?;
         sink.set_notify(engine.waker().as_notify());
         let closed = Arc::new(AtomicBool::new(false));
         let watcher = watch(
@@ -188,11 +205,12 @@ impl WithBackend for App {
         // The surface goes before the window.
         drop(draw);
         window.hide();
+        *self.language = host.setup.language;
         let start = host.start.clone();
         // Work under way is taken back before the process ends.
         drop(host);
         drop(window);
-        ran.map_err(|e| e.to_string())?;
+        ran.map_err(|e| Failure::new("error-window").with_detail(e))?;
         Ok(start)
     }
 }
@@ -235,6 +253,7 @@ struct Shown {
 }
 
 struct Host {
+    settings: slam_input::WindowSettings,
     setup: Setup,
     work: Work,
     localizer: Localizer,
@@ -324,6 +343,9 @@ impl Host {
             self.language = language;
             if let Err(e) = self.localizer.set_language(language) {
                 tracing::warn!("install: {e}");
+            } else {
+                self.settings
+                    .set_title(&self.localizer.format("setup-title", None));
             }
         }
         let page = self.setup.page(&self.localizer);
@@ -374,7 +396,7 @@ impl Update for Host {
                     // It ended with a panic, which the log has: nobody works any more.
                     if !self.work_gone && !self.setup.closable() {
                         self.work_gone = true;
-                        let e = "the installer's thread stopped".to_owned();
+                        let e = crate::failure::Failure::new("setup-error-worker");
                         self.setup.answered(Answer::Done(Some(Err(e))));
                     }
                     break;
@@ -408,6 +430,7 @@ struct Resources<D: Device> {
     shapes: SpriteRenderer<D>,
     text: SpriteRenderer<D>,
     white: AtlasRegion,
+    flags: slam_ui::welcome::Flags,
     logo: Option<LogoArt>,
 }
 
@@ -443,15 +466,8 @@ impl<B: Backend> Draw<Shown> for View<B> {
         let text = SpriteRenderer::with_shader(&mut device, DEFAULT_SLOTS, &shaders::MSDF)
             .expect("text renderer");
         let mut textures = Textures::with_capacity(16);
-        let mut atlas = Atlas::new(Extent::new(64, 64), TextureFormat::Rgba8);
-        let white = atlas
-            .add(
-                &mut device,
-                &mut textures,
-                Extent::new(8, 8),
-                &[255; 8 * 8 * 4],
-            )
-            .expect("white square");
+        let (white, flags) =
+            crate::ui_atlas::upload(&mut device, &mut textures).expect("white square");
         let logo = crate::logo_art::upload(&mut device, &mut textures).map(|(_, art)| art);
         self.resources = Some(Resources {
             device,
@@ -459,6 +475,7 @@ impl<B: Backend> Draw<Shown> for View<B> {
             shapes,
             text,
             white,
+            flags,
             logo,
         });
     }
@@ -474,7 +491,7 @@ impl<B: Backend> Draw<Shown> for View<B> {
         self.shapes.clear();
         self.text.clear();
         if let Some(content) = &shown.content {
-            WelcomeView::new(self.theme).push(
+            WelcomeView::new(self.theme).with_flags(r.flags).push(
                 &mut self.shapes,
                 &mut self.text,
                 &mut self.glyphs,
