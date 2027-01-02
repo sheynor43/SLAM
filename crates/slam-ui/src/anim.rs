@@ -63,6 +63,26 @@ pub fn ease_out_back(t: f32) -> f32 {
     (t * t * ((BACK + 1.0) * t + BACK) + 1.0) as f32
 }
 
+// Ported from osu-framework 2026.921.1: osu.Framework/Graphics/Transforms/DefaultEasingFunction.cs (OutBounce)
+/// Bounce ease-out: reaches 1 and bounces back from it a few times, lower each time. `t` is
+/// clamped to `0 ..= 1`.
+pub fn ease_out_bounce(t: f32) -> f32 {
+    const K: f64 = 7.5625;
+    const D: f64 = 2.75;
+    let t = f64::from(t.clamp(0.0, 1.0));
+    let (shift, rest) = if t < 1.0 / D {
+        (0.0, 0.0)
+    } else if t < 2.0 / D {
+        (1.5 / D, 0.75)
+    } else if t < 2.5 / D {
+        (2.25 / D, 0.9375)
+    } else {
+        (2.625 / D, 0.984375)
+    };
+    let t = t - shift;
+    (K * t * t + rest) as f32
+}
+
 // Ported from osu-framework 2026.921.1: osu.Framework/Graphics/Transforms/DefaultEasingFunction.cs (OutElastic)
 /// Elastic ease-out: overshoots and settles, ending exactly at 1. `t` is clamped to `0 ..= 1`.
 pub fn ease_out_elastic(t: f32) -> f32 {

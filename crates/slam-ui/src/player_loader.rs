@@ -27,7 +27,10 @@ use slam_render::shape::ShapeBatch;
 use slam_render::sprite::{Affine, SpriteBatch};
 use slam_text::{FontRegistry, GlyphCache, Icon};
 
-use crate::anim::{Towards, ease_in_out_cubic, ease_out_cubic, ease_out_quint, progress};
+use crate::anim::{
+    Towards, ease_in_cubic, ease_in_out_cubic, ease_out_bounce, ease_out_cubic, ease_out_quint,
+    progress,
+};
 use crate::choreography::LogoPlace;
 use crate::menu::Rect;
 use crate::menu::view::{Line, Typesetter, push_centred};
@@ -171,6 +174,14 @@ pub struct LoaderLayout {
     column: Rect,
     /// The back button at the bottom left.
     back: Rect,
+    /// Stable's interface ([`PlayerLoader::stable`]): the bar along the bottom with its line
+    /// on top, where its heading is, and how tall its top is and all of it, pixels, line
+    /// included.
+    stable: bool,
+    bar: Rect,
+    heading: Rect,
+    peek: f32,
+    open: f32,
 }
 
 impl LoaderLayout {
@@ -345,7 +356,112 @@ impl LoaderLayout {
             folds,
             column,
             back,
+            stable: false,
+            bar: Rect::default(),
+            heading: Rect::default(),
+            peek: 0.0,
+            open: 0.0,
         }
+    }
+
+    /// The layout of the screen in stable's interface ([`PlayerLoader::stable`]) with its
+    /// bar at `level`: 0 out of sight below the window, 1 showing its top, 2 open. Sliders
+    /// stand in a column at the left of the bar, the other rows in one at its right, as the
+    /// background dim and the toggles do in stable's visual settings.
+    pub fn stable(
+        width: f32,
+        height: f32,
+        theme: &Theme,
+        rows: &[QuickRow],
+        level: f32,
+    ) -> LoaderLayout {
+        let scale = theme.scale(height);
+        let line = theme.loader_stable_line * scale;
+        let peek = theme.loader_stable_peek * scale;
+        let margin = theme.loader_margin * scale;
+        let column_width = theme.loader_column_width * scale;
+        let left = 2.0 * margin;
+        let right = left + column_width + 2.0 * margin;
+        let mut slots = [Rect::default(); MAX_QUICK_ROWS];
+        let mut stacked = [false; MAX_QUICK_ROWS];
+        // Where each row stands under the bar's top, before the bar is placed.
+        let (mut below_left, mut below_right) = (0.0_f32, 0.0_f32);
+        for (i, row) in rows.iter().take(MAX_QUICK_ROWS).enumerate() {
+            let slider = matches!(row.widget, RowWidget::Slider(_));
+            stacked[i] = slider;
+            let (x, below) = if slider {
+                (left, &mut below_left)
+            } else {
+                (right, &mut below_right)
+            };
+            let tall = if slider {
+                theme.loader_slider_row
+            } else {
+                theme.loader_toggle_row
+            } * scale;
+            slots[i] = Rect {
+                x,
+                y: *below,
+                width: column_width,
+                height: tall,
+            };
+            *below += tall;
+        }
+        let open = line + peek + below_left.max(below_right) + margin;
+        let top_part = line + peek;
+        let level = level.clamp(0.0, 2.0);
+        let shown = if level <= 1.0 {
+            level * top_part
+        } else {
+            top_part + (level - 1.0) * (open - top_part)
+        };
+        let bar = Rect {
+            x: 0.0,
+            y: height - shown,
+            width,
+            height: open,
+        };
+        for (slot, _) in slots.iter_mut().zip(rows.iter().take(MAX_QUICK_ROWS)) {
+            slot.y += bar.y + top_part;
+        }
+        let heading = Rect {
+            x: left,
+            y: bar.y + line,
+            width: column_width,
+            height: peek,
+        };
+        let column = Rect {
+            height: shown,
+            ..bar
+        };
+        LoaderLayout {
+            window: [width, height],
+            scale,
+            theme: *theme,
+            direct: false,
+            slots,
+            stacked,
+            groups: [Rect::default(); GROUPS],
+            collapsed: [false; GROUPS],
+            headers: [Rect::default(); GROUPS],
+            folds: [Rect::default(); GROUPS],
+            matcher: Rect::default(),
+            note: Rect::default(),
+            scroll: 0.0,
+            max_scroll: 0.0,
+            column,
+            back: Rect::default(),
+            stable: true,
+            bar,
+            heading,
+            peek: top_part,
+            open,
+        }
+    }
+
+    /// The bar of stable's interface, its line on top; empty in SLAM's.
+    pub fn bar(&self) -> Rect {
+        self.bar
     }
 
     /// The layout of the screen without its card and column ([`PlayerLoader::direct`]).
@@ -405,6 +521,15 @@ impl LoaderLayout {
     /// middle of the scene without the card (`storyboard-direct.png`).
     pub fn logo_place(&self) -> LogoPlace {
         let [cx, cy] = self.card_centre();
+        if self.stable {
+            // Stable's screen has no logo: it shrinks into the middle and fades there, where
+            // the loading ring turns.
+            return LogoPlace {
+                centre: [cx, cy],
+                size: self.theme.loader_stable_spinner * self.scale,
+                opacity: 0.0,
+            };
+        }
         if self.direct {
             return LogoPlace {
                 centre: [cx, cy],
@@ -465,6 +590,43 @@ pub struct PlayerLoader {
     suggestion: Option<f64>,
     /// How far the column is scrolled, points.
     scroll: Towards,
+    /// Stable's interface ([`PlayerLoader::stable`]): the bar's level (see
+    /// [`LoaderLayout::stable`]) and how it moves there; whether it is open or opening;
+    /// where the pointer was first seen and whether it has moved enough from there since;
+    /// whether it is where the bar opens.
+    stable: bool,
+    bar: Towards,
+    bar_motion: BarMotion,
+    extended: bool,
+    pointer_from: Option<[f32; 2]>,
+    pointer_moved: bool,
+    in_zone: bool,
+}
+
+/// How the bar of stable's interface moves: up, opening; down to its top, bouncing; out of
+/// sight, going to play.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum BarMotion {
+    #[default]
+    Up,
+    Down,
+    Away,
+}
+
+impl BarMotion {
+    fn ease(self, theme: &Theme) -> (u64, fn(f32) -> f32) {
+        match self {
+            BarMotion::Up => (Theme::ns(theme.loader_stable_in_ms), ease_out_cubic),
+            BarMotion::Down => (Theme::ns(theme.loader_stable_out_ms), ease_out_bounce),
+            BarMotion::Away => (Theme::ns(theme.loader_stable_in_ms), ease_in_cubic),
+        }
+    }
+}
+
+/// The level of a bar moving `motion` at `now_ns`.
+fn bar_level(bar: &Towards, motion: BarMotion, now_ns: u64, theme: &Theme) -> f32 {
+    let (length, ease) = motion.ease(theme);
+    bar.at(now_ns, length, ease)
 }
 
 /// How long the screen takes to go: twice as long into a play that starts in its intro,
@@ -505,7 +667,62 @@ impl PlayerLoader {
             released: None,
             suggestion: None,
             scroll: Towards::default(),
+            stable: false,
+            bar: Towards::default(),
+            bar_motion: BarMotion::Up,
+            extended: false,
+            pointer_from: None,
+            pointer_moved: false,
+            in_zone: false,
         }
+    }
+
+    // Ported from g0v0 12930cb: osu.Game/Screens/Play/LegacyPlayerLoaderOverlay.cs (BeginLoading, Update, setExtended)
+    /// The screen in stable's interface (ADR-0318), after g0v0's `LegacyPlayerLoaderOverlay`:
+    /// no card and no logo, the scene going `dim` darker, a loading ring in the middle when
+    /// the play takes long, and the quick settings `rows` on a bar along the bottom. The bar
+    /// rises open, stays so a moment, then shows only its top until the pointer goes down
+    /// to it. Play starts once it is prepared and the pointer is not on the bar.
+    pub fn stable(rows: &[QuickRow], dim: f32, now_ns: u64) -> PlayerLoader {
+        let mut bar = Towards::rest(0.0, now_ns);
+        // Its length and curve are read with the motion: up.
+        bar.aim(2.0, now_ns, 1, ease_out_cubic);
+        PlayerLoader {
+            stable: true,
+            dim: dim.clamp(0.0, 1.0),
+            bar,
+            bar_motion: BarMotion::Up,
+            extended: true,
+            ..PlayerLoader::new(rows, [false; GROUPS], now_ns)
+        }
+    }
+
+    /// Whether this is the screen of stable's interface ([`PlayerLoader::stable`]).
+    pub fn is_stable(&self) -> bool {
+        self.stable
+    }
+
+    /// Opens or closes the bar of stable's interface from where it stands.
+    fn set_extended(&mut self, extended: bool, theme: &Theme) {
+        self.extended = extended;
+        self.move_bar(
+            if extended { 2.0 } else { 1.0 },
+            if extended {
+                BarMotion::Up
+            } else {
+                BarMotion::Down
+            },
+            theme,
+        );
+    }
+
+    fn move_bar(&mut self, to: f32, motion: BarMotion, theme: &Theme) {
+        let now_ns = self.now_ns;
+        let at = bar_level(&self.bar, self.bar_motion, now_ns, theme);
+        let (length, ease) = motion.ease(theme);
+        self.bar = Towards::rest(at, now_ns);
+        self.bar.aim(to, now_ns, length, ease);
+        self.bar_motion = motion;
     }
 
     /// The scene that stands in for the screen when it is off (ADR-0246): no card, no
@@ -563,6 +780,10 @@ impl PlayerLoader {
             return LoaderLayout::direct(width, height, theme);
         }
         let (rows, count) = self.row_list();
+        if self.stable {
+            let level = bar_level(&self.bar, self.bar_motion, self.now_ns, theme);
+            return LoaderLayout::stable(width, height, theme, &rows[..count], level);
+        }
         let heights = self
             .folds
             .map(|f| height_share(opened(&f, self.now_ns, theme), theme));
@@ -596,6 +817,17 @@ impl PlayerLoader {
             return;
         }
         let now_ns = self.now_ns;
+        if self.stable {
+            // Open a moment as the screen comes, then as the pointer and the controls ask.
+            let hold = Theme::ns(theme.loader_stable_hold_ms);
+            if now_ns >= self.since_ns.saturating_add(hold) {
+                let used = self.rows().any(|r| uses(&r.widget));
+                let wanted = used || (self.pointer_moved && self.in_zone);
+                if wanted != self.extended {
+                    self.set_extended(wanted, theme);
+                }
+            }
+        }
         let fade = Theme::ns(theme.loader_card_fade_ms);
         for group in QuickGroup::ALL {
             let g = group.index();
@@ -675,6 +907,8 @@ impl PlayerLoader {
     pub fn may_leave(&self, now_ns: u64, theme: &Theme) -> bool {
         let delay = if self.direct {
             0
+        } else if self.stable {
+            (f64::from(theme.loader_stable_hold_ms.max(0.0)) * 1e6) as u64
         } else {
             (f64::from(theme.loader_push_delay_ms.max(0.0)) * 1e6) as u64
         };
@@ -690,6 +924,15 @@ impl PlayerLoader {
 
     /// Starts going to play.
     pub fn leave(&mut self, now_ns: u64) {
+        if self.stable && self.leaving_since.is_none() {
+            // The bar goes down out of sight from where it is; the curve's length is read
+            // with the motion.
+            let at = bar_level(&self.bar, self.bar_motion, now_ns, &Theme::default());
+            self.bar = Towards::rest(at, now_ns);
+            self.bar.aim(0.0, now_ns, 1, ease_in_cubic);
+            self.bar_motion = BarMotion::Away;
+            self.extended = false;
+        }
         self.leaving_since.get_or_insert(now_ns);
         self.over_column = false;
         self.hover_row = None;
@@ -730,6 +973,9 @@ impl PlayerLoader {
             back_hover: self.back_hover,
             collapsed: self.collapsed,
             direct: self.direct,
+            stable: self.stable,
+            bar: self.bar,
+            bar_motion: self.bar_motion,
             dim: self.dim,
             out_dim: self.out_dim,
             rows,
@@ -816,8 +1062,26 @@ impl PlayerLoader {
         // A little room around the column, so that the pointer at its edge holds too.
         let room = layout.theme.widget_pad * layout.scale * 2.0;
         let column = layout.column;
-        self.over_column =
-            column.width > 0.0 && x >= column.x - room && y <= column.y + column.height + room;
+        if layout.stable {
+            // Ported from g0v0 12930cb: osu.Game/Screens/Play/LegacyPlayerLoaderOverlay.cs (Update)
+            // The bar opens once the pointer has moved a little since the screen came, and is
+            // down where the bar is, or would be open.
+            let from = *self.pointer_from.get_or_insert([x, y]);
+            let far = layout.theme.loader_stable_move * layout.scale;
+            if (x - from[0]).hypot(y - from[1]) > far {
+                self.pointer_moved = true;
+            }
+            let zone = if self.extended {
+                layout.open
+            } else {
+                layout.peek
+            };
+            self.in_zone = y > layout.window[1] - zone;
+            self.over_column = column.height > 0.0 && y >= column.y - room;
+        } else {
+            self.over_column =
+                column.width > 0.0 && x >= column.x - room && y <= column.y + column.height + room;
+        }
         self.hover_row = if self.over_column {
             self.slot_at(x, y, layout)
         } else {
@@ -962,6 +1226,10 @@ pub struct LoaderFrame {
     pub collapsed: [bool; GROUPS],
     /// Without the card and the column ([`PlayerLoader::direct`]).
     pub direct: bool,
+    /// Stable's interface ([`PlayerLoader::stable`]) and its bar.
+    pub stable: bool,
+    bar: Towards,
+    bar_motion: BarMotion,
     /// How much darker the scene gets.
     pub dim: f32,
     /// How dark it goes going to play ([`PlayerLoader::set_out_dim`]).
@@ -975,6 +1243,9 @@ impl LoaderFrame {
     pub fn layout(&self, width: f32, height: f32, theme: &Theme) -> LoaderLayout {
         if self.direct {
             LoaderLayout::direct(width, height, theme)
+        } else if self.stable {
+            let level = bar_level(&self.bar, self.bar_motion, u64::MAX, theme);
+            LoaderLayout::stable(width, height, theme, &self.rows[..self.count], level)
         } else {
             LoaderLayout::new(
                 width,
@@ -990,6 +1261,10 @@ impl LoaderFrame {
     fn layout_at(&self, width: f32, height: f32, theme: &Theme, now_ns: u64) -> LoaderLayout {
         if self.direct {
             return LoaderLayout::direct(width, height, theme);
+        }
+        if self.stable {
+            let level = bar_level(&self.bar, self.bar_motion, now_ns, theme);
+            return LoaderLayout::stable(width, height, theme, &self.rows[..self.count], level);
         }
         let heights = self
             .folds
@@ -1343,14 +1618,18 @@ impl PlayerLoaderView {
             height,
         };
         // The scene darkens to the play's dim (`storyboard-direct.png`).
-        if frame.direct && frame.dim > 0.0 {
+        if (frame.direct || frame.stable) && frame.dim > 0.0 {
             let shade = slam_render::Color {
                 a: (frame.dim * fade * opacity).clamp(0.0, 1.0),
                 ..slam_render::Color::rgb(0.0, 0.0, 0.0)
             };
             crate::widgets::fill(shapes, white, &all, shade);
         }
-        if !frame.direct {
+        if frame.stable {
+            self.push_stable(
+                shapes, text, glyphs, rows, &layout, frame, opacity, out, now_ns, white,
+            );
+        } else if !frame.direct {
             // The card.
             let first = (shapes.len(), text.len());
             self.push_card(shapes, text, glyphs, &layout, white);
@@ -1388,6 +1667,101 @@ impl PlayerLoaderView {
             };
             crate::widgets::fill(shapes, white, &all, black);
         }
+    }
+
+    /// Stable's interface (ADR-0318): the loading ring in the middle, and the bar along the
+    /// bottom with its heading and the quick settings. The bar moves itself; going to play,
+    /// the ring fades with the screen.
+    #[allow(clippy::too_many_arguments)]
+    fn push_stable(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        rows: &mut SettingsView,
+        layout: &LoaderLayout,
+        frame: &LoaderFrame,
+        opacity: f32,
+        out: f32,
+        now_ns: u64,
+        white: AtlasRegion,
+    ) {
+        let theme = self.theme;
+        let scale = layout.scale;
+        // The ring: only when the play takes long, after g0v0's spinner (a second's wait,
+        // then a pop in), gone once the play is prepared.
+        let delay = Theme::ns(theme.loader_stable_spinner_delay_ms);
+        let fade = Theme::ns(theme.loader_stable_spinner_fade_ms);
+        let from = frame.since_ns.saturating_add(delay);
+        let shown = progress(from, now_ns, fade);
+        let gone = frame
+            .prepared_since
+            .map_or(0.0, |since| progress(since, now_ns, fade));
+        let ring = (shown * (1.0 - gone) * (1.0 - out) * opacity).clamp(0.0, 1.0);
+        if ring > 0.0 {
+            let pop = stable_spinner_pop(now_ns.saturating_sub(from));
+            let turn = Theme::ns(theme.loader_stable_spinner_turn_ms).max(1);
+            let turns = (now_ns.saturating_sub(frame.since_ns) % turn) as f32 / turn as f32;
+            crate::choreography::push_loading_arc(
+                shapes,
+                white,
+                LogoPlace {
+                    centre: layout.card_centre(),
+                    size: theme.loader_stable_spinner * scale * pop,
+                    opacity: 1.0,
+                },
+                turns,
+                theme.primary,
+                ring,
+            );
+        }
+        let bar = layout.bar;
+        if bar.y >= layout.window[1] {
+            return;
+        }
+        let first = (shapes.len(), text.len());
+        let line = theme.loader_stable_line * scale;
+        crate::widgets::fill(
+            shapes,
+            white,
+            &Rect {
+                height: line,
+                ..bar
+            },
+            theme.primary,
+        );
+        crate::widgets::fill(
+            shapes,
+            white,
+            &Rect {
+                y: bar.y + line,
+                height: bar.height - line,
+                ..bar
+            },
+            theme.loader_stable_fill,
+        );
+        push_left(
+            text,
+            &self.groups[QuickGroup::Visual.index()],
+            &layout.heading,
+            0.0,
+            theme.primary_light,
+            glyphs,
+            &theme,
+        );
+        for r in 0..frame.count {
+            let row = frame.rows[r];
+            self.push_quick_row(
+                shapes, text, glyphs, rows, layout, r, &row, 1.0, now_ns, white,
+            );
+        }
+        // Whatever of the bar is below the window is not drawn.
+        let bottom = layout.window[1];
+        shapes.clip_y_from(first.0, bar.y, bottom);
+        text.clip_y_from(first.1, bar.y, bottom);
+        let alpha = opacity.clamp(0.0, 1.0);
+        shapes.transform_from(first.0, &Affine::IDENTITY, [1.0, 1.0, 1.0, alpha]);
+        text.transform_from(first.1, &Affine::IDENTITY, [1.0, 1.0, 1.0, alpha]);
     }
 
     /// The card under the logo: title, artist, stars and difficulty, the CS/AR/OD/HP
@@ -1771,7 +2145,6 @@ impl PlayerLoaderView {
     ) {
         let theme = self.theme;
         let scale = layout.scale;
-        let [width, height] = layout.window;
         let fade = Theme::ns(theme.loader_card_fade_ms);
         for group in QuickGroup::ALL {
             let i = group.index();
@@ -1847,65 +2220,8 @@ impl PlayerLoaderView {
                 if layout.slots[r].height <= 0.0 || alpha <= 0.0 {
                     continue;
                 }
-                // The name on a slider's top line, the track and the value's chip under
-                // it (drawn by the row); on any other row, left of its control.
-                let own = row.row == BEATMAP_OFFSET_ROW;
-                let name = if own {
-                    self.offset_name.text.as_str()
-                } else {
-                    rows.shown_label(usize::from(row.row))
-                        .map_or("", |(t, _)| t)
-                };
-                let line = &mut self.row_labels[r];
-                if line.text != name || self.row_label_scale[r] != scale {
-                    line.text.clear();
-                    line.text.push_str(name);
-                    // The settings menu's row names (ADR-0246).
-                    self.type_setter
-                        .lay_out_face(line, theme.caption_face(scale));
-                    self.row_label_scale[r] = scale;
-                }
-                let slot = layout.slots[r];
-                let top = if layout.stacked[r] {
-                    Rect {
-                        height: slot.height * crate::settings_screen::STACKED_LINE,
-                        ..slot
-                    }
-                } else {
-                    slot
-                };
-                push_left(
-                    text,
-                    line,
-                    &top,
-                    0.0,
-                    faded(theme.text, alpha),
-                    glyphs,
-                    &theme,
-                );
-                if let (true, RowWidget::Slider(slider)) = (own, &row.widget) {
-                    let row_theme = layout.row_theme();
-                    let bounds = layout
-                        .row(r)
-                        .slider(0, crate::settings_screen::Grow::default());
-                    self.offset_slider.push_themed(
-                        shapes, text, glyphs, slider, &bounds, alpha, white, now_ns, &row_theme,
-                        false,
-                    );
-                    continue;
-                }
-                rows.push_row(
-                    shapes,
-                    text,
-                    glyphs,
-                    &layout.row(r),
-                    panel_width(width, height, &theme),
-                    height,
-                    usize::from(row.row),
-                    &row.widget,
-                    alpha,
-                    white,
-                    now_ns,
+                self.push_quick_row(
+                    shapes, text, glyphs, rows, layout, r, row, alpha, now_ns, white,
                 );
             }
             if group == QuickGroup::Offset && open > 0.0 {
@@ -1920,6 +2236,86 @@ impl PlayerLoaderView {
             }
         }
     }
+    /// Quick setting `r`, `row`, at `alpha`: its name, and its control drawn by the
+    /// settings screen's view.
+    #[allow(clippy::too_many_arguments)]
+    fn push_quick_row(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        rows: &mut SettingsView,
+        layout: &LoaderLayout,
+        r: usize,
+        row: &QuickRow,
+        alpha: f32,
+        now_ns: u64,
+        white: AtlasRegion,
+    ) {
+        let theme = self.theme;
+        let scale = layout.scale;
+        let [width, height] = layout.window;
+        // The name on a slider's top line, the track and the value's chip under
+        // it (drawn by the row); on any other row, left of its control.
+        let own = row.row == BEATMAP_OFFSET_ROW;
+        let name = if own {
+            self.offset_name.text.as_str()
+        } else {
+            rows.shown_label(usize::from(row.row))
+                .map_or("", |(t, _)| t)
+        };
+        let line = &mut self.row_labels[r];
+        if line.text != name || self.row_label_scale[r] != scale {
+            line.text.clear();
+            line.text.push_str(name);
+            // The settings menu's row names (ADR-0246).
+            self.type_setter
+                .lay_out_face(line, theme.caption_face(scale));
+            self.row_label_scale[r] = scale;
+        }
+        let slot = layout.slots[r];
+        let top = if layout.stacked[r] {
+            Rect {
+                height: slot.height * crate::settings_screen::STACKED_LINE,
+                ..slot
+            }
+        } else {
+            slot
+        };
+        push_left(
+            text,
+            line,
+            &top,
+            0.0,
+            faded(theme.text, alpha),
+            glyphs,
+            &theme,
+        );
+        if let (true, RowWidget::Slider(slider)) = (own, &row.widget) {
+            let row_theme = layout.row_theme();
+            let bounds = layout
+                .row(r)
+                .slider(0, crate::settings_screen::Grow::default());
+            self.offset_slider.push_themed(
+                shapes, text, glyphs, slider, &bounds, alpha, white, now_ns, &row_theme, false,
+            );
+            return;
+        }
+        rows.push_row(
+            shapes,
+            text,
+            glyphs,
+            &layout.row(r),
+            panel_width(width, height, &theme),
+            height,
+            usize::from(row.row),
+            &row.widget,
+            alpha,
+            white,
+            now_ns,
+        );
+    }
+
     /// The offset card's button, «Matched» once the slider is there, and its line.
     #[allow(clippy::too_many_arguments)]
     fn push_matcher(
@@ -1971,6 +2367,23 @@ impl PlayerLoaderView {
 
 /// The soft shadow under a plate drawn with [`Look::Round`], as the rest of the
 /// interface casts (ADR-0210).
+/// The size of the stable interface's loading ring, as a part of its own, `elapsed_ns` after
+/// it starts to show: it pops in from half its size past it and back, as g0v0's spinner.
+// Ported from g0v0 12930cb: osu.Game/Screens/Play/LegacyPlayerLoaderOverlay.cs (BeginLoading)
+fn stable_spinner_pop(elapsed_ns: u64) -> f32 {
+    let ms = (elapsed_ns / 1_000_000) as f32;
+    let part = |from: f32, to: f32, start: f32, length: f32, ease: fn(f32) -> f32| {
+        from + (to - from) * ease(((ms - start) / length).clamp(0.0, 1.0))
+    };
+    if ms < 200.0 {
+        part(0.5, 1.3, 0.0, 200.0, ease_out_cubic)
+    } else if ms < 400.0 {
+        part(1.3, 0.9, 200.0, 200.0, ease_in_cubic)
+    } else {
+        part(0.9, 1.0, 400.0, 100.0, ease_out_cubic)
+    }
+}
+
 fn shadow(
     shapes: &mut ShapeBatch,
     white: AtlasRegion,

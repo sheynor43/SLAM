@@ -32,7 +32,7 @@ use crate::settings::{
     BreakDisplay, DrawRate, FpsScreens, HitsoundDelay, InputSettings, KeyOverlayAnimation, KeySlot,
     MenuBackground, MenuSounds, MenuStyle, PauseMenuStyle, PlayfieldBorder, RendererChoice,
     ResultsToolbar, ScalingMode, ScreenshotFormat, Settings, SkipButtonStyle, ThumbnailStyle,
-    Thumbnails, Timing, skins,
+    Thumbnails, Timing, UiStyle, skins,
 };
 use crate::update::Channel;
 use slam_ui::results::choice::ResultsChoice;
@@ -659,7 +659,7 @@ impl Rows {
                     screen.set_skin_actions(i, skin_actions_enabled(selected));
                 }
                 Row::FileAssociations => screen.set_hint(i, true),
-                Row::UiStyle => screen.set_available(i, crate::settings::UiStyle::ALL.len()),
+                Row::UiStyle => screen.set_available(i, UiStyle::ALL.len()),
                 Row::DiscordPresence => screen.set_disabled(i, !crate::discord::registered()),
                 Row::Sensitivity => {
                     screen.set_disabled(i, !high_precision);

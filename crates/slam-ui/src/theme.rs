@@ -2081,6 +2081,27 @@ pub struct Theme {
     pub loader_offset_button: f32,
     pub loader_offset_line: f32,
     pub loader_scroll_step: f32,
+    /// The screen before play in stable's interface (ADR-0318, after g0v0's
+    /// `LegacyPlayerLoaderOverlay`): a bar along the bottom under a `loader_stable_line`
+    /// line of the scheme's main colour, on `loader_stable_fill`. It rises over
+    /// `loader_stable_in_ms` and stays open `loader_stable_hold_ms`; then it shows only its
+    /// top `loader_stable_peek` until the pointer, moved `loader_stable_move` since the screen
+    /// came, goes down to it: it opens over `loader_stable_in_ms` and falls back, bouncing,
+    /// over `loader_stable_out_ms`. A loading ring `loader_stable_spinner` across turns in the
+    /// middle once per `loader_stable_spinner_turn_ms`, shown only when the play takes longer
+    /// than `loader_stable_spinner_delay_ms`, fading in over `loader_stable_spinner_fade_ms`.
+    /// Points.
+    pub loader_stable_line: f32,
+    pub loader_stable_peek: f32,
+    pub loader_stable_fill: Color,
+    pub loader_stable_in_ms: f32,
+    pub loader_stable_out_ms: f32,
+    pub loader_stable_hold_ms: f32,
+    pub loader_stable_move: f32,
+    pub loader_stable_spinner: f32,
+    pub loader_stable_spinner_turn_ms: f32,
+    pub loader_stable_spinner_delay_ms: f32,
+    pub loader_stable_spinner_fade_ms: f32,
     /// The window of a skin change ([`crate::skin_osd`]): it fades in over
     /// `skin_osd_in_ms` rising `skin_osd_rise`, stays `skin_osd_hold_ms` from the last
     /// press and goes over `skin_osd_out_ms`; a new name takes the old one's place over
@@ -2933,6 +2954,20 @@ impl Theme {
             loader_offset_button: 26.0,
             loader_offset_line: 17.0,
             loader_scroll_step: 48.0,
+            loader_stable_line: 3.0,
+            loader_stable_peek: 46.0,
+            loader_stable_fill: Color {
+                a: 0.72,
+                ..Color::rgb(0.0, 0.0, 0.0)
+            },
+            loader_stable_in_ms: 400.0,
+            loader_stable_out_ms: 600.0,
+            loader_stable_hold_ms: 500.0,
+            loader_stable_move: 30.0,
+            loader_stable_spinner: 40.0,
+            loader_stable_spinner_turn_ms: 1500.0,
+            loader_stable_spinner_delay_ms: 1000.0,
+            loader_stable_spinner_fade_ms: 400.0,
             skin_osd_in_ms: 300.0,
             skin_osd_hold_ms: 1500.0,
             skin_osd_out_ms: 700.0,
@@ -3082,6 +3117,9 @@ impl Theme {
             loader_fold_ms,
             loader_card_fade_ms,
             loader_held_fade_ms,
+            loader_stable_in_ms,
+            loader_stable_out_ms,
+            loader_stable_spinner_fade_ms,
             skin_osd_in_ms,
             skin_osd_out_ms,
             skin_osd_slide_ms,

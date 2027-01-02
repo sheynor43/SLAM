@@ -53,10 +53,32 @@ git clone --no-checkout --single-branch --branch v2 https://github.com/g0v0-team
 git -C ../slam-refs/g0v0 checkout --detach 12930cb1abda59c82b8b72e27b5765e80cab0c5a
 ```
 
+## Decisions
+
+ADR-0318 (`docs/adr/0318-stable-ui-style-from-g0v0.md`): what is taken from g0v0 and how, the
+`general.ui_style = stable` setting and the stable screen before play. g0v0 files fall into three
+groups: without references to stable's code (behaviour may be ported), with references to
+`osu-stable-reference` or stable's class names (settings, song select, results: read only, check
+against stable itself), resources (never).
+
 ## Done
 
 - Branches created.
+- `general.ui_style` has `stable`; choosing it (settings or the welcome's first step) also sets the
+  main menu, pause/fail menu, skip button and results to their stable look
+  (`UiStyle::apply_to`, `crates/slam-app/src/settings/model.rs`).
+- Stable screen before play (`PlayerLoader::stable`, `crates/slam-ui/src/player_loader.rs`):
+  settings bar along the bottom (dim slider left; beatmap skin, colours, hitsounds right), rises
+  open, holds, then shows its top until the pointer goes down to it; loading ring in the middle
+  when the play takes long; no card, no logo. Tokens `loader_stable_*` in `theme.rs`. Tests in
+  `crates/slam-ui/src/player_loader/tests.rs` (`stables_*`).
+- g0v0's MIT licence in `THIRD_PARTY_NOTICES`.
 
 ## Next
 
-- See the PR description and the list below as it grows.
+- Build the game and take screenshots of the stable screen before play (`just run`, or the
+  screenshot tool in `crates/slam-app/src/screenshot/loader.rs`: add a stable variant there).
+- The background under the stable screen before play is still blurred as in SLAM's; stable's is
+  sharp (`loader_blur` in `crates/slam-app/src/shell/view.rs`).
+- Next screens, one PR each: main menu (check against g0v0's `LegacyButtonSystem`), pause menu and
+  break, mod select, then settings and song select by their own mockups.

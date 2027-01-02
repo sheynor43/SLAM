@@ -68,6 +68,45 @@ const QUICK: [(Row, QuickGroup); 10] = [
     (Row::MouseButtons, QuickGroup::Input),
 ];
 
+/// The quick settings of the screen before play in stable's interface, on its bar (ADR-0318):
+/// the background dim at the left, as stable's visual settings have it, and the beatmap's
+/// own skin, colours and hitsounds at the right.
+const STABLE_QUICK: [Row; 4] = [
+    Row::Dim,
+    Row::BeatmapSkins,
+    Row::BeatmapColours,
+    Row::BeatmapHitsounds,
+];
+
+/// The quick settings of stable's screen before play with their widgets at `settings`'
+/// values. Allocates (navigation).
+pub(crate) fn stable_quick_rows(rows: &Rows, settings: &Settings) -> Vec<QuickRow> {
+    STABLE_QUICK
+        .iter()
+        .filter_map(|&row| {
+            let widget = rows.quick_widget(row, settings)?;
+            let index = Row::ALL.iter().position(|r| *r == row)?;
+            Some(QuickRow {
+                row: index as u16,
+                group: QuickGroup::Visual,
+                widget,
+            })
+        })
+        .collect()
+}
+
+/// How much darker the scene gets going from the song select to the play: the song select's
+/// dim to the play's (ADR-0246).
+fn scene_dim(settings: &Settings) -> f32 {
+    let song = settings.song_select.background_dim as f32;
+    let play = settings.gameplay.dim as f32;
+    if song >= 1.0 {
+        0.0
+    } else {
+        (1.0 - (1.0 - play) / (1.0 - song)).clamp(0.0, 1.0)
+    }
+}
+
 /// The quick settings of the screen before play with their widgets at `settings`' values,
 /// and the beatmap's offset at `beatmap_offset`, first in the offset's card. Allocates
 /// (navigation).
@@ -116,13 +155,7 @@ impl ShellState {
     ) -> Option<Nav<AppScreen>> {
         if !self.settings.gameplay.player_loader {
             // The scene darkens from the song select's dim to the play's.
-            let song = self.settings.song_select.background_dim as f32;
-            let play = self.settings.gameplay.dim as f32;
-            let dim = if song >= 1.0 {
-                0.0
-            } else {
-                (1.0 - (1.0 - play) / (1.0 - song)).clamp(0.0, 1.0)
-            };
+            let dim = scene_dim(&self.settings);
             return Some(Nav::Push(AppScreen::Loader(PlayerLoader::direct(
                 dim, now_ns,
             ))));
@@ -176,12 +209,23 @@ impl ShellState {
             mod_details,
             offset: offset_texts,
         };
-        let quick = quick_rows(&self.rows, &self.settings, offset);
+        // Stable's interface has its own screen: a bar of settings along the bottom, no card
+        // (ADR-0318).
+        let stable = self.settings.general.ui_style == crate::settings::UiStyle::Stable;
+        let quick = if stable {
+            stable_quick_rows(&self.rows, &self.settings)
+        } else {
+            quick_rows(&self.rows, &self.settings, offset)
+        };
         self.close_popup();
         self.editing = Some(self.settings.clone());
         self.loader_editing = true;
         self.loader_dirty = false;
-        let mut loader = PlayerLoader::new(&quick, self.loader_collapsed, now_ns);
+        let mut loader = if stable {
+            PlayerLoader::stable(&quick, scene_dim(&self.settings), now_ns)
+        } else {
+            PlayerLoader::new(&quick, self.loader_collapsed, now_ns)
+        };
         loader.set_suggestion(last.map(|last| last.suggested()));
         Some(Nav::Push(AppScreen::Loader(loader)))
     }

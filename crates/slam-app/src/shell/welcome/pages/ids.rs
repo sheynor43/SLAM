@@ -88,6 +88,8 @@ pub(super) const MINIMISE: Id = 67;
 
 pub(in crate::shell::welcome) const UI_SLAM: Id = 70;
 
+pub(in crate::shell::welcome) const UI_STABLE: Id = 75;
+
 pub(super) const MENU_STYLE: Id = 71;
 
 pub(super) const PAUSE_STYLE: Id = 72;
