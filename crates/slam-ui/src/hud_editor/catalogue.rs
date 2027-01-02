@@ -187,7 +187,7 @@ pub const CATALOGUE: [Component; 69] = [
         Counters,
         "clicks",
         "text",
-        Sample::Text("8 /s")
+        Sample::Label("hud-editor-sample-clicks")
     ),
     component!(
         Is::Class("osu.Game.Screens.Play.HUD.JudgementCounter.JudgementCounterDisplay"),

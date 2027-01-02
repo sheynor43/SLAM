@@ -27,7 +27,7 @@ fn image_ok(bytes: &[u8]) -> bool {
 }
 
 fn import(store: &LayoutStore, bytes: Vec<u8>) -> Result<LayoutId> {
-    store.import_from(Cursor::new(bytes), &image_ok)
+    store.import_from(Cursor::new(bytes), &image_ok, "Layout")
 }
 
 /// The folders in the store root, sorted.
@@ -237,8 +237,32 @@ fn a_file_over_the_size_limit_is_refused_unread() {
     let path = root.join("big.slamhud");
     let file = File::create(&path).unwrap();
     file.set_len(MAX_PACKAGE_BYTES + 1).unwrap();
-    let err = store.import(&path, &image_ok).unwrap_err();
+    let err = store.import(&path, &image_ok, "Layout").unwrap_err();
     assert!(matches!(err, PackageError::TooLarge), "{err}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn unnamed_layouts_use_the_drop_language_and_keep_unique_names() {
+    let (store, root) = temp_store("unnamed");
+    let loc = slam_ui::i18n::Localizer::builtin().unwrap();
+    loc.set_language("zh-CN").unwrap();
+    let targets = crate::import::Targets {
+        hud_layouts: Some(store.root.clone()),
+        unnamed_layout: Some(loc.format("import-unnamed-layout", None).into_owned()),
+        ..Default::default()
+    };
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("unnamed.slamhud");
+    for name in ["  ", "", "My HUD"] {
+        let layout = layout_json(LAYOUT_VERSION, name);
+        fs::write(&path, raw_zip(&[("layout.json", &layout)])).unwrap();
+        crate::import::import(&path, &targets).unwrap();
+    }
+    let names: Vec<_> = store.list().into_iter().map(|e| e.name).collect();
+    for expected in ["未命名布局", "未命名布局 (2)", "My HUD"] {
+        assert!(names.iter().any(|name| name == expected), "{names:?}");
+    }
     let _ = fs::remove_dir_all(&root);
 }
 

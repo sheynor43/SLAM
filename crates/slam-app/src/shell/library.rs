@@ -299,6 +299,10 @@ impl ShellState {
                 replays: imports.replays.clone(),
                 hud_layouts: imports.hud_layouts.clone(),
                 results_layouts: imports.results_layouts.clone(),
+                unnamed_layout: self
+                    .localizer
+                    .as_ref()
+                    .map(|l| l.format("import-unnamed-layout", None).into_owned()),
             };
             if imports
                 .importer

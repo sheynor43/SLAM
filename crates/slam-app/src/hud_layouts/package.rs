@@ -264,14 +264,19 @@ impl LayoutStore {
     /// Imports the `.slamhud` file at `path` as a new user layout, named as in the file or
     /// `<name> (2)`, ... when taken; returns its id. `image_ok` decides whether an image in
     /// `sprites/` decodes: one that does not is left out with a warning. Nothing is left
-    /// behind on failure.
-    pub fn import(&self, path: &Path, image_ok: &dyn Fn(&[u8]) -> bool) -> Result<LayoutId> {
+    /// behind on failure. Only blank names are replaced by `unnamed_layout`.
+    pub fn import(
+        &self,
+        path: &Path,
+        image_ok: &dyn Fn(&[u8]) -> bool,
+        unnamed_layout: &str,
+    ) -> Result<LayoutId> {
         let file = io(path, File::open(path))?;
         let size = io(path, file.metadata())?.len();
         if size > MAX_PACKAGE_BYTES {
             return Err(PackageError::TooLarge);
         }
-        self.import_from(BufReader::new(file), image_ok)
+        self.import_from(BufReader::new(file), image_ok, unnamed_layout)
     }
 
     /// [`LayoutStore::import`] from a reader of the archive.
@@ -279,6 +284,7 @@ impl LayoutStore {
         &self,
         reader: R,
         image_ok: &dyn Fn(&[u8]) -> bool,
+        unnamed_layout: &str,
     ) -> Result<LayoutId> {
         let mut archive = ArchiveReader::new(reader)?;
         for warning in archive.warnings() {
@@ -309,7 +315,7 @@ impl LayoutStore {
             return Err(PackageError::NoLayout);
         }
         let base = if layout.name.trim().is_empty() {
-            "Layout".to_owned()
+            unnamed_layout.to_owned()
         } else {
             layout.name.clone()
         };

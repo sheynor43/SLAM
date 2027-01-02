@@ -87,8 +87,7 @@ fn run_in(language: &mut &'static str) -> Result<(), Failure> {
         work,
         localizer,
     };
-    let start = render::run(Renderer::Auto, PriorityRequest::Default, window, app)
-        .map_err(|e| Failure::new("error-display").with_detail(e))??;
+    let start = render::run_for_ui(Renderer::Auto, PriorityRequest::Default, window, app)??;
     if let Some(exe) = start {
         launch(&exe).map_err(|e| Failure::new("setup-error-launch").with_detail(e).at(&exe))?;
     }

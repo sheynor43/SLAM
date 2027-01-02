@@ -12,6 +12,7 @@ use slam_render::sprite::SpriteBatch;
 use slam_text::{FontRegistry, GlyphCache};
 
 use crate::anim::{ease_in_out_cubic, progress};
+use crate::i18n::Localizer;
 use crate::menu::Rect;
 use crate::menu::view::{Face, Line, Typesetter, push_centred};
 use crate::theme::{Theme, faded, typography};
@@ -132,10 +133,11 @@ pub enum HintContext {
     ResultsMisses,
 }
 
-/// A key: named, or the one bound to the settings.
+/// A fixed keycap, the localized space bar, or the binding for settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HintKey {
     Named(&'static str),
+    Space,
     Settings,
 }
 
@@ -168,7 +170,7 @@ impl HintContext {
             HintContext::ResultsMisses => &[
                 (Named("Esc"), L::Close),
                 (Named("\u{2191}\u{2193}"), L::Misses),
-                (Named("Space"), L::Preview),
+                (HintKey::Space, L::Preview),
             ],
         }
     }
@@ -189,6 +191,7 @@ pub struct KeyHintsView {
     type_setter: Typesetter,
     labels: [Line; HintLabel::ALL.len()],
     keys: [Line; MAX_HINTS],
+    space: String,
     /// What the keys and labels are laid out for.
     laid: Option<(HintContext, Arc<str>, f32)>,
     labels_scale: f32,
@@ -198,16 +201,13 @@ pub struct KeyHintsView {
 }
 
 impl KeyHintsView {
-    /// `labels` in [`HintLabel::ALL`] order.
-    pub fn new(
-        registry: Arc<FontRegistry>,
-        theme: Theme,
-        labels: &[String; HintLabel::ALL.len()],
-    ) -> KeyHintsView {
+    /// Rebuilt with the other interface views on a language change.
+    pub fn new(registry: Arc<FontRegistry>, theme: Theme, localizer: &Localizer) -> KeyHintsView {
         KeyHintsView {
             theme,
             type_setter: Typesetter::new(registry, theme.font_weight),
-            labels: labels.each_ref().map(|text| Line::new(text)),
+            labels: HintLabel::ALL.map(|label| Line::new(&localizer.format(label.key(), None))),
+            space: localizer.format("key-space", None).into_owned(),
             keys: std::array::from_fn(|_| Line::new("")),
             laid: None,
             labels_scale: 0.0,
@@ -246,6 +246,7 @@ impl KeyHintsView {
             line.text.clear();
             line.text.push_str(match key {
                 HintKey::Named(name) => name,
+                HintKey::Space => &self.space,
                 HintKey::Settings => settings_key,
             });
             self.type_setter.lay_out_face(line, face);
@@ -371,16 +372,27 @@ mod tests {
 
     #[test]
     fn a_line_hidden_for_a_while_fades_in_again() {
-        let labels = HintLabel::ALL.map(|l| l.key().to_owned());
         let mut view = KeyHintsView::new(
             Arc::new(slam_text::FontRegistry::with_builtin()),
             Theme::default(),
-            &labels,
+            &Localizer::builtin().unwrap(),
         );
         view.shown = Some(HintContext::SongSelect);
         view.hide();
         // The same line again is a change: its fade starts anew.
         assert_eq!(view.shown, None);
+    }
+
+    #[test]
+    fn miss_preview_uses_the_localized_space_bar() {
+        let registry = Arc::new(FontRegistry::with_builtin());
+        let loc = Localizer::builtin().unwrap();
+        for (language, expected) in [("en", "Space"), ("zh-CN", "空格"), ("ru", "Пробел")] {
+            loc.set_language(language).unwrap();
+            let mut view = KeyHintsView::new(Arc::clone(&registry), Theme::default(), &loc);
+            view.lay_out(HintContext::ResultsMisses, &Arc::from(""), 1.0);
+            assert_eq!(view.keys[2].text, expected);
+        }
     }
 
     #[test]

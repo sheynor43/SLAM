@@ -319,9 +319,7 @@ pub fn run(task: Task) -> Report {
         } => {
             let folder = match skin {
                 Some(folder) => folder,
-                None => crate::default_skin::dir().map_err(|e| {
-                    crate::failure::Failure::new("skin-error-default").with_detail(e)
-                })?,
+                None => crate::default_skin::dir_for_ui()?,
             };
             export_osk(&folder, &exports, &name)
                 .map(|file| Done::Exported { file })

@@ -2562,7 +2562,7 @@ fn refresh_flags_the_changed_rows_on_the_screen() {
 }
 
 #[test]
-fn the_latency_line_is_worded_in_both_languages_with_the_rate_or_without() {
+fn the_latency_line_uses_the_local_separator_with_the_rate_or_without() {
     let localizer = Localizer::builtin().unwrap();
     assert_eq!(
         latency_text(&localizer, 64, 48_000),
@@ -2576,6 +2576,15 @@ fn the_latency_line_is_worded_in_both_languages_with_the_rate_or_without() {
     assert_eq!(
         latency_text(&localizer, 480, 0),
         "\u{2248}10 ms of output latency"
+    );
+    localizer.set_language("zh-CN").unwrap();
+    assert_eq!(
+        latency_text(&localizer, 64, 48_000),
+        "采样率 48 kHz 时，输出延迟约 1.3 ms"
+    );
+    assert_eq!(
+        latency_text(&localizer, 64, 44_100),
+        "采样率 44.1 kHz 时，输出延迟约 1.5 ms"
     );
     localizer.set_language("ru").unwrap();
     assert_eq!(

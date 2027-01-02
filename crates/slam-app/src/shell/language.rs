@@ -359,11 +359,7 @@ pub fn interface_views(
             },
         ),
         skin_osd: slam_ui::skin_osd::SkinOsdView::new(Arc::clone(registry), theme),
-        key_hints: slam_ui::key_hints::KeyHintsView::new(
-            Arc::clone(registry),
-            theme,
-            &slam_ui::key_hints::HintLabel::ALL.map(|label| text(label.key())),
-        ),
+        key_hints: slam_ui::key_hints::KeyHintsView::new(Arc::clone(registry), theme, localizer),
         loader: slam_ui::player_loader::PlayerLoaderView::new(
             Arc::clone(registry),
             theme,

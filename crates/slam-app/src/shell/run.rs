@@ -131,13 +131,12 @@ pub fn run(settings: Settings, open: Vec<PathBuf>) -> Result<(), Failure> {
     } else {
         renderer
     };
-    render::run(
+    render::run_for_ui(
         renderer,
         slam_input::PriorityRequest::High,
         window,
         App(settings, open),
-    )
-    .map_err(|e| Failure::new("error-display").with_detail(e))?
+    )?
 }
 
 pub(super) struct App(Settings, Vec<PathBuf>);

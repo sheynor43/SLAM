@@ -3,6 +3,16 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::{embedded, is_version_name, unpack};
 
+#[test]
+fn unpack_error_shows_the_path_and_os_detail_without_the_log_prefix() {
+    let loc = slam_ui::i18n::Localizer::builtin().unwrap();
+    loc.set_language("zh-CN").unwrap();
+    let failure =
+        super::unpack_failure(std::path::Path::new("缓存"), std::io::Error::other("OS 5"));
+    assert_eq!(failure.render(&loc), "无法解压默认皮肤。 缓存: OS 5");
+    assert_eq!(failure.to_string(), "default skin 缓存: OS 5");
+}
+
 fn temp_dir(tag: &str) -> PathBuf {
     static N: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
