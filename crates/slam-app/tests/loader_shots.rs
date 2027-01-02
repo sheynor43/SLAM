@@ -15,7 +15,7 @@ fn loader_frames() {
     for (width, height) in [(1920, 1080), (1280, 720), (1024, 768)] {
         let frames =
             render_loader((width, height), false).unwrap_or_else(|e| panic!("loader: {e}"));
-        assert_eq!(frames.len(), 8);
+        assert_eq!(frames.len(), 11);
         for (name, frame) in &frames {
             frame
                 .write_png(&out.join(format!("{name}-{width}x{height}.png")))

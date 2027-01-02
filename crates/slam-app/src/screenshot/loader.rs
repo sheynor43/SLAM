@@ -52,6 +52,9 @@ struct Variant {
     long: bool,
     /// A last play of the beatmap to match its offset to.
     matching: bool,
+    /// Stable's interface (ADR-0318); `shut`: its bar down to its top.
+    stable: bool,
+    shut: bool,
 }
 
 const fn variant(name: &'static str, language: &'static str) -> Variant {
@@ -64,10 +67,12 @@ const fn variant(name: &'static str, language: &'static str) -> Variant {
         hints: true,
         long: false,
         matching: false,
+        stable: false,
+        shut: false,
     }
 }
 
-const VARIANTS: [Variant; 8] = [
+const VARIANTS: [Variant; 11] = [
     Variant {
         matching: true,
         ..variant("loader-offset", "en")
@@ -94,6 +99,19 @@ const VARIANTS: [Variant; 8] = [
     Variant {
         direct: true,
         ..variant("direct", "en")
+    },
+    Variant {
+        stable: true,
+        ..variant("stable", "en")
+    },
+    Variant {
+        stable: true,
+        ..variant("stable-ru", "ru")
+    },
+    Variant {
+        stable: true,
+        shut: true,
+        ..variant("stable-shut", "en")
     },
 ];
 
@@ -155,6 +173,14 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
     let (width, height) = (size.width as f32, size.height as f32);
     let mut screen = if variant.direct {
         PlayerLoader::direct(0.5, 0)
+    } else if variant.stable {
+        let quick = crate::shell::player_loader::stable_quick_rows(&rows, &settings);
+        let mut screen = PlayerLoader::stable(&quick, 0.3, 0);
+        if variant.shut {
+            // Past its hold with the pointer away: it falls back to its top.
+            screen.advance(600 * 1_000_000, &theme);
+        }
+        screen
     } else {
         let quick = crate::shell::player_loader::quick_rows(&rows, &settings, 0.0);
         PlayerLoader::new(&quick, variant.collapsed, 0)
@@ -233,7 +259,9 @@ fn shoot(device: &mut Gl, gpu: &mut Gpu, size: Extent, variant: &Variant) -> Res
         theme,
         dim: settings.song_select.background_dim as f32,
         beat,
-        now_ns: 0,
+        // Stable's bar stands still once it has risen: the clock starts where its loading
+        // ring is about to come, so that the frames change until it has.
+        now_ns: if variant.stable { 700 * 1_000_000 } else { 0 },
         moved: 0,
     };
     let deadline = Instant::now() + super::LOAD_TIMEOUT;
