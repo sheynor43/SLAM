@@ -636,6 +636,7 @@ impl ShellState {
                     name,
                     skin: self.skin_ref(),
                     sprites: false,
+                    elements: None,
                 });
             }
             ScreenEvent::Import => {
@@ -679,6 +680,7 @@ impl ShellState {
                     name,
                     skin,
                     sprites: true,
+                    elements: None,
                 });
             }
             ScreenEvent::Rename(i, name) => {

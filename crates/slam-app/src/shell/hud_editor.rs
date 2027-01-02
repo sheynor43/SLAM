@@ -259,7 +259,7 @@ impl ShellState {
         &mut self,
         id: LayoutId,
         skin: SkinRef,
-        layout: HudLayout,
+        mut layout: HudLayout,
         section: Section,
         now_ns: u64,
     ) {
@@ -274,6 +274,9 @@ impl ShellState {
             return;
         }
         let results = section == Section::Results;
+        if results && let Some(elements) = self.section_for_window(&id) {
+            layout.results = elements;
+        }
         let source = match Builtin::from_id(id.as_str()) {
             // "Like lazer" goes into the skin's `Results.json` or a new layout, another
             // built-in results layout into a new one (ADR-0301).

@@ -24,6 +24,9 @@ pub enum Request {
         skin: SkinRef,
         /// Takes the skin's sprites along, so the copy does not change with the skin.
         sprites: bool,
+        /// The elements of the copy in place of those of `from`: the built-in results
+        /// layout laid out for the window (ADR-0301).
+        elements: Option<Vec<LayoutElement>>,
     },
     Rename {
         id: LayoutId,
@@ -218,13 +221,14 @@ pub fn handle(store: &LayoutStore, request: Request) -> Reply {
             name,
             skin,
             sprites,
+            elements,
         } => {
             let store = if sprites {
                 store.with_sprites_of(skin)
             } else {
                 store.with_skin(skin.dir)
             };
-            match store.duplicate(&from, &name) {
+            match store.duplicate_with(&from, &name, elements) {
                 Ok(id) => Some(id),
                 Err(e) => return failed(&e),
             }

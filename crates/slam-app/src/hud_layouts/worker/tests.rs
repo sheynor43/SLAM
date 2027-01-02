@@ -36,6 +36,7 @@ fn a_duplicate_is_listed_and_selected() {
             name: "Mine".into(),
             skin: SkinRef::default(),
             sprites: false,
+            elements: None,
         },
     );
     assert_eq!(names(&reply), ["stable", "skin", "Mine"]);
@@ -95,6 +96,7 @@ fn the_thread_answers_in_order() {
         name: "Copy".into(),
         skin: SkinRef::default(),
         sprites: false,
+        elements: None,
     });
     let mut replies = Vec::new();
     let start = Instant::now();
@@ -185,6 +187,7 @@ fn a_skin_with_a_lazer_layout_is_offered_and_copied() {
                 profile: None,
             },
             sprites: false,
+            elements: None,
         },
     ) else {
         panic!("not duplicated");

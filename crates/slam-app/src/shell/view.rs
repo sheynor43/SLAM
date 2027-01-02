@@ -1649,7 +1649,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
                                         alpha,
                                     );
                                 }
-                                picture.push(
+                                picture.push_edited(
                                     shapes, text, glyphs, white, &rect, section, sample, &frames,
                                     alpha,
                                 );
