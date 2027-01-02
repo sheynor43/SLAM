@@ -6,10 +6,11 @@ use slam_render::Color;
 use slam_render::sprite::Affine;
 
 use super::super::mod_select::{
-    CustomisationLayout, ModSelectLayout, ModSelectSnapshot, SettingRowKind, SettingsPlace,
+    CustomisationLayout, MAX_SETTING_ROWS, ModSelectLayout, ModSelectSnapshot, SettingRow,
+    SettingRowKind, SettingsPlace,
 };
 use super::{Look, ModPanelView, Painter, column_kind, faded, mix};
-use crate::anim::{Towards, ease_in_out_cubic};
+use crate::anim::{Towards, ease_in_out_cubic, ease_out_cubic};
 use crate::menu::Rect;
 use crate::theme::{Animations, Theme};
 
@@ -29,6 +30,8 @@ pub(super) struct SettingsPopup {
     /// The tile the window came from, its light going out.
     left: Option<Tile>,
     left_lit: Towards,
+    /// The switches' knobs, by row, 0 off to 1 on.
+    knobs: [Towards; MAX_SETTING_ROWS],
 }
 
 /// The window as it shows at a moment.
@@ -43,6 +46,9 @@ pub(super) struct PopupFrame {
     pub left: Option<(Tile, f32)>,
 }
 
+/// The arrow's corners, as a part of its side.
+const ARROW_ROUND: f32 = 0.16;
+
 const EASE: fn(f32) -> f32 = ease_in_out_cubic;
 
 impl SettingsPopup {
@@ -56,9 +62,29 @@ impl SettingsPopup {
     }
 
     /// Goes on to `target`: the tile whose settings are open and where their window stands,
-    /// `None` with none open.
-    pub fn update(&mut self, now_ns: u64, target: Option<(Tile, SettingsPlace)>, theme: &Theme) {
+    /// `None` with none open; `rows` are those settings.
+    pub fn update(
+        &mut self,
+        now_ns: u64,
+        target: Option<(Tile, SettingsPlace)>,
+        rows: &[SettingRow],
+        theme: &Theme,
+    ) {
         let (fade, glide) = Self::times(theme);
+        // Another mod's switches stand as they are; the same mod's slide.
+        let other = target.is_some_and(|(tile, _)| self.tile != Some(tile))
+            || self.level.at(now_ns, fade, EASE) <= 0.0;
+        for (knob, row) in self.knobs.iter_mut().zip(rows) {
+            let to = match row.kind {
+                SettingRowKind::Toggle { value } => f32::from(u8::from(value)),
+                _ => 0.0,
+            };
+            if other {
+                *knob = Towards::rest(to, now_ns);
+            } else {
+                knob.aim(to, now_ns, Theme::ns(theme.toggle_ms), ease_out_cubic);
+            }
+        }
         let Some((tile, place)) = target else {
             self.level.aim(0.0, now_ns, fade, EASE);
             return;
@@ -95,6 +121,11 @@ impl SettingsPopup {
         self.tile = Some(tile);
         self.on_left = place.on_left;
         self.level.aim(1.0, now_ns, fade, EASE);
+    }
+
+    /// Where the knob of the switch in `row` is.
+    fn knob(&self, row: usize, now_ns: u64, theme: &Theme) -> f32 {
+        self.knobs[row].at(now_ns, Theme::ns(theme.toggle_ms), ease_out_cubic)
     }
 
     /// The window at `now_ns`; `None` while it does not show.
@@ -205,7 +236,8 @@ impl ModPanelView {
                     height: side,
                 },
                 colour,
-                Look::Plain,
+                // Rounded, so that its slanted edges are smoothed as the window's are.
+                Look::Radius(m.popup_arrow * ARROW_ROUND),
             );
             (p.transform)(
                 from,
@@ -228,7 +260,7 @@ impl ModPanelView {
         arrow(p, side, fill);
         p.layer.set(frame.level * frame.lit);
         let rows = (p.mark)();
-        self.draw_settings(p, snapshot, layout, theme, frame.area, tint, dim);
+        self.draw_settings(p, snapshot, layout, theme, frame.area, tint, dim, now_ns);
         (p.clip)(rows, frame.area.y, frame.area.y + frame.area.height);
         // It comes out from its tile.
         if frame.level < 1.0 && theme.animations == Animations::Full {
@@ -252,6 +284,7 @@ impl ModPanelView {
         area: Rect,
         tint: Color,
         dim: Color,
+        now_ns: u64,
     ) {
         let custom = &snapshot.customise;
         let settings = CustomisationLayout::new(area, &theme.mod_mock, layout.scale);
@@ -300,14 +333,26 @@ impl ModPanelView {
                     } else {
                         0.0
                     };
+                    // The number in a plate of its own, as the settings' sliders have it.
                     let value_line = &self.value_slots[index].line;
+                    let m = &theme.mod_mock;
+                    let [least, height] = m.setting_value.map(|v| v * layout.scale);
+                    let width = least.max(value_line.layout.width() + height * 0.6);
+                    let middle = slider.value.y + slider.value.height / 2.0;
+                    let plate = Rect {
+                        x: slider.value.x + slider.value.width - width,
+                        y: middle - height / 2.0,
+                        width,
+                        height,
+                    };
+                    (p.rect)(&plate, theme.bg[4], Look::Radius(m.setting_value_radius));
                     (p.text)(
                         value_line,
-                        slider.value.x + slider.value.width - value_line.layout.width(),
-                        slider.value.y + slider.value.height / 2.0,
+                        plate.x + (plate.width - value_line.layout.width()) / 2.0,
+                        middle,
                         if unset { dim } else { theme.text },
                     );
-                    (p.rect)(&slider.track, theme.bg[3], Look::Pill);
+                    (p.rect)(&slider.track, theme.bg[4], Look::Pill);
                     let filled = Rect {
                         width: slider.track.width * fraction,
                         ..slider.track
@@ -344,24 +389,25 @@ impl ModPanelView {
                         Look::Pill,
                     );
                 }
-                SettingRowKind::Toggle { value } => {
-                    let toggle = settings.toggle(&rect);
-                    (p.rect)(
-                        &toggle.track,
-                        if value { tint } else { theme.bg[3] },
-                        Look::Pill,
-                    );
-                    let pad = toggle.track.height * 0.18;
-                    let size = toggle.track.height - 2.0 * pad;
-                    let travel = toggle.track.width - 2.0 * pad - size;
+                SettingRowKind::Toggle { .. } => {
+                    // As the settings' switches move ([`crate::widgets::ToggleView`]).
+                    let track = settings.toggle(&rect).track;
+                    let at = self.settings.knob(index, now_ns, theme);
+                    (p.rect)(&track, mix(tint, theme.bg[4], at), Look::Pill);
+                    let pad = track.height * 0.18;
+                    let size = track.height - 2.0 * pad;
+                    let travel = track.width - 2.0 * pad - size;
+                    let width = size * (1.0 + theme.toggle_stretch * 4.0 * at * (1.0 - at));
+                    let centre = track.x + pad + size / 2.0 + travel * at;
+                    let (first, last) = (track.x + pad, track.x + track.width - pad - width);
                     (p.rect)(
                         &Rect {
-                            x: toggle.track.x + pad + if value { travel } else { 0.0 },
-                            y: toggle.track.y + pad,
-                            width: size,
+                            x: (centre - width / 2.0).clamp(first, last),
+                            y: track.y + pad,
+                            width,
                             height: size,
                         },
-                        if value { theme.text } else { dim },
+                        mix(theme.text, dim, at),
                         Look::Pill,
                     );
                 }
@@ -417,15 +463,15 @@ mod tests {
         let theme = Theme::default();
         let d = Theme::ns(theme.mod_settings_ms);
         let mut popup = SettingsPopup::default();
-        popup.update(MS, None, &theme);
+        popup.update(MS, None, &[], &theme);
         assert_eq!(popup.frame(MS, &theme), None);
         let open = Some(((1, 3), place(100.0, 120.0)));
-        popup.update(2 * MS, open, &theme);
+        popup.update(2 * MS, open, &[], &theme);
         let half = popup.frame(2 * MS + d / 2, &theme).unwrap();
         assert!(half.level > 0.4 && half.level < 0.6, "{half:?}");
         assert_eq!((half.area.x, half.lit), (100.0, 1.0));
         // Closed half way: it goes back from there.
-        popup.update(2 * MS + d / 2, None, &theme);
+        popup.update(2 * MS + d / 2, None, &[], &theme);
         let turned = popup.frame(2 * MS + d / 2, &theme).unwrap();
         assert!((turned.level - half.level).abs() < 1.0e-3);
         assert_eq!(popup.frame(2 * MS + 2 * d, &theme), None);
@@ -436,10 +482,10 @@ mod tests {
         let theme = Theme::default();
         let d = Theme::ns(theme.mod_settings_ms);
         let mut popup = SettingsPopup::default();
-        popup.update(MS, Some(((1, 3), place(100.0, 120.0))), &theme);
+        popup.update(MS, Some(((1, 3), place(100.0, 120.0))), &[], &theme);
         let now = MS + 2 * d;
         let other = Some(((3, 0), place(500.0, 240.0)));
-        popup.update(now, other, &theme);
+        popup.update(now, other, &[], &theme);
         let half = popup.frame(now + d / 2, &theme).unwrap();
         assert_eq!((half.tile, half.level), ((3, 0), 1.0));
         assert!(half.area.x > 250.0 && half.area.x < 350.0, "{half:?}");
@@ -447,7 +493,12 @@ mod tests {
         assert_eq!(left, (1, 3));
         assert!((lit + half.lit - 1.0).abs() < 1.0e-3);
         // Back to the first half way: nothing jumps.
-        popup.update(now + d / 2, Some(((1, 3), place(100.0, 120.0))), &theme);
+        popup.update(
+            now + d / 2,
+            Some(((1, 3), place(100.0, 120.0))),
+            &[],
+            &theme,
+        );
         let back = popup.frame(now + d / 2, &theme).unwrap();
         assert!((back.area.x - half.area.x).abs() < 0.01);
         assert!((back.lit - lit).abs() < 1.0e-3);
@@ -459,9 +510,32 @@ mod tests {
     fn without_full_animations_it_does_not_glide() {
         let theme = Theme::default().with_animations(Animations::Reduced, 1.0);
         let mut popup = SettingsPopup::default();
-        popup.update(MS, Some(((1, 3), place(100.0, 120.0))), &theme);
+        popup.update(MS, Some(((1, 3), place(100.0, 120.0))), &[], &theme);
         let now = MS + 1000 * MS;
-        popup.update(now, Some(((3, 0), place(500.0, 240.0))), &theme);
+        popup.update(now, Some(((3, 0), place(500.0, 240.0))), &[], &theme);
         assert_eq!(popup.frame(now + MS, &theme).unwrap().area.x, 500.0);
+    }
+
+    #[test]
+    fn a_switch_slides_and_another_mods_stands() {
+        let theme = Theme::default();
+        let row = |value| SettingRow {
+            kind: SettingRowKind::Toggle { value },
+            ..SettingRow::EMPTY
+        };
+        let here = Some(((1, 3), place(100.0, 120.0)));
+        let mut popup = SettingsPopup::default();
+        popup.update(MS, here, &[row(false)], &theme);
+        let now = 1000 * MS;
+        popup.update(now, here, &[row(true)], &theme);
+        let half = popup.knob(0, now + 50 * MS, &theme);
+        assert!(half > 0.0 && half < 1.0, "{half}");
+        // Back half way: from where it is.
+        popup.update(now + 50 * MS, here, &[row(false)], &theme);
+        assert!((popup.knob(0, now + 50 * MS, &theme) - half).abs() < 1.0e-3);
+        // Another mod's is on already.
+        let there = Some(((3, 0), place(500.0, 120.0)));
+        popup.update(now + 60 * MS, there, &[row(true)], &theme);
+        assert_eq!(popup.knob(0, now + 60 * MS, &theme), 1.0);
     }
 }

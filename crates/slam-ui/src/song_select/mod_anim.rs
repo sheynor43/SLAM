@@ -132,39 +132,61 @@ fn beatmap_of(effect: &ModEffect) -> [u64; 7] {
     .map(f64::to_bits)
 }
 
-/// The score multiplier and the values of the effect chips counting from what they showed to
-/// what the selection makes them, each chip with a short pulse tinted by the direction
-/// (ADR-0242). With the animations reduced only the pulse's fade stays.
+/// How far a value still is from its target when it arrives: nothing of it shows any more.
+const ARRIVED: [f64; VALUES] = [0.004, 0.04, 0.04, 0.04, 0.04, 0.4, 400.0, 0.004];
+
+/// The numbers' pace: the time in which they go most of their way, as a part of
+/// [`Theme::mod_effect_ms`]. A chip grows quicker than its numbers and shrinks slower, so
+/// that they never stand out of it.
+const PACE: f32 = 0.19;
+const GROW_PACE: f32 = 0.11;
+const SHRINK_PACE: f32 = 0.24;
+
+/// The part of the way to a target to go in `dt_ms`, at a pace of `pace_ms`. Each frame goes
+/// on from what shows, so a target that moves all the time (a slider being dragged) is
+/// followed: an animation with a start and an end would begin again every time and stand.
+fn part(dt_ms: f32, pace_ms: f32) -> f32 {
+    if pace_ms <= 0.0 {
+        1.0
+    } else {
+        1.0 - (-dt_ms / pace_ms).exp()
+    }
+}
+
+/// Milliseconds since `last_ns`, which becomes `now_ns`; a stall does not count whole.
+fn tick(last_ns: &mut u64, now_ns: u64) -> f32 {
+    let dt = now_ns.saturating_sub(*last_ns) as f32 / 1.0e6;
+    *last_ns = now_ns;
+    dt.min(100.0)
+}
+
+/// The score multiplier and the values of the effect chips following what the selection makes
+/// them, each chip with a short pulse tinted by the direction (ADR-0242). With the animations
+/// reduced only the pulse's fade stays.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct EffectRoll {
-    from: [f64; VALUES],
+    shown: [f64; VALUES],
     to: [f64; VALUES],
-    since: [u64; VALUES],
+    last_ns: u64,
     pulse_since: [Option<u64>; CHIP_COUNT],
     harder: [bool; CHIP_COUNT],
     beatmap: Option<[u64; 7]>,
+    /// Something was shown yet: the first values stand.
+    started: bool,
 }
 
 impl EffectRoll {
-    fn value(&self, i: usize, now_ns: u64, duration_ns: u64) -> f64 {
-        let t = f64::from(ease_in_out_cubic(progress(
-            self.since[i],
-            now_ns,
-            duration_ns,
-        )));
-        self.from[i] + (self.to[i] - self.from[i]) * t
-    }
-
-    fn count_ns(theme: &Theme) -> u64 {
+    /// The time the motion of the chips is measured in, ms; 0: it does not move.
+    fn motion_ms(theme: &Theme) -> f32 {
         match theme.animations {
-            Animations::Full => Theme::ns(theme.mod_effect_ms),
-            Animations::Reduced | Animations::Off => 0,
+            Animations::Full => theme.mod_effect_ms,
+            Animations::Reduced | Animations::Off => 0.0,
         }
     }
 
     /// The effect and the multiplier as shown at `now_ns`, on the way to `effect` and
     /// `multiplier`; `snap` jumps there (a closed panel). A value not known yet keeps the
-    /// one shown until it is. Does not allocate.
+    /// one shown until it is. Call once a frame. Does not allocate.
     pub fn update(
         &mut self,
         now_ns: u64,
@@ -173,38 +195,52 @@ impl EffectRoll {
         snap: bool,
         theme: &Theme,
     ) -> (ModEffect, f64) {
-        let duration = Self::count_ns(theme);
+        let dt = tick(&mut self.last_ns, now_ns);
+        let go = f64::from(part(dt, Self::motion_ms(theme) * PACE));
         let beatmap = effect.shown.then(|| beatmap_of(effect));
-        let fresh = snap || self.beatmap != beatmap;
+        let fresh = snap || !self.started || self.beatmap != beatmap;
+        self.started = true;
         self.beatmap = beatmap;
         let target = values(effect, multiplier);
         let mut moved = [false; VALUES];
         let mut up = [false; VALUES];
         for i in 0..VALUES {
             let to = target[i];
-            if fresh {
-                (self.from[i], self.to[i], self.since[i]) = (to, to, now_ns);
-            } else if to.is_nan() || to == self.to[i] {
+            if fresh || (self.to[i].is_nan() && !to.is_nan()) {
+                (self.shown[i], self.to[i]) = (to, to);
                 continue;
-            } else if self.to[i].is_nan() {
-                (self.from[i], self.to[i], self.since[i]) = (to, to, now_ns);
-            } else {
+            }
+            if !to.is_nan() && to != self.to[i] {
                 moved[i] = (to - self.to[i]).abs() >= 1.0e-6;
                 up[i] = to > self.to[i];
-                self.from[i] = self.value(i, now_ns, duration);
                 self.to[i] = to;
-                self.since[i] = now_ns;
             }
+            let left = self.to[i] - self.shown[i];
+            self.shown[i] = if left.abs() <= ARRIVED[i] || go >= 1.0 {
+                self.to[i]
+            } else {
+                self.shown[i] + left * go
+            };
         }
         for (chip, pair) in CHIP_VALUES.iter().enumerate() {
             if fresh {
                 self.pulse_since[chip] = None;
             } else if let Some(&i) = pair.iter().find(|&&i| moved[i]) {
-                self.pulse_since[chip] = Some(now_ns);
+                self.pulse_since[chip] = Some(self.pulse_again(chip, now_ns, theme));
                 self.harder[chip] = up[i];
             }
         }
-        with_values(effect, |i| self.value(i, now_ns, duration))
+        with_values(effect, |i| self.shown[i])
+    }
+
+    /// When chip `chip`'s pulse starts for a value that moved at `now_ns`: one still going
+    /// goes on, from as bright as it is.
+    fn pulse_again(&self, chip: usize, now_ns: u64, theme: &Theme) -> u64 {
+        let length = Theme::ns(theme.mod_effect_pulse_ms);
+        match self.pulse_since[chip].map(|at| now_ns.saturating_sub(at)) {
+            Some(gone) if gone < length => now_ns.saturating_sub(gone.min(length - gone)),
+            _ => now_ns,
+        }
     }
 
     /// The effect and the multiplier the numbers count to, as the last
@@ -223,22 +259,21 @@ impl EffectRoll {
     }
 }
 
-/// The eased shape of the effect chips: each one's width and how much of its value before
-/// the mods shows.
+/// The shape of the effect chips as it follows their texts: each one's width and how much of
+/// its value before the mods shows.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct ChipShapes {
-    width: [Towards; CHIP_COUNT],
-    before: [Towards; CHIP_COUNT],
     widths: [f32; CHIP_COUNT],
     befores: [f32; CHIP_COUNT],
+    last_ns: u64,
     started: bool,
 }
 
 impl ChipShapes {
-    /// Aims each chip at `widths`, its width once its numbers have counted to the end: aimed
-    /// at the numbers on their way, it would start over every frame and only grow after
-    /// them. `least` is the width chip `i`'s texts take now, with that much of its value
-    /// before shown: a chip is never narrower.
+    /// Goes on towards `widths`, each chip's width once its numbers have arrived, whatever
+    /// they show on the way: digits are not all as wide, and the chip does not shake with
+    /// them. `least` is the width chip `i` cannot go below now, with that much of its value
+    /// before shown. Call once a frame.
     pub fn update(
         &mut self,
         now_ns: u64,
@@ -248,21 +283,29 @@ impl ChipShapes {
         snap: bool,
         theme: &Theme,
     ) {
-        let fade = Theme::ns(theme.mod_effect_ms);
-        let grow = EffectRoll::count_ns(theme).max(1);
+        let dt = tick(&mut self.last_ns, now_ns);
+        let motion = EffectRoll::motion_ms(theme);
+        let jump = snap || !self.started;
         for i in 0..CHIP_COUNT {
             let before = f32::from(u8::from(befores[i]));
-            if snap || !self.started {
-                self.width[i] = Towards::rest(widths[i], now_ns);
-                self.before[i] = Towards::rest(before, now_ns);
-            } else {
-                self.width[i].aim(widths[i], now_ns, grow, ease_in_out_cubic);
-                self.before[i].aim(before, now_ns, fade, ease_in_out_cubic);
+            if jump {
+                (self.widths[i], self.befores[i]) = (widths[i], before);
+                continue;
             }
-            self.befores[i] = self.before[i].at(now_ns, fade, ease_in_out_cubic);
-            self.widths[i] = self.width[i]
-                .at(now_ns, grow, ease_in_out_cubic)
-                .max(least(i, self.befores[i]));
+            let left = before - self.befores[i];
+            self.befores[i] = if left.abs() < 0.01 {
+                before
+            } else {
+                self.befores[i] + left * part(dt, motion * PACE)
+            };
+            let left = widths[i] - self.widths[i];
+            let pace = if left > 0.0 { GROW_PACE } else { SHRINK_PACE };
+            self.widths[i] = if left.abs() < 0.1 {
+                widths[i]
+            } else {
+                self.widths[i] + left * part(dt, motion * pace)
+            }
+            .max(least(i, self.befores[i]));
         }
         self.started = !snap;
     }
@@ -276,21 +319,37 @@ impl ChipShapes {
     }
 }
 
-/// The pages scrolling to the page shown (ADR-0300).
+/// The pages scrolling to the page shown (ADR-0300), and the columns to where the wheel
+/// scrolled them.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct PageGlide {
     page: Towards,
+    scroll: [f32; MAX_COLUMNS + 1],
+    last_ns: u64,
     started: bool,
 }
 
 impl PageGlide {
-    /// The flow as drawn at `now_ns`: the target `flow` with its page part of the way. `snap`
-    /// jumps there. Does not allocate.
+    /// The flow as drawn at `now_ns`: the target `flow` with its page and its columns part of
+    /// the way. `snap` jumps there. Call once a frame. Does not allocate.
     pub fn flow(&mut self, now_ns: u64, flow: &Flow, snap: bool, theme: &Theme) -> Flow {
         let page_ns = match theme.animations {
             Animations::Full => Theme::ns(theme.mod_page_ms),
             Animations::Reduced | Animations::Off => 1,
         };
+        let dt = tick(&mut self.last_ns, now_ns);
+        let go = match theme.animations {
+            Animations::Full => part(dt, theme.mod_scroll_ms),
+            Animations::Reduced | Animations::Off => 1.0,
+        };
+        for (shown, &to) in self.scroll.iter_mut().zip(&flow.scroll) {
+            let left = to - *shown;
+            *shown = if snap || !self.started || left.abs() < 0.3 {
+                to
+            } else {
+                *shown + left * go
+            };
+        }
         if snap || !self.started {
             self.page = Towards::rest(flow.page, now_ns);
         } else {
@@ -299,6 +358,7 @@ impl PageGlide {
         self.started = !snap;
         Flow {
             page: self.page.at(now_ns, page_ns, ease_in_out_cubic),
+            scroll: self.scroll,
             ..*flow
         }
     }
@@ -528,70 +588,121 @@ mod tests {
         }
     }
 
+    /// Runs the roll to `effect` for `ms` in 4 ms frames; what it shows then.
+    fn run(roll: &mut EffectRoll, now: &mut u64, ms: u64, to: &ModEffect, mult: f64) -> ModEffect {
+        let theme = Theme::default();
+        let mut shown = *to;
+        for _ in 0..ms / 4 {
+            *now += 4 * MS;
+            (shown, _) = roll.update(*now, to, mult, false, &theme);
+        }
+        shown
+    }
+
     #[test]
-    fn the_effect_counts_to_new_values_and_goes_on_from_the_shown_one() {
+    fn the_effect_follows_to_new_values_and_goes_on_from_the_shown_one() {
         let theme = Theme::default();
         let mut roll = EffectRoll::default();
-        let d = Theme::ns(theme.mod_effect_ms);
-        roll.update(0, &effect(5.0, 9.0), 1.0, false, &theme);
-        roll.update(MS, &effect(7.0, 10.0), 1.06, false, &theme);
-        let (early, _) = roll.update(MS + d / 10, &effect(7.0, 10.0), 1.06, false, &theme);
-        let (mid, multiplier) = roll.update(MS + d / 2, &effect(7.0, 10.0), 1.06, false, &theme);
-        // Slow at first, half way at half the time.
-        assert!(early.stars[1] - 5.0 < 0.1, "{}", early.stars[1]);
-        assert!((mid.stars[1] - 6.0).abs() < 1e-3);
-        assert!((multiplier - 1.03).abs() < 1e-3);
-        assert!(roll.pulse(0, MS + d / 3, &theme).0 > 0.0);
-        assert!(roll.pulse(0, MS + d / 3, &theme).1, "harder");
-        assert_eq!(roll.pulse(2, MS + d / 3, &theme).0, 0.0, "nothing moved");
-        // Changed again half way: it goes on from the shown value, easier now.
-        let (turn, _) = roll.update(MS + d / 2, &effect(4.0, 9.0), 1.0, false, &theme);
-        assert!((turn.stars[1] - mid.stars[1]).abs() < 1e-6);
-        assert!(!roll.pulse(0, MS + d, &theme).1);
-        let (done, _) = roll.update(MS + 2 * d, &effect(4.0, 9.0), 1.0, false, &theme);
-        assert_eq!(done.stars[1], 4.0);
+        let mut now = MS;
+        roll.update(now, &effect(5.0, 9.0), 1.0, false, &theme);
+        let early = run(&mut roll, &mut now, 20, &effect(7.0, 10.0), 1.06);
+        let mid = run(&mut roll, &mut now, 60, &effect(7.0, 10.0), 1.06);
+        assert!(early.stars[1] > 5.0 && early.stars[1] < mid.stars[1]);
+        assert!(mid.stars[1] < 7.0, "{}", mid.stars[1]);
+        assert!(roll.pulse(0, now, &theme).0 > 0.0 && roll.pulse(0, now, &theme).1);
+        // Another change on the way goes on from what shows.
+        let turn = run(&mut roll, &mut now, 4, &effect(4.0, 9.0), 1.0);
+        assert!((turn.stars[1] - mid.stars[1]).abs() < 0.2);
+        assert!(!roll.pulse(0, now, &theme).1);
+        let done = run(&mut roll, &mut now, 900, &effect(4.0, 9.0), 1.0);
+        assert_eq!((done.stars[1], done.approach_rate[1]), (4.0, 9.0));
         // A rating still being calculated keeps the shown one.
-        let (waiting, _) = roll.update(MS + 3 * d, &effect(f64::NAN, 9.0), 1.0, false, &theme);
+        let waiting = run(&mut roll, &mut now, 8, &effect(f64::NAN, 9.0), 1.0);
         assert_eq!(waiting.stars[1], 4.0);
         // Another beatmap shows at once.
         let mut other = effect(2.0, 5.0);
         other.stars[0] = 2.0;
-        let (at_once, _) = roll.update(MS + 4 * d, &other, 1.0, false, &theme);
+        let at_once = run(&mut roll, &mut now, 4, &other, 1.0);
         assert_eq!(at_once.stars[1], 2.0);
     }
 
     #[test]
-    fn a_chip_grows_while_its_numbers_count_and_always_holds_them() {
+    fn the_numbers_keep_up_with_a_slider_being_dragged() {
         let theme = Theme::default();
-        let d = Theme::ns(theme.mod_effect_ms);
+        let mut roll = EffectRoll::default();
+        let mut now = MS;
+        roll.update(now, &effect(5.0, 9.0), 1.0, false, &theme);
+        // A new target every frame, for half a second.
+        let mut last = 5.0;
+        for i in 1..=125 {
+            let to = 5.0 + 0.02 * f64::from(i);
+            let shown = run(&mut roll, &mut now, 4, &effect(to, 9.0), 1.0).stars[1];
+            assert!(shown > last || i < 3, "stands at {shown}");
+            assert!(to - shown < 0.5, "{shown} far behind {to}");
+            last = shown;
+            // The pulse stays lit: it does not start again from dark.
+            if i > 60 {
+                assert!(roll.pulse(0, now, &theme).0 > 0.5);
+            }
+        }
+    }
+
+    #[test]
+    fn a_chip_grows_ahead_of_its_numbers_and_shrinks_after_them() {
+        let theme = Theme::default();
         let mut shapes = ChipShapes::default();
-        // The texts go from 60 to 100 wide in steps, as digits come in.
-        let text = |t: u64| 60.0 + (40.0 * t as f32 / d as f32).min(40.0).floor();
-        let mut step = |t: u64, to: f32, text: f32| {
+        let mut now = MS;
+        // The text takes 60 to 100, its digits shaking it by 3 either way.
+        let mut text = 60.0_f32;
+        let mut step = |to: f32, frame: u32| {
+            now += 4 * MS;
+            text += (to - text) * part(4.0, theme.mod_effect_ms * PACE);
+            let shaken = text + if frame.is_multiple_of(2) { 3.0 } else { -3.0 };
             shapes.update(
-                MS + t,
-                [to; CHIP_COUNT],
-                |_, _| text,
+                now,
+                [to + 20.0; CHIP_COUNT],
+                |_, _| shaken + 8.0,
                 [false; CHIP_COUNT],
                 false,
                 &theme,
             );
-            shapes.width(1)
+            (shapes.width(1), shaken)
         };
-        assert_eq!(step(0, 60.0, 60.0), 60.0);
-        let mut last = 60.0;
-        for t in (0..=d).step_by((d / 50) as usize) {
-            let width = step(t, 100.0, text(t));
-            assert!(width >= text(t), "{width} holds {} at {t}", text(t));
-            assert!(width >= last, "{last} to {width} at {t}");
-            last = width;
+        let (mut last, _) = step(60.0, 0);
+        assert_eq!(last, 80.0);
+        for (to, sign) in [(100.0, 1.0), (60.0, -1.0)] {
+            for frame in 0..250 {
+                let (width, shaken) = step(to, frame);
+                assert!(width >= shaken + 8.0, "{width} holds {shaken}");
+                let moved = (width - last) * sign;
+                assert!((0.0..4.0).contains(&moved), "{last} to {width}");
+                last = width;
+            }
+            assert_eq!(last, to + 20.0);
         }
-        // It arrives with the numbers, not as long after them.
-        assert_eq!(step(d, 100.0, 100.0), 100.0);
-        // Back: it shrinks, no narrower than what is still shown.
-        assert_eq!(step(d, 60.0, 100.0), 100.0);
-        assert_eq!(step(d + d / 2, 60.0, 90.0), 90.0);
-        assert_eq!(step(2 * d, 60.0, 60.0), 60.0);
+    }
+
+    #[test]
+    fn a_column_glides_to_where_the_wheel_scrolled_it() {
+        let theme = Theme::default();
+        let mut glide = PageGlide::default();
+        let mut flow = Flow::default();
+        glide.flow(MS, &flow, false, &theme);
+        flow.scroll[3] = 80.0;
+        let mut last = 0.0;
+        for i in 1..=150 {
+            // One more notch on the way.
+            if i == 10 {
+                flow.scroll[3] = 160.0;
+            }
+            let shown = glide.flow(MS + i * 4 * MS, &flow, false, &theme).scroll[3];
+            assert!(shown >= last && shown - last < 20.0, "{last} to {shown}");
+            last = shown;
+        }
+        assert_eq!(last, 160.0);
+        // Closed and opened again it stands.
+        flow.scroll[3] = 0.0;
+        assert_eq!(glide.flow(MS, &flow, true, &theme).scroll[3], 0.0);
     }
 
     #[test]
@@ -601,7 +712,7 @@ mod tests {
         roll.update(0, &effect(5.0, 9.0), 1.0, false, &theme);
         let target = effect(7.0, 10.0);
         let (shown, _) = roll.update(MS, &target, 1.06, false, &theme);
-        assert_eq!(shown.stars[1], 5.0);
+        assert!(shown.stars[1] < 5.2, "on its way");
         let (settled, multiplier) = roll.settled(&target);
         assert_eq!((settled.stars[1], multiplier), (7.0, 1.06));
         assert_eq!(settled.approach_rate[1], 10.0);

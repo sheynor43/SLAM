@@ -626,6 +626,14 @@ impl ShellState {
                 y: self.cursor[1],
             },
             InputKind::MouseButton {
+                button: MouseButton::Right,
+                down: false,
+            } => {
+                // Whatever is open by now: the song list must not stay held (ADR-0325).
+                self.song_select.release_secondary();
+                return None;
+            }
+            InputKind::MouseButton {
                 button: MouseButton::Left,
                 down: false,
             } => return Some(ScreenInput::Release),

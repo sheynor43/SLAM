@@ -1025,6 +1025,8 @@ pub struct ModMock {
     pub column_max: f32,
     pub column_min: f32,
     pub column_gap: f32,
+    /// The bar beside a column that scrolls: its width and its thumb's least height.
+    pub column_scroll: [f32; 2],
     /// A column: radius, the colour bar on top, its header's height (bar included), the
     /// header's font and the padding around its tiles (sides, top, bottom).
     pub column_radius: f32,
@@ -1090,6 +1092,9 @@ pub struct ModMock {
     pub popup_width: f32,
     pub popup_gap: f32,
     pub popup_arrow: f32,
+    /// The plate of a number in the settings: its least width, height and corners.
+    pub setting_value: [f32; 2],
+    pub setting_value_radius: f32,
     /// The bottom row: height, the buttons' padding, gap and font, the key badges' font.
     pub bar_height: f32,
     pub bar_pad: f32,
@@ -1146,6 +1151,7 @@ impl ModMock {
         column_max: units(412.0),
         column_min: units(290.0),
         column_gap: units(22.0),
+        column_scroll: [units(6.0), units(36.0)],
         column_radius: units(13.0),
         column_bar: units(4.0),
         column_header: units(54.0),
@@ -1192,6 +1198,8 @@ impl ModMock {
         popup_width: units(480.0),
         popup_gap: units(18.0),
         popup_arrow: units(18.0),
+        setting_value: [units(64.0), units(27.0)],
+        setting_value_radius: units(8.0),
         bar_height: units(52.0),
         bar_pad: units(22.0),
         bar_gap: units(12.0),
@@ -2128,6 +2136,8 @@ pub struct Theme {
     pub mod_settings_ms: f32,
     /// The mod panel's columns scrolling to the other page (ADR-0300).
     pub mod_page_ms: f32,
+    /// How quickly a scrolled column of the mod panel follows the wheel.
+    pub mod_scroll_ms: f32,
     /// A mod tile\'s tooltip: how long it fades in, glides on to another tile or fades away,
     /// ms, and how far below its place it starts, mockup units.
     pub mod_tip_ms: f32,
@@ -2961,7 +2971,8 @@ impl Theme {
             mod_effect_ms: 420.0,
             mod_effect_pulse_ms: 420.0,
             mod_settings_ms: 240.0,
-            mod_page_ms: 420.0,
+            mod_page_ms: 220.0,
+            mod_scroll_ms: 50.0,
             mod_tip_ms: 200.0,
             mod_tip_rise: 8.0,
             mod_wave_rise: 40.0,
@@ -3150,6 +3161,7 @@ impl Theme {
             mod_effect_pulse_ms,
             mod_settings_ms,
             mod_page_ms,
+            mod_scroll_ms,
             mod_tip_ms,
         );
         if mode != Animations::Full {

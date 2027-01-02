@@ -489,6 +489,32 @@ impl ModSelectLayout {
         (self.content_height(column, flow) - self.column_inner(column).height).max(0.0)
     }
 
+    /// The bar beside a column that scrolls, and its thumb as `flow` has it; `None` with all
+    /// of the column in sight.
+    pub fn scroll_bar(&self, column: usize, flow: &Flow) -> Option<(Rect, Rect)> {
+        let max = self.max_scroll(column, flow);
+        let track = self.column_clip(column);
+        if max <= 0.5 || track.height <= 0.0 {
+            return None;
+        }
+        let [width, least] = self.mock.column_scroll.map(|v| self.px(v));
+        let track = Rect {
+            x: track.x + track.width + (self.px(self.mock.column_gap) - width) / 2.0,
+            width,
+            ..track
+        };
+        let height = (track.height * track.height / (track.height + max))
+            .max(least)
+            .min(track.height);
+        let at = (flow.scroll[column] / max).clamp(0.0, 1.0);
+        let thumb = Rect {
+            y: track.y + (track.height - height) * at,
+            height,
+            ..track
+        };
+        Some((track, thumb))
+    }
+
     /// The column's plate: its header and as much of its content as fits.
     pub fn column_rect(&self, column: usize, flow: &Flow) -> Rect {
         let room = self.column_room(column);

@@ -19,10 +19,10 @@ use super::mod_anim::{Button, CHIP_COUNT, ChipShapes, EffectRoll, ModPanelAnim, 
 use slam_text::FontRegistry;
 
 use super::mod_select::{
-    COLUMN_KINDS, MAX_COLUMN_MODS, MAX_COLUMNS, MAX_PRESETS, MAX_SETTING_ROWS, ModEffect, ModHover,
-    ModSelectLayout, ModSelectSnapshot, PRESETS_COLUMN, PresetEntry, SEARCH_ICON, SettingRowKind,
-    TileBlockers, TileFlags, TileMeasure, TileMultipliers, column_kind, has_hotkey_column, page_of,
-    push_multiplier,
+    COLUMN_KINDS, Flow, MAX_COLUMN_MODS, MAX_COLUMNS, MAX_PRESETS, MAX_SETTING_ROWS, ModEffect,
+    ModHover, ModSelectLayout, ModSelectSnapshot, PRESETS_COLUMN, PresetEntry, SEARCH_ICON,
+    SettingRowKind, TileBlockers, TileFlags, TileMeasure, TileMultipliers, column_kind,
+    has_hotkey_column, page_of, push_multiplier,
 };
 use super::mod_tip::{Tip, TipPlace};
 use super::{ModColumns, SearchQuery};
@@ -791,7 +791,8 @@ impl ModPanelView {
         self.chips.update(
             now_ns,
             self.settled.map(|width| width + pad),
-            |i, before| effect[i].width(before, gap) + pad,
+            // Half of the padding gives way to the digits before the chip does.
+            |i, before| effect[i].width(before, gap) + pad * 0.6,
             self.changed,
             !snapshot.open,
             theme,
@@ -815,7 +816,8 @@ impl ModPanelView {
         self.drop = dy;
         let place = layout.settings_place(&drawn.flow);
         let tile = drawn.flow.settings.map(|(c, i, _)| (c, i));
-        self.settings.update(now_ns, tile.zip(place), theme);
+        self.settings
+            .update(now_ns, tile.zip(place), snapshot.customise.rows(), theme);
         self.tip.update(now_ns, &drawn, theme);
         let place = self
             .tip
@@ -895,6 +897,7 @@ impl ModPanelView {
         // first block of a column one step after the column on its left.
         let mut slot = 0;
         self.draw_presets(p, snapshot, presets, layout, theme, slot, dim);
+        self.draw_scroll_bar(p, layout, theme, PRESETS_COLUMN, &snapshot.flow, 1.0);
         // The pages (ADR-0300): only the shown one's columns, but both while they move, cut
         // to the band the columns show in.
         let page = layout.page();
@@ -908,6 +911,7 @@ impl ModPanelView {
             slot += 1;
             let from = (p.mark)();
             self.draw_column(p, snapshot, layout, theme, column, slot, dim, dimmer);
+            self.draw_scroll_bar(p, layout, theme, column, &snapshot.flow, 1.0 - away);
             if away > 0.0 {
                 (p.clip)(from, window.y, window.y + window.height);
             }
@@ -1707,6 +1711,24 @@ impl ModPanelView {
             p.layer.set(base);
         }
         (p.clip)(from, clip.y, clip.y + clip.height);
+    }
+
+    /// Draws the bar beside a column with more than shows, `shown` of it: without it nothing
+    /// says that there is more below.
+    fn draw_scroll_bar(
+        &self,
+        p: &mut Painter<'_>,
+        layout: &ModSelectLayout,
+        theme: &Theme,
+        column: usize,
+        flow: &Flow,
+        shown: f32,
+    ) {
+        let Some((track, thumb)) = layout.scroll_bar(column, flow) else {
+            return;
+        };
+        (p.rect)(&track, faded(theme.text, 0.07 * shown), Look::Pill);
+        (p.rect)(&thumb, faded(theme.text, 0.45 * shown), Look::Pill);
     }
 
     /// Draws one tile; returns where its shapes and texts start. The layer is as it was after.

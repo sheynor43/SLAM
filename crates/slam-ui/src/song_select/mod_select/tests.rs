@@ -1056,6 +1056,13 @@ fn a_column_taller_than_its_room_scrolls_under_the_pointer() {
     let max = l.max_scroll(1, panel.flow());
     assert!(max > 0.0, "{max}");
     let first = tile(&panel, &l, 1, 0).y;
+    // A bar beside it says so, beside none of the others.
+    let bar = |panel: &ModSelect| at(panel, &l).scroll_bar(1, panel.flow()).unwrap();
+    let (track, thumb) = bar(&panel);
+    assert_eq!(thumb.y, track.y);
+    assert!(thumb.height < track.height);
+    assert!(track.x >= at(&panel, &l).column_clip(1).x + at(&panel, &l).column_clip(1).width);
+    assert_eq!(at(&panel, &l).scroll_bar(0, panel.flow()), None);
     let (x, y) = centre(at(&panel, &l).column_clip(1));
     panel.input(I::PointerMove { x, y }, &l);
     panel.input(I::Scroll { lines: 1.0 }, &l);
@@ -1063,6 +1070,8 @@ fn a_column_taller_than_its_room_scrolls_under_the_pointer() {
     assert!(scrolled < first);
     panel.input(I::Scroll { lines: 1000.0 }, &l);
     assert!((panel.flow().scroll[1] - max).abs() < 0.01);
+    let (track, thumb) = bar(&panel);
+    assert!((thumb.y + thumb.height - track.y - track.height).abs() < 0.01);
     panel.input(I::Scroll { lines: -1000.0 }, &l);
     assert_eq!(panel.flow().scroll[1], 0.0);
     // A tile scrolled out of the column's view is not hit.
