@@ -5,8 +5,10 @@
 //! The generator polls its request ring with `park_timeout`, 5 ms at first, doubling
 //! to 100 ms while idle and back to 5 ms after any work. The first glyph after a
 //! long idle therefore shows after at most about 100 ms plus its generation and
-//! upload (the glyph is [`Glyph::Pending`] until then).
+//! upload (the glyph is [`Glyph::Pending`] until then). When many glyphs wait, as after a
+//! switch to Chinese, the generator makes them on several threads (ADR-0326).
 
+use std::collections::VecDeque;
 use std::io;
 use std::sync::Arc;
 use std::thread::Thread;
@@ -28,6 +30,13 @@ use crate::{FontId, FontRegistry, GlyphKey, generate_glyph};
 const POLL_MIN: Duration = Duration::from_millis(5);
 /// Longest poll interval of an idle generator.
 const POLL_MAX: Duration = Duration::from_millis(100);
+
+/// Waiting requests from which a batch is made on several threads (ADR-0326).
+const PARALLEL_MIN: usize = 8;
+/// Glyphs of a batch for each thread: the finished ones show as the work goes on.
+const BATCH_PER_THREAD: usize = 4;
+/// The most threads a batch is made on.
+const MAX_THREADS: usize = 6;
 
 #[derive(Clone, Copy, Debug)]
 pub struct GlyphAtlasConfig {
@@ -169,6 +178,51 @@ struct Held {
     image: Image,
 }
 
+/// A made glyph that is not answered yet.
+enum Made {
+    Bitmap(Held),
+    Answer(GlyphResult),
+}
+
+/// Makes the glyph of `key`.
+fn make(registry: &FontRegistry, key: GlyphKey) -> Made {
+    match generate_glyph(registry, key) {
+        Ok(Some(bitmap)) => Made::Bitmap(Held {
+            key,
+            offset: bitmap.offset,
+            image: bitmap.image,
+        }),
+        Ok(None) => Made::Answer(GlyphResult::Empty(key)),
+        Err(error) => {
+            tracing::warn!(?key, %error, "glyph generation failed");
+            Made::Answer(GlyphResult::Failed(key))
+        }
+    }
+}
+
+/// Makes the glyphs of `keys` on up to `threads` threads, this one included; the result is
+/// in their order.
+fn make_all(registry: &FontRegistry, keys: &[GlyphKey], threads: usize) -> Vec<Made> {
+    let share = keys.len().div_ceil(threads.max(1)).max(1);
+    let (own, others) = keys.split_at(share.min(keys.len()));
+    let make_share =
+        |keys: &[GlyphKey]| -> Vec<Made> { keys.iter().map(|key| make(registry, *key)).collect() };
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = others
+            .chunks(share)
+            .map(|keys| scope.spawn(move || make_share(keys)))
+            .collect();
+        let mut made = make_share(own);
+        for worker in workers {
+            match worker.join() {
+                Ok(share) => made.extend(share),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        made
+    })
+}
+
 /// Turns requested keys into bitmaps and hands them to the loader; runs on its own
 /// thread. Answers every request exactly once.
 pub(crate) struct Generator<S> {
@@ -176,8 +230,11 @@ pub(crate) struct Generator<S> {
     sink: S,
     requests: rtrb::Consumer<GlyphKey>,
     results: rtrb::Producer<GlyphResult>,
-    /// A bitmap the loader's queue had no room for; retried as is.
-    held: Option<Held>,
+    /// Made and not handed on yet, in the order of the requests. The first is retried as
+    /// is while the loader's queue has no room.
+    made: VecDeque<Made>,
+    /// Threads a large batch is made on, this one included.
+    threads: usize,
 }
 
 impl<S: PixelSink> Generator<S> {
@@ -192,7 +249,9 @@ impl<S: PixelSink> Generator<S> {
             sink,
             requests,
             results,
-            held: None,
+            made: VecDeque::new(),
+            threads: (std::thread::available_parallelism().map_or(1, usize::from) / 2)
+                .clamp(1, MAX_THREADS),
         }
     }
 
@@ -211,35 +270,41 @@ impl<S: PixelSink> Generator<S> {
         }
     }
 
-    /// Handles one request, or retries the held bitmap.
+    /// Hands on one made glyph, or makes the next one; many at once when many wait.
     pub(crate) fn step(&mut self) -> Step {
         // The cache owns the loader's draw side too: once it is gone nothing would
         // ever make room for a held bitmap.
         if self.requests.is_abandoned() {
             return Step::Done;
         }
-        if let Some(held) = self.held.take() {
-            return self.submit(held);
+        if self.made.is_empty() && !self.make_next() {
+            return Step::Idle;
+        }
+        match self.made.pop_front() {
+            Some(Made::Bitmap(held)) => self.submit(held),
+            Some(Made::Answer(result)) => {
+                self.finish(result);
+                Step::Busy
+            }
+            None => Step::Idle,
+        }
+    }
+
+    /// Makes the next glyphs asked for; `false` when none are.
+    fn make_next(&mut self) -> bool {
+        let waiting = self.requests.slots();
+        if self.threads > 1 && waiting >= PARALLEL_MIN {
+            let count = waiting.min(self.threads * BATCH_PER_THREAD);
+            let keys: Vec<GlyphKey> = (0..count).map_while(|_| self.requests.pop().ok()).collect();
+            self.made
+                .extend(make_all(&self.registry, &keys, self.threads));
+            return true;
         }
         let Ok(key) = self.requests.pop() else {
-            return Step::Idle;
+            return false;
         };
-        match generate_glyph(&self.registry, key) {
-            Ok(Some(bitmap)) => self.submit(Held {
-                key,
-                offset: bitmap.offset,
-                image: bitmap.image,
-            }),
-            Ok(None) => {
-                self.finish(GlyphResult::Empty(key));
-                Step::Busy
-            }
-            Err(error) => {
-                tracing::warn!(?key, %error, "glyph generation failed");
-                self.finish(GlyphResult::Failed(key));
-                Step::Busy
-            }
-        }
+        self.made.push_back(make(&self.registry, key));
+        true
     }
 
     fn submit(&mut self, held: Held) -> Step {
@@ -254,11 +319,11 @@ impl<S: PixelSink> Generator<S> {
                 reason: RejectReason::QueueFull,
                 input,
             }) => {
-                self.held = Some(Held {
+                self.made.push_front(Made::Bitmap(Held {
                     key,
                     offset,
                     image: input,
-                });
+                }));
                 return Step::Blocked;
             }
             Err(Rejected {
@@ -640,6 +705,69 @@ mod tests {
         ));
         assert_eq!(generator.step(), Step::Idle);
         assert!(results.pop().is_err());
+    }
+
+    #[test]
+    fn a_large_batch_on_several_threads_answers_every_request_in_order() {
+        let (real, _uploads) = texture_loader(&TextureLoaderConfig::new(LIMITS)).unwrap();
+        let registry = Arc::new(FontRegistry::with_builtin());
+        // A space among them: no bitmap, but its answer keeps its place.
+        let keys: Vec<GlyphKey> = "ABCDEFG HIJKLMNOPQRSTU"
+            .chars()
+            .map(|c| key_of(&registry, 400, c))
+            .collect();
+        let (mut requests, request_rx) = rtrb::RingBuffer::new(keys.len());
+        let (result_tx, mut results) = rtrb::RingBuffer::new(keys.len());
+        let sink = Flaky {
+            real,
+            rejects: 1,
+            seen: Vec::new(),
+        };
+        let mut generator = Generator::new(Arc::clone(&registry), sink, request_rx, result_tx);
+        generator.threads = 3;
+        for key in &keys {
+            requests.push(*key).unwrap();
+        }
+        // The first bitmap waits for room, and nothing overtakes it.
+        assert_eq!(generator.step(), Step::Blocked);
+        assert!(results.pop().is_err());
+        while generator.step() == Step::Busy {}
+        let answered: Vec<(GlyphKey, bool)> = std::iter::from_fn(|| results.pop().ok())
+            .map(|result| match result {
+                GlyphResult::Ready { key, .. } => (key, true),
+                GlyphResult::Empty(key) => (key, false),
+                GlyphResult::Failed(key) => panic!("{key:?} failed"),
+            })
+            .collect();
+        let expected: Vec<(GlyphKey, bool)> = keys
+            .iter()
+            .zip("ABCDEFG HIJKLMNOPQRSTU".chars())
+            .map(|(key, c)| (*key, c != ' '))
+            .collect();
+        assert_eq!(answered, expected);
+        // Each bitmap was made once: the first was offered twice, the others once.
+        assert_eq!(generator.sink.seen.len(), keys.len());
+    }
+
+    #[test]
+    fn the_threads_make_the_same_bitmaps_as_one() {
+        let registry = FontRegistry::with_builtin();
+        let keys: Vec<GlyphKey> = "ABCDEFGHIJK"
+            .chars()
+            .map(|c| key_of(&registry, 400, c))
+            .collect();
+        let pixels = |made: Vec<Made>| -> Vec<_> {
+            made.into_iter()
+                .map(|made| match made {
+                    Made::Bitmap(held) => (held.key, held.offset, held.image.pixels),
+                    Made::Answer(_) => panic!("a letter has a bitmap"),
+                })
+                .collect()
+        };
+        assert_eq!(
+            pixels(make_all(&registry, &keys, 4)),
+            pixels(make_all(&registry, &keys, 1))
+        );
     }
 
     #[test]
