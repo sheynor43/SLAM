@@ -2,39 +2,47 @@
 
 ## English
 
-### What's new in 0.2.0
-**A new look**
-- Every screen is redrawn in SLAM's own style: main menu, song select, mods, the screen before a play, pause, fail, results, settings, notifications and volume. Screens flow into each other.
-- Seven more colour schemes: Gruvbox, Tokyo Night, Catppuccin, Nord, Dracula, Rosé Pine and Everforest.
-- A new intro with a voice, and SLAM's own interface sounds. Each sound can be changed or turned off: **Settings → Audio → Sounds**.
-- The music player has a queue and playlists. The top bar can be rearranged to your taste.
+### What's new in 0.2.1
+**Languages**
+- SLAM speaks Simplified Chinese: the interface, the installer, the guide and the documents. Thanks to [realdubi906w](https://github.com/realdubi906w) for the translation. The newest texts, mostly in the frame rate settings, are still in English there.
+- Chinese and Japanese song titles are shown properly. To see titles and artists in the original language, turn on **Settings → Layout → Song info in original language**.
+- Want SLAM in your language? There is a [guide for translators](https://github.com/sheynor43/SLAM/blob/main/docs/TRANSLATING.md).
 
-**Installer and first start**
-- An installer for Windows and Linux: shortcuts, updating, moving and removing. No administrator rights needed. The portable zip and the AppImage stay.
-- A welcome window with a quick setup and a guide. It can bring settings over from osu!stable or osu!lazer.
+**Mods**
+- 29 more of lazer's mods, Flashlight, Wind Up, Wind Down and Adaptive Speed among them. All of lazer's osu!standard mods can now be chosen.
+- A mod's settings open in a window of their own. The chosen mods stand on a plate over the **Mods** button, with their settings: `DT 1.20x`.
 
-**Play**
-- Practice (hold **Shift** in a play): jump anywhere, repeat a part, change the speed, play with a metronome.
-- Results show timing, health, performance points and every miss with a preview. Local scores keep these details too.
-- SLAM can suggest the beatmap's offset from your last play. The general offset is kept for each sound device.
-- Mod presets, combo bursts, screen scaling, playfield border, hit animations on or off, a new break display.
+**Results**
+- Choose how the results look in **Settings → Layout → Design settings**: SLAM's own screen, as in stable or as in lazer.
+- Or build your own in the editor: move, resize and hide parts, add pictures and GIFs. Layouts can be shared as `.slamresults` files.
 
-**Skins and HUD**
-- SLAM has a default skin of its own.
-- Skin builder: put a skin together from the parts of others.
-- HUD layouts with an editor in the game. A lazer skin's own layout works as it is.
-- `.osk` import, and skins reload when their files change.
-- SLAM can open `.osz`, `.olz`, `.osk` and `.osr` files with a double click: **Settings → Feedback → Open osu! files with SLAM**.
+**Sound**
+- If the sound device is lost, SLAM says so, pauses the play and brings the sound back by itself. No restart needed.
+- Music gets quieter while SLAM's window is inactive. This can be changed in **Settings → Audio**.
 
-**Speed**
-- About 10 % more frames per second in a play with a skin, measured on Linux.
-- Windows now runs on Direct3D 11 by default, whatever renderer was saved before. If something looks wrong, choose OpenGL in **Settings → Layout**.
+**Frame rate**
+- Frame rates are picked from a list that knows your display: 2x, 4x or 8x its refresh rate, 1000 FPS, unlimited or your own number.
+- A new **VSync (VRR)** mode for G-Sync and FreeSync displays: no tearing, low delay.
+
+**Small things**
+- Hold the right mouse button over the song list to scroll through it quickly.
+- **Shift+Tab** hides the interface during a play. F1, F2 and F3 in song select can be rebound.
+- A click on the "beatmap imported" notification opens that beatmap.
+- Gameplay rules follow osu!lazer 2026.1223.1.
+- Fixed: files and the game folder now open in the right place on Windows, the logo no longer jumps on its way back to the main menu, the song details no longer blink when you switch difficulty.
+
+**Playing on Windows? Please check these**
+
+We tested this version on Linux only. If something is wrong, tell us through **Settings → Feedback**:
+- the sound comes back after you unplug and plug in your headphones or change the output device;
+- **Open folder** after saving a replay or a screenshot shows that file;
+- **VSync (VRR)** works on a G-Sync or FreeSync display, with both Direct3D 11 and OpenGL.
 
 **Known limitations**
 - Replays are saved and imported, but cannot be watched in the game yet.
 - The stable rules profile is experimental: judgement, sliders, spinners and health follow stable, but the score shown is lazer's. Lazer's rules are the default.
-- Not all of lazer's mods are here yet: Flashlight, for example, is missing.
 - A beatmap's offset is kept only until SLAM is closed.
+- Korean text is not shown yet.
 - No accounts, online scores or multiplayer.
 
 ### Download
@@ -58,7 +66,7 @@ The files with the version in their names are the same builds: SLAM 0.1.5 needs 
   ```
   Or download `SLAM-Setup-x86_64.AppImage`, make it executable (`chmod +x`) and run it.
 - **Linux, AppImage:** `chmod +x SLAM-x86_64.AppImage`, then run the file.
-- **Updating from 0.1.5:** SLAM offers the update itself. Settings, scores and skins stay.
+- **Updating from an older version:** SLAM offers the update itself. Settings, scores and skins stay.
 - If your beatmap folder was not found automatically, choose it in the settings: osu!stable's `Songs` or any folder with extracted `.osz` files.
 
 ### Troubleshooting
@@ -88,39 +96,47 @@ The quickest way is **Settings → Feedback**: it opens a form with the version 
 
 ## Русский
 
-### Что нового в 0.2.0
-**Новый вид**
-- Все экраны нарисованы заново в собственном стиле SLAM: главное меню, выбор песни, моды, экран перед игрой, пауза, провал, результаты, настройки, уведомления и громкость. Экраны плавно переходят друг в друга.
-- Ещё семь цветовых схем: Gruvbox, Tokyo Night, Catppuccin, Nord, Dracula, Rosé Pine и Everforest.
-- Новая заставка с голосом и собственные звуки интерфейса. Каждый звук можно заменить или выключить: **Настройки → Звук → Звуки**.
-- В плеере появились очередь и плейлисты. Верхнюю панель можно переставить под себя.
+### Что нового в 0.2.1
+**Языки**
+- SLAM переведён на упрощённый китайский: интерфейс, установщик, гайд и документы. Спасибо [realdubi906w](https://github.com/realdubi906w) за перевод. Самые новые тексты, в основном в настройках частоты кадров, там пока на английском.
+- Китайские и японские названия песен показываются правильно. Чтобы видеть названия и исполнителей на языке оригинала, включите **Настройки → Экран → Данные песни на языке оригинала**.
+- Хотите SLAM на своём языке? Есть [руководство для переводчиков](https://github.com/sheynor43/SLAM/blob/main/docs/TRANSLATING.md) (на английском).
 
-**Установщик и первый запуск**
-- Установщик для Windows и Linux: ярлыки, обновление, перенос и удаление. Права администратора не нужны. Портативный архив и AppImage остались.
-- Приветственное окно с быстрой настройкой и гайдом. Оно может перенести настройки из osu!stable или osu!lazer.
+**Моды**
+- Ещё 29 модов лазера, среди них Flashlight, Wind Up, Wind Down и Adaptive Speed. Теперь можно выбрать любой мод лазера для osu!standard.
+- Настройки мода открываются в отдельном окне. Выбранные моды стоят на плашке над кнопкой модов вместе с настройками: `DT 1.20x`.
 
-**Игра**
-- Практика (зажмите **Shift** во время игры): переход в любое место, повтор отрезка, скорость, метроном.
-- Результаты показывают тайминг, здоровье, pp и каждый промах с предпросмотром. Локальные рекорды тоже хранят эти подробности.
-- SLAM может предложить смещение карты по прошлой игре. Общее смещение запоминается для каждого звукового устройства.
-- Пресеты модов, комбо-взрывы, масштаб экрана, граница поля, выключатель анимации попаданий, новый вид перерывов.
+**Результаты**
+- Вид результатов выбирается в **Настройки → Экран → Дизайн**: собственный экран SLAM, как в stable или как в лазере.
+- Или соберите свой в редакторе: двигайте, растягивайте и скрывайте части, добавляйте картинки и GIF. Раскладками можно делиться в файлах `.slamresults`.
 
-**Скины и HUD**
-- У SLAM есть собственный стандартный скин.
-- Сборка скина: соберите свой из частей других.
-- Раскладки HUD с редактором прямо в игре. Своя раскладка скина из лазера работает как есть.
-- Импорт `.osk`; скин перезагружается, когда меняются его файлы.
-- SLAM может открывать `.osz`, `.olz`, `.osk` и `.osr` двойным щелчком: **Настройки → Связь → Открывать файлы osu! в SLAM**.
+**Звук**
+- Если звуковое устройство пропало, SLAM сообщит об этом, поставит игру на паузу и сам вернёт звук. Перезапуск не нужен.
+- Музыка становится тише, пока окно SLAM неактивно. Это меняется в **Настройки → Звук**.
 
-**Скорость**
-- Примерно на 10 % больше кадров в секунду в игре со скином, замерено на Linux.
-- На Windows теперь по умолчанию Direct3D 11, какой бы рендер ни был сохранён раньше. Если что-то выглядит не так, выберите OpenGL в **Настройки → Экран**.
+**Частота кадров**
+- Частота выбирается из списка, который знает ваш монитор: 2x, 4x или 8x его частоты, 1000 FPS, без ограничения или своё число.
+- Новый режим **VSync (VRR)** для мониторов с G-Sync и FreeSync: без разрывов кадра и с малой задержкой.
+
+**Мелочи**
+- Зажмите правую кнопку мыши над списком карт, чтобы быстро его пролистать.
+- **Shift+Tab** скрывает интерфейс во время игры. F1, F2 и F3 в выборе песни можно переназначить.
+- Щелчок по уведомлению об импорте карты открывает эту карту.
+- Правила игры соответствуют osu!lazer 2026.1223.1.
+- Исправлено: файлы и папка игры на Windows открываются там, где нужно; логотип не дёргается при возврате в главное меню; сведения о песне не мигают при смене сложности.
+
+**Играете на Windows? Проверьте, пожалуйста**
+
+Эту версию мы проверяли только на Linux. Если что-то не так, напишите через **Настройки → Связь**:
+- звук возвращается, если вынуть и вставить наушники или сменить устройство вывода;
+- **В папку** после сохранения реплея или скриншота показывает именно этот файл;
+- **VSync (VRR)** работает на мониторе с G-Sync или FreeSync, и с Direct3D 11, и с OpenGL.
 
 **Известные ограничения**
 - Реплеи сохраняются и импортируются, но посмотреть их в игре пока нельзя.
 - Профиль правил stable экспериментальный: судейство, слайдеры, спиннеры и здоровье — как в stable, но счёт показывается лазерный. По умолчанию — правила лазера.
-- Есть ещё не все моды лазера: например, нет Flashlight.
 - Смещение карты помнится только до закрытия SLAM.
+- Корейский текст пока не показывается.
 - Нет аккаунтов, онлайн-рекордов и мультиплеера.
 
 ### Скачать
@@ -144,7 +160,7 @@ The quickest way is **Settings → Feedback**: it opens a form with the version 
   ```
   Или скачайте `SLAM-Setup-x86_64.AppImage`, сделайте исполняемым (`chmod +x`) и запустите.
 - **Linux, AppImage:** `chmod +x SLAM-x86_64.AppImage`, затем запустите файл.
-- **Обновление с 0.1.5:** SLAM предложит его сам. Настройки, рекорды и скины останутся.
+- **Обновление со старой версии:** SLAM предложит его сам. Настройки, рекорды и скины останутся.
 - Если папка с картами не нашлась сама, укажите её в настройках: `Songs` из osu!stable или любая папка с распакованными `.osz`.
 
 ### Если что-то не так
