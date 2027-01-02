@@ -1701,6 +1701,7 @@ notification-downloading = Downloading update
 notification-use-skin-layout = Use the skin's layout
 notification-enable-associations = Enable associations
 notification-go-to-map = Go to the map
+notification-open-audio-settings = Audio settings
 volume-pill-hitsounds = Hit
 volume-pill-effects = FX
 volume-pill-master = Master
@@ -2361,6 +2362,15 @@ data-move-same = It is the same folder, or one inside it
 data-move-taken = There is a SLAM folder with files already
 data-move-name = The path has characters that cannot be saved
 data-move-gone = The new folder is gone: { $folder }
+
+audio-trouble-failed = There is no sound
+audio-trouble-lost = The sound is gone
+audio-trouble-previous = The chosen output did not open, the previous one plays
+audio-trouble-substitute = The chosen output is missing, the system's one plays
+audio-trouble-busy = The device is taken by another program
+audio-trouble-not-found = The device was not found
+audio-trouble-other = The device did not open; the log has the details
+audio-trouble-lost-hint = The audio device was disconnected or stopped working
 
 # The installer (ADR-0284)
 setup-title = SLAM Setup
