@@ -416,8 +416,9 @@ pub struct StableLoader {
     pub label_x: f32,
     pub label_size: f32,
     /// The ring of a slider and the dot of a toggle that is on; a toggle that is off is the
-    /// ring alone.
+    /// ring alone. A row stable cannot use is a dot and words in `unavailable`.
     pub accent: Color,
+    pub unavailable: Color,
 }
 
 impl StableLoader {
@@ -441,7 +442,7 @@ impl StableLoader {
         knob: 20.0,
         slider_pitch: 70.0,
         toggles_x: 588.0,
-        toggles_column: 600.0,
+        toggles_column: 585.0,
         toggle_first: 171.0,
         toggle_pitch: 45.0,
         dot: 16.0,
@@ -449,6 +450,7 @@ impl StableLoader {
         label_x: 37.0,
         label_size: 23.0,
         accent: hex(0xe6788f),
+        unavailable: hex(0x808080),
     };
 }
 

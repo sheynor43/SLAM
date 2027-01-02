@@ -16,7 +16,7 @@ use slam_osu::mods::GameplayMod;
 use slam_ui::i18n::FluentArgs;
 use slam_ui::player_loader::{
     BEATMAP_OFFSET_RANGE, BEATMAP_OFFSET_ROW, CARD_MODS, LoaderCard, LoaderEvent, LoaderLayout,
-    LoaderOffset, PlayerLoader, QuickGroup, QuickRow,
+    LoaderOffset, PlayerLoader, QuickGroup, QuickRow, STABLE_STORYBOARD_ROW, STABLE_VIDEO_ROW,
 };
 use slam_ui::settings_screen::{RowValue, RowWidget, SettingsInput};
 use slam_ui::song_select::ScoreMods;
@@ -68,22 +68,32 @@ const QUICK: [(Row, QuickGroup); 10] = [
     (Row::MouseButtons, QuickGroup::Input),
 ];
 
-/// The quick settings of the screen before play in stable's interface, on its bar (ADR-0319):
-/// the background dim at the left, as stable's visual settings have it, and the beatmap's
-/// own skin, colours and hitsounds at the right.
-const STABLE_QUICK: [Row; 4] = [
-    Row::Dim,
-    Row::BeatmapSkins,
-    Row::BeatmapColours,
-    Row::BeatmapHitsounds,
+/// The quick settings of the screen before play in stable's interface, on its bar, as stable
+/// has them (ADR-0319): the background dim, then «Disable storyboard», «Ignore beatmap skin»,
+/// «Ignore beatmap hitsounds» and «Disable video». SLAM has no storyboards or videos yet:
+/// those two rows are shown greyed.
+const STABLE_QUICK: [Option<Row>; 5] = [
+    Some(Row::Dim),
+    None,
+    Some(Row::BeatmapSkins),
+    Some(Row::BeatmapHitsounds),
+    None,
 ];
 
 /// The quick settings of stable's screen before play with their widgets at `settings`'
 /// values. Allocates (navigation).
 pub(crate) fn stable_quick_rows(rows: &Rows, settings: &Settings) -> Vec<QuickRow> {
+    let mut stand_ins = [STABLE_STORYBOARD_ROW, STABLE_VIDEO_ROW].into_iter();
     STABLE_QUICK
         .iter()
         .filter_map(|&row| {
+            let Some(row) = row else {
+                return Some(QuickRow {
+                    row: stand_ins.next()?,
+                    group: QuickGroup::Visual,
+                    widget: RowWidget::Toggle(slam_ui::widgets::Toggle::new(true)),
+                });
+            };
             let widget = rows.quick_widget(row, settings)?;
             let index = Row::ALL.iter().position(|r| *r == row)?;
             Some(QuickRow {

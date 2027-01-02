@@ -677,3 +677,17 @@ fn a_press_anywhere_on_a_stable_toggles_row_turns_it() {
         })
     );
 }
+
+#[test]
+fn stables_rows_with_nothing_behind_them_take_no_press() {
+    let theme = Theme::default();
+    let rows = [QuickRow {
+        row: STABLE_VIDEO_ROW,
+        group: QuickGroup::Visual,
+        widget: RowWidget::Toggle(Toggle::new(true)),
+    }];
+    let mut s = PlayerLoader::stable(&rows, 0.0, 0);
+    let l = stable_at(&mut s, 450 * MS, &theme);
+    let [x, y] = centre(l.slots[0]);
+    assert_eq!(s.press(x, y, &l), Some(LoaderEvent::Absorbed));
+}

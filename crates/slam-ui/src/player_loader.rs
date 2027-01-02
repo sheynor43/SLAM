@@ -49,6 +49,17 @@ pub const MAX_QUICK_ROWS: usize = 12;
 /// be played, which the screen draws and names itself.
 pub const BEATMAP_OFFSET_ROW: u16 = u16::MAX;
 
+/// Rows of stable's bar that SLAM has nothing behind yet: stable's «Disable storyboard» and
+/// «Disable video», shown greyed as stable shows what a beatmap lacks, taking no input
+/// (ADR-0319).
+pub const STABLE_STORYBOARD_ROW: u16 = u16::MAX - 1;
+pub const STABLE_VIDEO_ROW: u16 = u16::MAX - 2;
+
+/// Whether `row` is one of stable's rows with nothing behind it.
+fn stable_unavailable(row: u16) -> bool {
+    row == STABLE_STORYBOARD_ROW || row == STABLE_VIDEO_ROW
+}
+
 /// The range of the beatmap offset's slider, milliseconds, to either side.
 pub const BEATMAP_OFFSET_RANGE: f64 = 50.0;
 
@@ -1066,6 +1077,9 @@ impl PlayerLoader {
     ) -> Option<LoaderEvent> {
         let now_ns = self.now_ns;
         let row = self.rows.get_mut(i)?.as_mut()?;
+        if layout.stable && stable_unavailable(row.row) {
+            return None;
+        }
         if layout.stable {
             // Stable's bar: the slider's line runs the slot's width; a press anywhere on a
             // toggle's row, its dot or its name, turns it.
@@ -1422,10 +1436,13 @@ pub struct LoaderLabels {
     /// The name of the beatmap offset's slider, and its unit.
     pub beatmap_offset: String,
     pub offset_unit: String,
-    /// Stable's bar (ADR-0319): its heading's two words and its toggles' caption.
+    /// Stable's bar (ADR-0319): its heading's two words and its toggles' caption, and its
+    /// toggles' names in stable's words, in the order the rows come: disable storyboard,
+    /// ignore the beatmap's skin, ignore its hitsounds, disable video.
     pub stable_visual: String,
     pub stable_settings: String,
     pub stable_options: String,
+    pub stable_toggles: [String; 4],
 }
 
 /// The offset card's texts about the last play of this beatmap, made by the application.
@@ -1481,6 +1498,7 @@ pub struct PlayerLoaderView {
     stable_settings: Line,
     stable_options: Line,
     stable_labels: [Line; MAX_QUICK_ROWS],
+    stable_toggles: [String; 4],
     stable_scale: f32,
 }
 
@@ -1529,6 +1547,7 @@ impl PlayerLoaderView {
             stable_settings: Line::new(&labels.stable_settings),
             stable_options: Line::new(&labels.stable_options),
             stable_labels: std::array::from_fn(|_| Line::new("")),
+            stable_toggles: labels.stable_toggles.clone(),
             stable_scale: 0.0,
         }
     }
@@ -1852,12 +1871,24 @@ impl PlayerLoaderView {
                         &theme,
                     );
                     let track = layout.stable_slider(r).track;
-                    crate::widgets::fill(shapes, white, &track, m.accent);
                     let side = m.knob * k;
                     let centre = [
                         track.x + track.width * slider.fraction(),
                         track.y + track.height / 2.0,
                     ];
+                    // The line stops at the ring on either side: nothing inside it.
+                    let gap = side / 2.0;
+                    let right = track.x + track.width;
+                    for (from, to) in [(track.x, centre[0] - gap), (centre[0] + gap, right)] {
+                        if to > from {
+                            let part = Rect {
+                                x: from,
+                                width: to - from,
+                                ..track
+                            };
+                            crate::widgets::fill(shapes, white, &part, m.accent);
+                        }
+                    }
                     push_ring(
                         shapes,
                         white,
@@ -1869,7 +1900,15 @@ impl PlayerLoaderView {
                     );
                 }
                 widget => {
-                    let on = matches!(widget, RowWidget::Toggle(t) if t.value());
+                    // Stable's words say what is turned off: the dot is full when the
+                    // setting is not on. What SLAM has nothing behind is grey.
+                    let unavailable = stable_unavailable(frame.rows[r].row);
+                    let on = matches!(widget, RowWidget::Toggle(t) if !t.value());
+                    let (dot, words) = if unavailable {
+                        (m.unavailable, m.unavailable)
+                    } else {
+                        (m.accent, Color::WHITE)
+                    };
                     let middle = slot.y + slot.height / 2.0;
                     let x = slot.x;
                     push_ring(
@@ -1878,15 +1917,15 @@ impl PlayerLoaderView {
                         [x + m.dot_x * k, middle],
                         m.dot * k,
                         m.slider_line * k,
-                        m.accent,
-                        !on,
+                        dot,
+                        !on && !unavailable,
                     );
                     let line = &self.stable_labels[r];
                     push_at(
                         text,
                         line,
                         [x + m.label_x * k, middle - line.layout.height() / 2.0],
-                        Color::WHITE,
+                        words,
                         glyphs,
                         &theme,
                     );
@@ -1922,18 +1961,26 @@ impl PlayerLoaderView {
                 theme.heading_face(m.caption_size * k),
             );
         }
+        let mut toggle = 0;
         for r in 0..frame.count {
             let row = frame.rows[r];
-            let name = rows
-                .shown_label(usize::from(row.row))
-                .map_or("", |(t, _)| t);
+            let slider = matches!(row.widget, RowWidget::Slider(_));
+            let name = if slider {
+                rows.shown_label(usize::from(row.row))
+                    .map_or("", |(t, _)| t)
+            } else {
+                toggle += 1;
+                self.stable_toggles
+                    .get(toggle - 1)
+                    .map_or("", String::as_str)
+            };
             let line = &mut self.stable_labels[r];
             if line.text != name || self.stable_scale != k {
                 line.text.clear();
                 line.text.push_str(name);
                 // The slider's name is a caption over it, as «Options»; the toggles' names
                 // are plain.
-                let face = if matches!(row.widget, RowWidget::Slider(_)) {
+                let face = if slider {
                     theme.heading_face(m.caption_size * k)
                 } else {
                     theme.regular_face(m.label_size * k)

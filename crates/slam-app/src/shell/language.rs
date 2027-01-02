@@ -380,6 +380,12 @@ pub fn interface_views(
                 stable_visual: text("player-loader-stable-visual"),
                 stable_settings: text("player-loader-stable-settings"),
                 stable_options: text("player-loader-stable-options"),
+                stable_toggles: [
+                    text("player-loader-stable-storyboard"),
+                    text("player-loader-stable-ignore-skin"),
+                    text("player-loader-stable-ignore-hitsounds"),
+                    text("player-loader-stable-video"),
+                ],
                 stats: [
                     text("song-select-details-circle-size"),
                     text("song-select-details-approach-rate"),
