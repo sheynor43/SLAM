@@ -142,6 +142,12 @@ fn the_content_stands_above_the_footer_at_common_sizes() {
             assert!(l.list.y + l.list.height <= bar.y, "{at}");
             assert!(l.info.y + l.info.height <= bar.y, "{at}");
             assert!(l.hint.y + l.hint.height <= bar.y, "{at}");
+            // The score rows end over the place of the selected mods' plate (ADR-0324).
+            let m = &theme.song_select().song_mock;
+            let plate = bar.y - m.plate_height * l.scale;
+            let last = &l.info_parts.rows[l.info_parts.row_count - 1];
+            let bottom = last.y + last.height + m.scores_pad_bottom * l.scale;
+            assert!(bottom <= plate, "{at}: {bottom} over {plate}");
             // The search line is right under the toolbar, as lazer's filter control.
             let toolbar = theme.toolbar_height * l.scale;
             assert!(l.search.y >= toolbar, "{at}");

@@ -19,7 +19,7 @@ use slam_render::upload::TextureHandle;
 use slam_text::{FontRegistry, Glyph, GlyphCache, GlyphKey};
 
 use super::info_panel::InfoPanel;
-use super::mod_select::{MAX_COLUMNS, TileDetail, TileDetails, push_multiplier};
+use super::mod_select::{MAX_COLUMNS, TileDetail, TileDetails};
 use super::score_card::{CardPainter, ScoreOverlay};
 use super::{
     FooterButton, MAX_VISIBLE_ROWS, ModColumns, ModSelectSnapshot, Row, SearchQuery, SongList,
@@ -293,9 +293,6 @@ fn rank_badge_width(theme: &Theme, scale: f32) -> f32 {
 }
 
 /// A rank badge's side padding and the gap after it (mockup pixels as tokens).
-/// The ink of the Mods count badge on the highlight (`#1c0f08`).
-const BADGE_INK: Color = Color::rgb(0.11, 0.06, 0.03);
-
 const RANK_PAD: f32 = crate::theme::typography::units(7.0);
 const RANK_GAP: f32 = crate::theme::typography::units(10.0);
 
@@ -327,12 +324,8 @@ pub struct SongSelectView {
     footer_options: Line,
     /// The key hints of the Mods, Random and Options buttons: F1, F2, F3.
     key_hints: [Line; 3],
-    /// Where the selected mods' signs end on the footer, 0 without any: written as they are
-    /// drawn, for what goes after them.
-    signs_end: std::cell::Cell<f32>,
-    /// How many mods are selected, for the badge on the Mods button.
-    mods_count: Line,
-    mods_count_for: Option<u32>,
+    /// The selected mods over the Mods button (ADR-0324).
+    plate: super::mods_plate::ModsPlate,
     /// "mapped by" before a set's mapper.
     mapped_by: Line,
     /// The letters of the rank badges, by [`RANKS`].
@@ -356,13 +349,7 @@ pub struct SongSelectView {
     footer_mods: Line,
     /// The mod select panel's texts (ADR-0242).
     mod_panel: super::mod_view::ModPanelView,
-    /// "Mods: HD DT" under the list, for the flags it was written for.
-    mods_selected: Line,
-    /// The settings the footer's pills show after their acronym ("1.20x", "AR9.4"), for
-    /// the first [`PILL_DETAILS`] active tiles that have one, with the tile each is for.
-    pill_details: [Line; PILL_DETAILS],
-    pill_detail_of: [(usize, usize); PILL_DETAILS],
-    pill_detail_count: usize,
+    /// The selection the Mods button last flashed for.
     mods_selected_for: Option<([u32; MAX_COLUMNS], TileDetails, u64)>,
     mod_columns: ModColumns,
     slots: Vec<RowSlot>,
@@ -429,6 +416,7 @@ impl SongSelectView {
         std::mem::swap(&mut self.shift, &mut old.shift);
         self.mods_slide = old.mods_slide;
         self.mod_panel.carry_motion(&old.mod_panel);
+        self.plate.carry(&old.plate);
         self.thumbs_on = old.thumbs_on;
         self.bar_look = old.bar_look;
         self.list_open = old.list_open;
@@ -649,9 +637,7 @@ impl SongSelectView {
             footer_random: Line::new(&labels.footer_random),
             footer_options: Line::new(&labels.footer_options),
             key_hints: [0, 1, 2].map(|i| Line::new(&labels.key_hints[i])),
-            signs_end: std::cell::Cell::new(0.0),
-            mods_count: Line::new(""),
-            mods_count_for: None,
+            plate: super::mods_plate::ModsPlate::new(),
             mapped_by: Line::new(&labels.details.mapped_by),
             rank_lines: RANKS.each_ref().map(|style| Line::new(style.letters)),
             plus_lines: std::array::from_fn(|n| Line::new(&format!("+{}", n + 1))),
@@ -665,10 +651,6 @@ impl SongSelectView {
             search_no_matches: Line::new(&labels.search_no_matches),
             footer_mods: Line::new(&labels.mods_title),
             mod_panel: super::mod_view::ModPanelView::new(labels),
-            mods_selected: Line::new(""),
-            pill_details: std::array::from_fn(|_| Line::new("")),
-            pill_detail_of: [(0, 0); PILL_DETAILS],
-            pill_detail_count: 0,
             mods_selected_for: None,
             mod_columns: labels.mod_columns,
             slots: Vec::new(),
@@ -698,11 +680,6 @@ impl SongSelectView {
         };
         view.scanning.text.reserve(TEXT_CAPACITY);
         view.search.text.reserve(TEXT_CAPACITY);
-        view.mods_selected.text.reserve(TEXT_CAPACITY);
-        for line in &mut view.pill_details {
-            line.text.reserve(16);
-        }
-        view.mods_count.text.reserve(8);
         view.lay_out();
         view
     }
@@ -776,7 +753,6 @@ impl SongSelectView {
                     .semibold_face(self.theme.song_mock.key_font * scale),
             );
         }
-        self.mods_count_for = None;
         // A set card's meta line: the mapper's words and the rank badges' letters.
         self.type_setter.lay_out_face(
             &mut self.mapped_by,
@@ -807,7 +783,7 @@ impl SongSelectView {
             .mod_panel
             .lay_out(&mut self.type_setter, &self.theme, &self.layout.mods);
         self.layout.mods.fit(&measure);
-        self.mods_selected_for = None;
+        self.plate.stale();
         // The ellipsis widths and the row slots depend on the scale and the window.
         let mut probe = Line::new(&ELLIPSIS.to_string());
         for (width, size) in self
@@ -855,20 +831,18 @@ impl SongSelectView {
             &self.footer_back,
             &self.footer_random,
             &self.footer_options,
-            &self.mods_count,
             &self.mapped_by,
             &self.search,
             &self.search_edit.line,
             &self.search_placeholder,
             &self.search_no_matches,
             &self.footer_mods,
-            &self.mods_selected,
         ];
         let mods = self
             .mod_panel
             .lines()
             .chain(&self.key_hints)
-            .chain(&self.pill_details[..self.pill_detail_count])
+            .chain(self.plate.lines())
             .chain(&self.rank_lines)
             .chain(&self.plus_lines)
             .chain(self.info.lines())
@@ -2105,7 +2079,12 @@ impl SongSelectView {
             if snapshot.no_audio {
                 // It comes and goes with the footer it stands on.
                 let hint_from = mark();
-                let hint = layout.hint;
+                // The plate of the selected mods stands on the footer too.
+                let plate = self.plate.level(now, theme) * theme.song_mock.plate_height * scale;
+                let hint = Rect {
+                    y: layout.hint.y - plate,
+                    ..layout.hint
+                };
                 rect(&hint, theme.song_search_fill, Look::Round);
                 let line = &self.no_audio;
                 left(line, hint.x + pad, hint.y + hint.height / 2.0, theme.text);
@@ -2201,41 +2180,14 @@ impl SongSelectView {
             {
                 let area = buttons.mods;
                 let title = &self.footer_mods;
-                let count = &self.mods_count;
                 let chip = &self.key_hints[0];
-                let badge = if count.text.is_empty() {
-                    0.0
-                } else {
-                    count.layout.width().max(count.layout.height()) + 8.0 * scale
-                };
                 let hints = hints && !chip.text.is_empty();
                 let hint = if hints { hint_chip(chip) } else { 0.0 };
-                let gaps = [badge > 0.0, hints].map(|on| if on { 7.0 * scale } else { 0.0 });
-                let total = title.layout.width() + badge + hint + gaps[0] + gaps[1];
+                let gap = if hints { 7.0 * scale } else { 0.0 };
+                let total = title.layout.width() + gap + hint;
                 let mut x = area.x + (area.width - total) / 2.0;
                 left(title, x, mid(&area), theme.text);
-                x += title.layout.width() + gaps[0];
-                if badge > 0.0 {
-                    let height = count.layout.height() + 3.0 * scale;
-                    rect(
-                        &Rect {
-                            x,
-                            y: mid(&area) - height / 2.0,
-                            width: badge,
-                            height,
-                        },
-                        theme.highlight,
-                        Look::Radius(theme.song_mock.count_radius),
-                    );
-                    left(
-                        count,
-                        x + (badge - count.layout.width()) / 2.0,
-                        mid(&area),
-                        BADGE_INK,
-                    );
-                    x += badge;
-                }
-                x += gaps[1];
+                x += title.layout.width() + gap;
                 if hints {
                     let height = chip.layout.height() + 4.0 * scale;
                     skewed(&Shape {
@@ -2306,56 +2258,38 @@ impl SongSelectView {
                     );
                 }
             }
-            // The selected mods as pills after the last button, each in its column's colour,
-            // as far as the corner logo leaves room (ADR-0210).
+            // The selected mods over the Mods button: their plate comes out of the bar, cut at
+            // its edge (ADR-0324).
             {
-                let end = buttons.options.x + buttons.options.width;
-                let mut x = end + 14.0 * scale;
-                self.signs_end.set(0.0);
-                let limit = layout.logo_centre[0] - layout.logo_size * 0.5;
-                let height = buttons.back.height * 0.62;
-                let centre = buttons.back.y + buttons.back.height / 2.0 + up;
-                'pills: for (column, tiles) in self.mod_panel.acronyms().iter().enumerate() {
-                    for (index, line) in tiles.iter().enumerate() {
-                        if snapshot.mods.active[column] >> index & 1 == 0 {
-                            continue;
-                        }
-                        let detail = self.pill_details[..self.pill_detail_count]
-                            .iter()
-                            .zip(&self.pill_detail_of)
-                            .find(|(_, of)| **of == (column, index))
-                            .map(|(detail, _)| detail);
-                        let gap = 5.0 * scale;
-                        let width = line.layout.width()
-                            + 16.0 * scale
-                            + detail.map_or(0.0, |d| gap + d.layout.width());
-                        if x + width > limit {
-                            break 'pills;
-                        }
-                        let ink = crate::mod_sign::ink(theme, column);
-                        rect(
-                            &Rect {
-                                x,
-                                y: centre - height / 2.0,
-                                width,
-                                height,
-                            },
-                            crate::mod_sign::plate(theme, column),
-                            Look::Radius(crate::mod_sign::radius(height) / scale),
-                        );
-                        left(line, x + 8.0 * scale, centre, ink);
-                        if let Some(detail) = detail {
-                            left(
-                                detail,
-                                x + 8.0 * scale + line.layout.width() + gap,
-                                centre,
-                                faded(ink, 0.8),
+                let edge = bar.y + up;
+                let plate_from = mark();
+                self.plate.draw(
+                    &mut super::mods_plate::PlatePainter {
+                        panel: &mut |area: &Rect, fill: Color| {
+                            super::card::push_panel(
+                                &mut skewed,
+                                white,
+                                area,
+                                theme.song_mock.plate_radius * scale,
+                                fill,
+                                &[],
+                                scale,
                             );
-                        }
-                        self.signs_end.set(x + width);
-                        x += width + 6.0 * scale;
-                    }
-                }
+                        },
+                        sign: &mut |area: &Rect, fill: Color, radius: f32| {
+                            rect(area, fill, Look::Radius(radius));
+                        },
+                        text: &mut left,
+                    },
+                    [buttons.mods.x, edge],
+                    theme,
+                    scale,
+                    now,
+                );
+                shape_target
+                    .borrow_mut()
+                    .clip_y_from(plate_from.0, 0.0, edge);
+                target.borrow_mut().0.clip_y_from(plate_from.1, 0.0, edge);
             }
             // Its way to the menu is its own; the storyboard has the others.
             let footer_part = if to_menu {
@@ -2484,11 +2418,22 @@ impl SongSelectView {
                 panel_back,
                 now_ns,
             );
-            // A tile's tooltip or a preset's menu over the panel, in a layer of its own
-            // (ADR-0242).
-            if snapshot.mods.menu.is_some() || self.mod_panel.has_tooltip(now_ns, theme) {
+            // A mod's settings, a tile's tooltip or a preset's menu over the panel, in a layer
+            // of their own (ADR-0242, ADR-0323).
+            if snapshot.mods.menu.is_some()
+                || self.mod_panel.has_tooltip(now_ns, theme)
+                || self.mod_panel.has_settings(now_ns, theme)
+            {
                 let (shapes, texts) = (painter.mark)();
                 popup_split = Some((shapes as u32, texts as u32));
+                self.mod_panel.draw_settings_layer(
+                    &mut painter,
+                    &snapshot.mods,
+                    &layout.mods,
+                    theme,
+                    panel_back,
+                    now_ns,
+                );
                 self.mod_panel.draw_tooltip(
                     &mut painter,
                     &snapshot.mods,
@@ -2603,108 +2548,32 @@ impl SongSelectView {
         );
     }
 
-    /// `room`, the footer's free part, without what the selected mods' signs took of it in
-    /// the frame drawn last.
     /// Whether any of the mod select panel still shows at `now_ns`, as the last frame drew
     /// it: while it leaves, the key hints wait for it to be gone.
     pub fn mods_panel_shown(&self, now_ns: u64) -> bool {
         self.mods_slide.visibility(now_ns, 0.0, &self.theme) > 0.0
     }
 
-    pub fn after_signs(&self, room: Rect) -> Rect {
-        let end = self.signs_end.get();
-        let taken = if end > 0.0 {
-            (end + room.height / 2.0 - room.x).max(0.0)
-        } else {
-            0.0
-        };
-        Rect {
-            x: room.x + taken,
-            width: (room.width - taken).max(0.0),
-            ..room
-        }
-    }
-
-    /// Writes "HD DT1.05x  1.12x" for the active tiles, their details and the multiplier of
-    /// the selection (the footer's Mods button) unless it already shows them.
+    /// Tells the footer of the selection: the Mods button flashes and its plate follows.
     fn refresh_selected(&mut self, mods: &ModSelectSnapshot, now_ns: u64) {
         let key = (mods.active, mods.details, mods.total_multiplier.to_bits());
-        if self.mods_selected_for == Some(key) {
-            return;
-        }
         // The Mods button flashes when the selection changes, not when it first shows.
-        if self.mods_selected_for.is_some() {
+        if self.mods_selected_for.is_some_and(|shown| shown != key) {
             self.footer_anim.flash_mods(now_ns, &self.theme);
         }
         self.mods_selected_for = Some(key);
-        // The count on the Mods button's badge.
-        let count: u32 = mods.active.iter().map(|flags| flags.count_ones()).sum();
-        if self.mods_count_for != Some(count) {
-            self.mods_count_for = Some(count);
-            self.mods_count.text.clear();
-            if count > 0 {
-                let _ = write!(self.mods_count.text, "{count}");
-            }
-            self.type_setter.lay_out_face(
-                &mut self.mods_count,
-                self.theme
-                    .semibold_face(self.theme.note_size * self.layout.scale),
-            );
-        }
-        // The pills' settings: a DT at 1.2 reads "DT 1.20x", not a bare DT.
-        self.pill_detail_count = 0;
-        for (column, acronyms) in self.mod_columns.iter().enumerate() {
-            for index in 0..acronyms.len() {
-                let detail = mods.details[column][index];
-                if mods.active[column] >> index & 1 == 0
-                    || detail == TileDetail::None
-                    || self.pill_detail_count == PILL_DETAILS
-                {
-                    continue;
-                }
-                let line = &mut self.pill_details[self.pill_detail_count];
-                line.text.clear();
-                push_detail(&mut line.text, detail);
-                // `push_detail` leads with the space that follows an acronym.
-                if line.text.starts_with(' ') {
-                    line.text.remove(0);
-                }
-                self.type_setter.lay_out_face(
-                    line,
-                    self.theme
-                        .semibold_face(self.theme.song_mock.key_font * self.layout.scale),
-                );
-                self.pill_detail_of[self.pill_detail_count] = (column, index);
-                self.pill_detail_count += 1;
-            }
-        }
-        let line = &mut self.mods_selected;
-        line.text.clear();
-        for (column, acronyms) in self.mod_columns.iter().enumerate() {
-            for (index, acronym) in acronyms.iter().enumerate() {
-                if mods.active[column] >> index & 1 != 0 {
-                    if !line.text.is_empty() {
-                        line.text.push(' ');
-                    }
-                    line.text.push_str(acronym);
-                    push_detail(&mut line.text, mods.details[column][index]);
-                }
-            }
-        }
-        if !line.text.is_empty() {
-            line.text.push_str("  ");
-            push_multiplier(&mut line.text, mods.total_multiplier);
-        }
-        let size = self.theme.song_detail_size * self.layout.scale;
-        let room = self.layout.footer.buttons().mods.width
-            - 2.0 * self.theme.widget_pad * self.layout.scale
-            - self.layout.footer.bar.height * 0.3;
-        fit_tail(
+        // As far as the list of beatmaps.
+        let layout = &self.layout;
+        let from = layout.footer.buttons().mods.x;
+        let gap = self.theme.song_mock.footer_gap * layout.scale;
+        self.plate.refresh(
             &mut self.type_setter,
-            line,
-            size,
-            room.max(0.0),
-            self.ellipsis[1],
+            mods,
+            &self.mod_columns,
+            (layout.list.x - layout.open_lift - gap - from).max(0.0),
+            &self.theme,
+            layout.scale,
+            now_ns,
         );
     }
 }
@@ -3198,9 +3067,6 @@ impl ExpansionFrame {
         (rows, alpha)
     }
 }
-
-/// How many of the footer's pills show a setting after their acronym.
-const PILL_DETAILS: usize = 8;
 
 /// Appends a tile's detail after its acronym: " 1.05x", " AR9.4", " AR10" (lazer's
 /// `ToStandardFormattedString(1)` drops a zero decimal).

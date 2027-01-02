@@ -50,6 +50,16 @@ pub struct ModSelectLayout {
     pub mock: ModMock,
 }
 
+/// Where the window of a mod's settings stands beside its tile (ADR-0323).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SettingsPlace {
+    pub area: Rect,
+    /// It is left of the tile: no room right of it.
+    pub on_left: bool,
+    /// Where its arrow points at the tile, from the window's top.
+    pub arrow: f32,
+}
+
 impl ModSelectLayout {
     /// The layout with every column shown; [`ModSelectLayout::place`] hides the empty ones.
     pub fn new(width: f32, height: f32, theme: &Theme) -> ModSelectLayout {
@@ -273,7 +283,7 @@ impl ModSelectLayout {
     }
 
     /// How far below its highest place the panel's top stands: it is as high as its
-    /// content, all the mods (searched or not), the open settings and the presets.
+    /// content, all the mods (searched or not) and the presets.
     pub fn lift(&self, flow: &Flow) -> f32 {
         let all = Flow {
             visible: [u32::MAX; MAX_COLUMNS],
@@ -444,9 +454,7 @@ impl ModSelectLayout {
     }
 
     /// The column's tiles in its lanes, the cells side by side: each visible tile with its
-    /// lane and its top below the column's first, then the bottom of the lowest lane. Each
-    /// lane runs on by itself, so open settings under a tile move down only the tiles under
-    /// it, not those of the lane beside it.
+    /// lane and its top below the column's first, then the bottom of the lowest lane.
     fn lanes(&self, column: usize, flow: &Flow, mut each: impl FnMut(usize, usize, f32)) -> f32 {
         let cells = self.cells(column).clamp(1, MAX_CELLS);
         let mut tops = [0.0_f32; MAX_CELLS];
@@ -454,7 +462,7 @@ impl ModSelectLayout {
         for (at, index) in self.visible_tiles(column, flow).enumerate() {
             let lane = at % cells;
             each(index, lane, tops[lane]);
-            tops[lane] += self.tile_height() + self.px(flow.under(column, index)) + gap;
+            tops[lane] += self.tile_height() + gap;
         }
         tops[..cells]
             .iter()
@@ -462,8 +470,8 @@ impl ModSelectLayout {
             .fold(0.0, f32::max)
     }
 
-    /// The height of the column's content as the flow stands: its tiles, their gaps, the
-    /// open settings and the padding.
+    /// The height of the column's content as the flow stands: its tiles, their gaps
+    /// and the padding.
     pub fn content_height(&self, column: usize, flow: &Flow) -> f32 {
         let m = &self.mock;
         if column == PRESETS_COLUMN {
@@ -479,6 +487,32 @@ impl ModSelectLayout {
     /// The farthest the column scrolls: its content past its room.
     pub fn max_scroll(&self, column: usize, flow: &Flow) -> f32 {
         (self.content_height(column, flow) - self.column_inner(column).height).max(0.0)
+    }
+
+    /// The bar beside a column that scrolls, and its thumb as `flow` has it; `None` with all
+    /// of the column in sight.
+    pub fn scroll_bar(&self, column: usize, flow: &Flow) -> Option<(Rect, Rect)> {
+        let max = self.max_scroll(column, flow);
+        let track = self.column_clip(column);
+        if max <= 0.5 || track.height <= 0.0 {
+            return None;
+        }
+        let [width, least] = self.mock.column_scroll.map(|v| self.px(v));
+        let track = Rect {
+            x: track.x + track.width + (self.px(self.mock.column_gap) - width) / 2.0,
+            width,
+            ..track
+        };
+        let height = (track.height * track.height / (track.height + max))
+            .max(least)
+            .min(track.height);
+        let at = (flow.scroll[column] / max).clamp(0.0, 1.0);
+        let thumb = Rect {
+            y: track.y + (track.height - height) * at,
+            height,
+            ..track
+        };
+        Some((track, thumb))
     }
 
     /// The column's plate: its header and as much of its content as fits.
@@ -531,35 +565,42 @@ impl ModSelectLayout {
         })
     }
 
-    /// The open settings' area, right under their tile.
-    pub fn settings_rect(&self, flow: &Flow) -> Option<Rect> {
+    /// Where the window of the open settings stands (ADR-0323).
+    pub fn settings_place(&self, flow: &Flow) -> Option<SettingsPlace> {
         let (column, index, height) = flow.settings?;
         let tile = self.tile_rect(column, index, flow)?;
-        Some(Rect {
-            y: tile.y + tile.height,
-            height: self.px(height),
-            ..tile
-        })
-    }
-
-    /// The area under tile `index` of `column` that open or closing settings take.
-    pub fn under_rect(&self, column: usize, index: usize, flow: &Flow) -> Option<Rect> {
-        let height = flow.under(column, index);
-        if height <= 0.0 {
-            return None;
-        }
-        let tile = self.tile_rect(column, index, flow)?;
-        Some(Rect {
-            y: tile.y + tile.height,
-            height: self.px(height),
-            ..tile
+        let m = &self.mock;
+        let (width, gap) = (self.px(m.popup_width), self.px(m.popup_gap));
+        let height = self.px(height);
+        let margin = self.px(m.margin);
+        let (left, right) = (self.panel.x, self.panel.x + self.panel.width);
+        // Right of the tile, left of it where that is past the panel's edge.
+        let after = tile.x + tile.width + gap;
+        let on_left = after + width > right - margin * 0.5;
+        let x = if on_left { tile.x - gap - width } else { after };
+        // Its first row level with the tile, as far as the panel's rows leave room; what
+        // does not fit goes up, over the title row last.
+        let y = (tile.y - self.px(m.setting_pad_top))
+            .min(self.deselect.y - gap - height)
+            .max((self.columns_top).min(self.deselect.y - gap - height))
+            .max(0.0);
+        let arrow = (tile.y + tile.height / 2.0).clamp(y, y + height);
+        Some(SettingsPlace {
+            area: Rect {
+                x: x.min(right - width).max(left),
+                y,
+                width,
+                height,
+            },
+            on_left,
+            arrow,
         })
     }
 
     /// The open settings' layout.
     pub fn settings_layout(&self, flow: &Flow) -> Option<CustomisationLayout> {
-        self.settings_rect(flow)
-            .map(|area| CustomisationLayout::new(area, &self.mock, self.scale))
+        self.settings_place(flow)
+            .map(|place| CustomisationLayout::new(place.area, &self.mock, self.scale))
     }
 
     /// The gear of a tile with settings, at its right end.

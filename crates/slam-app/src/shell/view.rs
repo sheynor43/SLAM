@@ -1784,12 +1784,6 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             hint_room(snapshot, &self.theme, width, height).filter(|_| !under_mods)
         {
             let from = (self.shapes.len(), self.text.len());
-            // The selected mods come first on the song select's footer.
-            let room = if on_songs {
-                self.song_select.after_signs(room)
-            } else {
-                room
-            };
             self.key_hints.push(
                 &mut self.shapes,
                 &mut self.text,

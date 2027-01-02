@@ -105,3 +105,62 @@ fn a_press_on_the_track_jumps_and_a_drag_scrolls_the_list_at_once() {
     press(&mut s, I::PointerMove { x, y: y - 100.0 });
     assert_eq!(s.snapshot().scroll, end.scroll);
 }
+
+/// Forty sets, settled at the top, and a point over the list at `part` of its height.
+fn long_list(part: f32) -> (SongSelect, f32, f32) {
+    let sets: Vec<(u64, usize)> = (0..40).map(|key| (key, 1)).collect();
+    let mut s = screen(&sets);
+    let l = layout();
+    press(&mut s, I::Home);
+    s.tick(1, &l);
+    s.tick(5_000_000_000, &l);
+    let x = l.list.x + l.list.width / 2.0;
+    (s, x, l.scrollbar.y + l.scrollbar.height * part)
+}
+
+#[test]
+fn the_secondary_button_sends_the_list_to_its_height_and_holds_it_there() {
+    let l = layout();
+    let (mut s, x, y) = long_list(0.97);
+    let selected = s.selected();
+    let end = s.scrollbar(&l).max_offset();
+    assert_eq!(press(&mut s, I::SecondaryPress { x, y }), None);
+    // Quickly: most of the way in a tenth of a second, without a jump.
+    let start = s.snapshot().shown_scroll;
+    s.tick(5_010_000_000, &l);
+    let soon = s.snapshot().shown_scroll;
+    assert!(
+        soon > start && soon < end * 0.5,
+        "{start} to {soon} of {end}"
+    );
+    s.tick(5_100_000_000, &l);
+    assert!(s.snapshot().shown_scroll > end * 0.8);
+    // Held, it follows the pointer, also off the list; let go, it stays.
+    let top = l.scrollbar.y;
+    press(&mut s, I::PointerMove { x: 5.0, y: top });
+    s.tick(7_000_000_000, &l);
+    assert!(s.snapshot().shown_scroll < 1.0);
+    press(&mut s, I::PointerMove { x, y });
+    s.release_secondary();
+    press(&mut s, I::PointerMove { x, y: top });
+    s.tick(9_000_000_000, &l);
+    assert!(s.snapshot().shown_scroll > end * 0.9);
+    assert_eq!(s.selected(), selected, "nothing is selected by it");
+}
+
+#[test]
+fn the_secondary_button_beside_the_list_does_not_scroll_it() {
+    let l = layout();
+    let (mut s, x, y) = long_list(0.9);
+    let over_filters = l.filters.stars.y + l.filters.stars.height / 2.0;
+    for (x, y) in [(20.0, y), (x, over_filters), (x, l.footer.bar.y + 4.0)] {
+        press(&mut s, I::SecondaryPress { x, y });
+        s.tick(7_000_000_000, &l);
+        assert!(s.snapshot().shown_scroll < 1.0, "{x} {y}");
+    }
+    // The wheel afterwards has its own pace again.
+    press(&mut s, I::SecondaryPress { x, y });
+    s.release_secondary();
+    press(&mut s, I::Scroll { lines: -1.0 });
+    assert!(!s.races);
+}
