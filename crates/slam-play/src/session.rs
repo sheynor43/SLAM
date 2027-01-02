@@ -93,6 +93,7 @@ mod attempt;
 mod hud_textures;
 mod menus;
 mod muted;
+mod output;
 mod play_speed;
 mod practising;
 mod skipping;
@@ -249,6 +250,10 @@ pub struct PlaySession {
     auto_skip: bool,
     /// A seek the clock still has to take; retried every tick until it does.
     pending_seek: Option<f64>,
+    /// Where the last seek the clock took went, in game time.
+    last_seek: f64,
+    /// The output is lost: the play cannot go on (ADR-0319).
+    no_output: bool,
     /// The player's skip under way: the picture and music dip around its seek (ADR-0160).
     skip_dip: Option<Dip>,
     /// A fade of the track that did not queue, tried again each tick: the volume must not
@@ -541,6 +546,8 @@ impl PlaySession {
             pointer: None,
             auto_skip: false,
             pending_seek: None,
+            last_seek: start_time,
+            no_output: false,
             skip_dip: None,
             pending_fade: None,
             skip_style: crate::skip::SkipStyle::default(),
@@ -1611,6 +1618,7 @@ impl PlaySession {
             let track_time = crate::time::track_time_for(target, self.speed.rate, &self.offsets);
             self.clock.seek(now_ns, track_time, track)?;
             self.pending_seek = None;
+            self.last_seek = target;
         }
         if self.run {
             self.clock.start(now_ns, track)

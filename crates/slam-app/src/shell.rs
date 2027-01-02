@@ -119,11 +119,13 @@ pub(crate) mod mod_settings;
 mod navigation;
 pub mod next_track;
 mod notifications;
+mod opener;
 mod otd;
 mod output;
 mod panel;
 pub(crate) mod player_loader;
 pub mod queue;
+mod recovery;
 mod reskin;
 pub(crate) mod results;
 mod results_layouts;
@@ -163,8 +165,8 @@ use blur::{
     BlurKey, BlurSlot, blur_backgrounds, blurred_region, push_around, toolbar_glass_height,
 };
 use host::{
-    AppOpener, Ending, MissPreview, Pending, PlayHost, PlayInput, open_audio, output_devices,
-    silent_audio, style_menu,
+    Ending, MissPreview, Pending, PlayHost, PlayInput, open_audio, output_devices, silent_audio,
+    style_menu,
 };
 use host_music::background_source;
 use input::{
@@ -180,6 +182,7 @@ use menu_music::{MenuMusic, Picked, Want};
 use mod_choice::SELECTED_MODS_CAPACITY;
 use navigation::{choreographs, menu_song_progress, play_over, shown_logo, unchoreographed_fade};
 use next_track::{NextTrack, PlayerCommand};
+use opener::{AppOpener, OpenOutput};
 use output::{DeviceList, OutputLink, Request};
 use panel::{Panel, commit_settings};
 use reskin::{Reskin, Retiring};

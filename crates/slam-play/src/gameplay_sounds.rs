@@ -696,6 +696,22 @@ impl GameplaySounds {
         self.pending_stops.is_empty()
     }
 
+    /// The voices are gone with their mixer, whose ids another one counts anew (ADR-0319):
+    /// forgets them without a stop. The next update starts the looping samples still due, as
+    /// after [`stop_all`](Self::stop_all). Does not allocate.
+    pub fn forget_voices(&mut self) {
+        self.pending_stops.clear();
+        self.sliding.clear();
+        for spinner in &mut self.spinners {
+            spinner.voice = VoiceId::NONE;
+            spinner.bonus_voice = VoiceId::NONE;
+            spinner.rate = f64::NAN;
+            spinner.fade_pending |= spinner.requested;
+        }
+        self.fail_voice = VoiceId::NONE;
+        self.pause.forget_voices();
+    }
+
     /// Starts over for a play that restarts: stops every looping sample (as
     /// [`stop_all`](Self::stop_all), with the same return value) and forgets the judgements
     /// played and the spinners' state, so the next update takes a fresh log.

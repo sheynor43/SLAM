@@ -3,110 +3,6 @@
 use super::*;
 
 impl PlayHost {
-    /// Takes the output the output thread opened, once no play, play's preparation or
-    /// play's track waits on the old one (ADR-0089; the preparation's samples are at the old
-    /// output's rate, ADR-0102): the track plays on from where the old output left it, with its
-    /// rate. The old handles go to the output thread to be freed: their player joins its
-    /// decoder. Allocates only then.
-    pub(super) fn switch_output(&mut self, state: &mut ShellState) {
-        let Some(link) = &mut self.output else {
-            return;
-        };
-        if let Some(old) = self.retired.take()
-            && let Err(Request::Retire(old)) = link.request(Request::Retire(old))
-        {
-            self.retired = Some(old);
-        }
-        if !self.switching
-            || self.retired.is_some()
-            || self.game.is_some()
-            || matches!(self.pending, Pending::Preparing(_) | Pending::Track { .. })
-        {
-            return;
-        }
-        let mut new = match link.opened() {
-            None => return,
-            Some(output::Opened::Lost(reason)) => {
-                self.switching = false;
-                self.no_output = true;
-                tell(&mut self.told, state, AudioTrouble::NotOpened, reason);
-                return;
-            }
-            Some(output::Opened::Asked(new)) => {
-                if new.substitute {
-                    tell(
-                        &mut self.told,
-                        state,
-                        AudioTrouble::Substitute,
-                        output::Reason::NotFound,
-                    );
-                } else {
-                    self.told = None;
-                }
-                new
-            }
-            Some(output::Opened::Previous(new, reason)) => {
-                tell(&mut self.told, state, AudioTrouble::Previous, reason);
-                new
-            }
-        };
-        self.switching = false;
-        self.no_output = false;
-        self.retry_output = false;
-        let music = self
-            .audio
-            .music
-            .read()
-            .filter(|m| m.generation == self.audio.player.generation());
-        let resume = output::resume_point(self.audio.output.read(), music, new.sample_rate);
-        if let (Some(track), Some((frame, playing))) = (&self.track, resume) {
-            let player = &mut new.player;
-            // A fresh queue takes these; a failure leaves the track stopped.
-            let _ = player.set_rate(self.audio.player.rate());
-            let _ = player
-                .load(TrackSource::File(track.clone()))
-                .and_then(|_| player.seek(frame));
-            if playing {
-                let _ = player.play();
-            }
-        }
-        std::mem::swap(&mut self.audio, &mut new);
-        // The new preview decks play at the speed of a new player.
-        self.preview_speed = None;
-        // Voice ids count anew in the new mixer.
-        self.intro_voices = [VoiceId::NONE; 2];
-        // The new decks start from nothing: the menu music starts over.
-        self.menu_music = MenuMusic::default();
-        if let Err(Request::Retire(old)) = link.request(Request::Retire(new)) {
-            self.retired = Some(old);
-        }
-    }
-
-    /// Notices an output that failed while open (a device unplugged or taken away), and the
-    /// settings closing without one, which asks for it once more (ADR-0318). One relaxed
-    /// load a tick; allocates only when there is something to tell.
-    pub(super) fn watch_output(&mut self, now_ns: u64, state: &mut ShellState) {
-        if state.take_settings_closed() && self.no_output && !self.switching {
-            self.retry_output = true;
-        }
-        if !self.switching && !self.no_output && self.audio.counters.failed.load(Ordering::Relaxed)
-        {
-            tracing::warn!("audio: the output failed; no sound until another opens");
-            self.no_output = true;
-            tell(
-                &mut self.told,
-                state,
-                AudioTrouble::Lost,
-                output::Reason::Other,
-            );
-            // A play on its way would start on a clock that stands still.
-            if !matches!(self.pending, Pending::Idle) {
-                self.free_pending();
-                state.finish_loading(now_ns, None);
-            }
-        }
-    }
-
     /// Plays the startup intro's sound when it starts and fades it out with a skip
     /// (ADR-0114). A full queue loses the sound: the intro goes on silent.
     pub(super) fn intro_sound(&mut self, state: &mut ShellState) {
@@ -457,19 +353,6 @@ impl PlayHost {
         }
         let frame = music.track_frame_at(output.output_frame_at(now_ns));
         deck.spectrum().read(deck.generation(), frame, out)
-    }
-}
-
-/// Tells the player of `trouble`, unless that was the last thing `told`.
-fn tell(
-    told: &mut Option<(AudioTrouble, output::Reason)>,
-    state: &mut ShellState,
-    trouble: AudioTrouble,
-    reason: output::Reason,
-) {
-    if *told != Some((trouble, reason)) {
-        *told = Some((trouble, reason));
-        state.note_audio_trouble(trouble, reason);
     }
 }
 

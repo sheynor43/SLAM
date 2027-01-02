@@ -2,7 +2,7 @@
 //! contract and the playback position.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::position::AudioPosition;
 
@@ -304,6 +304,72 @@ pub fn device_rate(backend: Backend, device: Option<&str>) -> Result<Option<u32>
         #[cfg(windows)]
         Backend::Wasapi(_) => crate::wasapi::device_rate(device),
     }
+}
+
+/// What a device watch saw so far, written by the backend's thread.
+#[derive(Debug, Default)]
+pub(crate) struct WatchState {
+    changes: AtomicU64,
+    ended: AtomicBool,
+}
+
+impl WatchState {
+    pub(crate) fn change(&self) {
+        self.changes.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The backend dropped the watch.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn end(&self) {
+        self.ended.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Backend side of a device watch; dropping it ends the watch.
+pub(crate) trait WatchHandle: Send {}
+
+/// Counts the changes of a backend's output devices: one that came, went or became the
+/// default (ADR-0319). Ends on drop (joins the backend's thread).
+pub struct DeviceWatch {
+    state: Arc<WatchState>,
+    _handle: Box<dyn WatchHandle>,
+}
+
+impl DeviceWatch {
+    /// Changes seen so far; one event of the system may count several times, and the devices
+    /// there at the start may count too. A relaxed load.
+    pub fn changes(&self) -> u64 {
+        self.state.changes.load(Ordering::Relaxed)
+    }
+
+    /// The backend dropped the watch (the sound server went): no more changes are counted.
+    /// Watch again.
+    pub fn has_ended(&self) -> bool {
+        self.state.ended.load(Ordering::Relaxed)
+    }
+}
+
+/// Watches the output devices of `backend`.
+///
+/// # Blocking
+/// Waits for the backend's thread to subscribe (PipeWire: up to the connect timeout).
+// Without a backend for the target the match below is empty and diverges.
+#[cfg_attr(
+    not(any(target_os = "linux", windows)),
+    allow(unreachable_code, unused_variables)
+)]
+pub fn watch_devices(backend: Backend) -> Result<DeviceWatch, AudioError> {
+    let state = Arc::new(WatchState::default());
+    let handle: Box<dyn WatchHandle> = match backend {
+        #[cfg(target_os = "linux")]
+        Backend::PipeWire => Box::new(crate::pw_plugin::watch_devices(Arc::clone(&state))?),
+        #[cfg(windows)]
+        Backend::Wasapi(_) => Box::new(crate::wasapi::watch_devices(Arc::clone(&state))?),
+    };
+    Ok(DeviceWatch {
+        state,
+        _handle: handle,
+    })
 }
 
 /// Opens an output stream on `backend` that pulls audio from `callback`.

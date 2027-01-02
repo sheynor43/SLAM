@@ -118,6 +118,8 @@ enum Entry {
     MenuIntro,
     /// The menu's next track: from the start, faded in.
     MenuNext,
+    /// Again, on another output: from where it was heard, microseconds (ADR-0319).
+    Again { at_us: u64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -203,6 +205,9 @@ pub struct MenuMusic {
     ended: Option<Picked>,
 }
 
+/// A deck and the generation of its track's load.
+pub type TrackId = (usize, u32);
+
 /// How long a track takes to fade out, and then in, as it goes elsewhere by itself.
 const TURN_MS: f64 = 500.0;
 
@@ -240,6 +245,43 @@ impl MenuMusic {
     /// The deck heard, or about to be.
     pub fn active(&self) -> usize {
         self.active
+    }
+
+    /// The track on the active deck, as long as it is the same load of it.
+    pub fn track_id(&self) -> TrackId {
+        (self.active, self.slots[self.active].generation)
+    }
+
+    /// Goes on in `decks`, the fresh ones of another output (ADR-0319): the active track opens
+    /// again at `at_ms`, or where it would have started when that is not known, playing or
+    /// paused as it was. The one fading out is gone. Allocates: loads a track.
+    pub fn move_to<D: Deck>(&mut self, at_ms: Option<f64>, decks: &mut [D; 2]) {
+        self.slots[1 - self.active] = Slot::new();
+        self.turn = None;
+        let slot = &mut self.slots[self.active];
+        let (entry, held) = match slot.phase {
+            Phase::Idle => return,
+            Phase::Loading { entry, held } => (entry, held),
+            Phase::Playing | Phase::Paused | Phase::Stopping { .. } => {
+                let entry = match at_ms {
+                    Some(ms) => Entry::Again {
+                        at_us: (ms.max(0.0) * 1_000.0) as u64,
+                    },
+                    None if slot.looping => Entry::Rise,
+                    None => Entry::MenuNext,
+                };
+                (entry, slot.phase != Phase::Playing)
+            }
+        };
+        let deck = &mut decks[self.active];
+        deck.fade(0.0, 0.0, 0.0, Easing::None);
+        let Some(generation) = slot.track.as_deref().and_then(|track| deck.load(track)) else {
+            *slot = Slot::new();
+            return;
+        };
+        slot.generation = generation;
+        slot.length = None;
+        slot.phase = Phase::Loading { entry, held };
     }
 
     /// Follows `want` at `now_ns`; `pick` gives the beatmap the menu plays next, given the
@@ -319,6 +361,9 @@ impl MenuMusic {
             Entry::MenuIntro => d.seek(clamp_frame(point - MENU_LEAD_MS * frames_per_ms, length)),
             Entry::Rise | Entry::Cross => d.seek(slot.restart),
             Entry::MenuNext => {}
+            Entry::Again { at_us } => {
+                d.seek(clamp_frame(at_us as f64 / 1_000.0 * frames_per_ms, length));
+            }
         }
         if held {
             // Rises from where it waits when wanted again.
@@ -328,7 +373,7 @@ impl MenuMusic {
         d.play();
         match entry {
             Entry::Rise => d.fade(1.0, 0.0, RISE_MS, Easing::OutQuint),
-            Entry::Cross | Entry::MenuNext => {
+            Entry::Cross | Entry::MenuNext | Entry::Again { .. } => {
                 d.fade(1.0, DELAY_BEFORE_FADE_MS, FADE_IN_MS, Easing::None);
             }
             Entry::MenuIntro => d.fade(1.0, 0.0, MENU_LEAD_MS, Easing::InCubic),

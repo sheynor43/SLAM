@@ -586,3 +586,62 @@ fn the_ended_track_reaches_the_pick_even_when_it_was_a_preview() {
     assert_eq!(ended.path, PathBuf::from("a.mp3"));
     assert_eq!(ended.at, (0, 0));
 }
+
+// ---- Another output (ADR-0319) ----
+
+#[test]
+fn the_track_goes_on_in_another_outputs_decks() {
+    let mut m = MenuMusic::default();
+    let mut d = decks();
+    m.tick(0, preview("a.mp3", 10_000), &mut d, none);
+    m.loaded(1, 1, Some(LENGTH), &mut d);
+    let mut d = decks();
+    d[1].rate = Some(44_100);
+    m.move_to(Some(20_000.0), &mut d);
+    assert_eq!(take(&mut d[1]), ["fade 0 0 0 None", "load a.mp3"]);
+    // Wanted as before, it is not started over.
+    m.tick(MS, preview("a.mp3", 10_000), &mut d, none);
+    assert!(take(&mut d[0]).is_empty() && take(&mut d[1]).is_empty());
+    m.loaded(1, 1, Some(LENGTH), &mut d);
+    assert_eq!(
+        take(&mut d[1]),
+        ["seek 882000", "play", "fade 1 30 220 None"]
+    );
+    // It still loops from its preview point.
+    d[1].ended = true;
+    m.tick(2 * MS, preview("a.mp3", 10_000), &mut d, none);
+    assert_eq!(take(&mut d[1]), ["seek 439677", "play"]);
+}
+
+#[test]
+fn a_paused_track_waits_paused_in_another_outputs_decks() {
+    let mut m = MenuMusic::default();
+    let mut d = decks();
+    m.tick(0, preview("a.mp3", 0), &mut d, none);
+    m.loaded(1, 1, Some(LENGTH), &mut d);
+    m.toggle_pause(MS, &mut d);
+    let mut d = decks();
+    m.move_to(Some(5_000.0), &mut d);
+    m.tick(2 * MS, Want::Keep, &mut d, none);
+    m.loaded(1, 1, Some(LENGTH), &mut d);
+    assert_eq!(
+        take(&mut d[1]),
+        ["fade 0 0 0 None", "load a.mp3", "seek 240000"]
+    );
+    m.toggle_pause(3 * MS, &mut d);
+    assert_eq!(take(&mut d[1]), ["play", "fade 1 0 800 OutQuint"]);
+}
+
+#[test]
+fn without_a_known_place_or_a_track_another_output_starts_as_usual() {
+    let mut m = MenuMusic::default();
+    let mut d = decks();
+    m.move_to(Some(5_000.0), &mut d);
+    assert!(take(&mut d[0]).is_empty() && take(&mut d[1]).is_empty());
+    m.tick(0, preview("a.mp3", 10_000), &mut d, none);
+    m.loaded(1, 1, Some(LENGTH), &mut d);
+    let mut d = decks();
+    m.move_to(None, &mut d);
+    m.loaded(1, 1, Some(LENGTH), &mut d);
+    assert_eq!(take(&mut d[1])[2], "seek 478560");
+}

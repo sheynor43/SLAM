@@ -9,11 +9,12 @@
 
 mod alsa_delay;
 mod backend;
+mod watch;
 
 use std::ffi::c_void;
 
 use slam_audio_abi::{
-    ABI_VERSION, DeviceSink, ErrorSink, HostStream, PluginApi, Status, Str,
+    ABI_VERSION, DeviceSink, ErrorSink, HostStream, HostWatch, PluginApi, Status, Str,
     StreamConfig as AbiConfig,
 };
 
@@ -49,6 +50,8 @@ static API: PluginApi = PluginApi {
     open,
     close,
     default_device,
+    watch: start_watch,
+    unwatch,
 };
 
 /// The plugin entry point (`slam_audio_abi::PLUGIN_SYMBOL`).
@@ -155,6 +158,28 @@ unsafe extern "C" fn close(stream: *mut c_void) {
     // SAFETY: `stream` came from `open` and is closed once (host contract). Dropping joins
     // the loop thread, which disconnects the stream and drops the process state.
     drop(unsafe { Box::from_raw(stream.cast::<backend::PwStream>()) });
+}
+
+unsafe extern "C" fn start_watch(
+    host: HostWatch,
+    watch: *mut *mut c_void,
+    error: *const ErrorSink,
+) -> Status {
+    match watch::start(host) {
+        Ok(started) => {
+            // SAFETY: the host passes a writable pointer slot.
+            unsafe { *watch = Box::into_raw(Box::new(started)).cast() };
+            Status::OK
+        }
+        // SAFETY: the host passes a live error sink.
+        Err(err) => unsafe { fail(error, err) },
+    }
+}
+
+unsafe extern "C" fn unwatch(watch: *mut c_void) {
+    // SAFETY: `watch` came from `start_watch` and ends once (host contract). Dropping joins
+    // the watch's thread.
+    drop(unsafe { Box::from_raw(watch.cast::<watch::PwWatch>()) });
 }
 
 #[cfg(test)]

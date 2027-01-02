@@ -4,7 +4,7 @@ Measured on the user's recording of osu!stable at 1920x1080 (2027-01-02, first r
 options opened from the main menu, Russian interface, default skin). Pixels at 1080 lines, from
 the window's left and top. This is a measurement of stable itself, which ADR-0250 allows; g0v0's
 settings template refers to stable's own code and is read only for how it behaves, never copied
-(ADR-0319, group 2).
+(ADR-0320, group 2).
 
 ## Chrome
 

@@ -1404,7 +1404,7 @@ player-loader-group-audio = 音频
 player-loader-group-input = 输入
 player-loader-group-offset = 偏移量
 player-loader-beatmap-offset = 当前谱面
-# Stable's bar before play keeps stable's English heading (ADR-0319).
+# Stable's bar before play keeps stable's English heading (ADR-0320).
 player-loader-stable-visual = Visual
 player-loader-stable-settings = Settings
 player-loader-stable-options = 选项
@@ -2333,7 +2333,7 @@ audio-trouble-substitute = 找不到所选输出设备，正在使用系统默�
 audio-trouble-busy = 设备正被其他程序占用
 audio-trouble-not-found = 找不到设备
 audio-trouble-other = 无法打开设备，详情请查看日志
-audio-trouble-lost-hint = 音频设备已断开或停止工作
+audio-trouble-lost-hint = 音频设备已断开或停止工作，声音会自动恢复
 
 # The installer (ADR-0284)
 setup-title = SLAM 安装程序

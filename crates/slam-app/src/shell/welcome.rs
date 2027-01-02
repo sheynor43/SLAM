@@ -592,7 +592,7 @@ impl ShellState {
             }
             pages::UI_SLAM | pages::UI_STABLE => {
                 // With the interface, the screens that have their own look take it
-                // (ADR-0319).
+                // (ADR-0320).
                 let style = if id == pages::UI_STABLE {
                     crate::settings::UiStyle::Stable
                 } else {

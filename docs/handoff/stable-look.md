@@ -55,7 +55,7 @@ git -C ../slam-refs/g0v0 checkout --detach 12930cb1abda59c82b8b72e27b5765e80cab0
 
 ## Decisions
 
-ADR-0319 (`docs/adr/0319-stable-ui-style-from-g0v0.md`): what is taken from g0v0 and how, the
+ADR-0320 (`docs/adr/0320-stable-ui-style-from-g0v0.md`): what is taken from g0v0 and how, the
 `general.ui_style = stable` setting and the stable screen before play. g0v0 files fall into three
 groups: without references to stable's code (behaviour may be ported), with references to
 `osu-stable-reference` or stable's class names (settings, song select, results: read only, check

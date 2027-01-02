@@ -1449,7 +1449,7 @@ player-loader-group-audio = Звук
 player-loader-group-input = Ввод
 player-loader-group-offset = Смещение
 player-loader-beatmap-offset = Эта карта
-# Stable's bar before play keeps stable's English heading (ADR-0319).
+# Stable's bar before play keeps stable's English heading (ADR-0320).
 player-loader-stable-visual = Visual
 player-loader-stable-settings = Settings
 player-loader-stable-options = Опции
@@ -2394,7 +2394,7 @@ audio-trouble-substitute = Выбранного выхода нет, играе�
 audio-trouble-busy = Устройство занято другой программой
 audio-trouble-not-found = Устройство не найдено
 audio-trouble-other = Не удалось открыть устройство, подробности в логе
-audio-trouble-lost-hint = Аудиоустройство отключено или перестало работать
+audio-trouble-lost-hint = Аудиоустройство отключено или перестало работать. Звук вернётся сам
 
 # Установщик (ADR-0284)
 setup-title = Установка SLAM

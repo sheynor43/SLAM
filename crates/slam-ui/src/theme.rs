@@ -376,7 +376,7 @@ impl Palette {
 }
 
 /// The colour `0xRRGGBB`.
-/// The bar of the stable interface's screen before play (ADR-0319), as measured on osu!stable
+/// The bar of the stable interface's screen before play (ADR-0320), as measured on osu!stable
 /// recorded at 1920x1080: lengths are pixels at 1080 lines, from the bar's top (its line's
 /// top) or the window's left, and grow with the window's height and the interface scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2159,7 +2159,7 @@ pub struct Theme {
     pub loader_offset_button: f32,
     pub loader_offset_line: f32,
     pub loader_scroll_step: f32,
-    /// The screen before play in stable's interface (ADR-0319, after g0v0's
+    /// The screen before play in stable's interface (ADR-0320, after g0v0's
     /// `LegacyPlayerLoaderOverlay`): a bar along the bottom laid out as `loader_stable`, on
     /// `loader_stable_fill`. It rises over `loader_stable_in_ms` and stays open
     /// `loader_stable_hold_ms`; then it shows only its top until the pointer, moved

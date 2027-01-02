@@ -69,7 +69,7 @@ const QUICK: [(Row, QuickGroup); 10] = [
 ];
 
 /// The quick settings of the screen before play in stable's interface, on its bar, as stable
-/// has them (ADR-0319): the background dim, then «Disable storyboard», «Ignore beatmap skin»,
+/// has them (ADR-0320): the background dim, then «Disable storyboard», «Ignore beatmap skin»,
 /// «Ignore beatmap hitsounds» and «Disable video». SLAM has no storyboards or videos yet:
 /// those two rows are shown greyed.
 const STABLE_QUICK: [Option<Row>; 5] = [
@@ -220,7 +220,7 @@ impl ShellState {
             offset: offset_texts,
         };
         // Stable's interface has its own screen: a bar of settings along the bottom, no card
-        // (ADR-0319).
+        // (ADR-0320).
         let stable = self.settings.general.ui_style == crate::settings::UiStyle::Stable;
         let quick = if stable {
             stable_quick_rows(&self.rows, &self.settings)

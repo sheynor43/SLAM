@@ -1437,7 +1437,7 @@ player-loader-group-audio = Audio
 player-loader-group-input = Input
 player-loader-group-offset = Offset
 player-loader-beatmap-offset = This beatmap
-# Stable's bar before play keeps stable's English heading (ADR-0319).
+# Stable's bar before play keeps stable's English heading (ADR-0320).
 player-loader-stable-visual = Visual
 player-loader-stable-settings = Settings
 player-loader-stable-options = Options
@@ -2378,7 +2378,7 @@ audio-trouble-substitute = The chosen output is missing, the system's one plays
 audio-trouble-busy = The device is taken by another program
 audio-trouble-not-found = The device was not found
 audio-trouble-other = The device did not open; the log has the details
-audio-trouble-lost-hint = The audio device was disconnected or stopped working
+audio-trouble-lost-hint = The audio device was disconnected or stopped working. The sound comes back by itself
 
 # The installer (ADR-0284)
 setup-title = SLAM Setup
