@@ -20,6 +20,8 @@ pub(super) struct Audio {
     pub(super) buffer_frames: u32,
     /// The device the output plays to: the key its offset is saved under (ADR-0231).
     pub(super) device: rows::OutputDevice,
+    /// The device the settings name was not there: the system's default plays (ADR-0318).
+    pub(super) substitute: bool,
 }
 
 impl Audio {
@@ -142,8 +144,13 @@ pub(super) struct PlayHost {
     /// An output is opening: `audio` is silent, and no play starts until it comes.
     pub(super) switching: bool,
     /// Neither the asked nor the previous output opened: `audio` is silent, and no play
-    /// starts until an output opens.
+    /// starts until an output opens. Also when none opened at the start, or the open one
+    /// failed (ADR-0318).
     pub(super) no_output: bool,
+    /// Ask for the output again though the settings did not change (ADR-0318).
+    pub(super) retry_output: bool,
+    /// What the player was last told of the output: not told again until one opens.
+    pub(super) told: Option<(AudioTrouble, output::Reason)>,
     /// Old handles the output thread has not taken yet, offered again every tick.
     pub(super) retired: Option<Box<Audio>>,
     /// The track `audio.player` last loaded, to play on in a new output.
@@ -443,7 +450,7 @@ impl PlayHost {
         // One output at a time, and none under a play: its clock follows the output.
         if !self.switching
             && self.game.is_none()
-            && output::output_changed(&settings.audio, &self.requested)
+            && (self.retry_output || output::output_changed(&settings.audio, &self.requested))
             && let Some(link) = &mut self.output
         {
             // Allocates, as the player picked another device or buffer; a full ring asks
@@ -452,8 +459,13 @@ impl PlayHost {
                 .request(Request::Open(Box::new(settings.audio.clone())))
                 .is_ok()
             {
+                // Another output is worth another word, if it fails as the last one did.
+                if output::output_changed(&settings.audio, &self.requested) {
+                    self.told = None;
+                }
                 self.requested.clone_from(&settings.audio);
                 self.switching = true;
+                self.retry_output = false;
             }
         }
         // A play copies these when it starts (ADR-0049 for the bindings).
@@ -509,7 +521,8 @@ impl PlayHost {
         }
         state.take_results_details(now_ns);
         self.miss_previews(now_ns, state);
-        self.switch_output();
+        self.watch_output(now_ns, state);
+        self.switch_output(state);
         let live = !(self.switching || self.no_output);
         self.audio_feed.follow(live.then(|| self.audio.reading()));
         if !self.no_output {
@@ -556,6 +569,8 @@ impl PlayHost {
         if state.take_track_stop() {
             // A failed command leaves the track playing under the song select.
             let _ = self.audio.player.pause();
+            // Nor does another output play it on: a lost one never took the pause.
+            self.track = None;
             // The results go: the track loses the play's mods.
             self.track_reset = true;
         }
@@ -706,9 +721,9 @@ impl PlayHost {
         let mixer = &mut self.audio.mixer;
         if let Some(game) = &mut self.game
             && game.ending == Ending::Sounds
-            // A full queue retries on the next tick.
-            && game.session.stop_sounds(mixer)
-            && mixer.stop_all().is_ok()
+            // A full queue retries on the next tick; nobody empties a lost output's.
+            && (self.no_output
+                || game.session.stop_sounds(mixer) && mixer.stop_all().is_ok())
             && let Some(mut game) = self.game.take()
         {
             self.win_key.set_blocked(false);
@@ -748,6 +763,8 @@ impl PlayHost {
             // playing under the song select.
             if results.is_none() {
                 let _ = self.audio.player.pause();
+                // Nor does another output play it on: a lost one never took the pause.
+                self.track = None;
             }
             // A failed play leaves the track stopped and filtered, a play with rate mods
             // sped up; the next play resets it too, but the song select may play it before.
@@ -821,7 +838,7 @@ impl PlayHost {
     }
 
     /// Frees a prepared play nobody waits for.
-    fn free_pending(&mut self) {
+    pub(super) fn free_pending(&mut self) {
         if let Pending::Track { prepared, .. } = std::mem::replace(&mut self.pending, Pending::Idle)
         {
             self.loader.free(Trash::Prepared(prepared));
@@ -990,7 +1007,7 @@ impl output::Opener for AppOpener {
     fn open(
         &mut self,
         settings: &crate::settings::Audio,
-    ) -> Result<(Audio, slam_audio::OutputStream), String> {
+    ) -> Result<(Audio, slam_audio::OutputStream), output::OpenError> {
         open_audio(settings)
     }
 
@@ -1013,15 +1030,92 @@ impl output::Opener for AppOpener {
     }
 }
 
+/// The mixer, the players and their handles at one rate: an output without its stream.
+struct Silent {
+    audio: Audio,
+    mixer: slam_audio::Mixer,
+}
+
+/// Makes the mixer and the music players of an output at `sample_rate`, with the volumes
+/// of `settings`.
+fn build_audio(
+    settings: &crate::settings::Audio,
+    sample_rate: u32,
+) -> Result<Silent, slam_audio::AudioError> {
+    let (mut mixer, mut mixer_handle) = slam_audio::mixer(&MixerConfig {
+        sample_rate,
+        channels: CHANNELS,
+        ..MixerConfig::default()
+    })?;
+    let music_config = MusicConfig {
+        sample_rate,
+        channels: CHANNELS,
+        ..MusicConfig::default()
+    };
+    let (music, mut player) = slam_audio::music(&music_config)?;
+    mixer.set_music(music)?;
+    let volumes = Volumes::of(settings);
+    let queued = |result: Result<(), slam_audio::PlayError>| {
+        result.map_err(|e| slam_audio::AudioError::Stream(e.to_string()))
+    };
+    let mut deck = || {
+        let (music, mut preview) = slam_audio::music(&music_config)?;
+        mixer.add_music(music)?;
+        queued(preview.set_volume(volumes.menu_music))?;
+        Ok::<_, slam_audio::AudioError>(preview)
+    };
+    let previews = [deck()?, deck()?];
+    queued(player.set_volume(volumes.music))?;
+    queued(mixer_handle.set_master_gain(volumes.master))?;
+    queued(mixer_handle.set_group_gain(VoiceGroup::Hitsounds, volumes.hitsounds))?;
+    queued(mixer_handle.set_group_gain(VoiceGroup::Effects, volumes.effects))?;
+    queued(mixer_handle.set_group_delay(VoiceGroup::Hitsounds, volumes.hitsound_delay_ms))?;
+    Ok(Silent {
+        audio: Audio {
+            output: Arc::new(AudioPosition::new()),
+            music: Arc::clone(player.position()),
+            player,
+            previews,
+            mixer: mixer_handle,
+            volumes: AppliedVolumes::new(volumes),
+            sample_rate,
+            counters: Arc::default(),
+            buffer_frames: settings.buffer_frames,
+            device: rows::OutputDevice::default(),
+            substitute: false,
+        },
+        mixer,
+    })
+}
+
+/// The handles of no output (ADR-0318): the game starts with them when none opened, and
+/// nobody takes their commands, as after an output is lost.
+pub(super) fn silent_audio(
+    settings: &crate::settings::Audio,
+    reason: output::Reason,
+) -> Result<Audio, slam_audio::AudioError> {
+    // A device that is taken still tells its rate, which the sounds loaded at the start are
+    // made for. Any other is not asked: a server that hangs would hold the start once more.
+    let rate = pick_backend(settings.backend.as_deref(), Backend::available())
+        .filter(|_| reason == output::Reason::Busy)
+        .map_or(slam_audio::DEFAULT_SAMPLE_RATE, |backend| {
+            slam_audio::stream_rate(slam_audio::device_rate(backend, settings.device.as_deref()))
+        });
+    Ok(build_audio(settings, rate)?.audio)
+}
+
 /// Opens the output the settings name with the mixer and music player.
 pub(super) fn open_audio(
     settings: &crate::settings::Audio,
-) -> Result<(Audio, slam_audio::OutputStream), String> {
-    let backend = pick_backend(settings.backend.as_deref(), Backend::available())
-        .ok_or("no audio backend in this build")?;
+) -> Result<(Audio, slam_audio::OutputStream), output::OpenError> {
+    let backend =
+        pick_backend(settings.backend.as_deref(), Backend::available()).ok_or_else(|| {
+            slam_audio::AudioError::Unavailable("no audio backend in this build".to_owned())
+        })?;
     // Listed for the chosen device's check and for the name the offset row shows.
     let listed = slam_audio::devices(backend).ok();
     let device = pick_device(settings.device.as_deref(), listed.as_deref());
+    let substitute = settings.device.is_some() && device.is_none();
     // The device the output plays to: the named one, else the one the system names for us.
     let device_id = device
         .clone()
@@ -1030,52 +1124,7 @@ pub(super) fn open_audio(
     // and Exclusive open (ADR-0102).
     let sample_rate = slam_audio::stream_rate(slam_audio::device_rate(backend, device.as_deref()));
     tracing::info!(sample_rate, "audio: mixer rate");
-    let (mut mixer, mut mixer_handle) = slam_audio::mixer(&MixerConfig {
-        sample_rate,
-        channels: CHANNELS,
-        ..MixerConfig::default()
-    })
-    .map_err(|e| e.to_string())?;
-    let (music, mut player) = slam_audio::music(&MusicConfig {
-        sample_rate,
-        channels: CHANNELS,
-        ..MusicConfig::default()
-    })
-    .map_err(|e| e.to_string())?;
-    mixer.set_music(music).map_err(|e| e.to_string())?;
-    let mut previews = Vec::with_capacity(2);
-    for _ in 0..2 {
-        let (music, mut preview) = slam_audio::music(&MusicConfig {
-            sample_rate,
-            channels: CHANNELS,
-            ..MusicConfig::default()
-        })
-        .map_err(|e| e.to_string())?;
-        mixer.add_music(music).map_err(|e| e.to_string())?;
-        preview
-            .set_volume(Volumes::of(settings).menu_music)
-            .map_err(|e| e.to_string())?;
-        previews.push(preview);
-    }
-    let previews: [MusicPlayer; 2] = previews
-        .try_into()
-        .map_err(|_| "two menu decks".to_owned())?;
-    let volumes = Volumes::of(settings);
-    mixer_handle
-        .set_master_gain(volumes.master)
-        .map_err(|e| e.to_string())?;
-    player
-        .set_volume(volumes.music)
-        .map_err(|e| e.to_string())?;
-    mixer_handle
-        .set_group_gain(VoiceGroup::Hitsounds, volumes.hitsounds)
-        .map_err(|e| e.to_string())?;
-    mixer_handle
-        .set_group_gain(VoiceGroup::Effects, volumes.effects)
-        .map_err(|e| e.to_string())?;
-    mixer_handle
-        .set_group_delay(VoiceGroup::Hitsounds, volumes.hitsound_delay_ms)
-        .map_err(|e| e.to_string())?;
+    let Silent { audio, mixer } = build_audio(settings, sample_rate)?;
     let stream = slam_audio::open_output(
         backend,
         StreamConfig {
@@ -1087,7 +1136,14 @@ pub(super) fn open_audio(
         },
         Box::new(mixer),
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| {
+        let mut error = output::OpenError::from(e);
+        // A backend that only says it failed, with no device to play to.
+        if error.reason == output::Reason::Other && listed.as_ref().is_some_and(Vec::is_empty) {
+            error.reason = output::Reason::NotFound;
+        }
+        error
+    })?;
     let output = output_device(backend, device_id.as_deref(), listed.as_deref());
     // The stream's own backend is the mode opened after any fallback.
     tracing::info!(
@@ -1108,15 +1164,11 @@ pub(super) fn open_audio(
     );
     let audio = Audio {
         output: Arc::clone(stream.position()),
-        music: Arc::clone(player.position()),
-        player,
-        previews,
-        mixer: mixer_handle,
-        volumes: AppliedVolumes::new(volumes),
-        sample_rate,
         counters: Arc::clone(stream.counters()),
         buffer_frames: stream.config().buffer_frames,
         device: output,
+        substitute,
+        ..audio
     };
     // Once the output is open: a failed open keeps the last backend that did.
     crate::feedback::set_audio(format!("{backend:?}"));

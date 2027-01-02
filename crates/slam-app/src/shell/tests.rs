@@ -977,6 +977,7 @@ fn detached_audio() -> (Audio, slam_audio::Mixer) {
         counters: Arc::default(),
         buffer_frames: 256,
         device: rows::OutputDevice::default(),
+        substitute: false,
     };
     (audio, mixer)
 }
@@ -1032,6 +1033,8 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         requested: Settings::default().audio,
         switching: false,
         no_output: false,
+        retry_output: false,
+        told: None,
         retired: None,
         track: None,
         menu_music: MenuMusic::default(),
@@ -1746,7 +1749,11 @@ fn a_changed_output_is_asked_of_the_output_thread_once() {
     fixture.host.apply_settings(&settings, false, 1.0);
     assert!(ends.requests.pop().is_err());
     // An output that did not open is not asked for again until the settings change.
-    assert!(ends.opened.push(output::Opened::Lost).is_ok());
+    assert!(
+        ends.opened
+            .push(output::Opened::Lost(output::Reason::Busy))
+            .is_ok()
+    );
     let mut s = state();
     fixture.host.advance(1, &mut s);
     assert!(!fixture.host.switching);
@@ -1884,7 +1891,7 @@ fn the_output_switches_only_after_a_play_in_preparation() {
             .is_ok()
     );
     let mut s = state();
-    fixture.host.switch_output();
+    fixture.host.switch_output(&mut state());
     assert!(fixture.host.switching);
     assert_eq!(fixture.host.audio.sample_rate, SAMPLE_RATE);
     // The preparation failed or was dropped: the switch goes ahead.
@@ -1914,7 +1921,11 @@ fn no_play_starts_without_an_output_until_one_opens() {
     let (link, mut ends) = output::test_link();
     fixture.host.output = Some(link);
     fixture.host.switching = true;
-    assert!(ends.opened.push(output::Opened::Lost).is_ok());
+    assert!(
+        ends.opened
+            .push(output::Opened::Lost(output::Reason::Busy))
+            .is_ok()
+    );
     let (mut s, mut snap) = listing(&fixture);
     fixture.host.advance(SETTLE_NS + 1, &mut s);
     assert!(fixture.host.no_output && !fixture.host.switching);
@@ -1930,7 +1941,10 @@ fn no_play_starts_without_an_output_until_one_opens() {
     let (audio, _mixer) = detached_audio();
     assert!(
         ends.opened
-            .push(output::Opened::Previous(Box::new(audio)))
+            .push(output::Opened::Previous(
+                Box::new(audio),
+                output::Reason::Busy
+            ))
             .is_ok()
     );
     fixture.host.advance(SETTLE_NS + 4, &mut s);
@@ -1938,6 +1952,199 @@ fn no_play_starts_without_an_output_until_one_opens() {
     assert!(matches!(ends.requests.pop(), Ok(Request::Retire(_))));
     s.tick(SETTLE_NS + 4, &[], &mut snap);
     assert!(!song_view(&snap).no_audio);
+}
+
+fn last_notice(s: &ShellState) -> Option<(u8, String)> {
+    let record = s.notifications.history.records().first()?;
+    Some((record.variant, record.detail.clone().unwrap_or_default()))
+}
+
+/// The output fails while open: told once, the plays stop, and closing the settings asks
+/// for an output again though nothing changed (ADR-0318).
+#[test]
+fn a_failed_output_is_told_once_and_asked_for_again_as_the_settings_close() {
+    use crate::import::{TOAST_AUDIO_FAILED, TOAST_AUDIO_LOST};
+    let mut fixture = host("output-failed", false);
+    let (link, mut ends) = output::test_link();
+    fixture.host.output = Some(link);
+    let settings = Settings::default();
+    let mut s = state();
+    s.set_localizer(Arc::new(Localizer::builtin().unwrap()));
+    let mut snap = ShellSnapshot::default();
+    let counters = Arc::clone(&fixture.host.audio.counters);
+    counters.failed.store(true, Ordering::Relaxed);
+    for now in 1..4 {
+        fixture.host.advance(now, &mut s);
+        s.tick(now, &[], &mut snap);
+        fixture.host.apply_settings(&settings, false, 1.0);
+    }
+    assert!(fixture.host.no_output);
+    assert_eq!(s.notifications.history.records().len(), 1);
+    let (variant, text) = last_notice(&s).unwrap();
+    assert_eq!(variant, TOAST_AUDIO_LOST);
+    assert!(text.contains("disconnected"), "{text}");
+    assert!(
+        ends.requests.pop().is_err(),
+        "nothing is asked for by itself"
+    );
+
+    // A press on the notice opens the settings at the device.
+    s.answer_notice(s.notifications.toast_id, true, 5);
+    assert!(s.settings_open());
+    assert_eq!(s.settings_screen().unwrap().focus(), rows::device_row());
+    fixture.host.advance(6, &mut s);
+    while ends.requests.pop().is_ok() {}
+    s.close_settings(7);
+    fixture.host.advance(8, &mut s);
+    fixture.host.apply_settings(&settings, false, 1.0);
+    assert!(matches!(ends.requests.pop(), Ok(Request::Open(_))));
+    // It still does not open: another thing to tell, and told once however often it fails.
+    for now in 9..12 {
+        fixture.host.switching = true;
+        let lost = output::Opened::Lost(output::Reason::Busy);
+        assert!(ends.opened.push(lost).is_ok());
+        fixture.host.advance(now, &mut s);
+        s.tick(now, &[], &mut snap);
+    }
+    assert_eq!(s.notifications.history.records().len(), 2);
+    let (variant, text) = last_notice(&s).unwrap();
+    assert_eq!(variant, TOAST_AUDIO_FAILED);
+    assert!(text.contains("another program"), "{text}");
+
+    // An output opens: the next failure is news again.
+    fixture.host.switching = true;
+    let (audio, _mixer) = detached_audio();
+    let counters = Arc::clone(&audio.counters);
+    assert!(
+        ends.opened
+            .push(output::Opened::Asked(Box::new(audio)))
+            .is_ok()
+    );
+    fixture.host.advance(13, &mut s);
+    assert!(!fixture.host.no_output);
+    assert_eq!(fixture.host.told, None);
+    counters.failed.store(true, Ordering::Relaxed);
+    fixture.host.advance(14, &mut s);
+    s.tick(14, &[], &mut snap);
+    assert_eq!(s.notifications.history.records().len(), 3);
+}
+
+#[test]
+fn an_output_in_place_of_the_chosen_one_is_told() {
+    use crate::import::{TOAST_AUDIO_PREVIOUS, TOAST_AUDIO_SUBSTITUTE};
+    let mut fixture = host("output-other", false);
+    let (link, mut ends) = output::test_link();
+    fixture.host.output = Some(link);
+    let mut s = state();
+    let mut snap = ShellSnapshot::default();
+    let (audio, _mixer) = detached_audio();
+    fixture.host.switching = true;
+    let previous = output::Opened::Previous(Box::new(audio), output::Reason::Busy);
+    assert!(ends.opened.push(previous).is_ok());
+    fixture.host.advance(1, &mut s);
+    s.tick(1, &[], &mut snap);
+    assert_eq!(last_notice(&s).unwrap().0, TOAST_AUDIO_PREVIOUS);
+    assert!(!fixture.host.no_output);
+    while ends.requests.pop().is_ok() {}
+    let (mut audio, _mixer) = detached_audio();
+    audio.substitute = true;
+    fixture.host.switching = true;
+    assert!(
+        ends.opened
+            .push(output::Opened::Asked(Box::new(audio)))
+            .is_ok()
+    );
+    fixture.host.advance(2, &mut s);
+    s.tick(2, &[], &mut snap);
+    assert_eq!(last_notice(&s).unwrap().0, TOAST_AUDIO_SUBSTITUTE);
+}
+
+/// The player leaves a play whose output failed: nobody takes the mixer's commands, and the
+/// screen goes all the same.
+#[test]
+fn a_play_ends_without_an_output() {
+    let mut fixture = host("output-end", true);
+    let (mut s, mut snap) = listing(&fixture);
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    let now = advance_until(&mut fixture, &mut s, SETTLE_NS + 1, |_, s| s.playing());
+    while fixture.host.audio.mixer.stop_all().is_ok() {}
+    fixture.host.game.as_mut().unwrap().ending = Ending::Sounds;
+    fixture.host.advance(now + 1, &mut s);
+    assert!(fixture.host.game.is_some(), "a full queue is tried again");
+    fixture
+        .host
+        .audio
+        .counters
+        .failed
+        .store(true, Ordering::Relaxed);
+    fixture.host.advance(now + 2, &mut s);
+    fixture.host.advance(now + 3, &mut s);
+    assert!(fixture.host.game.is_none());
+    assert_eq!(*s.stack().top(), AppScreen::SongSelect);
+    // The pause never reached the dead output: the next one must not play the map's track on.
+    assert!(fixture.host.track.is_none());
+}
+
+/// The settings close while the output picked in them is still opening: once it opens, it is
+/// not closed and opened again.
+#[test]
+fn closing_the_settings_while_an_output_opens_does_not_ask_twice() {
+    let mut fixture = host("output-twice", false);
+    let (link, mut ends) = output::test_link();
+    fixture.host.output = Some(link);
+    fixture.host.no_output = true;
+    let mut settings = Settings::default();
+    settings.audio.device = Some("hdmi".into());
+    let mut s = state();
+    s.open_settings(1);
+    fixture.host.advance(1, &mut s);
+    while ends.requests.pop().is_ok() {}
+    fixture.host.apply_settings(&settings, false, 1.0);
+    assert!(matches!(ends.requests.pop(), Ok(Request::Open(_))));
+    s.close_settings(2);
+    fixture.host.advance(2, &mut s);
+    let (audio, _mixer) = detached_audio();
+    assert!(
+        ends.opened
+            .push(output::Opened::Asked(Box::new(audio)))
+            .is_ok()
+    );
+    fixture.host.advance(3, &mut s);
+    fixture.host.apply_settings(&settings, false, 1.0);
+    assert!(!fixture.host.switching && !fixture.host.no_output);
+    assert!(matches!(ends.requests.pop(), Ok(Request::Retire(_))));
+    assert!(ends.requests.pop().is_err());
+}
+
+/// The output fails while a play is prepared: the play does not start on a dead clock.
+#[test]
+fn a_play_on_its_way_stops_with_the_output() {
+    let mut fixture = host("output-pending", true);
+    let (mut s, mut snap) = listing(&fixture);
+    s.tick(SETTLE_NS + 1, &[key(KEY_ENTER)], &mut snap);
+    fixture.host.advance(SETTLE_NS + 2, &mut s);
+    assert!(s.is_loading() && !matches!(fixture.host.pending, Pending::Idle));
+    fixture
+        .host
+        .audio
+        .counters
+        .failed
+        .store(true, Ordering::Relaxed);
+    fixture.host.advance(SETTLE_NS + 3, &mut s);
+    assert!(!s.is_loading());
+    assert!(matches!(fixture.host.pending, Pending::Idle));
+}
+
+/// The handles of no output take commands without a device (ADR-0318).
+#[test]
+fn the_silent_audio_has_the_volumes_and_no_position() {
+    let settings = Settings::default();
+    let audio = silent_audio(&settings.audio, output::Reason::Other).unwrap();
+    assert_eq!(
+        audio.volumes,
+        AppliedVolumes::new(Volumes::of(&settings.audio))
+    );
+    assert!(audio.output.read().is_none());
 }
 
 #[test]
@@ -1982,11 +2189,11 @@ fn old_handles_wait_for_room_in_the_ring() {
         .request(Request::List(Box::new(Settings::default().audio)))
         .is_ok()
     {}
-    fixture.host.switch_output();
+    fixture.host.switch_output(&mut state());
     assert!(!fixture.host.switching);
     assert!(fixture.host.retired.is_some());
     while ends.requests.pop().is_ok() {}
-    fixture.host.switch_output();
+    fixture.host.switch_output(&mut state());
     assert!(fixture.host.retired.is_none());
     assert!(matches!(ends.requests.pop(), Ok(Request::Retire(_))));
 }

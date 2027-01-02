@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::dropdown_views::DropdownViews;
-use slam_audio::{DeviceInfo, MusicSnapshot, PositionSnapshot};
+use slam_audio::{AudioError, DeviceInfo, MusicSnapshot, PositionSnapshot};
 use slam_ui::widgets::DropdownView;
 
 use crate::settings::Audio as AudioSettings;
@@ -21,6 +21,43 @@ const RING: usize = 4;
 /// How often the thread looks for requests.
 const POLL: Duration = Duration::from_millis(10);
 
+/// Why there is no output, as the player is told (ADR-0318).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// Another program holds the device.
+    Busy,
+    NotFound,
+    /// Anything else: the log has the system's words.
+    Other,
+}
+
+/// An output that did not open.
+#[derive(Debug, PartialEq, Eq)]
+pub struct OpenError {
+    pub reason: Reason,
+    /// For the log.
+    pub detail: String,
+}
+
+impl From<AudioError> for OpenError {
+    fn from(error: AudioError) -> Self {
+        OpenError {
+            reason: match error {
+                AudioError::Busy(_) => Reason::Busy,
+                AudioError::NotFound(_) => Reason::NotFound,
+                _ => Reason::Other,
+            },
+            detail: error.to_string(),
+        }
+    }
+}
+
+impl std::fmt::Display for OpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.detail)
+    }
+}
+
 /// Opens outputs and lists devices; generic for tests.
 pub trait Opener: Send + 'static {
     /// The update thread's handles of an open output.
@@ -28,7 +65,7 @@ pub trait Opener: Send + 'static {
     /// What keeps the output open until it drops.
     type Stream: Send + 'static;
 
-    fn open(&mut self, settings: &AudioSettings) -> Result<(Self::Audio, Self::Stream), String>;
+    fn open(&mut self, settings: &AudioSettings) -> Result<(Self::Audio, Self::Stream), OpenError>;
 
     /// The output devices of the backend `settings` pick.
     fn devices(&mut self, settings: &AudioSettings) -> Vec<DeviceInfo>;
@@ -53,10 +90,10 @@ pub enum Request<A> {
 pub enum Opened<A> {
     /// The output the settings asked for.
     Asked(Box<A>),
-    /// It did not open: the one before it again.
-    Previous(Box<A>),
-    /// Neither opened: no output until the next change.
-    Lost,
+    /// It did not open, for this reason: the one before it again.
+    Previous(Box<A>, Reason),
+    /// Neither opened: no output until the next request. The reason of the one asked for.
+    Lost(Reason),
 }
 
 /// The answer to [`Request::List`].
@@ -117,7 +154,7 @@ impl Drop for OutputThread {
 struct Worker<O: Opener> {
     opener: O,
     stream: Option<O::Stream>,
-    /// The settings `stream` was opened with.
+    /// The settings `stream` was opened with, or the start's if none opened yet.
     current: AudioSettings,
     requests: rtrb::Consumer<Request<O::Audio>>,
     opened: rtrb::Producer<Opened<O::Audio>>,
@@ -151,34 +188,42 @@ impl<O: Opener> Worker<O> {
     }
 
     /// Closes the output, then opens one with `settings`, else the previous one again: an
-    /// exclusive output holds its device until it closes.
+    /// exclusive output holds its device until it closes. The same settings once more are
+    /// tried once.
     fn reopen(&mut self, settings: AudioSettings) -> Opened<O::Audio> {
         drop(self.stream.take());
-        match self.opener.open(&settings) {
+        let reason = match self.opener.open(&settings) {
             Ok((audio, stream)) => {
                 self.stream = Some(stream);
                 self.current = settings;
                 return Opened::Asked(Box::new(audio));
             }
-            Err(e) => tracing::warn!("audio: cannot open the chosen output: {e}"),
+            Err(e) => {
+                tracing::warn!("audio: cannot open the chosen output: {e}");
+                e.reason
+            }
+        };
+        if !output_changed(&settings, &self.current) {
+            return Opened::Lost(reason);
         }
         match self.opener.open(&self.current) {
             Ok((audio, stream)) => {
                 self.stream = Some(stream);
-                Opened::Previous(Box::new(audio))
+                Opened::Previous(Box::new(audio), reason)
             }
             Err(e) => {
                 tracing::warn!("audio: cannot open the previous output again: {e}");
-                Opened::Lost
+                Opened::Lost(reason)
             }
         }
     }
 }
 
-/// Starts the `slam-audio-output` thread with `stream`, opened with `current`.
+/// Starts the `slam-audio-output` thread with `stream`, opened with `current`; `None` when
+/// it did not open: the thread opens the next one asked for (ADR-0318).
 pub fn spawn<O: Opener>(
     opener: O,
-    stream: O::Stream,
+    stream: Option<O::Stream>,
     current: AudioSettings,
 ) -> std::io::Result<(OutputLink<O::Audio>, DropdownViews, OutputThread)> {
     let (requests_tx, requests) = rtrb::RingBuffer::new(RING);
@@ -188,7 +233,7 @@ pub fn spawn<O: Opener>(
     let (old_views_tx, old_views) = rtrb::RingBuffer::new(RING);
     let mut worker = Worker {
         opener,
-        stream: Some(stream),
+        stream,
         current,
         requests,
         opened,

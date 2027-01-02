@@ -90,7 +90,9 @@ fn kind(variant: u8) -> NotificationKind {
         | import::TOAST_ASSOC_FAILED
         | import::TOAST_DATA_FAILED
         | import::TOAST_SKIN_FAILED
-        | import::TOAST_SCREENSHOT_FAILED => NotificationKind::Error,
+        | import::TOAST_SCREENSHOT_FAILED
+        | import::TOAST_AUDIO_FAILED
+        | import::TOAST_AUDIO_LOST => NotificationKind::Error,
         5
         | import::TOAST_PIN_FULL
         | import::TOAST_PRESET_SKIN
@@ -98,6 +100,8 @@ fn kind(variant: u8) -> NotificationKind {
         | import::TOAST_SOUND_REFUSED
         | import::TOAST_SCREENSHOT_UNSUPPORTED
         | import::TOAST_DATA_MISSING
+        | import::TOAST_AUDIO_PREVIOUS
+        | import::TOAST_AUDIO_SUBSTITUTE
         | import::TOAST_ASSOC_OFFER => NotificationKind::Warning,
         updates::TOAST_AVAILABLE
         | updates::TOAST_READY
@@ -295,6 +299,9 @@ impl ShellState {
             {
                 Some("notification-use-skin-layout")
             }
+            import::TOAST_AUDIO_FAILED..=import::TOAST_AUDIO_SUBSTITUTE => {
+                Some("notification-open-audio-settings")
+            }
             import::TOAST_ASSOC_OFFER if self.notification_assoc_offer() => {
                 Some("notification-enable-associations")
             }
@@ -323,6 +330,16 @@ impl ShellState {
                 answered = match variant {
                     import::TOAST_LAYOUT_OFFER => self.accept_lazer_offer(),
                     import::TOAST_ASSOC_OFFER => self.accept_file_assoc_offer(),
+                    import::TOAST_AUDIO_FAILED..=import::TOAST_AUDIO_SUBSTITUTE => {
+                        if self.settings_allowed() {
+                            if self.notifications.panel.is_open() {
+                                self.close_notifications(now_ns);
+                            }
+                            self.open_pin_setting(rows::device_row(), now_ns);
+                        }
+                        // Stays a way there.
+                        false
+                    }
                     updates::TOAST_AVAILABLE | updates::TOAST_READY => {
                         if self.updates.answer_toast(variant) {
                             self.feedback_request = Some(crate::feedback::Kind::Releases);

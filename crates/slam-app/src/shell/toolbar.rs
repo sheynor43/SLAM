@@ -1010,7 +1010,8 @@ impl ShellState {
         }
     }
 
-    fn open_pin_setting(&mut self, row: usize, now_ns: u64) {
+    /// Opens the settings at the row `row`, if they may open over the screen shown.
+    pub(super) fn open_pin_setting(&mut self, row: usize, now_ns: u64) {
         self.close_popup();
         if !self.settings_allowed() {
             return;

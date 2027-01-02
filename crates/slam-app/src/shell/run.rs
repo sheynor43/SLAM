@@ -832,8 +832,31 @@ pub(super) fn run_with<B: render::Backend>(
     // Without an output the window still opens; the song select does not play.
     // The output thread owns the output from here on and closes it when it is dropped,
     // after the engine (ADR-0089). Without the thread there is no output.
-    let (audio, output, device_views, output_thread) = match open_audio(&settings.audio) {
+    let mut start_trouble = None;
+    let opened = match open_audio(&settings.audio) {
         Ok((audio, stream)) => {
+            if audio.substitute {
+                start_trouble = Some((AudioTrouble::Substitute, output::Reason::NotFound));
+            }
+            Some((audio, Some(stream)))
+        }
+        // The game runs on without sound, and the output thread opens the next output the
+        // player picks (ADR-0318).
+        Err(e) => {
+            tracing::warn!("audio: {e}");
+            start_trouble = Some((AudioTrouble::NotOpened, e.reason));
+            silent_audio(&settings.audio, e.reason)
+                .inspect_err(|e| tracing::warn!("audio: no mixer: {e}"))
+                .ok()
+                .map(|audio| (audio, None))
+        }
+    };
+    if let Some((trouble, reason)) = start_trouble {
+        state.note_audio_trouble(trouble, reason);
+    }
+    let no_output = opened.as_ref().is_some_and(|(_, stream)| stream.is_none());
+    let (audio, output, device_views, output_thread) = match opened {
+        Some((audio, stream)) => {
             let opener = AppOpener {
                 registry: Arc::clone(&registry),
                 theme,
@@ -843,14 +866,12 @@ pub(super) fn run_with<B: render::Backend>(
                 Ok((link, views, thread)) => (Some(audio), Some(link), Some(views), Some(thread)),
                 Err(e) => {
                     tracing::warn!("audio: cannot start the output thread: {e}");
+                    state.note_audio_trouble(AudioTrouble::NotOpened, output::Reason::Other);
                     (None, None, None, None)
                 }
             }
         }
-        Err(e) => {
-            tracing::warn!("audio: {e}");
-            (None, None, None, None)
-        }
+        None => (None, None, None, None),
     };
     // The FPS counter's audio figures, fed by the update thread across output switches.
     let audio_meter = Arc::<AudioMeter>::default();
@@ -862,7 +883,9 @@ pub(super) fn run_with<B: render::Backend>(
             output,
             requested: settings.audio.clone(),
             switching: false,
-            no_output: false,
+            no_output,
+            retry_output: false,
+            told: start_trouble,
             retired: None,
             track: None,
             menu_music: MenuMusic::default(),

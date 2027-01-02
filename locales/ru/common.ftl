@@ -1716,6 +1716,7 @@ notification-downloading = Скачивание обновления
 notification-use-skin-layout = Включить раскладку скина
 notification-enable-associations = Включить ассоциации
 notification-go-to-map = К карте
+notification-open-audio-settings = Настройки звука
 volume-pill-hitsounds = Хит
 volume-pill-effects = Эфф
 volume-pill-master = Общая
@@ -2377,6 +2378,15 @@ data-move-same = Это та же папка или папка внутри не
 data-move-taken = Там уже есть папка SLAM с файлами
 data-move-name = Путь к папке содержит символы, которые нельзя сохранить
 data-move-gone = Новой папки уже нет: { $folder }
+
+audio-trouble-failed = Звука нет
+audio-trouble-lost = Звук пропал
+audio-trouble-previous = Выбранный выход не открылся, играет прежний
+audio-trouble-substitute = Выбранного выхода нет, играет системный
+audio-trouble-busy = Устройство занято другой программой
+audio-trouble-not-found = Устройство не найдено
+audio-trouble-other = Не удалось открыть устройство, подробности в логе
+audio-trouble-lost-hint = Аудиоустройство отключено или перестало работать
 
 # Установщик (ADR-0284)
 setup-title = Установка SLAM

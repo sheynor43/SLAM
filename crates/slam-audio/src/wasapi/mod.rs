@@ -13,7 +13,7 @@ mod com;
 #[cfg(windows)]
 pub(crate) use com::{default_device, device_rate, devices, open_output};
 
-use crate::hal::WasapiMode;
+use crate::hal::{AudioError, WasapiMode};
 
 /// 100-nanosecond units (`REFERENCE_TIME`) per second.
 const HNS_PER_SECOND: u64 = 10_000_000;
@@ -26,6 +26,50 @@ pub(crate) fn fallback_chain(mode: WasapiMode) -> &'static [WasapiMode] {
         Exclusive => &[Exclusive, LowLatency, Shared],
         LowLatency => &[LowLatency, Shared],
         Shared => &[Shared],
+    }
+}
+
+/// Why WASAPI refused, as far as the player can do something about it (ADR-0318).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    Busy,
+    NotFound,
+    Other,
+}
+
+impl Refusal {
+    /// What the `HRESULT` `code` says.
+    pub(crate) fn of(code: i32) -> Refusal {
+        const AUDCLNT_E_DEVICE_INVALIDATED: u32 = 0x8889_0004;
+        const AUDCLNT_E_DEVICE_IN_USE: u32 = 0x8889_000A;
+        // HRESULT_FROM_WIN32(ERROR_NOT_FOUND): no such endpoint, or no endpoint at all.
+        const E_NOT_FOUND: u32 = 0x8007_0490;
+        match code as u32 {
+            AUDCLNT_E_DEVICE_IN_USE => Refusal::Busy,
+            AUDCLNT_E_DEVICE_INVALIDATED | E_NOT_FOUND => Refusal::NotFound,
+            _ => Refusal::Other,
+        }
+    }
+
+    /// The reason of a fallback chain that failed at every mode: a device one mode found
+    /// busy is busy, whatever the others stumbled over.
+    pub(crate) fn of_chain(refusals: impl IntoIterator<Item = Refusal>) -> Refusal {
+        refusals
+            .into_iter()
+            .fold(Refusal::Other, |worst, next| match (worst, next) {
+                (Refusal::Busy, _) | (_, Refusal::Busy) => Refusal::Busy,
+                (Refusal::NotFound, _) | (_, Refusal::NotFound) => Refusal::NotFound,
+                _ => Refusal::Other,
+            })
+    }
+
+    /// The error with this reason; `other` makes the one without.
+    pub(crate) fn error(self, message: String, other: fn(String) -> AudioError) -> AudioError {
+        match self {
+            Refusal::Busy => AudioError::Busy(message),
+            Refusal::NotFound => AudioError::NotFound(message),
+            Refusal::Other => other(message),
+        }
     }
 }
 
@@ -387,6 +431,24 @@ mod tests {
         assert_eq!(fallback_chain(Exclusive), &[Exclusive, LowLatency, Shared]);
         assert_eq!(fallback_chain(LowLatency), &[LowLatency, Shared]);
         assert_eq!(fallback_chain(Shared), &[Shared]);
+    }
+
+    #[test]
+    fn a_refusal_names_what_the_player_can_act_on() {
+        let of = |code: u32| Refusal::of(code as i32);
+        assert_eq!(of(0x8889_000A), Refusal::Busy);
+        assert_eq!(of(0x8889_0004), Refusal::NotFound);
+        assert_eq!(of(0x8007_0490), Refusal::NotFound);
+        assert_eq!(of(0x8000_4005), Refusal::Other);
+        use Refusal::*;
+        assert_eq!(Refusal::of_chain([Other, Busy, NotFound]), Busy);
+        assert_eq!(Refusal::of_chain([Other, NotFound]), NotFound);
+        assert_eq!(Refusal::of_chain([Other, Other]), Other);
+        assert_eq!(Refusal::of_chain([]), Other);
+        let error = |r: Refusal| r.error("x".into(), AudioError::Stream);
+        assert!(matches!(error(Busy), AudioError::Busy(_)));
+        assert!(matches!(error(NotFound), AudioError::NotFound(_)));
+        assert!(matches!(error(Other), AudioError::Stream(_)));
     }
 
     fn converted(format: SampleFormat, src: &[f32]) -> Vec<u8> {

@@ -208,6 +208,7 @@ impl ShellState {
         self.tick_sounds_page(now_ns);
         self.tick_volume(now_ns, snapshot);
         self.tick_data_move(now_ns);
+        self.tick_audio_trouble(now_ns);
         self.tick_welcome(now_ns, snapshot);
         self.tick_notifications(now_ns, snapshot);
         self.tick_toolbar(now_ns, snapshot);
