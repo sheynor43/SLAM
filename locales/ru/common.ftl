@@ -2386,7 +2386,7 @@ audio-trouble-substitute = Выбранного выхода нет, играе�
 audio-trouble-busy = Устройство занято другой программой
 audio-trouble-not-found = Устройство не найдено
 audio-trouble-other = Не удалось открыть устройство, подробности в логе
-audio-trouble-lost-hint = Аудиоустройство отключено или перестало работать
+audio-trouble-lost-hint = Аудиоустройство отключено или перестало работать. Звук вернётся сам
 
 # Установщик (ADR-0284)
 setup-title = Установка SLAM

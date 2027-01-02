@@ -12,7 +12,7 @@
 use core::ffi::c_void;
 
 /// Version of this ABI. The host refuses a plugin reporting another one.
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 
 /// Name of the exported [`PluginEntry`], NUL-terminated for `dlsym`.
 pub const PLUGIN_SYMBOL: &[u8] = b"slam_audio_pw_plugin\0";
@@ -147,6 +147,24 @@ pub struct HostStream {
 // contract documented above.
 unsafe impl Send for HostStream {}
 
+/// The host side of a device watch, handed to [`PluginApi::watch`].
+///
+/// `user` is valid from `watch` until [`PluginApi::unwatch`] returns (or until a failed
+/// `watch` returns); the plugin never touches it afterwards.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HostWatch {
+    pub user: *mut c_void,
+    /// Called on the watch's thread when an output sink came or went or the default one
+    /// changed; also for what is there as the watch starts.
+    pub changed: unsafe extern "C" fn(user: *mut c_void),
+    /// Called on the watch's thread when the server dropped it: nothing more is reported.
+    pub ended: unsafe extern "C" fn(user: *mut c_void),
+}
+
+// SAFETY: as for [`HostStream`].
+unsafe impl Send for HostWatch {}
+
 /// The plugin's function table. Every pointer is non-null.
 #[repr(C)]
 pub struct PluginApi {
@@ -172,6 +190,16 @@ pub struct PluginApi {
     /// `error`. Added in ABI 2 (the host requires the exact version).
     pub default_device:
         unsafe extern "C" fn(sink: *const DeviceSink, error: *const ErrorSink) -> Status,
+    /// Watches the output sinks and the default one (ADR-0319) and writes the watch's handle
+    /// to `watch`. On failure no thread is left running and the plugin no longer uses
+    /// `host.user`. Added in ABI 3.
+    pub watch: unsafe extern "C" fn(
+        host: HostWatch,
+        watch: *mut *mut c_void,
+        error: *const ErrorSink,
+    ) -> Status,
+    /// Ends a watch from `watch`; after it returns no host function is called for it.
+    pub unwatch: unsafe extern "C" fn(watch: *mut c_void),
 }
 
 #[cfg(test)]

@@ -7,22 +7,22 @@ use slam_ui::screen::TRANSITION_NS;
 
 /// Longer than any screen transition, the storyboards' included (ADR-0210): the screens
 /// are at rest after it.
-const SETTLE_NS: u64 = 1_000_000_000;
+pub(super) const SETTLE_NS: u64 = 1_000_000_000;
 
 use super::*;
 
 /// The rate of the test mixers and outputs.
-const SAMPLE_RATE: u32 = slam_audio::DEFAULT_SAMPLE_RATE;
+pub(super) const SAMPLE_RATE: u32 = slam_audio::DEFAULT_SAMPLE_RATE;
 
 /// A shell whose transitions last `SETTLE_NS`. Plays
 /// start at once, without the screen before play (its tests turn it on).
-fn state() -> ShellState {
+pub(super) fn state() -> ShellState {
     let mut settings = crate::settings::Settings::default();
     settings.gameplay.player_loader = false;
     ShellState::new(Theme::default(), 1280.0, 720.0, 1.0).with_settings(settings)
 }
 
-fn key(scancode: u16) -> InputEvent {
+pub(super) fn key(scancode: u16) -> InputEvent {
     InputEvent {
         time_ns: 0,
         kind: InputKind::Key {
@@ -942,7 +942,7 @@ impl Drop for RemoveDir {
 
 /// An output's update-side handles and its mixer, without a device: tests run the
 /// callback themselves.
-fn detached_audio() -> (Audio, slam_audio::Mixer) {
+pub(super) fn detached_audio() -> (Audio, slam_audio::Mixer) {
     let (mut mixer, mixer_handle) = slam_audio::mixer(&MixerConfig {
         sample_rate: SAMPLE_RATE,
         channels: CHANNELS,
@@ -1036,6 +1036,9 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
         retry_output: false,
         told: None,
         retired: None,
+        arriving: None,
+        playing_rate: None,
+        music_left: None,
         track: None,
         menu_music: MenuMusic::default(),
         play_on_menu: false,
@@ -1093,7 +1096,7 @@ pub(super) fn host(name: &str, with_track: bool) -> HostFixture {
 }
 
 /// A shell in the song select listing the fixture's one map.
-fn listing(fixture: &HostFixture) -> (ShellState, ShellSnapshot) {
+pub(super) fn listing(fixture: &HostFixture) -> (ShellState, ShellSnapshot) {
     let (mut producer, link) = crate::songs::link();
     let mut s = state().with_songs(link);
     let mut snap = ShellSnapshot::default();
@@ -1112,7 +1115,7 @@ fn listing(fixture: &HostFixture) -> (ShellState, ShellSnapshot) {
 }
 
 /// Advances `host` until `done` or 20 s pass.
-fn advance_until(
+pub(super) fn advance_until(
     fixture: &mut HostFixture,
     s: &mut ShellState,
     mut now: u64,
@@ -1891,7 +1894,7 @@ fn the_output_switches_only_after_a_play_in_preparation() {
             .is_ok()
     );
     let mut s = state();
-    fixture.host.switch_output(&mut state());
+    fixture.host.switch_output(1, &mut state());
     assert!(fixture.host.switching);
     assert_eq!(fixture.host.audio.sample_rate, SAMPLE_RATE);
     // The preparation failed or was dropped: the switch goes ahead.
@@ -1899,6 +1902,12 @@ fn the_output_switches_only_after_a_play_in_preparation() {
     fixture.host.advance(1, &mut s);
     assert!(!fixture.host.switching);
     assert_eq!(fixture.host.audio.sample_rate, 44_100);
+    // The output thread heard of the play and of its end.
+    assert!(matches!(
+        ends.requests.pop(),
+        Ok(Request::Playing(Some(SAMPLE_RATE)))
+    ));
+    assert!(matches!(ends.requests.pop(), Ok(Request::Playing(None))));
     assert!(matches!(ends.requests.pop(), Ok(Request::Retire(_))));
 }
 
@@ -2189,11 +2198,11 @@ fn old_handles_wait_for_room_in_the_ring() {
         .request(Request::List(Box::new(Settings::default().audio)))
         .is_ok()
     {}
-    fixture.host.switch_output(&mut state());
+    fixture.host.switch_output(1, &mut state());
     assert!(!fixture.host.switching);
     assert!(fixture.host.retired.is_some());
     while ends.requests.pop().is_ok() {}
-    fixture.host.switch_output(&mut state());
+    fixture.host.switch_output(1, &mut state());
     assert!(fixture.host.retired.is_none());
     assert!(matches!(ends.requests.pop(), Ok(Request::Retire(_))));
 }

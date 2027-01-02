@@ -9,9 +9,13 @@
 
 #[cfg(windows)]
 mod com;
+#[cfg(windows)]
+mod watch;
 
 #[cfg(windows)]
 pub(crate) use com::{default_device, device_rate, devices, open_output};
+#[cfg(windows)]
+pub(crate) use watch::watch_devices;
 
 use crate::hal::{AudioError, WasapiMode};
 

@@ -55,10 +55,10 @@ const EVENT_TIMEOUT_MS: u32 = 100;
 
 /// Initialises COM (multithreaded apartment) on the current thread for its lifetime.
 /// Declare it before any COM object so it drops last.
-struct Com;
+pub(super) struct Com;
 
 impl Com {
-    fn init() -> windows::core::Result<Self> {
+    pub(super) fn init() -> windows::core::Result<Self> {
         // SAFETY: no reserved pointer; balanced by `CoUninitialize` in `Drop`.
         unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok()?;
         Ok(Self)
@@ -109,7 +109,7 @@ impl Drop for Event {
     }
 }
 
-fn unavailable(err: windows::core::Error) -> AudioError {
+pub(super) fn unavailable(err: windows::core::Error) -> AudioError {
     Refusal::of(err.code().0).error(format!("WASAPI: {err}"), AudioError::Unavailable)
 }
 
@@ -117,7 +117,7 @@ fn not_started(err: windows::core::Error) -> AudioError {
     Refusal::of(err.code().0).error(format!("WASAPI: starting: {err}"), AudioError::Stream)
 }
 
-fn enumerator() -> windows::core::Result<IMMDeviceEnumerator> {
+pub(super) fn enumerator() -> windows::core::Result<IMMDeviceEnumerator> {
     // SAFETY: plain COM activation on a thread with COM initialised.
     unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
 }

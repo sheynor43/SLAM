@@ -2370,7 +2370,7 @@ audio-trouble-substitute = The chosen output is missing, the system's one plays
 audio-trouble-busy = The device is taken by another program
 audio-trouble-not-found = The device was not found
 audio-trouble-other = The device did not open; the log has the details
-audio-trouble-lost-hint = The audio device was disconnected or stopped working
+audio-trouble-lost-hint = The audio device was disconnected or stopped working. The sound comes back by itself
 
 # The installer (ADR-0284)
 setup-title = SLAM Setup

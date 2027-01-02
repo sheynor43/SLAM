@@ -211,6 +211,15 @@ impl PauseLoop {
         stopped
     }
 
+    /// The voices are gone with their mixer (ADR-0319): if a menu shows, the next update
+    /// starts the loop again at the volume it had.
+    pub fn forget_voices(&mut self) {
+        self.voice = VoiceId::NONE;
+        self.pending_stops = [VoiceId::NONE; PENDING_STOPS];
+        self.next_step_ns = u64::MAX;
+        self.restart = self.shown;
+    }
+
     /// Whether the loop's voice plays (fading out included).
     pub fn is_playing(&self) -> bool {
         self.voice != VoiceId::NONE

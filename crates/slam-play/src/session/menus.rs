@@ -72,6 +72,9 @@ impl PlaySession {
         if !matches!(self.phase, Phase::Paused | Phase::Failed) {
             return;
         }
+        if button == MenuButton::Continue && self.no_output {
+            return;
+        }
         match button {
             // The save button is in the fail menu's footer: the menu stays.
             MenuButton::SaveReplay => {
@@ -151,9 +154,14 @@ impl PlaySession {
         if !resuming && cooldown {
             return;
         }
+        self.pause_now(now_ns, sink);
+    }
+
+    /// Pauses whatever the cooldown says.
+    pub(super) fn pause_now(&mut self, now_ns: u64, sink: &mut impl VoiceSink) {
         self.phase = Phase::Paused;
         self.run = false;
-        self.last_pause_time = Some(current);
+        self.last_pause_time = Some(self.last_time);
         // Ported from osu!lazer 2026.1005.0-lazer: osu.Game/Skinning/PausableSkinnableSound.cs (SamplePlaybackDisabledChanged)
         // Looping samples stop; the others play out.
         self.sounds.stop_all(sink);
