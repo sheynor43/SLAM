@@ -16,6 +16,9 @@ pub struct Record {
     pub seconds: i64,
     pub variant: u8,
     pub detail: Option<String>,
+    /// Plain details from older versions stay readable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<crate::failure::Failure>,
     #[serde(serialize_with = "serialize_path")]
     pub path: Option<PathBuf>,
     pub read: bool,
@@ -118,6 +121,18 @@ impl History {
         seconds: i64,
         read: bool,
     ) -> u64 {
+        self.push_with_failure(variant, detail, path, seconds, read, None)
+    }
+
+    pub(crate) fn push_with_failure(
+        &mut self,
+        variant: u8,
+        detail: Option<String>,
+        path: Option<PathBuf>,
+        seconds: i64,
+        read: bool,
+        failure: Option<crate::failure::Failure>,
+    ) -> u64 {
         self.next_id += 1;
         let id = self.next_id;
         if self.records.len() == LIMIT {
@@ -130,6 +145,7 @@ impl History {
                 seconds,
                 variant,
                 detail,
+                failure,
                 path,
                 read,
                 answered: false,
@@ -220,6 +236,34 @@ mod tests {
         assert_eq!(h.unread(), 0);
         h.clear_through(u64::MAX);
         assert!(h.records().is_empty());
+    }
+
+    #[test]
+    fn old_plain_details_and_new_translatable_failures_can_share_a_history() {
+        let mut history = History::default();
+        history.push(0, Some("legacy".into()), None, 1, false);
+        let failure =
+            crate::failure::Failure::known("settings-skin-rename-taken", "diagnostic only")
+                .with_argument("name", "Blue");
+        history.push_with_failure(
+            crate::import::TOAST_SKIN_FAILED,
+            Some("previous language".into()),
+            None,
+            2,
+            false,
+            Some(failure),
+        );
+        let json = serde_json::to_string(history.records()).unwrap();
+        assert!(!json.contains("diagnostic only"));
+        let rows: Vec<Record> = serde_json::from_str(&json).unwrap();
+        let loc = slam_ui::i18n::Localizer::builtin().unwrap();
+        loc.set_language("zh-CN").unwrap();
+        assert_eq!(
+            rows[0].failure.as_ref().unwrap().render(&loc),
+            "名为“Blue”的皮肤已存在"
+        );
+        assert!(rows[1].failure.is_none());
+        assert_eq!(rows[1].detail.as_deref(), Some("legacy"));
     }
 
     #[test]

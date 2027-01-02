@@ -55,7 +55,7 @@ pub(crate) enum Screen {
     Remove,
     Work,
     Done(Option<Trouble>),
-    Failed(String),
+    Failed(crate::failure::Failure),
 }
 
 /// What the window has to do for a step.

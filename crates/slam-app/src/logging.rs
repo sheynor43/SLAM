@@ -204,7 +204,11 @@ pub fn debug_panic() {
 
 /// The title and the text of the fatal error dialog in `language` (a built-in tag; `None`
 /// or an unknown one is English).
-pub fn fatal_text(language: Option<&str>, error: &str, log: Option<&Path>) -> (String, String) {
+pub fn fatal_text(
+    language: Option<&str>,
+    error: &crate::failure::Failure,
+    log: Option<&Path>,
+) -> (String, String) {
     let Ok(localizer) = Localizer::builtin() else {
         // The built-in translations are embedded and parsed in tests; this is a fallback.
         return (
@@ -216,7 +220,7 @@ pub fn fatal_text(language: Option<&str>, error: &str, log: Option<&Path>) -> (S
         let _ = localizer.set_language(language);
     }
     let mut args = FluentArgs::new();
-    args.set("error", error);
+    args.set("error", error.render(&localizer));
     let key = match log {
         Some(log) => {
             args.set("log", log.display().to_string());
@@ -239,9 +243,13 @@ pub fn saved_language(dirs: Option<&Dirs>) -> Option<String> {
 }
 
 /// Logs the fatal `error` and shows it in the error dialog with the log's path.
-pub fn report_fatal(error: &str, dirs: Option<&Dirs>, log: Option<&Path>) {
+pub fn report_fatal(error: &crate::failure::Failure, language: Option<&str>, log: Option<&Path>) {
     tracing::error!(target: FATAL_TARGET, "fatal: {error}");
-    let (title, message) = fatal_text(saved_language(dirs).as_deref(), error, log);
+    let (title, message) = fatal_text(
+        Some(language.unwrap_or_else(|| crate::i18n::system_language())),
+        error,
+        log,
+    );
     if let Err(e) = slam_input::show_error_box(&title, &message) {
         tracing::warn!("log: cannot show the error dialog: {e}");
     }

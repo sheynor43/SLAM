@@ -199,7 +199,7 @@ fn the_executable_is_the_appimage_inside_one() {
 fn the_link_runs_jobs_off_the_calling_thread() {
     let link = FileAssocLink::spawn_with(Box::new(|job| match job {
         Job::Register => Outcome::Registered,
-        Job::Unregister => Outcome::Failed("no".to_owned()),
+        Job::Unregister => Outcome::Failed(crate::failure::Failure::new("error-write-access")),
         Job::SelfHeal => Outcome::Current,
     }))
     .unwrap();
@@ -217,7 +217,7 @@ fn the_link_runs_jobs_off_the_calling_thread() {
         got,
         [
             Outcome::Registered,
-            Outcome::Failed("no".to_owned()),
+            Outcome::Failed(crate::failure::Failure::new("error-write-access")),
             Outcome::Current
         ]
     );

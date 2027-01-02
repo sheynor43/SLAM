@@ -1284,6 +1284,41 @@ settings-option-cursor-slam = SLAM
 settings-option-cursor-skin = From the skin
 settings-option-cursor-system = System
 
+error-write-access = Access denied. Check the permissions.
+error-not-found = File or folder not found.
+error-already-exists = A file or folder with that name already exists.
+error-storage-full = There is not enough space on the drive.
+error-in-use = The resource is busy. Try again later.
+error-invalid-input = Check the name, path and other settings.
+error-invalid-data = The data is invalid or incomplete.
+error-unsupported = This operation is not supported on this system.
+error-io = Could not read or write the data.
+error-display = Could not open the window or initialise graphics.
+error-engine = Could not start the game engine.
+error-fonts = Could not prepare the fonts.
+error-language = Could not load the interface language.
+error-library = Could not start the beatmap scan.
+error-loader = Could not start the beatmap loader.
+error-window = The window stopped responding to events.
+error-panic = An unexpected internal error occurred.
+setup-error-record = The installation record is missing. Removal cannot continue.
+setup-error-short = A file was only partly copied.
+setup-error-verify = The copy differs from the original.
+setup-error-path = An installation file has an unsafe path.
+setup-error-conflict = Setup did not install “{ $name }” and cannot overwrite it.
+setup-error-worker = The installer’s background thread is unavailable.
+setup-error-dirs = Could not locate the player’s folders.
+setup-error-folder = Could not determine the default installation folder.
+setup-error-launch = Could not start the installed game.
+file-assoc-error-exe = Could not locate the SLAM executable.
+file-assoc-error-entry = Another application owns this menu entry.
+file-assoc-error-shortcut = Another application owns this shortcut.
+file-assoc-error-home = Set XDG_DATA_HOME or HOME to an absolute path.
+data-error-link = Cannot move a symbolic link on this system.
+data-error-link-target = A link blocks the destination path.
+skin-error-default = Could not unpack the default skin.
+skin-error-name = The skin folder has no name.
+
 fatal-error-title = SLAM has stopped
 fatal-error-message =
     SLAM stopped because of an error:
@@ -1415,7 +1450,7 @@ file-assoc-offer = Open osu! files with SLAM?
 file-assoc-offer-hint = Click to turn it on
 file-assoc-on = osu! files now open with SLAM
 file-assoc-off = osu! files no longer open with SLAM
-file-assoc-failed = Could not register the files
+file-assoc-failed = Could not change file associations
 
 # Hints of the settings rows: in place under a toggle, in a "?" popup elsewhere.
 settings-audio-hitsound-delay-hint = When hit sounds play after a hit. Like stable: 20 ms later, as osu!stable is believed to.

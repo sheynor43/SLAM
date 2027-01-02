@@ -1,6 +1,7 @@
 //! Starting the game: the arguments, the settings, the threads and the engine.
 
 use super::*;
+use crate::failure::Failure;
 
 pub const USAGE: &str = "usage: slam-app [--songs DIR] [FILE...]\n\
                          slam-app [bench|click|click-analyze|play|i18n] ...\n\
@@ -102,7 +103,7 @@ pub(super) fn with_songs(mut settings: Settings, songs: Option<PathBuf>) -> Sett
 
 /// Opens the window with the main menu and runs until it is closed. With a songs folder, the
 /// song select lists the beatmap sets of that folder.
-pub fn run(settings: Settings, open: Vec<PathBuf>) -> Result<(), String> {
+pub fn run(settings: Settings, open: Vec<PathBuf>) -> Result<(), Failure> {
     // Read once, before SDL starts; a change at runtime waits for a restart (ADR-0097).
     slam_input::set_video_driver(settings.window.video_driver);
     let (state, position) = (settings.window.state(), settings.window.windowed_position);
@@ -118,13 +119,14 @@ pub fn run(settings: Settings, open: Vec<PathBuf>) -> Result<(), String> {
         slam_input::PriorityRequest::High,
         window,
         App(settings, open),
-    )?
+    )
+    .map_err(|e| Failure::new("error-display").with_detail(e))?
 }
 
 pub(super) struct App(Settings, Vec<PathBuf>);
 
 impl WithBackend for App {
-    type Output = Result<(), String>;
+    type Output = Result<(), Failure>;
 
     fn run<B: render::Backend>(self, window: InputWindow, opened: Opened<B>) -> Self::Output {
         run_with(self.0, self.1, window, opened)
@@ -208,7 +210,7 @@ pub(super) fn run_with<B: render::Backend>(
     open: Vec<PathBuf>,
     mut window: InputWindow,
     opened: Opened<B>,
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     let Opened {
         surface,
         limits,
@@ -223,8 +225,11 @@ pub(super) fn run_with<B: render::Backend>(
     let surface_size = Arc::new(AtomicU64::new(initial_size));
     let registry = Arc::new(FontRegistry::with_builtin());
     let glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(limits))
-        .map_err(|e| e.to_string())?;
-    let localizer = Arc::new(interface_localizer(&settings)?);
+        .map_err(|e| Failure::new("error-fonts").with_detail(e))?;
+    let localizer = Arc::new(
+        interface_localizer(&settings)
+            .map_err(|e| Failure::new("error-language").with_detail(e))?,
+    );
     let mut state = ShellState::new(theme, pixels_w as f32, pixels_h as f32, pixels_per_point)
         .with_settings(settings.clone())
         .with_profiles(
@@ -431,7 +436,7 @@ pub(super) fn run_with<B: render::Backend>(
                 version: slam_osu::stars::CALCULATOR_VERSION,
             }),
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| Failure::new("error-library").with_detail(e))?;
         state = state.with_songs(link);
         // The settings follow skin folders added or removed, the menu and a play the files
         // of the skin in use (ADR-0200).
@@ -804,8 +809,8 @@ pub(super) fn run_with<B: render::Backend>(
             None
         }
     };
-    let (loader, scene_trash, _loader) =
-        crate::loader::spawn(play_loader).map_err(|e| e.to_string())?;
+    let (loader, scene_trash, _loader) = crate::loader::spawn(play_loader)
+        .map_err(|e| Failure::new("error-loader").with_detail(e))?;
     let (scene_tx, scene_rx) = rtrb::RingBuffer::<(u64, PlayScene)>::new(2);
     let (preview_tx, preview_rx) = rtrb::RingBuffer::<MissPreview>::new(2);
     // Without an output the window still opens; the song select does not play.
@@ -1095,7 +1100,7 @@ pub(super) fn run_with<B: render::Backend>(
             draw_rate,
         },
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| Failure::new("error-engine").with_detail(e))?;
     sink.set_notify(engine.waker().as_notify());
 
     // The update thread must not take the window's lock: a watcher closes the window
@@ -1221,5 +1226,5 @@ pub(super) fn run_with<B: render::Backend>(
     drop(window);
     // An install asked for the new build to start.
     crate::update::relaunch_if_requested(crate::update::Target::detect().as_ref());
-    ran.map_err(|e| e.to_string())
+    ran.map_err(|e| Failure::new("error-window").with_detail(e))
 }

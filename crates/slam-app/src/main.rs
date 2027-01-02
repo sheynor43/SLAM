@@ -133,8 +133,8 @@ fn run_setup() -> ExitCode {
     logging::init_console();
     match setup::window::run() {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            logging::report_fatal(&e, None, None);
+        Err((e, language)) => {
+            logging::report_fatal(&e, Some(language), None);
             ExitCode::FAILURE
         }
     }
@@ -191,9 +191,14 @@ fn run_game(args: Vec<String>) -> ExitCode {
     let error = match ended {
         Ok(Ok(())) => return ExitCode::SUCCESS,
         Ok(Err(e)) => e,
-        Err(payload) => logging::panic_message(payload.as_ref()).to_owned(),
+        Err(payload) => slam_app::failure::Failure::new("error-panic")
+            .with_detail(logging::panic_message(payload.as_ref())),
     };
-    logging::report_fatal(&error, dirs.as_ref(), log.as_deref());
+    logging::report_fatal(
+        &error,
+        logging::saved_language(dirs.as_ref()).as_deref(),
+        log.as_deref(),
+    );
     ExitCode::FAILURE
 }
 

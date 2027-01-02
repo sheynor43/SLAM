@@ -39,7 +39,7 @@ pub enum Refusal {
 pub enum Event {
     Started,
     Refused(Refusal),
-    Failed(String),
+    Failed(crate::failure::Failure),
     /// Copied: the next start finishes it.
     Ready,
 }
@@ -48,7 +48,7 @@ pub enum Event {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Report {
     Moved(PathBuf),
-    Failed(String),
+    Failed(crate::failure::Failure),
     /// The new folder was not there any more: all stays where it was.
     Gone(PathBuf),
     /// The folder the pointer names is not there: the usual one is used for now.
@@ -166,9 +166,11 @@ fn copy_link(from: &Path, to: &Path, path: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn copy_link(from: &Path, _: &Path, path: &Path) -> io::Result<()> {
-    let link = from.join(path);
-    Err(io::Error::other(format!("{} is a link", link.display())))
+fn copy_link(_: &Path, _: &Path, _: &Path) -> io::Result<()> {
+    Err(io::Error::other(crate::failure::Failure::known(
+        "data-error-link",
+        "cannot move a symbolic link",
+    )))
 }
 
 /// Whether both files hold the same bytes.
@@ -214,7 +216,7 @@ fn copy(from: &Path, to: &Path, made: &mut Made, progress: &dyn Fn(f32)) -> io::
             Err(e) => {
                 return Err(io::Error::new(
                     e.kind(),
-                    format!("{}: {e}", from.join(&entry.path).display()),
+                    crate::failure::Failure::from(e).at(&from.join(&entry.path)),
                 ));
             }
         }
@@ -238,13 +240,17 @@ fn through_link(root: &Path, path: &Path) -> bool {
 fn copy_entry(from: &Path, to: &Path, entry: &Entry, made: &mut Made) -> io::Result<()> {
     let path = &entry.path;
     if through_link(to, path) {
-        return Err(io::Error::other(
+        return Err(io::Error::other(crate::failure::Failure::known(
+            "data-error-link-target",
             "a link stands in its way in the new folder",
-        ));
+        )));
     }
     let (source, target) = (from.join(path), to.join(path));
     if path.to_str().is_none_or(|text| text.contains(['\n', '\r'])) {
-        return Err(io::Error::other("its name cannot be noted"));
+        return Err(io::Error::other(crate::failure::Failure::known(
+            "data-move-name",
+            "its name cannot be noted",
+        )));
     }
     let there = fs::symlink_metadata(&target).ok();
     let own = made.contains(path);
@@ -358,7 +364,12 @@ impl Pending {
             let path = path
                 .to_str()
                 .filter(|path| !path.contains(['\n', '\r']))
-                .ok_or_else(|| io::Error::other("a folder's name cannot be noted"))?;
+                .ok_or_else(|| {
+                    io::Error::other(crate::failure::Failure::known(
+                        "data-move-name",
+                        "a folder's name cannot be noted",
+                    ))
+                })?;
             text.push_str(path);
             text.push('\n');
         }
@@ -476,7 +487,8 @@ fn finish_in(usual: &Dirs) -> Option<Report> {
     } {
         clean(&pending.to, &pending.made);
         let _ = fs::remove_dir(&pending.to);
-        Report::Failed(e.to_string())
+        tracing::warn!("data folder: {e}");
+        Report::Failed(e.into())
     } else {
         // The songs may have been in it: the settings name their folder whole.
         match follow_songs(usual, &pending)
@@ -634,7 +646,7 @@ fn run(dirs: &Dirs, picked: &Path, progress: &AtomicU32, tell: &Sender<Event>) {
         Ok(()) => Event::Ready,
         Err(e) => {
             tracing::warn!("data folder: {e}");
-            Event::Failed(e.to_string())
+            Event::Failed(e.into())
         }
     });
 }

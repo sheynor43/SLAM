@@ -94,7 +94,7 @@ fn work(setup: &mut Setup, env: &Env) {
             Job::Measure => Answer::Measured(super::super::data::size(&env.dirs(), &env.usual)),
             Job::Run(action) => {
                 let done = perform(env, &action, &AtomicBool::new(false), &|_, _| {});
-                Answer::Done(Some(done.map_err(|e| e.to_string())))
+                Answer::Done(Some(done.map_err(Into::into)))
             }
         };
         setup.answered(answer);
@@ -372,7 +372,13 @@ fn every_screen_has_its_words_and_fits() {
                 setup.screen = Screen::Done(trouble);
                 look(&setup);
             }
-            setup.screen = Screen::Failed("Permission denied (os error 13)".into());
+            setup.screen = Screen::Failed(
+                crate::failure::Failure::new("setup-error-conflict")
+                    .with_argument("name", "测试.exe"),
+            );
+            let page = look(&setup);
+            assert!(format!("{page:?}").contains("测试.exe"));
+            setup.screen = Screen::Failed(std::io::Error::from_raw_os_error(13).into());
             look(&setup);
         }
     }

@@ -1296,6 +1296,41 @@ settings-option-cursor-slam = SLAM
 settings-option-cursor-skin = Из скина
 settings-option-cursor-system = Системный
 
+error-write-access = В доступе отказано. Проверьте права доступа.
+error-not-found = Файл или папка не найдены.
+error-already-exists = Файл или папка с таким именем уже есть.
+error-storage-full = На диске недостаточно места.
+error-in-use = Ресурс занят. Попробуйте позже.
+error-invalid-input = Проверьте имя, путь и другие параметры.
+error-invalid-data = Данные повреждены или неполны.
+error-unsupported = Система не поддерживает эту операцию.
+error-io = Не удалось прочитать или записать данные.
+error-display = Не удалось открыть окно или запустить графическую подсистему.
+error-engine = Не удалось запустить игровой движок.
+error-fonts = Не удалось подготовить шрифты.
+error-language = Не удалось загрузить язык интерфейса.
+error-library = Не удалось запустить поиск карт.
+error-loader = Не удалось запустить загрузчик карт.
+error-window = Окно перестало обрабатывать события.
+error-panic = Произошла непредвиденная внутренняя ошибка.
+setup-error-record = Нет списка установленных файлов. Удаление остановлено.
+setup-error-short = Файл скопирован не полностью.
+setup-error-verify = Копия отличается от исходного файла.
+setup-error-path = Недопустимый путь к устанавливаемому файлу.
+setup-error-conflict = Установщик не может заменить файл «{ $name }», установленный другой программой.
+setup-error-worker = Фоновый поток установщика недоступен.
+setup-error-dirs = Не удалось найти папки игрока.
+setup-error-folder = Не удалось определить папку установки по умолчанию.
+setup-error-launch = Не удалось запустить установленную игру.
+file-assoc-error-exe = Не удалось найти исполняемый файл SLAM.
+file-assoc-error-entry = Этот пункт меню принадлежит другой программе.
+file-assoc-error-shortcut = Этот ярлык принадлежит другой программе.
+file-assoc-error-home = Укажите абсолютный путь в XDG_DATA_HOME или HOME.
+data-error-link = На этой системе нельзя переместить символическую ссылку.
+data-error-link-target = Ссылка мешает записи в папку назначения.
+skin-error-default = Не удалось распаковать стандартный скин.
+skin-error-name = У папки скина нет имени.
+
 fatal-error-title = SLAM остановился
 fatal-error-message =
     SLAM остановился из-за ошибки:
@@ -1427,7 +1462,7 @@ file-assoc-offer = Открывать файлы osu! в SLAM?
 file-assoc-offer-hint = Нажмите, чтобы включить
 file-assoc-on = Файлы osu! теперь открываются в SLAM
 file-assoc-off = Файлы osu! больше не открываются в SLAM
-file-assoc-failed = Не удалось зарегистрировать файлы
+file-assoc-failed = Не удалось изменить ассоциации файлов
 
 # Hints of the settings rows: in place under a toggle, in a "?" popup elsewhere.
 settings-audio-hitsound-delay-hint = Когда звучат хитсаунды после попадания. Как в stable: на 20 мс позже, как, по всей видимости, в osu!stable.

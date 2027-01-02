@@ -1251,6 +1251,41 @@ settings-option-cursor-slam = SLAM
 settings-option-cursor-skin = 来自皮肤
 settings-option-cursor-system = 系统
 
+error-write-access = 访问被拒绝，请检查权限。
+error-not-found = 找不到文件或文件夹。
+error-already-exists = 已存在同名文件或文件夹。
+error-storage-full = 磁盘可用空间不足。
+error-in-use = 资源正在使用中，请稍后重试。
+error-invalid-input = 请检查名称、路径和其他设置。
+error-invalid-data = 数据无效或不完整。
+error-unsupported = 当前系统不支持此操作。
+error-io = 无法读取或写入数据。
+error-display = 无法打开窗口或初始化图形设备。
+error-engine = 无法启动游戏引擎。
+error-fonts = 无法初始化字体。
+error-language = 无法加载界面语言。
+error-library = 无法启动谱面扫描。
+error-loader = 无法启动谱面加载线程。
+error-window = 窗口事件处理失败。
+error-panic = 程序发生了意外的内部错误。
+setup-error-record = 找不到安装文件清单，无法继续卸载。
+setup-error-short = 文件复制不完整。
+setup-error-verify = 复制后的文件与原文件不一致。
+setup-error-path = 安装包中包含不安全的文件路径。
+setup-error-conflict = 文件“{ $name }”并非由本安装程序安装，无法覆盖。
+setup-error-worker = 安装程序的后台线程未运行。
+setup-error-dirs = 无法确定玩家数据目录。
+setup-error-folder = 无法确定默认安装目录。
+setup-error-launch = 无法启动已安装的游戏。
+file-assoc-error-exe = 无法确定 SLAM 可执行文件的路径。
+file-assoc-error-entry = 同名菜单项属于其他应用，无法覆盖。
+file-assoc-error-shortcut = 同名快捷方式属于其他应用，无法覆盖。
+file-assoc-error-home = 请将 XDG_DATA_HOME 或 HOME 设为绝对路径。
+data-error-link = 当前系统无法迁移符号链接。
+data-error-link-target = 目标路径中存在链接，无法写入。
+skin-error-default = 无法解压默认皮肤。
+skin-error-name = 皮肤文件夹没有名称。
+
 fatal-error-title = SLAM 已停止运行
 fatal-error-message =
     SLAM 遇到错误，已停止运行：
@@ -1382,7 +1417,7 @@ file-assoc-offer = 用 SLAM 打开 osu! 文件？
 file-assoc-offer-hint = 点击启用
 file-assoc-on = 已设置用 SLAM 打开 osu! 文件
 file-assoc-off = 已取消用 SLAM 打开 osu! 文件
-file-assoc-failed = 无法注册文件关联
+file-assoc-failed = 无法更改文件关联
 
 # Hints of the settings rows: in place under a toggle, in a "?" popup elsewhere.
 settings-audio-hitsound-delay-hint = 设置击打后多久播放音效。“与 stable 一致”会延迟 20 ms，这是对 osu!stable 行为的估计。

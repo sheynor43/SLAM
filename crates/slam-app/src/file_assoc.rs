@@ -326,7 +326,10 @@ mod unsupported {
     pub fn register(_exe: &Path) -> io::Result<()> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "file associations are not supported on this platform",
+            crate::failure::Failure::known(
+                "error-unsupported",
+                "file associations are not supported on this platform",
+            ),
         ))
     }
 
@@ -361,15 +364,18 @@ pub enum Outcome {
     Healed,
     /// A self-heal found them as they should be (silent).
     Current,
-    /// The reason it failed, as the OS told it.
-    Failed(String),
+    /// The reason and any system details.
+    Failed(crate::failure::Failure),
 }
 
 /// Does `job` for real: on the OS, for the current executable.
 pub fn execute(job: Job) -> Outcome {
-    let failed = |e: io::Error| Outcome::Failed(e.to_string());
+    let failed = |e: io::Error| Outcome::Failed(e.into());
     let Some(exe) = exe_path() else {
-        return Outcome::Failed("the path of the executable is unknown".to_owned());
+        return Outcome::Failed(crate::failure::Failure::known(
+            "file-assoc-error-exe",
+            "the path of the executable is unknown",
+        ));
     };
     match job {
         Job::Register => register(&exe).map_or_else(failed, |()| Outcome::Registered),

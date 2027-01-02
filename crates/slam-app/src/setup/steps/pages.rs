@@ -9,7 +9,6 @@ use slam_ui::welcome::{
     Progress, Setting, Stage, Status, Tone, Value,
 };
 
-use super::super::files::Refusal;
 use super::super::work::{Action, Step, Trouble};
 use super::*;
 
@@ -154,7 +153,7 @@ pub(super) fn page(setup: &Setup, localizer: &Localizer) -> Page {
             page.blocks = vec![Block::Message {
                 tone: Tone::Error,
                 title: words.of("setup-failed"),
-                note: e.clone(),
+                note: e.render(words.localizer),
             }];
             page.next = words.of("setup-back");
             page.back.clear();
@@ -234,15 +233,7 @@ fn place(setup: &Setup, words: &Words<'_>, caption: &str, page: &mut Page) {
             }));
         }
         Some(Err(refusal)) => {
-            let key = match refusal {
-                Refusal::Relative => "setup-folder-relative",
-                Refusal::NotFolder => "setup-folder-not-folder",
-                Refusal::ReadOnly => "setup-folder-read-only",
-                Refusal::Taken => "setup-folder-taken",
-                Refusal::Full => "setup-folder-full",
-                Refusal::Same => "setup-folder-same",
-                Refusal::Data => "setup-folder-data",
-            };
+            let key = refusal.key();
             page.blocks.push(Block::Message {
                 tone: Tone::Error,
                 title: words.of(key),

@@ -122,14 +122,22 @@ fn the_panic_report_names_the_thread_place_and_backtrace() {
 #[test]
 fn the_fatal_dialog_is_localised_and_names_the_log() {
     let log = Path::new("/data/logs/slam.log");
-    let (title, message) = fatal_text(None, "no adapter", Some(log));
+    let failure = crate::failure::Failure::new("error-display").with_detail("no adapter");
+    let (title, message) = fatal_text(None, &failure, Some(log));
     assert_eq!(title, "SLAM has stopped");
     assert!(message.contains("no adapter"), "{message}");
     assert!(message.contains("/data/logs/slam.log"), "{message}");
-    let (title, message) = fatal_text(Some("ru"), "no adapter", Some(log));
+    let (title, message) = fatal_text(Some("ru"), &failure, Some(log));
     assert_eq!(title, "SLAM остановился");
     assert!(message.contains("Лог сохранён"), "{message}");
-    let (_, message) = fatal_text(Some("xx"), "no adapter", None);
+    let (title, message) = fatal_text(Some("zh-CN"), &failure, Some(log));
+    assert_eq!(title, "SLAM 已停止运行");
+    assert!(
+        message.contains("图形")
+            && message.contains("no adapter")
+            && message.contains("/data/logs/slam.log")
+    );
+    let (_, message) = fatal_text(Some("xx"), &failure, None);
     assert!(message.contains("could not be saved"), "{message}");
 }
 

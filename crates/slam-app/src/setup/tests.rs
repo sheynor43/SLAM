@@ -127,6 +127,28 @@ fn a_game_put_there_by_hand_is_not_touched() {
 }
 
 #[test]
+fn an_install_conflict_names_the_file_in_the_selected_language() {
+    let temp = Temp::new("conflict");
+    let folder = temp.0.join("app");
+    fs::create_dir(&folder).unwrap();
+    let name = "custom.dat";
+    fs::write(folder.join(name), b"old").unwrap();
+    let mut payload = temp.payload("1", b"new");
+    payload
+        .files
+        .push((name.to_owned(), payload.files[0].1.clone()));
+    let failure = crate::failure::Failure::from(put(&payload, &folder).unwrap_err());
+    let loc = slam_ui::i18n::Localizer::builtin().unwrap();
+    loc.set_language("zh-CN").unwrap();
+    let message = failure.render(&loc);
+    assert!(
+        message.contains(name) && message.contains("无法覆盖"),
+        "{message}"
+    );
+    assert_eq!(fs::read(folder.join(name)).unwrap(), b"old");
+}
+
+#[test]
 fn a_record_cannot_lead_out_of_its_folder() {
     let temp = Temp::new("escape");
     let folder = temp.0.join("app");

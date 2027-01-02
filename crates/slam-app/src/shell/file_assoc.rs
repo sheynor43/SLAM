@@ -83,7 +83,7 @@ impl ShellState {
                 Outcome::Unregistered => self.show_notice(crate::import::TOAST_ASSOC_OFF, now_ns),
                 Outcome::Failed(reason) => {
                     tracing::warn!("file associations: {reason}");
-                    self.show_dynamic_notice(crate::import::TOAST_ASSOC_FAILED, reason, now_ns);
+                    self.show_failure(crate::import::TOAST_ASSOC_FAILED, reason, now_ns);
                 }
                 Outcome::Healed | Outcome::Current => {}
             }
@@ -224,7 +224,10 @@ mod tests {
 
     #[test]
     fn a_failure_shows_its_reason() {
-        let (link, _jobs) = link(Outcome::Failed("access denied".to_owned()));
+        let (link, _jobs) = link(Outcome::Failed(crate::failure::Failure::known(
+            "error-write-access",
+            "access denied",
+        )));
         let mut settings = Settings::default();
         settings.general.file_associations = true;
         let mut s = shell(settings, link);
@@ -232,5 +235,16 @@ mod tests {
         assert_eq!(s.toast.frame().variant, crate::import::TOAST_ASSOC_FAILED);
         assert!(s.toast.frame().dynamic);
         assert_eq!(&*s.toast_text.text, "access denied");
+        let loc = slam_ui::i18n::Localizer::builtin().unwrap();
+        loc.set_language("zh-CN").unwrap();
+        let record = &s.notifications.history.records()[0];
+        assert!(
+            record
+                .failure
+                .as_ref()
+                .unwrap()
+                .render(&loc)
+                .contains("访问被拒绝")
+        );
     }
 }

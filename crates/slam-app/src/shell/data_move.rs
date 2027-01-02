@@ -46,12 +46,6 @@ impl ShellState {
         self.data_move.picked = Some(picked);
     }
 
-    fn data_move_text(&self, key: &str) -> String {
-        self.localizer
-            .as_ref()
-            .map_or_else(String::new, |l| l.format(key, None).into_owned())
-    }
-
     /// Once per tick: what the start did, a folder picked, the move's news. Allocates only
     /// when there is any.
     pub(super) fn tick_data_move(&mut self, now_ns: u64) {
@@ -70,7 +64,8 @@ impl ShellState {
             match Mover::start(dirs, folder) {
                 Ok(mover) => self.data_move.mover = Some(mover),
                 Err(e) => {
-                    self.show_dynamic_notice(import::TOAST_DATA_FAILED, e.to_string(), now_ns)
+                    tracing::warn!("data folder: {e}");
+                    self.show_failure(import::TOAST_DATA_FAILED, e.into(), now_ns)
                 }
             }
         }
@@ -106,11 +101,11 @@ impl ShellState {
                     Refusal::Taken => "data-move-taken",
                     Refusal::Name => "data-move-name",
                 };
-                let reason = self.data_move_text(key);
-                self.show_dynamic_notice(import::TOAST_DATA_FAILED, reason, now_ns);
+                let reason = crate::failure::Failure::new(key);
+                self.show_failure(import::TOAST_DATA_FAILED, reason, now_ns);
             }
             Event::Failed(reason) => {
-                self.show_dynamic_notice(import::TOAST_DATA_FAILED, reason, now_ns);
+                self.show_failure(import::TOAST_DATA_FAILED, reason, now_ns);
             }
             Event::Ready => self.data_move.ready = true,
         }
@@ -119,14 +114,16 @@ impl ShellState {
     fn show_data_report(&mut self, report: Report, now_ns: u64) {
         let (variant, detail) = match report {
             Report::Moved(folder) => (import::TOAST_DATA_MOVED, folder.display().to_string()),
-            Report::Failed(reason) => (import::TOAST_DATA_FAILED, reason),
+            Report::Failed(reason) => {
+                return self.show_failure(import::TOAST_DATA_FAILED, reason, now_ns);
+            }
             Report::Gone(folder) => {
-                let mut args = slam_ui::i18n::FluentArgs::new();
-                args.set("folder", folder.display().to_string());
-                let reason = self.localizer.as_ref().map_or_else(String::new, |l| {
-                    l.format("data-move-gone", Some(&args)).into_owned()
-                });
-                (import::TOAST_DATA_FAILED, reason)
+                return self.show_failure(
+                    import::TOAST_DATA_FAILED,
+                    crate::failure::Failure::new("data-move-gone")
+                        .with_argument("folder", folder.display()),
+                    now_ns,
+                );
             }
             Report::Missing(folder) => (import::TOAST_DATA_MISSING, folder.display().to_string()),
         };

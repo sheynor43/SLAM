@@ -11,6 +11,7 @@ pub mod details;
 pub mod discord;
 pub mod displays;
 pub mod dropdown_views;
+pub mod failure;
 pub mod feedback;
 pub mod file_assoc;
 pub mod gpu;
