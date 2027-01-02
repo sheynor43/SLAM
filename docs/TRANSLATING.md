@@ -135,7 +135,8 @@ If it prints characters, choose another word where that is natural, or name the 
 
 ## Known limits
 
-- **Not everything is in the `.ftl` files.** The in-game guide pictures, the privacy policy and the user agreement exist only in English and Russian; other languages see the English versions.
+- **Guide pictures** are available in English and Russian. Other languages see the English versions.
+- **Privacy policy and user agreement** are separate Markdown files in `docs/legal/<tag>/`. The game and installer include English, Russian and Simplified Chinese offline. Other languages fall back to English. For a new translation, keep the source version and date, section order, paragraph breaks and list items. Register both files in `crates/slam-app/src/legal.rs`. Check that every section fits in both windows and that the GitHub button leads to a published copy.
 
 ## Sending your work
 

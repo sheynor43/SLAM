@@ -297,11 +297,40 @@ fn every_screen_has_its_words_and_fits() {
         setup.has_desktop = true;
         look(&setup);
         setup.screen = Screen::Documents;
-        for document in 0..legal::Document::ALL.len() {
-            setup.document = document;
-            for section in 0..8 {
-                setup.section = section;
-                look(&setup);
+        for (tab, document) in legal::Document::ALL.into_iter().enumerate() {
+            setup.document = tab;
+            let source = legal::sections(document.text(language));
+            for (index, expected) in source.iter().enumerate() {
+                setup.section = index;
+                let page = look(&setup);
+                let Block::Document {
+                    sections,
+                    section,
+                    text,
+                    open,
+                    ..
+                } = &page.blocks[0]
+                else {
+                    panic!("document")
+                };
+                assert_eq!(*section, index);
+                assert_eq!(sections[index], expected.heading);
+                assert_eq!(text.len(), expected.text.len());
+                assert!(open.1.is_empty());
+                for [width, height] in [[920.0, 580.0], [644.0, 406.0]] {
+                    let content =
+                        WelcomeContent::new(&page, Arc::clone(&registry), &theme, width, height);
+                    // Keep the document above the footer and the 42-unit buttons.
+                    let end = content.place_of(Hit::Next).unwrap()[1];
+                    assert!(
+                        content.text_bottom() < end - 21.0 * height / 580.0,
+                        "{language} {document:?} {index} at {width}x{height}"
+                    );
+                }
+                for ((item, line), paragraph) in text.iter().zip(&expected.text) {
+                    assert_eq!(*item, paragraph.item);
+                    assert_eq!(*line, paragraph.text.replace("**", ""));
+                }
             }
         }
         setup.screen = Screen::Folder;

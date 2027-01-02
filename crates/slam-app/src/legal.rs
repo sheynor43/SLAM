@@ -15,32 +15,93 @@ pub enum Document {
 impl Document {
     pub const ALL: [Document; 2] = [Document::Privacy, Document::Agreement];
 
-    /// Its text in `language`, English for one it is not written in.
+    /// Its offline text, with English as the fallback.
     pub fn text(self, language: &str) -> &'static str {
-        match (self, is_russian(language)) {
-            (Document::Privacy, false) => include_str!("../../../docs/legal/en/privacy.md"),
-            (Document::Privacy, true) => include_str!("../../../docs/legal/ru/privacy.md"),
-            (Document::Agreement, false) => include_str!("../../../docs/legal/en/agreement.md"),
-            (Document::Agreement, true) => include_str!("../../../docs/legal/ru/agreement.md"),
+        match (self, Language::from_tag(language)) {
+            (Self::Privacy, Language::English) => include_str!("../../../docs/legal/en/privacy.md"),
+            (Self::Privacy, Language::Russian) => include_str!("../../../docs/legal/ru/privacy.md"),
+            (Self::Privacy, Language::SimplifiedChinese) => {
+                include_str!("../../../docs/legal/zh-CN/privacy.md")
+            }
+            (Self::Agreement, Language::English) => {
+                include_str!("../../../docs/legal/en/agreement.md")
+            }
+            (Self::Agreement, Language::Russian) => {
+                include_str!("../../../docs/legal/ru/agreement.md")
+            }
+            (Self::Agreement, Language::SimplifiedChinese) => {
+                include_str!("../../../docs/legal/zh-CN/agreement.md")
+            }
         }
     }
 
-    /// Its page in the project's repository.
-    pub fn url(self, russian: bool) -> String {
-        let (language, file) = (
-            if russian { "ru" } else { "en" },
-            match self {
-                Document::Privacy => "privacy",
-                Document::Agreement => "agreement",
-            },
-        );
+    /// Only link to translations already published on main. The Chinese button
+    /// explicitly offers the English original until the translation is published.
+    pub fn url(self, language: Language) -> String {
+        let language = match language {
+            Language::English | Language::SimplifiedChinese => "en",
+            Language::Russian => "ru",
+        };
+        let file = match self {
+            Self::Privacy => "privacy",
+            Self::Agreement => "agreement",
+        };
         let repository = crate::feedback::REPO_URL;
         format!("{repository}/blob/main/docs/legal/{language}/{file}.md")
     }
 }
 
-pub fn is_russian(language: &str) -> bool {
-    language.starts_with("ru")
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Language {
+    English,
+    Russian,
+    SimplifiedChinese,
+}
+
+impl Language {
+    pub fn from_tag(tag: &str) -> Self {
+        if tag == "ru" || tag.starts_with("ru-") {
+            Self::Russian
+        } else if tag.eq_ignore_ascii_case("zh-CN") {
+            Self::SimplifiedChinese
+        } else {
+            Self::English
+        }
+    }
+}
+
+/// The installer and the game display the same offline document. Only the game
+/// offers a link to the published copy.
+pub(crate) fn block(
+    localizer: &slam_ui::i18n::Localizer,
+    tab: usize,
+    section: usize,
+    open: Option<slam_ui::welcome::Id>,
+) -> slam_ui::welcome::Block {
+    let words = |key| localizer.format(key, None).into_owned();
+    let document = Document::ALL[tab];
+    let sections = sections(document.text(&localizer.language().to_string()));
+    let section = section.min(sections.len().saturating_sub(1));
+    let text = sections.get(section).map_or(Vec::new(), |section| {
+        section
+            .text
+            .iter()
+            .map(|p| (p.item, p.text.replace("**", "")))
+            .collect()
+    });
+    slam_ui::welcome::Block::Document {
+        tabs: vec![
+            words("welcome-document-privacy"),
+            words("welcome-document-agreement"),
+        ],
+        tab,
+        sections: sections.iter().map(|s| s.heading.to_owned()).collect(),
+        section,
+        text,
+        open: open
+            .map(|id| (id, words("welcome-document-open")))
+            .unwrap_or_default(),
+    }
 }
 
 /// A paragraph, or an item of a list.
@@ -83,27 +144,65 @@ mod tests {
     use super::*;
 
     #[test]
-    fn both_languages_have_the_same_sections_and_this_version() {
+    fn translations_keep_the_version_date_paragraphs_and_lists() {
         for document in Document::ALL {
-            let [en, ru] = ["en", "ru"].map(|language| document.text(language));
-            assert!(en.contains(&format!("Version {VERSION},")), "{document:?}");
-            assert!(ru.contains(&format!("Версия {VERSION},")), "{document:?}");
             let shape = |text| -> Vec<Vec<bool>> {
-                let sections: Vec<Section<'_>> = sections(text);
-                let items = |s: &Section<'_>| s.text.iter().map(|p| p.item).collect();
-                sections.iter().map(items).collect()
+                sections(text)
+                    .iter()
+                    .map(|s| s.text.iter().map(|p| p.item).collect())
+                    .collect()
             };
-            assert_eq!(shape(en), shape(ru), "{document:?}");
-            assert!(shape(en).len() > 4 && shape(en).iter().all(|s| !s.is_empty()));
+            let expected = shape(document.text("en"));
+            assert!(expected.len() > 4 && expected.iter().all(|s| !s.is_empty()));
+            for (tag, version) in [
+                ("en", format!("Version {VERSION}, 25 December 2026.")),
+                ("ru", format!("Версия {VERSION}, 25 декабря 2026 года.")),
+                ("zh-CN", format!("第 {VERSION} 版，2026 年 12 月 25 日。")),
+            ] {
+                let text = document.text(tag);
+                assert_eq!(
+                    text.lines().nth(2),
+                    Some(version.as_str()),
+                    "{tag} {document:?}"
+                );
+                assert_eq!(shape(text), expected, "{tag} {document:?}");
+                assert_eq!(
+                    text.contains("https://github.com/sheynor43/SLAM/issues"),
+                    document == Document::Privacy
+                );
+            }
         }
     }
 
     #[test]
-    fn a_document_leads_to_its_page() {
-        assert_eq!(
-            Document::Privacy.url(false),
-            "https://github.com/sheynor43/SLAM/blob/main/docs/legal/en/privacy.md"
-        );
-        assert!(Document::Agreement.url(true).ends_with("/ru/agreement.md"));
+    fn unsupported_languages_fall_back_to_english() {
+        for doc in Document::ALL {
+            assert_eq!(doc.text("ru-RU"), doc.text("ru"));
+            assert_eq!(doc.text("zh-cn"), doc.text("zh-CN"));
+            for tag in ["fr", "zh-TW", "zh-Hant", ""] {
+                assert_eq!(doc.text(tag), doc.text("en"));
+            }
+        }
+    }
+
+    #[test]
+    fn links_point_to_published_documents() {
+        for (doc, file) in [
+            (Document::Privacy, "privacy"),
+            (Document::Agreement, "agreement"),
+        ] {
+            for (language, published) in [
+                (Language::English, "en"),
+                (Language::Russian, "ru"),
+                (Language::SimplifiedChinese, "en"),
+            ] {
+                assert_eq!(
+                    doc.url(language),
+                    format!(
+                        "https://github.com/sheynor43/SLAM/blob/main/docs/legal/{published}/{file}.md"
+                    )
+                );
+            }
+        }
     }
 }

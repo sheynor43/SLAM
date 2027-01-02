@@ -544,11 +544,45 @@ fn the_documents_are_accepted_by_the_button_alone_and_asked_for_until_then() {
     });
 }
 
+#[test]
+fn the_chinese_documents_show_the_translation_and_offer_the_english_original() {
+    on_big_stack(|| {
+        let mut s = state("zh-CN");
+        s.welcome.step = DOCUMENTS_STEP;
+        for (tab, heading) in ["概要", "关于本协议"].into_iter().enumerate() {
+            s.show_section(tab, 0);
+            let page = s.welcome_page(s.localizer.as_deref().unwrap());
+            let slam_ui::welcome::Block::Document {
+                sections,
+                open,
+                text,
+                ..
+            } = &page.blocks[0]
+            else {
+                panic!("document")
+            };
+            assert_eq!(sections[0], heading);
+            assert!(text[0].1.contains("SLAM"));
+            assert!(open.1.contains("英文原文"));
+            s.press_welcome(open.0);
+            assert_eq!(
+                s.feedback_request.take(),
+                Some(crate::feedback::Kind::Document(
+                    Document::ALL[tab],
+                    legal::Language::SimplifiedChinese
+                ))
+            );
+            assert_eq!(s.settings.general.legal_accepted, 0);
+        }
+    });
+}
+
 /// Every section is read whole: there is no scrolling.
 #[test]
 fn every_section_of_the_documents_fits_the_window() {
     on_big_stack(|| {
-        for language in ["en", "ru"] {
+        for source in slam_ui::i18n::BUILTIN_LANGUAGES {
+            let language = source.langid;
             let mut s = state(language);
             run(&mut s, 100, &[]);
             s.settings.general.language = Some(language.into());
@@ -556,10 +590,16 @@ fn every_section_of_the_documents_fits_the_window() {
             for (i, document) in Document::ALL.into_iter().enumerate() {
                 for section in 0..legal::sections(document.text(language)).len() {
                     (s.welcome.document, s.welcome.section) = (i, section);
-                    let content = s.lay_out_welcome().unwrap();
-                    let end = content.place_of(Hit::Next).unwrap()[1];
-                    let room = end - content.text_bottom();
-                    assert!(room > 20.0, "{language} {document:?} {section}: {room}");
+                    for size in [[1920.0, 1080.0], [640.0, 480.0]] {
+                        s.size = size;
+                        let content = s.lay_out_welcome().unwrap();
+                        let end = content.place_of(Hit::Next).unwrap()[1];
+                        let room = end - content.text_bottom();
+                        assert!(
+                            room > 20.0 * size[1] / 1080.0,
+                            "{language} {document:?} {section} {size:?}: {room}"
+                        );
+                    }
                 }
             }
         }

@@ -578,10 +578,15 @@ impl ShellState {
                 MenuSound::ClickSoft
             }
             pages::DOCUMENT => {
-                let language = self.live_settings().general.language.as_deref();
+                let language = self
+                    .localizer
+                    .as_ref()
+                    .map_or(legal::Language::English, |l| {
+                        legal::Language::from_tag(&l.language().to_string())
+                    });
                 self.feedback_request = Some(crate::feedback::Kind::Document(
                     Document::ALL[self.welcome.document],
-                    language.is_some_and(legal::is_russian),
+                    language,
                 ));
                 MenuSound::Click
             }
