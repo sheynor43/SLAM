@@ -195,7 +195,8 @@ enum Mode {
 /// Clock of the update thread. Call [`update`](Self::update) once per tick with the
 /// latest reads of [`AudioPosition`](crate::AudioPosition) and
 /// [`MusicPosition`](crate::MusicPosition); it is arithmetic only, allocation-free.
-/// Bound to one output stream and the track loaded when it was created.
+/// Bound to one output stream and the track loaded when it was created, until
+/// [`change_output`](Self::change_output) moves it to another.
 #[derive(Debug, Clone)]
 pub struct GameClock {
     model: Option<OutputModel>,
@@ -212,6 +213,8 @@ pub struct GameClock {
     mode: Mode,
     /// The last seek in the track is heard: time follows its position.
     seek_heard: bool,
+    /// Where the last seek in the track went: past the track's end, time goes on from here.
+    sought_ms: f64,
     resets: u64,
 }
 
@@ -231,8 +234,21 @@ impl GameClock {
                 hold_ms: f64::NEG_INFINITY,
             },
             seek_heard: true,
+            sought_ms: f64::NEG_INFINITY,
             resets: 0,
         }
+    }
+
+    /// Moves the stopped or stalled clock to another output stream, whose player `track` has
+    /// the same track loaded and paused (ADR-0319): the old frame axis means nothing on the
+    /// new one. The clock is stopped at track time 0 with its rate; the caller sends the
+    /// tempo again, seeks to where the play was and starts it.
+    pub fn change_output(&mut self, track: &impl TrackControl) {
+        *self = Self {
+            rate: self.rate,
+            resets: self.resets,
+            ..Self::new(track)
+        };
     }
 
     /// Advances to engine time `now_ns` with the latest position reads. `None` until the
@@ -355,6 +371,7 @@ impl GameClock {
             self.halt(frame);
             track.seek(0)?;
             self.generation = track.generation();
+            self.sought_ms = f64::NEG_INFINITY;
             self.mode = Mode::Free {
                 origin: frame,
                 time_ms,
@@ -429,6 +446,7 @@ impl GameClock {
             hold_ms: f64::NEG_INFINITY,
         };
         self.seek_heard = false;
+        self.sought_ms = time_ms;
         Ok(())
     }
 
@@ -516,7 +534,8 @@ impl GameClock {
             Mode::Track { .. } if music.ended && anchor.speed == 0.0 && heard => {
                 self.mode = Mode::Free {
                     origin: anchor.device_frame as f64,
-                    time_ms: anchor.track_frame * model.ms_per_frame(),
+                    // A seek past the end stays where it went: the track's end is before it.
+                    time_ms: (anchor.track_frame * model.ms_per_frame()).max(self.sought_ms),
                     lead_in: None,
                 };
             }
@@ -1017,6 +1036,93 @@ mod tests {
             assert!(now_t >= last);
             last = now_t;
         }
+    }
+
+    #[test]
+    fn a_seek_past_the_end_stays_where_it_went() {
+        let mut device = Device::new(0.0, 0.0);
+        let mut track = FakeTrack::default();
+        let mut clock = GameClock::new(&track);
+        clock.update(
+            3_000 * MS,
+            device.poll(3_000 * MS),
+            Some(playing_from(0, 0, 0.0)),
+        );
+        clock.seek(3_000 * MS, 5_000.0, &mut track).unwrap();
+        // The track is a second long: the seek reads as its end.
+        let end = MusicSnapshot {
+            generation: 1,
+            ended: true,
+            ..playing_from(0, u64::from(RATE), 0.0)
+        };
+        let at = clock
+            .update(3_001 * MS, device.poll(3_001 * MS), Some(end))
+            .unwrap();
+        assert!(!clock.is_seeking());
+        assert!((at.track_time_at(3_001 * MS) - 5_000.0).abs() < 1e-6);
+        clock.start(3_001 * MS, &mut track).unwrap();
+        let at = clock
+            .update(3_051 * MS, device.poll(3_051 * MS), Some(end))
+            .unwrap();
+        assert!((at.track_time_at(3_051 * MS) - 5_050.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_lead_in_forgets_a_seek_past_the_end() {
+        let mut device = Device::new(0.0, 0.0);
+        let mut track = FakeTrack::default();
+        let mut clock = GameClock::new(&track);
+        let music = playing_from(0, 0, 0.0);
+        clock.update(3_000 * MS, device.poll(3_000 * MS), Some(music));
+        clock.seek(3_000 * MS, 5_000.0, &mut track).unwrap();
+        clock.seek(3_000 * MS, -100.0, &mut track).unwrap();
+        clock.start(3_000 * MS, &mut track).unwrap();
+        let Some(&Command::PlayAt(start)) = track.commands.last() else {
+            panic!("{:?}", track.commands);
+        };
+        // The track starts on time and ends a second later.
+        let playing = MusicSnapshot {
+            generation: 2,
+            ..playing_from(start, 0, 1.0)
+        };
+        clock.update(3_200 * MS, device.poll(3_200 * MS), Some(playing));
+        let end = MusicSnapshot {
+            ended: true,
+            ..change(playing, start + u64::from(RATE), u64::from(RATE), 0.0)
+        };
+        let at = clock
+            .update(4_200 * MS, device.poll(4_200 * MS), Some(end))
+            .unwrap();
+        let time = at.track_time_at(4_200 * MS);
+        assert!((time - 1_100.0).abs() < 2.0, "{time}");
+    }
+
+    #[test]
+    fn another_output_starts_the_axis_over_and_keeps_the_rate() {
+        let mut device = Device::new(0.0, 0.0);
+        let mut track = FakeTrack::default();
+        let mut clock = GameClock::new(&track);
+        let music = playing_from(0, 0, 1.0);
+        clock.update(3_000 * MS, device.poll(3_000 * MS), Some(music));
+        clock.set_rate(3_000 * MS, 1.5, 1.5, &mut track).unwrap();
+        clock.start(3_000 * MS, &mut track).unwrap();
+
+        let mut track = FakeTrack::default();
+        clock.change_output(&track);
+        assert!(!clock.is_seeking());
+        assert_eq!(clock.update(3_100 * MS, None, None), None);
+        // The new stream counts from 0, far below the old one's frames.
+        let report = PositionSnapshot {
+            frame: 128,
+            timestamp_ns: 3_100 * MS,
+            latency_ns: 0,
+            sample_rate: RATE,
+        };
+        let at = clock.update(3_100 * MS, Some(report), None).unwrap();
+        assert!((at.output_frame_at(3_100 * MS) - 128.0).abs() < 1.0);
+        assert_eq!((at.rate(), at.is_running()), (1.5, false));
+        clock.seek(3_100 * MS, 2_000.0, &mut track).unwrap();
+        assert_eq!(track.commands, [Command::Seek(96_000)]);
     }
 
     #[test]

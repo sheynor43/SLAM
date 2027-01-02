@@ -153,6 +153,12 @@ pub(super) struct PlayHost {
     pub(super) told: Option<(AudioTrouble, output::Reason)>,
     /// Old handles the output thread has not taken yet, offered again every tick.
     pub(super) retired: Option<Box<Audio>>,
+    /// An output that opened under a play: taken once it has a position (ADR-0319).
+    pub(super) arriving: Option<Box<Audio>>,
+    /// The rate the output thread was last told a play needs.
+    pub(super) playing_rate: Option<u32>,
+    /// Where the menu music was heard as its output went, and what played then.
+    pub(super) music_left: Option<(f64, menu_music::TrackId)>,
     /// The track `audio.player` last loaded, to play on in a new output.
     pub(super) track: Option<PathBuf>,
     /// The music of the menus and the song select (ADR-0090).
@@ -350,6 +356,9 @@ impl PlayHost {
             return MenuCues::default();
         };
         let audio = &mut self.audio;
+        if self.no_output {
+            game.session.hold_without_output(now_ns, &mut audio.mixer);
+        }
         let (output, music) = (audio.output.read(), audio.music.read());
         game.session.tick(
             now_ns,
@@ -447,6 +456,7 @@ impl PlayHost {
             &mut audio.player,
             &mut audio.previews,
         );
+        self.want_output(&settings.audio);
         // One output at a time, and none under a play: its clock follows the output.
         if !self.switching
             && self.game.is_none()
@@ -466,6 +476,7 @@ impl PlayHost {
                 self.requested.clone_from(&settings.audio);
                 self.switching = true;
                 self.retry_output = false;
+                self.leave_music();
             }
         }
         // A play copies these when it starts (ADR-0049 for the bindings).
@@ -522,7 +533,7 @@ impl PlayHost {
         state.take_results_details(now_ns);
         self.miss_previews(now_ns, state);
         self.watch_output(now_ns, state);
-        self.switch_output(state);
+        self.switch_output(now_ns, state);
         let live = !(self.switching || self.no_output);
         self.audio_feed.follow(live.then(|| self.audio.reading()));
         if !self.no_output {
@@ -993,43 +1004,6 @@ pub(super) fn output_devices(settings: &crate::settings::Audio) -> Vec<slam_audi
     })
 }
 
-/// Opens outputs and lists devices on the output thread (ADR-0089).
-pub(super) struct AppOpener {
-    pub(super) registry: Arc<FontRegistry>,
-    pub(super) theme: Theme,
-    pub(super) localizer: Arc<Localizer>,
-}
-
-impl output::Opener for AppOpener {
-    type Audio = Audio;
-    type Stream = slam_audio::OutputStream;
-
-    fn open(
-        &mut self,
-        settings: &crate::settings::Audio,
-    ) -> Result<(Audio, slam_audio::OutputStream), output::OpenError> {
-        open_audio(settings)
-    }
-
-    fn devices(&mut self, settings: &crate::settings::Audio) -> Vec<slam_audio::DeviceInfo> {
-        output_devices(settings)
-    }
-
-    fn view(
-        &mut self,
-        devices: &[slam_audio::DeviceInfo],
-        saved: Option<&str>,
-    ) -> Option<DropdownView> {
-        Some(rows::device_view(
-            &self.registry,
-            self.theme,
-            &self.localizer,
-            devices.to_vec(),
-            saved,
-        ))
-    }
-}
-
 /// The mixer, the players and their handles at one rate: an output without its stream.
 struct Silent {
     audio: Audio,
@@ -1104,10 +1078,12 @@ pub(super) fn silent_audio(
     Ok(build_audio(settings, rate)?.audio)
 }
 
-/// Opens the output the settings name with the mixer and music player.
+/// Opens the output the settings name with the mixer and music player, at `rate` if given: a
+/// play's sounds are made for it (ADR-0319).
 pub(super) fn open_audio(
     settings: &crate::settings::Audio,
-) -> Result<(Audio, slam_audio::OutputStream), output::OpenError> {
+    rate: Option<u32>,
+) -> Result<(Audio, OpenOutput), output::OpenError> {
     let backend =
         pick_backend(settings.backend.as_deref(), Backend::available()).ok_or_else(|| {
             slam_audio::AudioError::Unavailable("no audio backend in this build".to_owned())
@@ -1122,7 +1098,9 @@ pub(super) fn open_audio(
         .or_else(|| slam_audio::default_device(backend).ok().flatten());
     // The device's own rate spares the system a resampler and lets WASAPI LowLatency
     // and Exclusive open (ADR-0102).
-    let sample_rate = slam_audio::stream_rate(slam_audio::device_rate(backend, device.as_deref()));
+    let sample_rate = rate.unwrap_or_else(|| {
+        slam_audio::stream_rate(slam_audio::device_rate(backend, device.as_deref()))
+    });
     tracing::info!(sample_rate, "audio: mixer rate");
     let Silent { audio, mixer } = build_audio(settings, sample_rate)?;
     let stream = slam_audio::open_output(
@@ -1172,7 +1150,13 @@ pub(super) fn open_audio(
     };
     // Once the output is open: a failed open keeps the last backend that did.
     crate::feedback::set_audio(format!("{backend:?}"));
-    Ok((audio, stream))
+    let output = OpenOutput {
+        stream,
+        backend,
+        device: device_id,
+        kept_rate: rate.is_some(),
+    };
+    Ok((audio, output))
 }
 
 /// The key the offset of the device `id` is saved under: `<backend>:<id>`, or

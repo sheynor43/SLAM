@@ -405,13 +405,23 @@ impl VoiceSink for Sink {
 /// A stream whose reports are exact (no latency, no jitter) from `T0` on, and the track as
 /// its commands left it.
 fn reports(now_ns: u64, track: &Track) -> (Option<PositionSnapshot>, Option<MusicSnapshot>) {
-    if now_ns < T0 {
+    reports_from(T0, now_ns, track)
+}
+
+/// [`reports`] of a stream that started at `start_ns`.
+fn reports_from(
+    start_ns: u64,
+    now_ns: u64,
+    track: &Track,
+) -> (Option<PositionSnapshot>, Option<MusicSnapshot>) {
+    if now_ns < start_ns {
         return (None, None);
     }
     let output = PositionSnapshot {
-        frame: (now_ns - T0) * u64::from(RATE) / 1_000_000_000,
-        timestamp_ns: T0
-            + (now_ns - T0) / (1_000_000_000 / u64::from(RATE)) * (1_000_000_000 / u64::from(RATE)),
+        frame: (now_ns - start_ns) * u64::from(RATE) / 1_000_000_000,
+        timestamp_ns: start_ns
+            + (now_ns - start_ns) / (1_000_000_000 / u64::from(RATE))
+                * (1_000_000_000 / u64::from(RATE)),
         latency_ns: 0,
         sample_rate: RATE,
     };
@@ -1514,6 +1524,10 @@ struct Driver {
     now: u64,
     /// The menu's sounds asked for since [`Driver::take_cues`].
     cues: MenuCues,
+    /// When the output's stream started.
+    stream_ns: u64,
+    /// The last reports of an output that is lost.
+    lost: Option<(Option<PositionSnapshot>, Option<MusicSnapshot>)>,
 }
 
 /// The sizes of a skin's pause buttons.
@@ -1583,6 +1597,8 @@ impl Driver {
             snapshot: PlaySnapshot::default(),
             now: T0,
             cues: MenuCues::default(),
+            stream_ns: T0,
+            lost: None,
         };
         driver.tick(&[]);
         driver.tick(&[]);
@@ -1591,7 +1607,12 @@ impl Driver {
     }
 
     fn tick(&mut self, events: &[InputEvent]) {
-        let (output, music) = reports(self.now, &self.track);
+        let (output, music) = self
+            .lost
+            .unwrap_or_else(|| reports_from(self.stream_ns, self.now, &self.track));
+        if self.lost.is_some() {
+            self.session.hold_without_output(self.now, &mut self.sink);
+        }
         self.session.tick(
             self.now,
             events,
@@ -1606,6 +1627,24 @@ impl Driver {
         self.cues.confirm |= cues.confirm;
         self.cues.click |= cues.click;
         self.now += MS;
+    }
+
+    /// The output fails: its reports stop here.
+    fn lose_output(&mut self) {
+        self.lost = Some(reports_from(self.stream_ns, self.now, &self.track));
+    }
+
+    /// Another output opens in place of the lost one, with a player and a mixer of its own.
+    fn find_output(&mut self) {
+        self.lost = None;
+        self.stream_ns = self.now;
+        self.track = Track::default();
+        self.track.reserve(256);
+        self.sink = Sink {
+            looping: Vec::with_capacity(64),
+            ..Sink::default()
+        };
+        self.session.change_output(&self.track, 0.0);
     }
 
     fn take_cues(&mut self) -> MenuCues {
@@ -6266,4 +6305,185 @@ fn adaptive_speed_slows_down_as_objects_are_missed() {
     for pair in frequencies.windows(2).skip(1) {
         assert!(pair[1] <= pair[0] + 1e-9, "{frequencies:?}");
     }
+}
+
+// ---- An output lost and found (ADR-0319) ----
+
+#[test]
+fn a_lost_output_pauses_the_play_and_another_goes_on_from_there() {
+    let map = beatmap();
+    let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+    d.run_to(1500.0);
+    d.lose_output();
+    d.tick(&[]);
+    assert_eq!(d.state(), PlayState::Paused);
+    assert!(d.snapshot.menu.visible);
+    let lost = d.snapshot.time;
+    // The player cannot go on without a clock.
+    d.run(400);
+    d.tap(ESCAPE);
+    d.run(5);
+    assert_eq!(d.state(), PlayState::Paused);
+    assert_eq!(d.snapshot.time, lost);
+
+    d.find_output();
+    d.run(200);
+    assert_eq!(
+        d.state(),
+        PlayState::Paused,
+        "the player goes on, not the play"
+    );
+    assert_eq!(d.snapshot.time, lost);
+    // On the new player: the speed, the place, and the menu's loop on the new mixer.
+    assert_eq!(d.track.rates, [1.0]);
+    let place = (lost * f64::from(RATE) / 1000.0).round() as u64;
+    assert_eq!(d.track.commands, [Command::Seek(place)]);
+    assert!(!d.track.adjustments.is_empty());
+    assert_eq!(d.sink.looping.len(), 1);
+
+    let mut times = vec![lost];
+    d.tap(ESCAPE);
+    assert_eq!(d.state(), PlayState::Playing);
+    for _ in 0..100 {
+        d.tick(&[]);
+        times.push(d.snapshot.time);
+    }
+    assert!(times.is_sorted(), "{times:?}");
+    assert!((d.snapshot.time - (lost + 100.0)).abs() < 2.0);
+    // Judged as a play that never stopped.
+    let mut whole = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+    whole.run_to(d.snapshot.time);
+    let judged = d.session.log().events();
+    assert!(!judged.is_empty());
+    assert_eq!(judged.len(), whole.session.log().events().len());
+    assert_eq!(d.session.clock_errors(), 0);
+}
+
+#[test]
+fn a_second_loss_pauses_within_the_cooldown() {
+    let map = beatmap();
+    let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+    d.run_to(1500.0);
+    for _ in 0..2 {
+        d.lose_output();
+        d.tick(&[]);
+        assert_eq!(d.state(), PlayState::Paused);
+        d.find_output();
+        d.run(10);
+        d.tap(ESCAPE);
+        d.run(20);
+        assert_eq!(d.state(), PlayState::Playing);
+    }
+}
+
+#[test]
+fn an_output_lost_in_the_lead_in_leaves_the_track_waiting_for_its_start() {
+    let map = long_lead_in();
+    let mut d = Driver::new(&map, ModSet::default());
+    d.run(100);
+    let before = d.snapshot.time;
+    assert!(before < 0.0);
+    d.lose_output();
+    d.run(10);
+    d.find_output();
+    d.run(10);
+    d.tap(ESCAPE);
+    d.run(50);
+    assert_eq!(d.state(), PlayState::Playing);
+    assert!((d.snapshot.time - (before + 50.0)).abs() < 5.0);
+    let start = d.track.commands.last().copied();
+    assert!(matches!(start, Some(Command::PlayAt(_))), "{start:?}");
+}
+
+#[test]
+fn a_seek_the_lost_output_never_played_is_sent_again() {
+    let map = delayed(20_000.0);
+    let mut d = practising(&map, 1_500.0);
+    d.track.seek_delay = 1 << 40;
+    d.session.seek_practice(3000.0);
+    d.run(3);
+    d.lose_output();
+    d.run(5);
+    d.find_output();
+    d.run(5);
+    assert!(
+        (d.snapshot.time - 3000.0).abs() < 1.0,
+        "{}",
+        d.snapshot.time
+    );
+    let place = 3000 * u64::from(RATE) / 1000;
+    assert_eq!(d.track.commands.first(), Some(&Command::Seek(place)));
+}
+
+#[test]
+fn an_output_lost_while_failing_ends_in_the_fail_menu() {
+    let map = beatmap();
+    let mut d = Driver::new(&map, ModSet::default());
+    d.run_until(60_000, |s| s.state == PlayState::Failing);
+    d.lose_output();
+    d.tick(&[]);
+    assert_eq!(d.state(), PlayState::Failed);
+    d.find_output();
+    d.run(10);
+    assert_eq!(d.state(), PlayState::Failed);
+    // The fallen track stays down on the new player.
+    assert!(d.track.adjustments.contains(&frequency(0.0, 0.0)));
+    assert!(!d.track.commands.contains(&Command::Play));
+}
+
+#[test]
+fn losing_and_finding_an_output_does_not_allocate() {
+    let map = beatmap();
+    let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+    d.run_to(1500.0);
+    d.lose_output();
+    assert_no_alloc(|| d.run(20));
+    let mut track = Track::default();
+    track.reserve(256);
+    assert_no_alloc(|| d.session.change_output(&track, 0.0));
+    d.track = track;
+    d.lost = None;
+    d.stream_ns = d.now;
+    assert_no_alloc(|| d.run(20));
+    assert_eq!(d.state(), PlayState::Paused);
+}
+
+#[test]
+fn another_outputs_offset_moves_the_track_and_not_the_play() {
+    let map = beatmap();
+    let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+    d.run_to(1500.0);
+    d.lose_output();
+    d.tick(&[]);
+    let lost = d.snapshot.time;
+    d.find_output();
+    d.session.change_output(&d.track, 100.0);
+    d.tick(&[]);
+    d.tap(ESCAPE);
+    d.run(50);
+    assert!((d.snapshot.time - (lost + 50.0)).abs() < 3.0);
+    let Some(Command::Seek(place)) = d.track.commands.first() else {
+        panic!("{:?}", d.track.commands);
+    };
+    let moved = *place as f64 * 1000.0 / f64::from(RATE) - lost;
+    assert!((moved.abs() - 100.0).abs() < 0.1, "{moved}");
+}
+
+#[test]
+fn a_retry_without_an_output_waits_paused_at_its_start() {
+    let map = beatmap();
+    let mut d = Driver::new(&map, mods(vec![slam_osu::mods::Mod::NoFail]));
+    d.run_to(1500.0);
+    d.lose_output();
+    d.tick(&[]);
+    d.hold(None, GRAVE, 400);
+    d.run(5);
+    assert_eq!((d.state(), d.session.restarts()), (PlayState::Paused, 1));
+    d.find_output();
+    d.run(5);
+    d.tap(ESCAPE);
+    d.run(50);
+    assert_eq!(d.state(), PlayState::Playing);
+    let start = d.session.start_time();
+    assert!((d.snapshot.time - (start + 50.0)).abs() < 5.0);
 }

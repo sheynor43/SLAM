@@ -28,6 +28,7 @@ libloading.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true
+windows-core.workspace = true
 
 # criterion needs a C compiler for the target (`alloca`); the Windows cross check has
 # none, so benches build on non-Windows targets only.

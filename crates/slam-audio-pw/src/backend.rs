@@ -34,11 +34,11 @@ use crate::{AudioError, DeviceInfo, StreamConfig};
 
 /// How long `open_output` waits for the stream to connect and `devices` waits for the
 /// registry.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 const SAMPLE_BYTES: usize = size_of::<f32>();
 
-fn unavailable(err: pw::Error) -> AudioError {
+pub(crate) fn unavailable(err: pw::Error) -> AudioError {
     AudioError::Unavailable(format!("PipeWire: {err}"))
 }
 
@@ -142,7 +142,7 @@ pub(crate) fn default_device() -> Result<Option<String>, AudioError> {
 }
 
 /// The `default` metadata key naming the default sink.
-const DEFAULT_SINK_KEY: &str = "default.audio.sink";
+pub(crate) const DEFAULT_SINK_KEY: &str = "default.audio.sink";
 
 /// The node name in a `default.audio.sink` value: `{"name":"<node name>"}`.
 fn default_sink_name(value: &str) -> Option<String> {
@@ -214,7 +214,8 @@ fn core_metadata(
                         0
                     })
                     .register();
-                bound.borrow_mut().push((metadata, listener));
+                // The listener goes first: its hook is in the proxy.
+                bound.borrow_mut().push((listener, metadata));
             }
         })
         .register();
@@ -526,7 +527,7 @@ fn bind_sink(
     registry: &pw::registry::RegistryRc,
     global: &pw::registry::GlobalObject<&spa::utils::dict::DictRef>,
     tracker: &Rc<RefCell<DriverDelayTracker>>,
-) -> Option<(pw::node::Node, pw::node::NodeListener)> {
+) -> Option<(pw::node::NodeListener, pw::node::Node)> {
     let props = global.props?;
     if props.get(*pw::keys::MEDIA_CLASS) != Some("Audio/Sink") {
         return None;
@@ -544,7 +545,8 @@ fn bind_sink(
             }
         })
         .register();
-    Some((node, listener))
+    // The listener goes first: its hook is in the proxy.
+    Some((listener, node))
 }
 
 /// `EnumFormat` pod offering exactly the configured format; PipeWire converts to the

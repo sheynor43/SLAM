@@ -14,12 +14,13 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock};
 
 use slam_audio_abi::{
-    ABI_VERSION, CallbackInfo as AbiInfo, DeviceSink, ErrorSink, HostStream, PLUGIN_FILE,
-    PLUGIN_SYMBOL, PluginApi, PluginEntry, Status, Str, StreamConfig as AbiConfig,
+    ABI_VERSION, CallbackInfo as AbiInfo, DeviceSink, ErrorSink, HostStream, HostWatch,
+    PLUGIN_FILE, PLUGIN_SYMBOL, PluginApi, PluginEntry, Status, Str, StreamConfig as AbiConfig,
 };
 
 use crate::hal::{
-    AudioCallback, AudioError, CallbackInfo, DeviceInfo, StreamConfig, StreamCounters, StreamHandle,
+    AudioCallback, AudioError, CallbackInfo, DeviceInfo, StreamConfig, StreamCounters,
+    StreamHandle, WatchHandle, WatchState,
 };
 use crate::position::{AudioPosition, PositionSnapshot};
 
@@ -353,6 +354,69 @@ pub(crate) fn open_output(
             drop(unsafe { Box::from_raw(state.as_ptr()) });
             Err(error.into_error(status))
         }
+    }
+}
+
+/// # Safety
+/// `user` is a live [`WatchState`].
+unsafe extern "C" fn watch_changed(user: *mut c_void) {
+    // SAFETY: the caller guarantees a live state; only its atomics are touched.
+    unsafe { &*user.cast::<WatchState>() }.change();
+}
+
+/// # Safety
+/// `user` is a live [`WatchState`].
+unsafe extern "C" fn watch_ended(user: *mut c_void) {
+    // SAFETY: as above.
+    unsafe { &*user.cast::<WatchState>() }.end();
+}
+
+/// A device watch of the plugin; ending it joins the plugin's thread.
+pub(crate) struct PwWatch {
+    api: &'static PluginApi,
+    watch: NonNull<c_void>,
+    /// What the plugin's thread writes: kept until it is joined.
+    _state: Arc<WatchState>,
+}
+
+// SAFETY: the plugin's `unwatch` may run on any thread.
+unsafe impl Send for PwWatch {}
+
+impl WatchHandle for PwWatch {}
+
+impl Drop for PwWatch {
+    fn drop(&mut self) {
+        // SAFETY: `watch` came from the plugin and ends once; the state outlives the call.
+        unsafe { (self.api.unwatch)(self.watch.as_ptr()) };
+    }
+}
+
+pub(crate) fn watch_devices(state: Arc<WatchState>) -> Result<PwWatch, AudioError> {
+    let api = api()?;
+    let host = HostWatch {
+        user: Arc::as_ptr(&state).cast_mut().cast(),
+        changed: watch_changed,
+        ended: watch_ended,
+    };
+    let mut watch = std::ptr::null_mut();
+    let mut error = ErrorText::default();
+    // SAFETY: the slot and the sink outlive the call; `state` outlives the watch, or the
+    // failed call.
+    let status = unsafe { (api.watch)(host, &mut watch, &error.sink()) };
+    match (status, NonNull::new(watch)) {
+        (Status::OK, Some(watch)) => Ok(PwWatch {
+            api,
+            watch,
+            _state: state,
+        }),
+        (Status::OK, None) => {
+            // A plugin bug: a thread may be running with no handle to end it.
+            std::mem::forget(state);
+            Err(AudioError::Stream(
+                "PipeWire plugin returned no watch".to_owned(),
+            ))
+        }
+        (status, _) => Err(error.into_error(status)),
     }
 }
 

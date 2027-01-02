@@ -1,12 +1,14 @@
 //! The audio output's thread (ADR-0089). It owns the open output: when the output settings
 //! change, it closes the old output and opens the new one, and it lists the output devices
-//! for the settings screen. Opening, closing and listing block, so the update thread only
-//! trades requests and results with it through rings.
+//! for the settings screen. By itself it opens an output again after one is lost, and moves
+//! to the device the settings mean when the devices change (ADR-0319). Opening, closing and
+//! listing block, so the update thread only trades requests and results with it through
+//! rings.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::dropdown_views::DropdownViews;
 use slam_audio::{AudioError, DeviceInfo, MusicSnapshot, PositionSnapshot};
@@ -16,10 +18,18 @@ use crate::settings::Audio as AudioSettings;
 
 /// Requests and results in flight each way: the update thread keeps at most one open and
 /// one list in flight, and retires one output per switch.
-const RING: usize = 4;
+const RING: usize = 8;
 
 /// How often the thread looks for requests.
 const POLL: Duration = Duration::from_millis(10);
+
+/// The wait before the first try for a lost output; each next one is twice as long, up to
+/// [`RETRY_LONGEST`].
+const RETRY_FIRST: Duration = Duration::from_secs(1);
+const RETRY_LONGEST: Duration = Duration::from_secs(10);
+
+/// How long the devices must be quiet after a change: plugging one in makes several.
+const SETTLE: Duration = Duration::from_millis(300);
 
 /// Why there is no output, as the player is told (ADR-0318).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +68,16 @@ impl std::fmt::Display for OpenError {
     }
 }
 
+/// How an open output fits its settings (ADR-0319).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+    Fits,
+    /// The settings mean another device now.
+    OtherDevice,
+    /// It was opened at the rate of a play, and its device has another.
+    OtherRate,
+}
+
 /// Opens outputs and lists devices; generic for tests.
 pub trait Opener: Send + 'static {
     /// The update thread's handles of an open output.
@@ -65,7 +85,22 @@ pub trait Opener: Send + 'static {
     /// What keeps the output open until it drops.
     type Stream: Send + 'static;
 
-    fn open(&mut self, settings: &AudioSettings) -> Result<(Self::Audio, Self::Stream), OpenError>;
+    /// Opens the output of `settings`, at `rate` if given, else at its device's own.
+    fn open(
+        &mut self,
+        settings: &AudioSettings,
+        rate: Option<u32>,
+    ) -> Result<(Self::Audio, Self::Stream), OpenError>;
+
+    /// Whether `stream` stopped by itself. Called every few milliseconds.
+    fn failed(&self, stream: &Self::Stream) -> bool;
+
+    /// A number that grows when the devices of the backend of `settings` change. Called
+    /// every few milliseconds.
+    fn changes(&mut self, settings: &AudioSettings) -> u64;
+
+    /// Whether `stream` is what `settings` would open now. Asks the system.
+    fn fit(&mut self, settings: &AudioSettings, stream: &Self::Stream) -> Fit;
 
     /// The output devices of the backend `settings` pick.
     fn devices(&mut self, settings: &AudioSettings) -> Vec<DeviceInfo>;
@@ -84,9 +119,17 @@ pub enum Request<A> {
     List(Box<AudioSettings>),
     /// Free an output's update-side handles.
     Retire(Box<A>),
+    /// A play runs or is prepared, with sounds at this rate; `None`: no more. Under a play
+    /// only a lost output is replaced, by one at its rate.
+    Playing(Option<u32>),
+    /// The output sent last does not fit: open one again.
+    Again,
+    /// The player chose these under a play without an output: what opens next. No answer.
+    Want(Box<AudioSettings>),
 }
 
-/// The answer to [`Request::Open`].
+/// An output opened or not: the answer to [`Request::Open`], except [`Opened::Recovered`]
+/// and [`Opened::Gone`].
 pub enum Opened<A> {
     /// The output the settings asked for.
     Asked(Box<A>),
@@ -94,6 +137,12 @@ pub enum Opened<A> {
     Previous(Box<A>, Reason),
     /// Neither opened: no output until the next request. The reason of the one asked for.
     Lost(Reason),
+    /// Nobody asked: a lost output is back, or the settings' device is. The output before it
+    /// is closed.
+    Recovered(Box<A>),
+    /// Nobody asked: the output was closed to open at its device's rate, and did not. The
+    /// thread goes on trying.
+    Gone(Reason),
 }
 
 /// The answer to [`Request::List`].
@@ -156,6 +205,18 @@ struct Worker<O: Opener> {
     stream: Option<O::Stream>,
     /// The settings `stream` was opened with, or the start's if none opened yet.
     current: AudioSettings,
+    /// The settings the player chose last: what the thread opens by itself.
+    wanted: AudioSettings,
+    /// The rate of the play on or on its way.
+    playing: Option<u32>,
+    /// The next try for a lost output, and the wait after it.
+    retry: Option<(Instant, Duration)>,
+    /// What [`Opener::changes`] last gave.
+    changes: u64,
+    /// The devices changed: they count as quiet from here on.
+    settled_at: Option<Instant>,
+    /// Compare the device that plays with the one the settings mean, from here on.
+    check_at: Option<Instant>,
     requests: rtrb::Consumer<Request<O::Audio>>,
     opened: rtrb::Producer<Opened<O::Audio>>,
     lists: rtrb::Producer<Box<DeviceList>>,
@@ -171,7 +232,8 @@ impl<O: Opener> Worker<O> {
             match request {
                 Request::Open(settings) => {
                     let opened = self.reopen(*settings);
-                    // The update thread keeps one open in flight: there is room.
+                    // One open is in flight, and the thread keeps to one of its own: there
+                    // is room.
                     let _ = self.opened.push(opened);
                 }
                 Request::List(settings) => {
@@ -183,16 +245,158 @@ impl<O: Opener> Worker<O> {
                     let _ = self.lists.push(Box::new(DeviceList { devices, saved }));
                 }
                 Request::Retire(audio) => drop(audio),
+                Request::Playing(rate) => {
+                    self.playing = rate;
+                }
+                Request::Want(settings) => {
+                    self.wanted = *settings;
+                    // For a lost output at once, else once the play is over.
+                    self.retry = Some((Instant::now(), RETRY_FIRST));
+                    self.check_at = Some(Instant::now());
+                }
+                Request::Again => {
+                    drop(self.stream.take());
+                    self.retry = Some((Instant::now(), RETRY_FIRST));
+                }
             }
         }
+    }
+
+    /// Looks after the output by itself (ADR-0319): opens a lost one again, and moves to the
+    /// device the settings mean once the devices changed and no play is on.
+    fn look_after(&mut self, now: Instant) {
+        let changes = self.opener.changes(&self.wanted);
+        if changes != self.changes {
+            self.changes = changes;
+            self.settled_at = Some(now + SETTLE);
+        }
+        let changed = self.settled_at.take_if(|at| now >= *at).is_some();
+        // The update thread has not taken the last one yet.
+        if self.opened.slots() < RING {
+            if changed {
+                self.settled_at = Some(now);
+            }
+            return;
+        }
+        let lost = match &self.stream {
+            Some(stream) => self.opener.failed(stream),
+            None => true,
+        };
+        if lost {
+            self.recover(now, changed);
+            return;
+        }
+        self.retry = None;
+        if changed {
+            self.check_at = Some(now);
+        }
+        if self.playing.is_none() && self.check_at.take_if(|at| now >= *at).is_some() {
+            self.follow_device(now);
+        }
+    }
+
+    /// Tries for a lost output when it is time, or at once as the devices `changed`.
+    fn recover(&mut self, now: Instant, changed: bool) {
+        // A failed stream may still hold its device.
+        drop(self.stream.take());
+        let (at, wait) = match self.retry {
+            _ if changed => (now, RETRY_FIRST),
+            Some(retry) => retry,
+            None => (now + RETRY_FIRST, RETRY_FIRST * 2),
+        };
+        self.retry = Some((at, wait));
+        if now < at {
+            return;
+        }
+        let chosen = self.opener.open(&self.wanted, self.playing);
+        let opened = match chosen {
+            Ok(opened) => Ok((opened, self.wanted.clone())),
+            // Another one played in its place.
+            Err(e) if output_changed(&self.wanted, &self.current) => self
+                .opener
+                .open(&self.current, self.playing)
+                .map(|opened| (opened, self.current.clone()))
+                .map_err(|_| e),
+            Err(e) => Err(e),
+        };
+        match opened {
+            Ok(((audio, stream), settings)) => {
+                tracing::info!("audio: an output is open again");
+                self.keep(audio, stream, settings, now);
+            }
+            Err(e) => {
+                tracing::debug!("audio: still no output: {e}");
+                self.retry = Some((now + wait, (wait * 2).min(RETRY_LONGEST)));
+            }
+        }
+    }
+
+    /// Moves to the device the settings mean, if another one plays: the old output closes
+    /// once the new one is open.
+    fn follow_device(&mut self, now: Instant) {
+        let Some(stream) = &self.stream else { return };
+        let fit = self.opener.fit(&self.wanted, stream);
+        if fit == Fit::OtherRate {
+            // The same device: an exclusive output opens only once this one is closed.
+            drop(self.stream.take());
+            match self.opener.open(&self.wanted, None) {
+                Ok((audio, stream)) => self.keep(audio, stream, self.wanted.clone(), now),
+                Err(e) => {
+                    tracing::warn!("audio: the output did not open again: {e}");
+                    let _ = self.opened.push(Opened::Gone(e.reason));
+                }
+            }
+            return;
+        }
+        if fit == Fit::OtherDevice {
+            match self.opener.open(&self.wanted, None) {
+                Ok((audio, stream)) => {
+                    tracing::info!("audio: moved to the device of the settings");
+                    self.keep(audio, stream, self.wanted.clone(), now);
+                    return;
+                }
+                Err(e) => tracing::debug!("audio: the device of the settings: {e}"),
+            }
+        }
+        self.check_later(now);
+    }
+
+    /// Hands an output nobody asked for to the update thread; the one before it closes.
+    fn keep(&mut self, audio: O::Audio, stream: O::Stream, settings: AudioSettings, now: Instant) {
+        self.stream = Some(stream);
+        self.current = settings;
+        self.retry = None;
+        // There is room: the ring was empty.
+        let _ = self.opened.push(Opened::Recovered(Box::new(audio)));
+        self.check_later(now);
+        if self.playing.is_some() {
+            // Its rate is the play's: looked at once the play is over.
+            self.check_at = Some(now);
+        }
+    }
+
+    /// While another output plays in place of the chosen one, which is taken, no event tells
+    /// that it is free.
+    fn check_later(&mut self, now: Instant) {
+        let other = self.wanted.device != self.current.device
+            || self.wanted.backend != self.current.backend;
+        self.check_at = other.then_some(now + RETRY_LONGEST);
     }
 
     /// Closes the output, then opens one with `settings`, else the previous one again: an
     /// exclusive output holds its device until it closes. The same settings once more are
     /// tried once.
     fn reopen(&mut self, settings: AudioSettings) -> Opened<O::Audio> {
+        self.wanted.clone_from(&settings);
+        self.retry = None;
+        let opened = self.reopen_or_previous(settings);
+        self.check_later(Instant::now());
+        opened
+    }
+
+    fn reopen_or_previous(&mut self, settings: AudioSettings) -> Opened<O::Audio> {
         drop(self.stream.take());
-        let reason = match self.opener.open(&settings) {
+        let reason = match self.opener.open(&settings, None) {
             Ok((audio, stream)) => {
                 self.stream = Some(stream);
                 self.current = settings;
@@ -206,7 +410,7 @@ impl<O: Opener> Worker<O> {
         if !output_changed(&settings, &self.current) {
             return Opened::Lost(reason);
         }
-        match self.opener.open(&self.current) {
+        match self.opener.open(&self.current, None) {
             Ok((audio, stream)) => {
                 self.stream = Some(stream);
                 Opened::Previous(Box::new(audio), reason)
@@ -234,7 +438,13 @@ pub fn spawn<O: Opener>(
     let mut worker = Worker {
         opener,
         stream,
+        wanted: current.clone(),
         current,
+        playing: None,
+        retry: None,
+        changes: 0,
+        settled_at: None,
+        check_at: None,
         requests,
         opened,
         lists,
@@ -248,6 +458,7 @@ pub fn spawn<O: Opener>(
         .spawn(move || {
             while !flag.load(Ordering::Relaxed) {
                 worker.serve();
+                worker.look_after(Instant::now());
                 std::thread::sleep(POLL);
             }
             // The output closes here, after the update thread stopped its sounds.
