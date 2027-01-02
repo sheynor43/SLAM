@@ -862,7 +862,6 @@ pub(super) fn run_with<B: render::Backend>(
                 theme,
                 localizer: Arc::clone(&localizer),
                 watch: opener::Watch::default(),
-                patience: opener::PATIENCE,
             };
             match output::spawn(opener, stream, settings.audio.clone()) {
                 Ok((link, views, thread)) => (Some(audio), Some(link), Some(views), Some(thread)),

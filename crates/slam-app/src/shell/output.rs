@@ -28,6 +28,10 @@ const POLL: Duration = Duration::from_millis(10);
 const RETRY_FIRST: Duration = Duration::from_secs(1);
 const RETRY_LONGEST: Duration = Duration::from_secs(10);
 
+/// How many tries for a lost output wait for the chosen device while the system names no
+/// default one: some systems never do.
+const PATIENCE: u8 = 3;
+
 /// How long the devices must be quiet after a change: plugging one in makes several.
 const SETTLE: Duration = Duration::from_millis(300);
 
@@ -47,6 +51,9 @@ pub struct OpenError {
     pub reason: Reason,
     /// For the log.
     pub detail: String,
+    /// The chosen device is not there, and the system may still be starting: only a patient
+    /// open fails so.
+    pub not_ready: bool,
 }
 
 impl From<AudioError> for OpenError {
@@ -58,6 +65,7 @@ impl From<AudioError> for OpenError {
                 _ => Reason::Other,
             },
             detail: error.to_string(),
+            not_ready: false,
         }
     }
 }
@@ -85,11 +93,13 @@ pub trait Opener: Send + 'static {
     /// What keeps the output open until it drops.
     type Stream: Send + 'static;
 
-    /// Opens the output of `settings`, at `rate` if given, else at its device's own.
+    /// Opens the output of `settings`, at `rate` if given, else at its device's own. A
+    /// `patient` one fails rather than take another device while the system is starting.
     fn open(
         &mut self,
         settings: &AudioSettings,
         rate: Option<u32>,
+        patient: bool,
     ) -> Result<(Self::Audio, Self::Stream), OpenError>;
 
     /// Whether `stream` stopped by itself. Called every few milliseconds.
@@ -211,6 +221,8 @@ struct Worker<O: Opener> {
     playing: Option<u32>,
     /// The next try for a lost output, and the wait after it.
     retry: Option<(Instant, Duration)>,
+    /// How many more tries may wait for a system that is starting.
+    patience: u8,
     /// What [`Opener::changes`] last gave.
     changes: u64,
     /// The devices changed: they count as quiet from here on.
@@ -308,13 +320,17 @@ impl<O: Opener> Worker<O> {
         if now < at {
             return;
         }
-        let chosen = self.opener.open(&self.wanted, self.playing);
+        let patient = self.patience > 0;
+        let chosen = self.opener.open(&self.wanted, self.playing, patient);
+        if matches!(&chosen, Err(e) if e.not_ready) {
+            self.patience -= 1;
+        }
         let opened = match chosen {
             Ok(opened) => Ok((opened, self.wanted.clone())),
             // Another one played in its place.
             Err(e) if output_changed(&self.wanted, &self.current) => self
                 .opener
-                .open(&self.current, self.playing)
+                .open(&self.current, self.playing, patient)
                 .map(|opened| (opened, self.current.clone()))
                 .map_err(|_| e),
             Err(e) => Err(e),
@@ -339,7 +355,7 @@ impl<O: Opener> Worker<O> {
         if fit == Fit::OtherRate {
             // The same device: an exclusive output opens only once this one is closed.
             drop(self.stream.take());
-            match self.opener.open(&self.wanted, None) {
+            match self.opener.open(&self.wanted, None, false) {
                 Ok((audio, stream)) => self.keep(audio, stream, self.wanted.clone(), now),
                 Err(e) => {
                     tracing::warn!("audio: the output did not open again: {e}");
@@ -349,7 +365,7 @@ impl<O: Opener> Worker<O> {
             return;
         }
         if fit == Fit::OtherDevice {
-            match self.opener.open(&self.wanted, None) {
+            match self.opener.open(&self.wanted, None, false) {
                 Ok((audio, stream)) => {
                     tracing::info!("audio: moved to the device of the settings");
                     self.keep(audio, stream, self.wanted.clone(), now);
@@ -366,6 +382,7 @@ impl<O: Opener> Worker<O> {
         self.stream = Some(stream);
         self.current = settings;
         self.retry = None;
+        self.patience = PATIENCE;
         // There is room: the ring was empty.
         let _ = self.opened.push(Opened::Recovered(Box::new(audio)));
         self.check_later(now);
@@ -396,7 +413,7 @@ impl<O: Opener> Worker<O> {
 
     fn reopen_or_previous(&mut self, settings: AudioSettings) -> Opened<O::Audio> {
         drop(self.stream.take());
-        let reason = match self.opener.open(&settings, None) {
+        let reason = match self.opener.open(&settings, None, false) {
             Ok((audio, stream)) => {
                 self.stream = Some(stream);
                 self.current = settings;
@@ -410,7 +427,7 @@ impl<O: Opener> Worker<O> {
         if !output_changed(&settings, &self.current) {
             return Opened::Lost(reason);
         }
-        match self.opener.open(&self.current, None) {
+        match self.opener.open(&self.current, None, false) {
             Ok((audio, stream)) => {
                 self.stream = Some(stream);
                 Opened::Previous(Box::new(audio), reason)
@@ -442,6 +459,7 @@ pub fn spawn<O: Opener>(
         current,
         playing: None,
         retry: None,
+        patience: PATIENCE,
         changes: 0,
         settled_at: None,
         check_at: None,

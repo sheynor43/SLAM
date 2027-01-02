@@ -1087,12 +1087,17 @@ pub(super) fn ready_to_open(
     missing: Option<&str>,
     default: Option<&str>,
     patient: bool,
-) -> Result<(), slam_audio::AudioError> {
-    let not_found = |what: String| Err(slam_audio::AudioError::NotFound(what));
+) -> Result<(), output::OpenError> {
+    let not_found = |what: String, not_ready| {
+        Err(output::OpenError {
+            not_ready,
+            ..slam_audio::AudioError::NotFound(what).into()
+        })
+    };
     match (listed, missing) {
-        (Some([]), _) => not_found("the system has no output device".to_owned()),
+        (Some([]), _) => not_found("the system has no output device".to_owned(), false),
         (_, Some(missing)) if patient && default.is_none() => {
-            not_found(format!("{missing}; the system names no default yet"))
+            not_found(format!("{missing}; the system names no default yet"), true)
         }
         _ => Ok(()),
     }

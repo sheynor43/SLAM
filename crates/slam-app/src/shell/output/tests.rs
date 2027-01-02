@@ -14,6 +14,8 @@ struct Fake {
     changes: u64,
     /// The chosen device is not there: the default opens in its place.
     missing: bool,
+    /// The system names no default device.
+    starting: bool,
     /// The rate the device runs at.
     rate: u32,
 }
@@ -43,7 +45,14 @@ impl Opener for Fake {
         &mut self,
         settings: &AudioSettings,
         rate: Option<u32>,
+        patient: bool,
     ) -> Result<(Self::Audio, FakeStream), OpenError> {
+        if patient && self.missing && self.starting {
+            return Err(OpenError {
+                not_ready: true,
+                ..AudioError::NotFound("not yet".to_owned()).into()
+            });
+        }
         let device = settings.device.clone().filter(|_| !self.missing);
         self.log.lock().unwrap().push(format!("open {device:?}"));
         if self.fails.contains(&device) {
@@ -114,6 +123,7 @@ fn worker(
             log: Arc::clone(&log),
             changes: 0,
             missing: false,
+            starting: false,
             rate: 48_000,
         },
         stream: Some(FakeStream {
@@ -126,6 +136,7 @@ fn worker(
         wanted: audio(device),
         playing: None,
         retry: None,
+        patience: PATIENCE,
         changes: 0,
         settled_at: None,
         check_at: None,
@@ -228,6 +239,7 @@ fn the_thread_closes_the_output_when_it_stops() {
         log: Arc::clone(&log),
         changes: 0,
         missing: false,
+        starting: false,
         rate: 48_000,
     };
     let (_link, _views, thread) = spawn(opener, Some(stream), audio(None)).expect("thread");
@@ -566,4 +578,39 @@ fn an_output_picked_under_a_play_is_what_opens_next() {
     watch_opens(&mut worker, &log, now, 0.02);
     assert_eq!(recovered(&mut link), Some(Some("speakers".to_owned())));
     assert_eq!(worker.stream.as_ref().unwrap().rate, 44_100);
+}
+
+#[test]
+fn a_starting_system_is_waited_for_however_long_the_server_was_away() {
+    let (mut worker, mut link, log) = worker(None, &[Some("usb")]);
+    worker.stream = None;
+    worker.wanted = audio(Some("usb"));
+    worker.current = audio(Some("usb"));
+    let start = Instant::now();
+    // No server: these tries have nothing to do with the patience.
+    assert!(watch_opens(&mut worker, &log, start, 40.0).len() > 4);
+    // It starts: another device is there first, then the chosen one.
+    worker.opener.fails.clear();
+    worker.opener.missing = true;
+    worker.opener.starting = true;
+    worker.opener.changes += 1;
+    assert!(watch_opens(&mut worker, &log, start + secs(40.0), 1.0).is_empty());
+    worker.opener.missing = false;
+    worker.opener.changes += 1;
+    watch_opens(&mut worker, &log, start + secs(41.0), 1.0);
+    assert_eq!(recovered(&mut link), Some(Some("usb".to_owned())));
+}
+
+#[test]
+fn a_system_that_names_no_default_is_not_waited_for_forever() {
+    let (mut worker, mut link, log) = worker(None, &[]);
+    worker.stream = None;
+    worker.wanted = audio(Some("usb"));
+    worker.current = audio(Some("usb"));
+    worker.opener.missing = true;
+    worker.opener.starting = true;
+    // The tries at 1, 3 and 7 seconds wait; the next one takes what there is.
+    let opens = watch_opens(&mut worker, &log, Instant::now(), 16.0);
+    assert_eq!(opens, [15.0]);
+    assert_eq!(recovered(&mut link), Some(None));
 }

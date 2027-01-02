@@ -254,14 +254,15 @@ fn a_system_that_is_not_ready_is_waited_for() {
         name: "HDMI".to_owned(),
     }];
     let reason = |listed, missing, default, patient| {
-        ready_to_open(listed, missing, default, patient)
-            .map_err(|e| output::OpenError::from(e).reason)
+        ready_to_open(listed, missing, default, patient).map_err(|e| (e.reason, e.not_ready))
     };
-    let not_found = Err(output::Reason::NotFound);
+
     // No device at all.
-    assert_eq!(reason(Some(&[]), None, None, false), not_found);
+    let none = Err((output::Reason::NotFound, false));
+    assert_eq!(reason(Some(&[]), None, None, false), none);
     // The chosen one may be on its way, until patience runs out.
-    assert_eq!(reason(Some(&hdmi), Some("usb"), None, true), not_found);
+    let wait = Err((output::Reason::NotFound, true));
+    assert_eq!(reason(Some(&hdmi), Some("usb"), None, true), wait);
     assert_eq!(reason(Some(&hdmi), Some("usb"), None, false), Ok(()));
     // It is unplugged: the system's one plays.
     assert_eq!(reason(Some(&hdmi), Some("usb"), Some("hdmi"), true), Ok(()));
