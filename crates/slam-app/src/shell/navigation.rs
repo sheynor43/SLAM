@@ -11,7 +11,22 @@ pub(super) fn shown_logo(menu: &slam_ui::menu::MenuSnapshot, map: &Affine) -> ([
     )
 }
 
+/// Where the flying logo `place` is drawn: `share` of the way to where the main menu would
+/// draw it, moved with the pointer, so that it leaves the menu and lands there without a jump.
+pub(super) fn flying_logo_centre(place: &LogoPlace, share: f32, map: &Affine) -> [f32; 2] {
+    let moved = map.apply(place.centre);
+    std::array::from_fn(|i| place.centre[i] * (1.0 - share) + moved[i] * share)
+}
+
 impl ShellState {
+    /// Keeps a flight to the main menu on the menu's logo, which the player may have set
+    /// moving meanwhile.
+    pub(super) fn aim_logo_flight(&mut self, now_ns: u64) {
+        if let (Some(flight), AppScreen::Menu(menu)) = (&mut self.logo_flight, self.stack.top()) {
+            (flight.to.centre, flight.to.size) = menu.logo_at(&self.layout, now_ns);
+        }
+    }
+
     pub fn finish_loading(&mut self, now_ns: u64, started: Option<u64>) {
         self.set_loading(false);
         if let Some(id) = started {
@@ -113,6 +128,11 @@ impl ShellState {
             .logo_flight
             .filter(|f| !f.is_done(now_ns))
             .map(|f| f.place(now_ns));
+        // The menu's share of the logo goes on from where it is too.
+        let share = match (self.logo_flight, in_flight) {
+            (Some(flight), Some(_)) => flight.menu_share(now_ns),
+            _ => f32::from(u8::from(from == ScreenKind::Menu)),
+        };
         let start = in_flight.or(start);
         // Where a flight out of the corner starts: the corner, or where the logo is.
         let from_corner = in_flight.unwrap_or(corner);
@@ -201,7 +221,8 @@ impl ShellState {
             )),
             _ => None,
         };
-        self.logo_flight = flight;
+        let lands = f32::from(u8::from(to == ScreenKind::Menu));
+        self.logo_flight = flight.map(|flight| flight.with_menu_share(share, lands));
         navigated
     }
 

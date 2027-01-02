@@ -1813,39 +1813,35 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             // Not drawn now (a panel over it, a transition): it fades in when it returns.
             self.key_hints.hide();
         }
-        // The logo flying between screens, over both (ADR-0210): it beats with the music
-        // of whichever of them has a logo, the song select's first.
+        // The logo flying between screens, over both (ADR-0210): it beats as the logos of the
+        // screens it is between do.
         if let (Some(place), Some(art)) = (snapshot.logo_flight, r.logo.as_ref()) {
-            let beat = snapshot
-                .layers
-                .iter()
-                .flatten()
-                .find_map(|layer| match &layer.view {
+            let views = || snapshot.layers.iter().flatten().map(|layer| &layer.view);
+            let corner = views()
+                .find_map(|view| match view {
                     ScreenView::SongSelect(select) => Some(&select.logo),
                     _ => None,
                 })
-                .or_else(|| {
-                    snapshot
-                        .layers
-                        .iter()
-                        .flatten()
-                        .find_map(|layer| match &layer.view {
-                            ScreenView::Menu(menu) => Some(&menu.logo),
-                            _ => None,
-                        })
-                })
                 .or(snapshot.logo_beat.as_ref());
-            if let Some(beat) = beat {
+            let menu = views().find_map(|view| match view {
+                ScreenView::Menu(menu) => Some(&menu.logo),
+                _ => None,
+            });
+            // Between the two it is a mix of both, each whole at its own end.
+            let share = snapshot.logo_menu_share;
+            if let Some((corner, menu)) = corner.or(menu).zip(menu.or(corner)) {
+                let beat = slam_ui::menu::LogoSnapshot::between(corner, menu, share);
+                let centre = flying_logo_centre(&place, share, &menu_map);
                 slam_ui::menu::view::push_logo(
                     &mut self.shapes,
                     art,
                     r.white,
                     &self.theme,
-                    beat,
-                    place.centre,
+                    &beat,
+                    centre,
                     place.size,
                     place.opacity,
-                    None,
+                    Some([width, height]),
                 );
                 if let Some((alpha, turns)) = snapshot.logo_arc {
                     slam_ui::choreography::push_loading_arc(
