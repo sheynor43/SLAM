@@ -13,14 +13,14 @@ pub const UI_FAMILY: &str = "Onest";
 /// Family name of the built-in font that follows the UI font in the fallback chain
 /// (Nunito Sans: wider Latin coverage and a `wdth` axis).
 pub const FALLBACK_FAMILY: &str = "Nunito Sans";
-/// Family name of the built-in CJK font, last in the fallback chain (Noto Sans SC subset:
-/// simplified Chinese, Japanese kanji and kana; ADR-0315).
+/// Built-in font for Chinese, Japanese and song title symbols (ADR-0315).
 pub const CJK_FAMILY: &str = "Noto Sans SC";
 /// Family name of the built-in heading font (Exo 2).
 pub const HEADING_FAMILY: &str = "Exo 2";
-// The families of HUD layouts only (ADR-0252); the interface does not use them.
+// Additional families for HUD layouts (ADR-0252).
 pub const COMFORTAA_FAMILY: &str = "Comfortaa";
 pub const NUNITO_FAMILY: &str = "Nunito";
+/// Also the last fallback for symbols missing from the other built-in fonts.
 pub const INTER_FAMILY: &str = "Inter";
 pub const MICHROMA_FAMILY: &str = "Michroma";
 
@@ -194,7 +194,7 @@ impl FontRegistry {
 
     /// Registry with the built-in fonts ([`UI_FAMILY`], [`FALLBACK_FAMILY`],
     /// [`HEADING_FAMILY`], [`CJK_FAMILY`] and those of HUD layouts); the fallback chain is
-    /// `[UI_FAMILY, FALLBACK_FAMILY, CJK_FAMILY]`.
+    /// `[UI_FAMILY, FALLBACK_FAMILY, CJK_FAMILY, INTER_FAMILY]`.
     pub fn with_builtin() -> Self {
         let mut reg = Self::new();
         // The built-in fonts are validated by tests; a failure here would only
@@ -206,7 +206,7 @@ impl FontRegistry {
         for font in [COMFORTAA, NUNITO, INTER, MICHROMA] {
             let _ = reg.add_static_font(font);
         }
-        reg.fallback = [UI_FAMILY, FALLBACK_FAMILY, CJK_FAMILY]
+        reg.fallback = [UI_FAMILY, FALLBACK_FAMILY, CJK_FAMILY, INTER_FAMILY]
             .into_iter()
             .filter_map(|name| reg.family(name))
             .collect();
