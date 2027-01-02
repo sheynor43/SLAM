@@ -289,6 +289,13 @@ impl Rows {
         self.title_bar = top;
     }
 
+    /// The refresh rate of the display the window is on for `settings`, 0 when not known.
+    /// The `display` setting follows the window to another display.
+    pub(in crate::shell) fn refresh_hz(&self, settings: &Settings) -> f64 {
+        self.shown_display(settings)
+            .map_or(0.0, |(_, lists)| f64::from(lists.refresh_mhz) / 1000.0)
+    }
+
     pub(super) fn shown_display(
         &self,
         settings: &Settings,

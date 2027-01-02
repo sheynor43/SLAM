@@ -969,7 +969,7 @@ pub(super) fn run_with<B: render::Backend>(
     let scale_for_cursor = scale.clone();
     let scale_for_parallax = scale.clone();
     // The window opens on the menu: it starts at the menu's rate.
-    let menu_rate = settings.frame.menu_draw.to_limiter();
+    let menu_rate = settings.frame.menu_draw.to_limiter(0.0);
     let draw_rate = DrawRateControl::new();
     let update_rate = UpdateRateControl::new();
     let counters = Arc::<slam_engine::EngineCounters>::default();

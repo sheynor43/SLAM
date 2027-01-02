@@ -14,7 +14,7 @@ use super::super::rows::Row;
 use super::super::*;
 use crate::legal;
 use crate::settings::import::{Import, Item, Source};
-use crate::settings::{Combo, DrawRate, KeySlot, Settings};
+use crate::settings::{Combo, KeySlot, Settings};
 
 mod guide;
 mod ids;

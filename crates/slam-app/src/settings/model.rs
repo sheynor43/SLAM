@@ -27,19 +27,46 @@ use slam_ui::volume::OverlayStyle;
 use super::keys;
 use crate::backend::Renderer;
 
-/// The draw frame rate: unlimited or a fixed rate.
+/// The draw frame rate: unlimited, a fixed rate or a multiple of the display's refresh rate
+/// (ADR-0321).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DrawRate {
     Unlimited,
     Hz(f64),
+    /// This many times the refresh rate: one of [`REFRESH_MULTIPLES`].
+    Refresh(u8),
 }
 
+/// The multiples of the refresh rate a frame rate can follow, as lazer's `FrameSync`.
+pub const REFRESH_MULTIPLES: [u8; 3] = [2, 4, 8];
+
+/// The refresh rate of a display that does not tell its own, hertz.
+// Ported from osu!lazer 2026.1223.1: osu-framework/osu.Framework/Platform/GameHost.cs
+// (`updateFrameSyncMode`: 60 when the window gives none)
+pub const UNKNOWN_REFRESH_HZ: f64 = 60.0;
+
 impl DrawRate {
-    /// The limiter mode for this rate.
-    pub fn to_limiter(self) -> LimiterMode {
+    /// The limiter mode for this rate on a display of `refresh_hz`, 0 when not known.
+    pub fn to_limiter(self, refresh_hz: f64) -> LimiterMode {
         match self {
             DrawRate::Unlimited => LimiterMode::Unlimited,
             DrawRate::Hz(hz) => LimiterMode::Hz(hz),
+            DrawRate::Refresh(times) => {
+                let refresh = if refresh_hz > 0.0 {
+                    refresh_hz
+                } else {
+                    UNKNOWN_REFRESH_HZ
+                };
+                LimiterMode::Hz((refresh * f64::from(times)).clamp(MIN_FRAME_HZ, MAX_HZ))
+            }
+        }
+    }
+
+    /// The rate in hertz on a display of `refresh_hz`, 0 for unlimited.
+    pub fn hz(self, refresh_hz: f64) -> f64 {
+        match self.to_limiter(refresh_hz) {
+            LimiterMode::Unlimited => 0.0,
+            LimiterMode::Hz(hz) => hz,
         }
     }
 
@@ -47,6 +74,7 @@ impl DrawRate {
     pub fn validate(self) -> Result<DrawRate, InvalidRate> {
         match self {
             DrawRate::Hz(hz) if !(MIN_FRAME_HZ..=MAX_HZ).contains(&hz) => Err(InvalidRate),
+            DrawRate::Refresh(times) if !REFRESH_MULTIPLES.contains(&times) => Err(InvalidRate),
             other => Ok(other),
         }
     }
@@ -66,6 +94,7 @@ impl Serialize for DrawRate {
         match self {
             DrawRate::Unlimited => serializer.serialize_str("unlimited"),
             DrawRate::Hz(hz) => serializer.serialize_f64(*hz),
+            DrawRate::Refresh(times) => serializer.collect_str(&format_args!("{times}x")),
         }
     }
 }
@@ -86,12 +115,21 @@ fn clamp_up(hz: f64) -> f64 {
 }
 
 impl DrawRate {
-    /// Reads a TOML value: the string `unlimited` (any case) or a number.
+    /// Reads a TOML value: the string `unlimited` (any case), a multiple of the refresh rate
+    /// (`2x`, `4x`, `8x`) or a number.
     pub fn from_value(value: &toml::Value) -> Result<DrawRate, String> {
         let rate = match value {
             toml::Value::String(s) if s.eq_ignore_ascii_case("unlimited") => DrawRate::Unlimited,
             toml::Value::String(s) => {
-                return Err(format!("expected \"unlimited\" or a number, got \"{s}\""));
+                let times = s.strip_suffix(['x', 'X']).and_then(|n| n.parse().ok());
+                match times.filter(|times| REFRESH_MULTIPLES.contains(times)) {
+                    Some(times) => DrawRate::Refresh(times),
+                    None => {
+                        return Err(format!(
+                            "expected \"unlimited\", \"2x\", \"4x\", \"8x\" or a number, got \"{s}\""
+                        ));
+                    }
+                }
             }
             toml::Value::Float(f) => DrawRate::Hz(clamp_up(*f)),
             toml::Value::Integer(i) => DrawRate::Hz(clamp_up(*i as f64)),

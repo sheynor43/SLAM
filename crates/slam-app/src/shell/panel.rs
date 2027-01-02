@@ -405,6 +405,11 @@ impl ShellState {
             .set_extra_name(Row::ConfigureTablet as usize, &summary);
     }
 
+    /// The refresh rate of the display the window is on, 0 when not known.
+    pub(super) fn refresh_hz(&self) -> f64 {
+        self.rows.refresh_hz(self.live_settings())
+    }
+
     /// Takes the newest display lists, if any, and shows them on the open settings panel.
     /// The old lists go back to the `slam-displays` thread.
     pub(super) fn receive_displays(&mut self) {

@@ -6,8 +6,9 @@ use std::ffi::CStr;
 use sdl3_sys::rect::SDL_Rect;
 use sdl3_sys::stdinc::SDL_free;
 use sdl3_sys::video::{
-    SDL_DisplayID, SDL_GetDisplayBounds, SDL_GetDisplayName, SDL_GetDisplayUsableBounds,
-    SDL_GetDisplays, SDL_GetFullscreenDisplayModes, SDL_GetPrimaryDisplay,
+    SDL_DisplayID, SDL_GetDesktopDisplayMode, SDL_GetDisplayBounds, SDL_GetDisplayName,
+    SDL_GetDisplayUsableBounds, SDL_GetDisplays, SDL_GetFullscreenDisplayModes,
+    SDL_GetPrimaryDisplay,
 };
 
 use crate::mode::MAX_DISPLAY;
@@ -22,6 +23,9 @@ pub struct Display {
     pub usable: [i32; 4],
     /// Sizes of the fullscreen video modes, in SDL's order (largest first), repeats kept.
     pub modes: Vec<[u16; 2]>,
+    /// The desktop's refresh rate in thousandths of a hertz, which the fullscreen modes are
+    /// asked for too; 0 when SDL does not know it.
+    pub refresh_mhz: u32,
 }
 
 /// The displays in SDL's order: index `i` is the `display` setting `i`.
@@ -104,7 +108,19 @@ unsafe fn display(id: SDL_DisplayID) -> Display {
         usable,
         // SAFETY: guaranteed by the caller.
         modes: unsafe { mode_sizes(id) },
+        // SAFETY: guaranteed by the caller.
+        refresh_mhz: unsafe { refresh_mhz(id) },
     }
+}
+
+/// # Safety
+/// As [`display`].
+unsafe fn refresh_mhz(id: SDL_DisplayID) -> u32 {
+    // SAFETY: guaranteed by the caller. The mode is SDL's, valid while the display is; read
+    // at once.
+    let mode = unsafe { SDL_GetDesktopDisplayMode(id).as_ref() };
+    // A float cast saturates: a negative or NaN rate is 0, unknown.
+    mode.map_or(0, |mode| (mode.refresh_rate * 1000.0).round() as u32)
 }
 
 /// # Safety

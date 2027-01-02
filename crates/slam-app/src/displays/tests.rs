@@ -6,6 +6,7 @@ fn display(modes: &[[u16; 2]], usable: [i32; 2]) -> Display {
         bounds: [0, 0, 1920, 1080],
         usable: [0, 0, usable[0], usable[1]],
         modes: modes.to_vec(),
+        refresh_mhz: 143_856,
     }
 }
 

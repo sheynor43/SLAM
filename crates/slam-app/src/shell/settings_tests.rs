@@ -1123,6 +1123,7 @@ fn display_lists_reach_an_open_settings_screen_and_go_back() {
         bounds: [0, 0, 1920, 1080],
         usable: [0, 0, 1920, 1080],
         modes: vec![[1920, 1080], [1280, 720]],
+        refresh_mhz: 144_000,
     };
     sender
         .send(slam_input::Displays {

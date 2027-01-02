@@ -46,10 +46,7 @@ pub(crate) const UPDATE_SCALE: RateScale = RateScale {
 
 /// A frame rate as the rate slider holds it: hertz, 0 for unlimited.
 pub(super) fn rate_value(rate: DrawRate) -> f64 {
-    match rate {
-        DrawRate::Unlimited => 0.0,
-        DrawRate::Hz(hz) => hz,
-    }
+    rate.hz(0.0)
 }
 
 impl Rows {
