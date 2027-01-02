@@ -2117,6 +2117,10 @@ pub struct Theme {
     pub mod_settings_ms: f32,
     /// The mod panel's columns scrolling to the other page (ADR-0300).
     pub mod_page_ms: f32,
+    /// A mod tile\'s tooltip: how long it fades in, glides on to another tile or fades away,
+    /// ms, and how far below its place it starts, mockup units.
+    pub mod_tip_ms: f32,
+    pub mod_tip_rise: f32,
     /// How far below its place a block of the mod panel starts its rise, reference units.
     pub mod_wave_rise: f32,
     /// The notices (the toast and the notification centre): the detail and the faint inks,
@@ -2954,6 +2958,8 @@ impl Theme {
             mod_effect_pulse_ms: 420.0,
             mod_settings_ms: 240.0,
             mod_page_ms: 420.0,
+            mod_tip_ms: 200.0,
+            mod_tip_rise: 8.0,
             mod_wave_rise: 40.0,
         }
     }
@@ -3140,6 +3146,7 @@ impl Theme {
             mod_effect_pulse_ms,
             mod_settings_ms,
             mod_page_ms,
+            mod_tip_ms,
         );
         if mode != Animations::Full {
             t.type_slide = 0.0;
@@ -3157,6 +3164,7 @@ impl Theme {
             t.settings_badge_bump = 0.0;
             t.settings_wave_rise = 0.0;
             t.mod_wave_rise = 0.0;
+            t.mod_tip_rise = 0.0;
             t.settings_trail = 0.0;
             t.settings_results_rise = 0.0;
             t.loader_card_from = 1.0;
