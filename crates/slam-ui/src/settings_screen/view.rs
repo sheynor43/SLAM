@@ -50,6 +50,7 @@ mod marks;
 mod measure;
 mod outside;
 mod parts;
+mod stable;
 
 pub use keys::KeyLabels;
 #[cfg(test)]
@@ -370,6 +371,8 @@ pub struct SettingsView {
     /// Per row: how far an accordion's or the unsaved bar's animation holds it off its
     /// place, pixels.
     shift: Vec<f32>,
+    /// The texts of the stable interface's panel (ADR-0320), laid out in that style only.
+    stable: stable::StableLines,
 }
 
 impl std::fmt::Debug for SettingsView {
@@ -689,6 +692,7 @@ impl SettingsView {
             frame: Frame { width, height },
             layout: SettingsLayout::new(width, height, &theme),
             placeholder: Line::new(&labels.search_placeholder),
+            stable: stable::StableLines::new(labels, rows.len()),
             no_results: Line::new(&labels.no_results),
             search: EditLineView::new(),
             search_seen: SearchQuery::default(),
@@ -1044,6 +1048,7 @@ impl SettingsView {
         .chain(self.hints.iter().flatten())
         .chain(&self.rename_keys)
         .chain(&self.rename_texts)
+        .chain(self.stable_lines())
         .flat_map(|line| line.layout.glyphs())
         .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
         .count();

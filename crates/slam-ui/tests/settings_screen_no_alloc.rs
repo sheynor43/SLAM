@@ -93,6 +93,7 @@ fn labels() -> SettingsLabels {
         search_hints: vec![],
         search_placeholder: "Type to search".into(),
         no_results: "Nothing found".into(),
+        back: "Back".into(),
         sections: vec!["Audio".into(), "Frame".into(), "Keys".into()],
         rows: vec![
             row("Master", "%", &[]),
@@ -803,6 +804,7 @@ fn new_dynamic_names_lay_out_without_allocating() {
         search_hints: vec![],
         search_placeholder: "Type to search".into(),
         no_results: "Nothing found".into(),
+        back: "Back".into(),
         sections: vec!["Tablet".into()],
         rows: vec![row("Filter"), row("Filter"), row("Filter")],
         restart: "after restart".into(),
@@ -1659,6 +1661,99 @@ fn sound_headers_and_their_guests_run_without_allocating() {
     assert_no_alloc(|| {
         for _ in 0..5 {
             cycle(&mut screen, &mut glyphs);
+        }
+    });
+}
+
+/// The panel in the stable interface's style (ADR-0320) takes input and draws, a slider
+/// moving, a list opening and the pointer pressing, without allocating once warm.
+#[test]
+fn the_stable_panel_runs_and_draws_without_allocating() {
+    let registry = Arc::new(FontRegistry::with_builtin());
+    let limits = Limits {
+        max_texture_size: 4096,
+        max_uniform_block_size: 16384,
+        max_uniform_buffer_slots: 12,
+        max_texture_slots: 16,
+    };
+    let mut glyphs = glyph_atlas(Arc::clone(&registry), &GlyphAtlasConfig::new(limits)).unwrap();
+    let theme = Theme {
+        ui_stable: true,
+        ..Theme::default()
+    };
+    let specs = rows();
+    let mut screen = SettingsScreen::new(&specs, 3);
+    let mut view = SettingsView::new(registry, theme, &specs, &labels());
+    let white = AtlasRegion {
+        texture: TextureId(0),
+        origin: Origin::new(0, 0),
+        size: Extent::new(1, 1),
+        uv: UvRect {
+            u0: 0.0,
+            v0: 0.0,
+            u1: 1.0,
+            v1: 1.0,
+        },
+    };
+    let (mut shapes, mut text) = (
+        ShapeBatch::with_capacity(256),
+        SpriteBatch::with_capacity(1024),
+    );
+    let pose = Pose {
+        opacity: 1.0,
+        offset: 0.0,
+        scale: 1.0,
+        stage: slam_ui::screen::Stage::Rest,
+    };
+    // The stable panel on a 1280x720 window: 705 of its 1080 lines' pixels wide.
+    let (width, height) = (470.0, 720.0);
+    let layout = SettingsLayout::new(width, height, &theme);
+    assert!(layout.is_stable());
+    screen.tick(next_now(), &layout);
+    let paths: [Arc<str>; 2] = [Arc::from("D:/osu!/Songs"), Arc::from("")];
+    let mut frame = |screen: &SettingsScreen, glyphs: &mut _| {
+        shapes.clear();
+        text.clear();
+        view.push(
+            &mut shapes,
+            &mut text,
+            glyphs,
+            width,
+            height,
+            &screen.snapshot(),
+            pose,
+            white,
+            next_now(),
+        );
+    };
+    let mut step = |screen: &mut SettingsScreen, glyphs: &mut _, i: usize| {
+        screen.set_value_text(Arc::clone(&paths[i % 2]));
+        screen.input(SettingsInput::Right, &layout);
+        frame(screen, glyphs);
+        screen.input(SettingsInput::NextSection, &layout);
+        screen.input(SettingsInput::Activate, &layout);
+        frame(screen, glyphs);
+        screen.input(SettingsInput::Back, &layout);
+        screen.input(SettingsInput::NextSection, &layout);
+        frame(screen, glyphs);
+        screen.input(SettingsInput::PrevSection, &layout);
+        screen.input(SettingsInput::PrevSection, &layout);
+        screen.input(SettingsInput::PointerMove { x: 200.0, y: 300.0 }, &layout);
+        screen.input(SettingsInput::PointerPress { x: 200.0, y: 300.0 }, &layout);
+        screen.input(SettingsInput::PointerRelease, &layout);
+        screen.input(SettingsInput::Scroll { lines: 1.0 }, &layout);
+        screen.tick(next_now(), &layout);
+        frame(screen, glyphs);
+        screen.input(SettingsInput::Scroll { lines: -1.0 }, &layout);
+        screen.tick(next_now(), &layout);
+        frame(screen, glyphs);
+    };
+    for i in 0..4 {
+        step(&mut screen, &mut glyphs, i);
+    }
+    assert_no_alloc(|| {
+        for i in 0..20 {
+            step(&mut screen, &mut glyphs, i);
         }
     });
 }

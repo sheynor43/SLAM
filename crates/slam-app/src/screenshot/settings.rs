@@ -484,6 +484,41 @@ fn draw_on(
             }
         }
     }
+    // The panel in the stable interface's style (ADR-0320): the General section as it
+    // opens from the main menu, in Russian and English, and the Audio section picked in the
+    // strip.
+    if let Ok(frames) = &mut frames {
+        let stable = Theme {
+            ui_stable: true,
+            ..theme
+        };
+        for (name, language, tab) in [
+            ("stable-ru", "ru", None),
+            ("stable-en", "en", None),
+            ("stable-ru-audio", "ru", Some(1)),
+        ] {
+            if !wanted(name) {
+                continue;
+            }
+            match build_in(device, stable, size, language).and_then(|(mut scene, mut driver)| {
+                let mut snapshot = std::mem::take(&mut scene.snapshot);
+                driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+                driver.settle(&mut snapshot);
+                if let Some(tab) = tab {
+                    driver.tab_to(tab, &mut snapshot)?;
+                    driver.settle(&mut snapshot);
+                }
+                scene.snapshot = snapshot;
+                shoot_frame(device, &mut gpu, &mut scene, size)
+            }) {
+                Ok(frame) => frames.push((name.to_owned(), frame)),
+                Err(e) => {
+                    gpu.destroy(device);
+                    return Err(format!("{name}: {e}"));
+                }
+            }
+        }
+    }
     // The tablet page in Russian: its top and the empty state.
     if let Ok(frames) = &mut frames {
         for (name, empty) in [("ru-tablet-top", false), ("ru-tablet-empty", true)] {

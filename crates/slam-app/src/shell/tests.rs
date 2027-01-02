@@ -3392,6 +3392,18 @@ fn the_menu_scale_is_the_one_asked_for_and_the_scheme_comes_from_the_live_settin
 }
 
 #[test]
+fn the_settings_panel_takes_the_interfaces_style() {
+    let mut live = Settings::default();
+    assert!(!interface_theme(&live, 1.0).ui_stable);
+    live.general.ui_style = crate::settings::UiStyle::Stable;
+    let theme = interface_theme(&live, 1.0);
+    assert!(theme.ui_stable);
+    // The panel is laid out as stable's (ADR-0320).
+    assert!(panel_layout(1920.0, 1080.0, &theme).is_stable());
+    assert_eq!(panel_width(1920.0, 1080.0, &theme), 705.0);
+}
+
+#[test]
 fn the_animations_apply_live_like_the_scheme() {
     use slam_ui::theme::Animations;
     let committed = Settings::default();

@@ -743,6 +743,12 @@ impl ButtonView {
 
     /// Lays the label out for `layout` if that changed. Returns whether the label shows
     /// whole (shrunk at most), not cut by an ellipsis.
+    /// The label as [`ButtonView::fit`] last laid it out: the stable interface's settings
+    /// panel draws it on a button of its own look (ADR-0320).
+    pub(crate) fn label_line(&self) -> &Line {
+        &self.label
+    }
+
     pub fn fit(&mut self, layout: &ButtonLayout) -> bool {
         let changed_scale = layout.scale != self.scale;
         self.scale = layout.scale;

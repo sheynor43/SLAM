@@ -79,6 +79,13 @@ against stable itself), resources (never).
   anywhere on the row turns it). Measurements in `StableLoader::MEASURED` (`theme.rs`), pixels at
   1080 lines. Reference frame and the side-by-side comparison are in the project files
   (`slam-mockups/stable-look/`), not in the repository.
+- Stable settings panel (`crates/slam-ui/src/settings_screen/view/stable.rs`, layout in
+  `SettingsLayout::stable`, tokens `StableSettings` in `theme.rs`, spec in
+  `docs/handoff/stable-settings.md`): icon strip with the pink bar, veil, heading and search,
+  cyan section titles, group headers with their line, the changed-row bar, ring checkboxes,
+  inline sliders, dropdown strips, buttons and the back button. Screenshot variants `stable-ru`,
+  `stable-en`, `stable-ru-audio` in `crates/slam-app/src/screenshot/settings.rs`. Still SLAM's:
+  the open dropdown list, tooltips, help marks, hover animations, the other row kinds.
 
 ## Next
 
@@ -91,5 +98,6 @@ against stable itself), resources (never).
   (`ffmpeg -i rec.mp4 -vf fps=10 frames/%05d.png`) and match each stable screen to them, writing
   new elements and taking sizes, fonts and spacing from the frames (measurements of stable
   itself, allowed by ADR-0250).
-- Next screens, one PR each: main menu (check against g0v0's `LegacyButtonSystem`), pause menu and
-  break, mod select, then settings and song select by their own mockups.
+- Next screens, all in this branch and PR #585 (merged only once the whole stable look is done):
+  main menu (check against g0v0's `LegacyButtonSystem`), song select, mod select, pause menu and
+  break, gameplay HUD.

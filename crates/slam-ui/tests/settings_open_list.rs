@@ -188,6 +188,7 @@ fn an_open_list_is_a_layer_over_the_rows_whose_texts_stay_under_it() {
         rename_hints: vec![],
         search_hints: vec![],
         search_placeholder: String::new(),
+        back: "Back".into(),
         no_results: String::new(),
         keys: keys(),
     };

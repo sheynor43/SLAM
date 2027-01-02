@@ -79,6 +79,8 @@ pub struct SettingsLabels {
     /// "save", "Esc", "cancel").
     pub rename_hints: Vec<String>,
     pub keys: KeyLabels,
+    /// The back button of the stable interface's panel (ADR-0320).
+    pub back: String,
 }
 
 /// The cells a row of `view` takes with its hint `hinted` (as [`crate::settings_screen::row_cells`]).
@@ -221,6 +223,9 @@ pub fn measure_rows(
             if matches!(spec.kind, RowKind::SkinActions) {
                 return SkinActionsView::measure(Arc::clone(&registry), layout, row);
             }
+            if layout.is_stable() {
+                return stable_grow(&mut type_setter, layout, spec, row);
+            }
             if matches!(spec.kind, RowKind::Hold) {
                 let text = if row.button.is_empty() {
                     &row.label
@@ -301,6 +306,52 @@ pub fn measure_rows(
             grow
         })
         .collect()
+}
+
+/// [`measure_rows`] in the stable interface's panel (ADR-0320): the cells a note's text
+/// wraps to past its row, and the cells the name of a row with its control on its line
+/// takes, with its colon (as [`SettingsView`] cuts it); nothing else grows there.
+fn stable_grow(
+    type_setter: &mut Typesetter,
+    layout: &SettingsLayout,
+    spec: &RowSpec,
+    row: &RowLabels,
+) -> Grow {
+    use crate::theme::stable_cells::ROW;
+    let theme = layout.theme;
+    let m = theme.settings_stable;
+    let cell = layout.cell().max(f32::EPSILON);
+    let face = Face {
+        size: m.label_size * layout.stable_unit(),
+        ..theme.caption_face(layout.scale)
+    };
+    let inner = layout.inner(0, ROW).width;
+    match spec.kind {
+        RowKind::Note => {
+            let mut line = Line::new(&row.label);
+            type_setter.lay_out_wrapped(&mut line, face, inner);
+            let extra = (line.layout.height() - f32::from(ROW) * cell).max(0.0);
+            Grow {
+                label: (extra / cell).ceil() as u8,
+                ..Grow::default()
+            }
+        }
+        RowKind::Slider { .. }
+        | RowKind::Dropdown { .. }
+        | RowKind::Segmented { .. }
+        | RowKind::Key { .. } => {
+            let mut name = Line::new(&row.label);
+            type_setter.lay_out_ellipsis(&mut name, face, inner * m.name_share, 1);
+            let mut colon = Line::new(":");
+            type_setter.lay_out_face(&mut colon, face);
+            let width = name.layout.width() + colon.layout.width();
+            Grow {
+                inline: (width / cell).ceil().min(f32::from(u8::MAX)) as u8,
+                ..Grow::default()
+            }
+        }
+        _ => Grow::default(),
+    }
 }
 
 /// Per row: the cells a dropdown's box grows by when each of its options is the one shown
@@ -435,7 +486,7 @@ impl SettingsView {
         let text = self.theme.caption_size * scale;
         // Every text class has one size: a name that does not fit its column is cut with
         // an ellipsis (ADR-0173, ADR-0210).
-        let caption = self.theme.caption_face(scale);
+        let caption = self.label_face(scale);
         for (line, whole) in self.labels.iter_mut().zip(&self.label_texts) {
             line.text.clone_from(whole);
             self.type_setter.lay_out_face(line, caption);
@@ -584,6 +635,7 @@ impl SettingsView {
                 self.type_setter.lay_out_face(line, note);
             }
         }
+        self.lay_out_stable();
         self.cut_rows();
     }
 
@@ -593,7 +645,7 @@ impl SettingsView {
         let scale = self.layout.scale;
         let pad = self.theme.widget_pad * scale;
         let gap = pad / 2.0;
-        let (caption, note) = (self.theme.caption_face(scale), self.theme.note_face(scale));
+        let (caption, note) = (self.label_face(scale), self.theme.note_face(scale));
         let toggle_room = (self.theme.widget_toggle_width + self.theme.widget_pad) * scale;
         for i in 0..self.labels.len() {
             let Some(view) = self.views.get(i) else {
@@ -601,6 +653,30 @@ impl SettingsView {
             };
             let cells = view_cells(view, false, false);
             let inner = self.layout.inner(0, cells).width;
+            if self.theme.ui_stable {
+                // Stable's names keep to one line: after a checkbox's ring, or before the
+                // control on their line.
+                let m = self.theme.settings_stable;
+                let k = self.layout.stable_unit();
+                let room = match view {
+                    RowView::Toggle(_) => inner - (m.check_label_x - m.text_x) * k,
+                    RowView::Slider(_)
+                    | RowView::Dropdown(_)
+                    | RowView::Segmented(_)
+                    | RowView::Key => inner * m.name_share,
+                    _ => inner,
+                }
+                .max(0.0);
+                self.label_room[i] = room;
+                if matches!(view, RowView::Note) {
+                    self.type_setter
+                        .lay_out_wrapped(&mut self.labels[i], caption, inner);
+                } else {
+                    self.type_setter
+                        .lay_out_ellipsis(&mut self.labels[i], caption, room, 1);
+                }
+                continue;
+            }
             // The name stands left of the first plate of its line, a gap short of it
             // (the plates are a pad apart).
             let count = f32::from(self.plate_count.get(i).copied().unwrap_or(1));
@@ -675,7 +751,7 @@ impl SettingsView {
     /// grown the buffers (but for font caches meeting a new fallback font).
     pub(super) fn refresh_dynamic(&mut self, overrides: &[Box<str>]) {
         let scale = self.layout.scale;
-        let caption = self.theme.caption_face(scale);
+        let caption = self.label_face(scale);
         for (row, fallback) in &self.dynamic {
             let (Some(whole), Some(line)) =
                 (self.label_texts.get_mut(*row), self.labels.get_mut(*row))

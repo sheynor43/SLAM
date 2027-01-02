@@ -20,7 +20,17 @@ pub fn panel_width(width: f32, height: f32, theme: &Theme) -> f32 {
 
 /// [`panel_width`] for `settings`, the theme [`Theme::settings`] made.
 pub(crate) fn width_in(width: f32, height: f32, settings: &Theme) -> f32 {
+    if settings.ui_stable {
+        // Stable's panel: from the window's edge to where its veil ends.
+        return (settings.settings_stable.panel * stable_unit(height, settings)).min(width);
+    }
     (settings.settings_panel_width * settings.scale(height)).min(width)
+}
+
+/// Stable's pixels at 1080 lines on a `height`-pixel-high window, with the interface scale
+/// (ADR-0320).
+pub(crate) fn stable_unit(height: f32, theme: &Theme) -> f32 {
+    height / 1080.0 * theme.ui_scale
 }
 
 /// The screen's layout inside the panel, at rest (fully in).
@@ -125,7 +135,8 @@ pub fn panel_pose(openness: f32) -> Pose {
 /// lazer eases the offset with its own damping; here it follows the panel's slide, so both
 /// move in step.
 pub fn screen_shift(openness: f32, panel_width: f32, window_width: f32, theme: &Theme) -> f32 {
-    if !theme.effects || window_width <= 0.0 {
+    // Stable's panel lies over the screen, which stays where it is.
+    if !theme.effects || window_width <= 0.0 || theme.ui_stable {
         return 0.0;
     }
     openness.clamp(0.0, 1.0) * panel_width * theme.settings_screen_shift / window_width
@@ -141,6 +152,19 @@ pub fn push_backdrop(
     height: f32,
     openness: f32,
 ) {
+    if theme.ui_stable {
+        // Stable's veil over the panel alone, square, the scene beside it as it is.
+        let panel = panel_width(width, height, theme);
+        let veil = theme.settings_stable.veil;
+        let rect = Rect {
+            x: -(1.0 - openness) * panel,
+            y: 0.0,
+            width: panel,
+            height,
+        };
+        fill(shapes, white, &rect, veil);
+        return;
+    }
     let window = Rect {
         x: 0.0,
         y: 0.0,

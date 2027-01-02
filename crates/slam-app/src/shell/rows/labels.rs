@@ -464,6 +464,7 @@ impl Rows {
             })
             .collect(),
             toolbar_icon_hint: text("settings-toolbar-icon-hint"),
+            back: text("common-button-back"),
             results: (0..=slam_ui::settings_screen::MAX_ROWS)
                 .map(count)
                 .collect(),

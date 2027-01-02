@@ -692,6 +692,27 @@ impl DropdownView {
     }
 
     /// Lays the options out, one wider than the box cut with an ellipsis (ADR-0210).
+    /// Lays the options out again when the box of `layout` needs another width or scale.
+    fn fit(&mut self, layout: &DropdownLayout) {
+        // The chevron at the right keeps its room, and a pad of its own.
+        let width = layout.bounds.width
+            - 2.0 * self.theme.widget_pad * layout.scale
+            - self.theme.caption_size * layout.scale * 1.3;
+        if layout.scale != self.scale || width != self.width || layout.compact != self.compact {
+            self.compact = layout.compact;
+            self.scale = layout.scale;
+            self.width = width;
+            self.lay_out();
+        }
+    }
+
+    /// Option `index` as the box of `layout` shows it, laid out as its next draw would: the
+    /// stable interface's settings panel writes it on a strip of its own (ADR-0320).
+    pub(crate) fn shown_line(&mut self, index: usize, layout: &DropdownLayout) -> Option<&Line> {
+        self.fit(layout);
+        self.options.get(index)
+    }
+
     fn lay_out(&mut self) {
         let face = self.theme.caption_face(self.scale);
         let lines = if self.compact { 1 } else { self.lines };
@@ -763,16 +784,7 @@ impl DropdownView {
         now_ns: u64,
         searchable: bool,
     ) {
-        // The chevron at the right keeps its room, and a pad of its own.
-        let width = layout.bounds.width
-            - 2.0 * self.theme.widget_pad * layout.scale
-            - self.theme.caption_size * layout.scale * 1.3;
-        if layout.scale != self.scale || width != self.width || layout.compact != self.compact {
-            self.compact = layout.compact;
-            self.scale = layout.scale;
-            self.width = width;
-            self.lay_out();
-        }
+        self.fit(layout);
         let layout = &layout.scrolled(state.scroll);
         let theme = &self.theme;
         let pad = theme.widget_pad * layout.scale;

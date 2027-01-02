@@ -19,7 +19,7 @@ pub struct PanelLayers {
 
 /// What [`SettingsView::push_list`] leaves for the layer over the rows.
 pub(super) struct ListLayers {
-    open_row: Option<usize>,
+    pub(super) open_row: Option<usize>,
     help_tip: Option<(usize, Rect, f32)>,
 }
 
@@ -150,8 +150,13 @@ impl SettingsView {
             self.search_seen = snapshot.search;
             self.search_type.observe(snapshot.search.as_str(), now_ns);
         }
+        let search_size = if self.theme.ui_stable {
+            self.theme.settings_stable.search_size * self.layout.stable_unit()
+        } else {
+            self.theme.settings_search_size * self.layout.scale
+        };
         let search_face = Face {
-            size: self.theme.settings_search_size * self.layout.scale,
+            size: search_size,
             weight: self.type_setter.weight(),
             width: slam_text::NORMAL_WIDTH,
         };
@@ -162,6 +167,12 @@ impl SettingsView {
             .shifted(pose.offset * width)
             .scrolled(snapshot.scroll);
         let (theme, opacity) = (self.theme, pose.opacity);
+        if theme.ui_stable {
+            return self.push_stable(
+                shapes, text, glyphs, width, height, snapshot, &layout, opacity, white, now_ns,
+                artwork,
+            );
+        }
         // As the panel comes in its head and the section icons trail it, one after another.
         if self.wave_on && theme.settings_trail > 0.0 {
             let trail = |n: usize| {
@@ -702,43 +713,10 @@ impl SettingsView {
             scale,
             now_ns,
         );
-        if let Some(i) = open_row
-            && let (RowView::Dropdown(view), RowWidget::Dropdown(dropdown)) =
-                (&mut self.views[i], &snapshot.widgets[i])
-        {
-            let bounds = layout.dropdown_at_g(
-                usize::from(snapshot.slots[i]),
-                dropdown.count(),
-                snapshot.grow[i],
+        if let Some(i) = open_row {
+            self.push_open_list(
+                shapes, text, glyphs, &layout, snapshot, i, opacity, white, now_ns,
             );
-            view.set_theme(&self.theme);
-            if let Some((row, (labels, sources))) = &snapshot.picker_texts
-                && *row == i
-            {
-                view.set_picker_texts(labels, sources);
-            }
-            view.set_picker_unit(layout.picker_unit());
-            view.set_picker_frame(
-                snapshot
-                    .picker
-                    .filter(|(row, _)| *row == i)
-                    .map(|(_, frame)| frame),
-            );
-            view.push(
-                shapes, text, glyphs, dropdown, &bounds, opacity, white, now_ns,
-            );
-            // The skin preview's sprites are drawn later, over this layer: they give way.
-            if let Some(strip) = &self.strip {
-                let list = bounds.list();
-                let r = strip.rect;
-                if r.x < list.x + list.width
-                    && list.x < r.x + r.width
-                    && r.y < list.y + list.height
-                    && list.y < r.y + r.height
-                {
-                    self.strip = None;
-                }
-            }
         }
         if let Some((i, rect)) = tip {
             draw(
@@ -785,6 +763,60 @@ impl SettingsView {
             list: list_from,
             over,
             clip,
+        }
+    }
+
+    /// The open dropdown of row `i` with its list, in the layer over the rows.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn push_open_list(
+        &mut self,
+        shapes: &mut ShapeBatch,
+        text: &mut SpriteBatch,
+        glyphs: &mut GlyphCache,
+        layout: &SettingsLayout,
+        snapshot: &SettingsSnapshot,
+        i: usize,
+        opacity: f32,
+        white: AtlasRegion,
+        now_ns: u64,
+    ) {
+        let (RowView::Dropdown(view), RowWidget::Dropdown(dropdown)) =
+            (&mut self.views[i], &snapshot.widgets[i])
+        else {
+            return;
+        };
+        let bounds = layout.dropdown_at_g(
+            usize::from(snapshot.slots[i]),
+            dropdown.count(),
+            snapshot.grow[i],
+        );
+        view.set_theme(&self.theme);
+        if let Some((row, (labels, sources))) = &snapshot.picker_texts
+            && *row == i
+        {
+            view.set_picker_texts(labels, sources);
+        }
+        view.set_picker_unit(layout.picker_unit());
+        view.set_picker_frame(
+            snapshot
+                .picker
+                .filter(|(row, _)| *row == i)
+                .map(|(_, frame)| frame),
+        );
+        view.push(
+            shapes, text, glyphs, dropdown, &bounds, opacity, white, now_ns,
+        );
+        // The skin preview's sprites are drawn later, over this layer: they give way.
+        if let Some(strip) = &self.strip {
+            let list = bounds.list();
+            let r = strip.rect;
+            if r.x < list.x + list.width
+                && list.x < r.x + r.width
+                && r.y < list.y + list.height
+                && list.y < r.y + r.height
+            {
+                self.strip = None;
+            }
         }
     }
 
@@ -892,6 +924,10 @@ impl SettingsView {
             if snapshot.searching || !layout.touches(slot, SECTION_HEAD_CELLS) {
                 continue;
             }
+            if theme.ui_stable {
+                self.push_stable_section(text, glyphs, layout, slot, section, opacity);
+                continue;
+            }
             let rect = layout.section_header(slot);
             let side = theme.settings_section_icon * scale;
             let square = Rect {
@@ -958,12 +994,17 @@ impl SettingsView {
             let Some(first) = first.take() else {
                 continue;
             };
-            let cells = view_cells(
-                &self.views[i],
-                self.hint_shown(snapshot, i),
-                snapshot.short_hint[i],
-            ) + snapshot.grow[i].total()
-                + rate_extra(snapshot, i);
+            let cells = match self.stable_cells(snapshot, i) {
+                Some(cells) => cells,
+                None => {
+                    view_cells(
+                        &self.views[i],
+                        self.hint_shown(snapshot, i),
+                        snapshot.short_hint[i],
+                    ) + snapshot.grow[i].total()
+                        + rate_extra(snapshot, i)
+                }
+            };
             let (dy, alpha) = wave(ranks[card_n.min(MAX_ROWS - 1)].into());
             card_n += 1;
             // A card of results that are all new arrives with them.
@@ -985,6 +1026,14 @@ impl SettingsView {
             // The unsaved bar is a card of its own look.
             if matches!(&self.views[first_row], RowView::Tablet(t) if t.kind == TabletKind::Unsaved)
             {
+                continue;
+            }
+            if theme.ui_stable {
+                let head = snapshot.heads[first_row];
+                self.push_stable_group(
+                    shapes, text, glyphs, white, layout, snapshot, first, head, i, slot, cells,
+                    opacity,
+                );
                 continue;
             }
             draw(
@@ -1101,14 +1150,19 @@ impl SettingsView {
             let hinted = self.hint_shown(snapshot, i);
             let grow = snapshot.grow[i];
             let renaming = snapshot.rename.is_some_and(|r| r.row == i);
-            let cells = view_cells(&self.views[i], hinted, snapshot.short_hint[i])
-                + grow.total()
-                + rate_extra(snapshot, i)
-                + if renaming {
-                    rename_cells(snapshot.rename_error.is_some())
-                } else {
-                    0
-                };
+            let cells = match self.stable_cells(snapshot, i) {
+                Some(cells) => cells,
+                None => {
+                    view_cells(&self.views[i], hinted, snapshot.short_hint[i])
+                        + grow.total()
+                        + rate_extra(snapshot, i)
+                        + if renaming {
+                            rename_cells(snapshot.rename_error.is_some())
+                        } else {
+                            0
+                        }
+                }
+            };
             if matches!(self.views[i], RowView::Preview) {
                 // The preview spans several lines and shows as soon as any of them is in the
                 // content area, not only when its first line is.
@@ -1201,6 +1255,24 @@ impl SettingsView {
             } else {
                 opacity
             };
+            if theme.ui_stable {
+                let hover = if i == snapshot.focus { band.fade } else { 0.0 };
+                if self.push_stable_row(
+                    shapes,
+                    text,
+                    glyphs,
+                    white,
+                    layout,
+                    snapshot,
+                    i,
+                    (slot, cells),
+                    opacity,
+                    hover,
+                    &mut open_row,
+                ) {
+                    continue;
+                }
+            }
             if let RowView::Tablet(view) = &mut self.views[i] {
                 if view.play {
                     let changed = f32::from(u8::from(snapshot.changed[i]));
@@ -1409,7 +1481,7 @@ impl SettingsView {
                 self.dots[i].aim(changed, now_ns, dot_ns, ease_out_cubic);
                 self.dots[i].at(now_ns, dot_ns, ease_out_cubic)
             };
-            if dot > 0.0 {
+            if dot > 0.0 && !theme.ui_stable {
                 // The accent dot after the name, fading in and out with the change; the reset
                 // button at the line's right end while the row holds the focus.
                 let size = theme.changed_dot_size * scale;
@@ -1427,7 +1499,7 @@ impl SettingsView {
                     && snapshot.reset_row.is_none()
                     && self.reset_last == Some(i)
                     && reset_alpha > 0.0);
-            if reset_here && reset_alpha > 0.0 {
+            if reset_here && reset_alpha > 0.0 && !theme.ui_stable {
                 self.push_reset_pill(
                     shapes,
                     text,
@@ -1718,12 +1790,17 @@ impl SettingsView {
             if snapshot.edges[i] & EDGE_LAST == 0 {
                 continue;
             }
-            let cells = view_cells(
-                &self.views[i],
-                self.hint_shown(snapshot, i),
-                snapshot.short_hint[i],
-            ) + snapshot.grow[i].total()
-                + rate_extra(snapshot, i);
+            let cells = match self.stable_cells(snapshot, i) {
+                Some(cells) => cells,
+                None => {
+                    view_cells(
+                        &self.views[i],
+                        self.hint_shown(snapshot, i),
+                        snapshot.short_hint[i],
+                    ) + snapshot.grow[i].total()
+                        + rate_extra(snapshot, i)
+                }
+            };
             let card = layout.card(first, slot, cells);
             let seen = card.y + card.height > content.y && card.y < content.y + content.height;
             groups[count.min(MAX_ROWS - 1)] = (first as u16, seen);
@@ -1773,11 +1850,16 @@ impl SettingsView {
             && !own(&self.views[focus])
         {
             let slot = usize::from(snapshot.slots[focus]);
-            let cells = view_cells(
-                &self.views[focus],
-                self.hint_shown(snapshot, focus),
-                snapshot.short_hint[focus],
-            ) + snapshot.grow[focus].total();
+            let cells = match self.stable_cells(snapshot, focus) {
+                Some(cells) => cells,
+                None => {
+                    view_cells(
+                        &self.views[focus],
+                        self.hint_shown(snapshot, focus),
+                        snapshot.short_hint[focus],
+                    ) + snapshot.grow[focus].total()
+                }
+            };
             let row = layout.row_cells(slot, cells);
             let [x, y] = snapshot.pointer;
             // The reset pill is part of its row: pointing at it keeps the row's band.

@@ -158,6 +158,29 @@ pub fn row_cells_short(widget: &RowWidget, hinted: bool, short: bool) -> u16 {
     }
 }
 
+/// The cells a row with `widget` takes in the stable interface's panel (ADR-0320), on its
+/// grid of sixths of a row ([`crate::theme::stable_cells`]), with the lines a note's text
+/// wraps to (`grow`); `None` for the rows that keep their SLAM height there. Names, values
+/// and hints do not wrap or show under the row.
+pub fn stable_row_cells(widget: &RowWidget, grow: Grow) -> Option<u16> {
+    use crate::theme::stable_cells::{BUTTON, ROW};
+    match widget {
+        RowWidget::Note => Some(ROW + u16::from(grow.label)),
+        RowWidget::Toggle(_)
+        | RowWidget::Slider(_)
+        | RowWidget::Dropdown(_)
+        | RowWidget::Status(_)
+        | RowWidget::Segmented(_) => Some(ROW),
+        RowWidget::Key(key) if !key.compact => Some(ROW),
+        RowWidget::Button
+        | RowWidget::Primary
+        | RowWidget::Hold(_)
+        | RowWidget::Nav
+        | RowWidget::Tile => Some(BUTTON),
+        _ => None,
+    }
+}
+
 /// Cells a row grows by when its texts wrap to a second line, measured by
 /// [`view::measure_rows`] with the fonts (the screen has none) and told by the application
 /// ([`SettingsScreen::set_grow`]). `label` pushes the widget down, `value` makes the widget
@@ -172,6 +195,10 @@ pub struct Grow {
     /// The row is a slider's with its tight spacing ([`SLIDER_CELLS`]): set by the screen,
     /// never by the application.
     pub tight: bool,
+    /// How many cells the name of a slider, dropdown, segmented or key row takes on its
+    /// line in the stable interface's panel (ADR-0320), where the control stands after the
+    /// name; 0 in SLAM's, where the name is above the control.
+    pub inline: u8,
 }
 
 /// Cells one more line of wrapped text takes.

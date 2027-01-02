@@ -1401,6 +1401,16 @@ impl ShellState {
             }
             let [width, height] = self.size;
             self.set_size(width, height);
+            if restyled && self.panel.is_some() {
+                // The open panel's names fit another layout: SLAM's or stable's (ADR-0320).
+                self.measure_hints();
+                if let Some(panel) = &mut self.panel {
+                    self.rows.refresh(
+                        &mut panel.screen,
+                        self.editing.as_ref().unwrap_or(&self.settings),
+                    );
+                }
+            }
         }
     }
 

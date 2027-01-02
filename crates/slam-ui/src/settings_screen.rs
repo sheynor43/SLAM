@@ -51,7 +51,7 @@ pub use model::{
     SLIDER_HINT_CELLS, SOUNDS_SECTION, STRIP_CELLS, SettingsAction, SettingsInput, SkinAction,
     SkinButtons, TABLET_SECTION, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS,
     TOGGLE_SHORT_HINT_CELLS, UNBIND_CELLS, WHEEL_CELLS, is_page_section, rename_cells, row_cells,
-    row_cells_short, widget_of,
+    row_cells_short, stable_row_cells, widget_of,
 };
 pub(crate) use routing::route_slider;
 pub use routing::{route_value, route_value_at, route_value_grown};
@@ -343,6 +343,14 @@ pub struct SettingsScreen {
     /// The rename in progress and the error under its field.
     rename: Option<Rename>,
     rename_error: Option<Arc<str>>,
+    /// The list is laid out for the stable interface's panel (ADR-0320): on its grid, the
+    /// first section's title under the heading that scrolls away with the list. Follows the
+    /// layout the screen is given ([`SettingsLayout::is_stable`]).
+    stable: bool,
+    /// The empty cells over the first section in that panel, and how far down the list a
+    /// section picked in its strip lands its title's middle, in cells.
+    lead: u16,
+    landing_cells: f32,
 }
 
 impl SettingsScreen {
@@ -473,6 +481,9 @@ impl SettingsScreen {
             picker_bar: ScrollbarDrag::new(),
             rename: None,
             rename_error: None,
+            stable: false,
+            lead: 0,
+            landing_cells: 0.0,
         };
         screen.recompute_slots();
         screen.focus = screen.first_shown().unwrap_or(0);
@@ -497,10 +508,18 @@ impl SettingsScreen {
     /// at or above it (give or take half a line), the last section once at the end.
     fn section_at(&self, scroll: f32) -> usize {
         let at_end = scroll > 0.0 && scroll >= self.max_scroll() - 0.01;
+        // SLAM's header at the top, give or take half of it; stable's title at the line a
+        // section picked in its strip lands on, or above it.
+        let half = f32::from(self.section_head()) / 2.0;
+        let reach = if self.stable {
+            scroll + self.landing_cells - half + 0.5
+        } else {
+            scroll + half
+        };
         let mut top = 0;
         for (section, header) in self.headers[..self.sections].iter().enumerate() {
             if let Some(line) = header
-                && (at_end || f32::from(*line) <= scroll + f32::from(SECTION_HEAD_CELLS) / 2.0)
+                && (at_end || f32::from(*line) <= reach)
             {
                 top = section;
             }
@@ -521,6 +540,7 @@ impl SettingsScreen {
     /// content `layout` has, and runs the holds of the dangerous buttons: the action of one
     /// that was held to the end. Call it every tick the screen shows. Does not allocate.
     pub fn tick(&mut self, now_ns: u64, layout: &SettingsLayout) -> Option<SettingsAction> {
+        self.follow_style(layout);
         self.visible_lines = layout.visible_rows();
         self.now_ns = now_ns;
         self.slide_ns = Theme::ns(layout.theme.control_slide_ms);
@@ -830,7 +850,7 @@ impl SettingsScreen {
         let slot = self.slot(self.focus);
         let mut top = slot;
         if self.edges[self.focus] & EDGE_FIRST != 0 {
-            top = slot.saturating_sub(usize::from(GROUP_HEAD_CELLS));
+            top = slot.saturating_sub(usize::from(self.group_head()));
             if let Some(header) = self.header(self.section_of(self.focus))
                 && header + self.head_cells() == top
             {
@@ -861,6 +881,16 @@ impl SettingsScreen {
     /// The cells row `row` takes.
     pub fn cells(&self, row: usize) -> u16 {
         let renaming = self.rename.is_some_and(|r| r.row == row);
+        if self.stable
+            && let Some(cells) = stable_row_cells(&self.widgets[row], self.grow[row])
+        {
+            return cells
+                + if renaming {
+                    rename_cells(self.rename_error.is_some())
+                } else {
+                    0
+                };
+        }
         row_cells_short(&self.widgets[row], self.hinted[row], self.short_hint[row])
             + self.grow[row].total()
             + match &self.widgets[row] {
@@ -880,8 +910,62 @@ impl SettingsScreen {
         if self.searching() || self.page {
             0
         } else {
-            usize::from(SECTION_HEAD_CELLS)
+            usize::from(self.section_head())
         }
+    }
+
+    /// The cells of a section's header in the list as laid out: SLAM's or stable's.
+    fn section_head(&self) -> u16 {
+        if self.stable {
+            crate::theme::stable_cells::SECTION_HEAD
+        } else {
+            SECTION_HEAD_CELLS
+        }
+    }
+
+    /// The cells over a group's first row for its title.
+    fn group_head(&self) -> u16 {
+        if self.stable {
+            crate::theme::stable_cells::GROUP_HEAD
+        } else {
+            GROUP_HEAD_CELLS
+        }
+    }
+
+    /// The cells after a group's last row.
+    fn group_tail(&self) -> u16 {
+        if self.stable {
+            crate::theme::stable_cells::GROUP_TAIL
+        } else {
+            GROUP_TAIL_CELLS
+        }
+    }
+
+    /// Takes the style of `layout` (SLAM's or stable's panel, ADR-0320): the list is laid
+    /// out again on the other grid when it changes.
+    fn follow_style(&mut self, layout: &SettingsLayout) {
+        let (stable, lead) = (layout.is_stable(), layout.lead());
+        self.landing_cells = layout.landing_cells();
+        if (stable, lead) != (self.stable, self.lead) {
+            self.stable = stable;
+            self.lead = lead;
+            self.recompute_slots();
+        }
+    }
+
+    /// The empty cells over the list's first section, a search's results or a page: the
+    /// stable panel's heading, which scrolls away with the list.
+    fn lead_cells(&self) -> usize {
+        if self.stable {
+            usize::from(self.lead)
+        } else {
+            0
+        }
+    }
+
+    /// Whether the list is laid out for the stable interface's panel.
+    pub fn is_stable(&self) -> bool {
+        self.stable
     }
 
     /// Numbers the cells of the list: each section with a visible row has a header, then
@@ -925,7 +1009,7 @@ impl SettingsScreen {
         self.columns = [0; MAX_ROWS];
         self.section_counts = [0; MAX_SECTIONS];
         self.results = 0;
-        let mut next = 0_usize;
+        let mut next = self.lead_cells();
         let head = self.head_cells();
         let sections = if self.page {
             usize::from(self.page_at)..usize::from(self.page_at) + 1
@@ -953,7 +1037,7 @@ impl SettingsScreen {
                 if group != Some(self.group_of(row)) {
                     if let Some(last) = last {
                         self.edges[last] |= EDGE_LAST;
-                        next += usize::from(GROUP_TAIL_CELLS);
+                        next += usize::from(self.group_tail());
                     }
                     // The cards of the device, the unsaved bar and the empty state have no
                     // title: less room above them.
@@ -962,7 +1046,7 @@ impl SettingsScreen {
                         RowWidget::Slots(s) if s.kind == SlotKind::Device => 1,
                         RowWidget::Hero => 1,
                         _ if self.untitled.contains(&self.group_of(row)) => 1,
-                        _ => GROUP_HEAD_CELLS,
+                        _ => self.group_head(),
                     };
                     self.heads[row] = head;
                     next += usize::from(head);
@@ -1019,7 +1103,7 @@ impl SettingsScreen {
             }
             if let Some(last) = last {
                 self.edges[last] |= EDGE_LAST;
-                next += usize::from(GROUP_TAIL_CELLS);
+                next += usize::from(self.group_tail());
                 if !self.page {
                     self.headers[section] = Some(header.min(usize::from(u16::MAX)) as u16);
                 }
@@ -1439,6 +1523,9 @@ mod tests_skin;
 
 #[cfg(test)]
 mod tests_sounds;
+
+#[cfg(test)]
+mod tests_stable;
 
 #[cfg(test)]
 mod tests_tablet;
