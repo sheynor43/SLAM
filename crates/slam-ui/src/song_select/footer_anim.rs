@@ -1,34 +1,21 @@
-//! The footer buttons' feedback (ADR-0175): the hover fade, the press pop, the Mods flash and
-//! the sliding in and out of the presets, the pin and the reset button. A state machine over
-//! time; the view feeds it the targets each frame and reads the amounts back. Without the
-//! effects every amount jumps to its target.
+//! The footer buttons' feedback (ADR-0175): the hover fade, the press pop and the Mods flash.
+//! A state machine over time; the view feeds it the targets each frame and reads the amounts
+//! back. Without the effects every amount jumps to its target.
 
-use super::footer::{FooterButton, FooterButtons, MAX_PRESETS};
+use super::footer::FooterButton;
 use crate::anim::{Glide, GlideTimes, approach};
 use crate::theme::Theme;
 
-/// Buttons that have a hover and a press amount: Back, Mods, Random, Options, the presets,
-/// the pin, reset.
-const SLOTS: usize = 6 + MAX_PRESETS;
+/// Buttons that have a hover and a press amount: Back, Mods, Random, Options.
+const SLOTS: usize = 4;
 
 fn slot(button: FooterButton) -> usize {
     match button {
         FooterButton::Back => 0,
         FooterButton::Mods => 1,
-        FooterButton::Pin => 2,
-        FooterButton::Reset => 3,
-        FooterButton::Random => 4,
-        FooterButton::Options => 5,
-        FooterButton::Preset(i) => 6 + i.min(MAX_PRESETS - 1),
+        FooterButton::Random => 2,
+        FooterButton::Options => 3,
     }
-}
-
-/// How much of each optional button's place is open, 0 (gone) to 1 (fully there).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct FooterPresence {
-    pub presets: [f32; MAX_PRESETS],
-    pub pin: f32,
-    pub reset: f32,
 }
 
 /// The animation state of the footer.
@@ -36,18 +23,15 @@ pub struct FooterPresence {
 pub struct FooterAnim {
     hover: [f32; SLOTS],
     press: [f32; SLOTS],
-    presence: FooterPresence,
     last_ns: Option<u64>,
     flash_at: Option<u64>,
 }
 
 impl FooterAnim {
-    /// Advances to `now_ns` towards the targets: the hovered and pressed buttons, and which
-    /// buttons `target` shows.
+    /// Advances to `now_ns` towards the targets: the hovered and pressed buttons.
     pub fn update(
         &mut self,
         now_ns: u64,
-        target: &FooterButtons,
         hover: Option<FooterButton>,
         pressed: Option<FooterButton>,
         theme: &Theme,
@@ -80,17 +64,6 @@ impl FooterAnim {
             };
             self.press[i] = approach(self.press[i], down, step(ms));
         }
-        let slide = step(theme.footer_slot_ms);
-        for (i, p) in self.presence.presets.iter_mut().enumerate() {
-            let to = (i < target.preset_count) as u32 as f32;
-            *p = approach(*p, to, slide);
-        }
-        self.presence.pin = approach(self.presence.pin, target.pin.is_some() as u32 as f32, slide);
-        self.presence.reset = approach(
-            self.presence.reset,
-            target.reset.is_some() as u32 as f32,
-            slide,
-        );
     }
 
     /// The Mods button's selection changed: it flashes and its text fades in.
@@ -117,10 +90,6 @@ impl FooterAnim {
         let ms = theme.footer_flash_ms.max(0.0);
         let done = crate::anim::progress(at, now_ns, (ms * 1.0e6) as u64);
         1.0 - crate::anim::ease_out_quint(done)
-    }
-
-    pub fn presence(&self) -> &FooterPresence {
-        &self.presence
     }
 }
 

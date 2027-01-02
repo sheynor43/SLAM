@@ -45,8 +45,8 @@ pub use filter_bar::{
     BarPointer, CollectionSet, FilterBar, FilterChoice, FilterLayout, FilterRules, FilterSnapshot,
     GroupMode, Handle, Menu, Part, STAR_MAX, STAR_STEP, SortMode,
 };
-pub use footer::{FooterButton, FooterButtons, FooterLayout, FooterState};
-pub use footer_anim::{FooterAnim, FooterPresence};
+pub use footer::{FooterButton, FooterButtons, FooterLayout};
+pub use footer_anim::FooterAnim;
 
 /// The part of the window's width the left column keeps at least.
 const LIST_LEFT_LIMIT: f32 = 0.38;
@@ -899,8 +899,6 @@ pub struct SongSelectSnapshot {
     pub presets: Arc<[PresetEntry]>,
     /// The skin in use, as [`SongSelect::set_skin_in_use`] gave it: the save form shows it.
     pub skin_in_use: Option<Arc<str>>,
-    /// Which of the footer's buttons are shown beyond Back and Mods.
-    pub footer: FooterState,
     /// The footer button under the pointer, and the one held down.
     pub footer_hover: Option<FooterButton>,
     pub footer_pressed: Option<FooterButton>,
@@ -973,12 +971,9 @@ impl SongSelectSnapshot {
     pub fn footer_room(&self, width: f32, height: f32, theme: &Theme) -> Rect {
         let theme = theme.song_select();
         let layout = SongSelectLayout::new(width, height, &theme);
-        let b = layout.footer.buttons(self.footer);
+        let b = layout.footer.buttons();
         let end = [b.back, b.mods, b.random, b.options]
             .into_iter()
-            .chain(b.presets.into_iter().take(b.preset_count))
-            .chain(b.pin)
-            .chain(b.reset)
             .map(|r| r.x + r.width)
             .fold(0.0, f32::max);
         let gap = b.back.height / 2.0;
@@ -1369,16 +1364,9 @@ impl SongSelect {
             .set_presets(flow.presets, flow.preset_skins, preset);
     }
 
-    /// Which footer buttons show: the "+" with mods selected that are not a preset yet and
-    /// room for one more, the reset button with mods selected (ADR-0175).
-    pub fn footer_state(&self) -> FooterState {
-        // The presets and the reset moved into the mod select panel (ADR-0242).
-        FooterState::default()
-    }
-
     /// The footer's buttons as the screen is laid out now.
     pub fn footer_buttons(&self, layout: &SongSelectLayout) -> FooterButtons {
-        layout.footer.buttons(self.footer_state())
+        layout.footer.buttons()
     }
 
     /// The footer's part of the input (ADR-0175): returns whether it took the event, with
@@ -1436,17 +1424,9 @@ impl SongSelect {
                         None
                     }
                     FooterButton::Options => Some(SongSelectAction::Options),
-                    FooterButton::Preset(i) => Some(SongSelectAction::ApplyPreset(i)),
-                    FooterButton::Pin => Some(SongSelectAction::PinPreset),
-                    FooterButton::Reset => Some(SongSelectAction::DeselectMods),
                 })
             }
-            I::SecondaryPress { x, y } if buttons.on_bar(x, y) => {
-                Some(match usable(buttons.at(x, y)) {
-                    Some(FooterButton::Preset(i)) => Some(SongSelectAction::RemovePreset(i)),
-                    _ => None,
-                })
-            }
+            I::SecondaryPress { x, y } if buttons.on_bar(x, y) => Some(None),
             _ => None,
         }
     }
@@ -1879,7 +1859,6 @@ impl SongSelect {
             scrollbar_held: self.bar.is_dragging(),
             presets: Arc::clone(&self.presets),
             skin_in_use: self.skin_in_use.clone(),
-            footer: self.footer_state(),
             footer_hover: self.footer_hover,
             footer_pressed: self.footer_pressed,
             current_preset: self.current_preset,
