@@ -104,6 +104,37 @@ fn the_built_in_slam_is_laid_out_for_the_window_at_any_interface_scale() {
 }
 
 #[test]
+fn the_editor_s_canvas_draws_the_parts_where_its_boxes_are() {
+    // The boxes come from the section's coordinates; a section equal to the built-in one is
+    // no exception, at any interface scale and window shape.
+    let theme = Theme {
+        ui_scale: 0.8,
+        ..Theme::default()
+    };
+    let picture = BoardPicture::new(
+        Arc::new(FontRegistry::with_builtin()),
+        theme,
+        BoardLabels::default(),
+    );
+    let section = builtin_section(1920.0, 1080.0, &Theme::default());
+    let rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 1400.0,
+        height: 1050.0,
+    };
+    let boxes = BoardLayout::from_section(&section, rect.width, rect.height, &theme);
+    let drawn = picture.edited_layout(&section, &rect);
+    let corners = |layout: &BoardLayout| -> Vec<[[f32; 2]; 2]> {
+        let corners = layout.parts().iter();
+        corners
+            .map(|p| [p.map.apply([0.0, 0.0]), p.map.apply(p.size)])
+            .collect()
+    };
+    assert_eq!(corners(&drawn), corners(&boxes));
+}
+
+#[test]
 fn every_results_component_has_a_picture_and_the_huds_have_none() {
     // The editor's cards of the results screen's components show them as the screen draws
     // them (ADR-0313).
