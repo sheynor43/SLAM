@@ -11,6 +11,8 @@ pub struct RowLabels {
     pub unit: String,
     /// The texts of a dropdown's options.
     pub options: Vec<String>,
+    /// What a dropdown's options say besides their names; empty for a plain list.
+    pub notes: crate::widgets::OptionNotes,
     /// The text on a button row's button.
     pub button: String,
     /// The button row shows the screen's value text ([`SettingsScreen::set_value_text`])
@@ -95,6 +97,9 @@ pub(super) fn view_cells(view: &RowView, hinted: bool, short: bool) -> u16 {
         RowView::Tile(_) => TILE_CELLS,
         RowView::Tablet(t) => t.cells,
         RowView::Segmented(v) if v.is_bare() => crate::settings_screen::SEGMENT_BARE_CELLS,
+        RowView::Slider(v) if v.is_bare() => {
+            crate::settings_screen::SLIDER_CELLS - crate::settings_screen::BARE_SLIDER_SAVING
+        }
         RowView::Slider(_) if !hinted => crate::settings_screen::SLIDER_CELLS,
         RowView::Slider(_) => crate::settings_screen::SLIDER_HINT_CELLS,
         RowView::Toggle(_) if hinted && short => TOGGLE_SHORT_HINT_CELLS,
@@ -288,6 +293,17 @@ pub fn measure_rows(
                     grow.value_width = (extra / layout.cell()).ceil() as u8;
                 }
             }
+            if matches!(spec.kind, RowKind::Dropdown { .. }) && !row.notes.is_empty() {
+                let (lines, _) = crate::widgets::dropdown_notes::measure(
+                    Arc::clone(&registry),
+                    &theme,
+                    &row.options,
+                    &row.notes,
+                    inner,
+                    scale,
+                );
+                grow.notes = lines;
+            }
             if toggle {
                 let room = inner - toggle_room;
                 let total: usize = row
@@ -315,7 +331,7 @@ pub fn measure_options(
 ) -> Vec<Arc<[u8]>> {
     let theme = layout.theme;
     let scale = layout.scale;
-    let mut type_setter = Typesetter::new(registry, theme.font_weight);
+    let mut type_setter = Typesetter::new(Arc::clone(&registry), theme.font_weight);
     let caption = theme.caption_face(scale);
     let pad = theme.widget_pad * scale;
     let inner = layout.inner(0, FIELD_CELLS).width;
@@ -325,6 +341,21 @@ pub fn measure_options(
         .map(|(spec, row)| {
             if !matches!(spec.kind, RowKind::Dropdown { .. }) {
                 return Arc::from([]);
+            }
+            if !row.notes.is_empty() {
+                let (_, boxed) = crate::widgets::dropdown_notes::measure(
+                    Arc::clone(&registry),
+                    &theme,
+                    &row.options,
+                    &row.notes,
+                    inner,
+                    scale,
+                );
+                return boxed
+                    .iter()
+                    .take(row.options.len())
+                    .map(|lines| (lines - 1) * LINE_CELLS)
+                    .collect();
             }
             row.options
                 .iter()

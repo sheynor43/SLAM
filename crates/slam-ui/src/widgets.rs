@@ -21,6 +21,7 @@ pub mod badge;
 pub mod button;
 pub mod composition;
 pub mod dropdown;
+pub mod dropdown_notes;
 pub mod edit;
 pub(crate) mod edit_line;
 pub mod focus;
@@ -43,6 +44,7 @@ pub use button::{
 pub use dropdown::{
     Dropdown, DropdownAction, DropdownInput, DropdownLayout, DropdownView, MAX_VISIBLE_OPTIONS,
 };
+pub use dropdown_notes::{LIVE_VALUES, MAX_NOTED, NoteLines, NoteValue, OptionNote, OptionNotes};
 pub use edit::{EditBuffer, EditKey, Move, Selection};
 pub use edit_line::{Stops, follow};
 pub use focus::{

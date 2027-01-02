@@ -245,9 +245,14 @@ pub enum Row {
     ResultsLayouts,
     /// Whether the top bar stays over the results screen (ADR-0249).
     ResultsToolbar,
-    UpdateHz,
+    /// The gameplay frame rate's list (ADR-0321).
+    DrawRate,
+    /// The slider under it while it is on "Custom"; so are the next two pairs.
     DrawHz,
+    MenuDrawRate,
     MenuDrawHz,
+    UpdateRate,
+    UpdateHz,
     ShowFps,
     FpsCorner,
     FpsScreens,
@@ -346,7 +351,7 @@ pub enum Row {
 }
 
 impl Row {
-    pub const ALL: [Row; 209] = [
+    pub const ALL: [Row; 212] = [
         Row::QuickSetup,
         Row::OpenDataFolder,
         Row::MoveDataFolder,
@@ -499,9 +504,12 @@ impl Row {
         Row::ResultsLayout,
         Row::ResultsLayouts,
         Row::ResultsToolbar,
-        Row::UpdateHz,
+        Row::DrawRate,
         Row::DrawHz,
+        Row::MenuDrawRate,
         Row::MenuDrawHz,
+        Row::UpdateRate,
+        Row::UpdateHz,
         Row::ShowFps,
         Row::FpsCorner,
         Row::FpsScreens,
@@ -622,6 +630,10 @@ impl Row {
             // The two share a label.
             Row::FullscreenSize => return "layout-resolution-fullscreen",
             Row::WindowedSize => return "layout-resolution-windowed",
+            // A rate's slider shares its list's label.
+            Row::DrawHz => return "frame-draw-rate-custom",
+            Row::MenuDrawHz => return "frame-menu-draw-rate-custom",
+            Row::UpdateHz => return "frame-update-rate-custom",
             _ => {}
         }
         let key = self.label_key();
@@ -641,6 +653,10 @@ impl Row {
             Row::Renderer => RENDERER_ROW,
             Row::DisableWinKey => WIN_KEY_ROW,
             Row::MenuCursorSpin
+            // The list is pinned; its slider only shows under it.
+            | Row::DrawHz
+            | Row::MenuDrawHz
+            | Row::UpdateHz
             | Row::BufferLatency
             | Row::OffsetDevice
             | Row::SkinPreview
@@ -737,9 +753,9 @@ impl Row {
             Row::ScreenMode => Some("settings-layout-screen-mode-hint"),
             Row::VideoDriver => Some("settings-layout-video-driver-hint"),
             Row::Renderer => Some("settings-layout-renderer-hint"),
-            Row::UpdateHz => Some("settings-frame-update-rate-hint"),
-            Row::DrawHz => Some("settings-frame-draw-rate-hint"),
-            Row::MenuDrawHz => Some("settings-frame-menu-draw-rate-hint"),
+            Row::UpdateRate => Some("settings-frame-update-rate-hint"),
+            Row::DrawRate => Some("settings-frame-draw-rate-hint"),
+            Row::MenuDrawRate => Some("settings-frame-menu-draw-rate-hint"),
             Row::FpsMode => Some("settings-frame-fps-mode-hint"),
             Row::PlayerLoader => Some("settings-gameplay-player-loader-hint"),
             Row::ExtendedGamma => Some("settings-gameplay-extended-gamma-hint"),
@@ -1001,7 +1017,12 @@ impl Row {
             | Row::ResultsLayout
             | Row::ResultsLayouts
             | Row::ResultsToolbar => "settings-group-elements",
-            Row::UpdateHz | Row::DrawHz | Row::MenuDrawHz => "settings-group-rates",
+            Row::UpdateRate
+            | Row::UpdateHz
+            | Row::DrawRate
+            | Row::DrawHz
+            | Row::MenuDrawRate
+            | Row::MenuDrawHz => "settings-group-rates",
             Row::ShowFps | Row::FpsCorner | Row::FpsScreens | Row::FpsMode => {
                 "settings-group-fps-counter"
             }
@@ -1214,8 +1235,11 @@ impl Row {
             | Row::ComboBursts
             | Row::SkipButton => section::SKIN,
             Row::MenuSounds | Row::MenuSoundsVolume | Row::MenuSoundsReset => section::SOUNDS,
-            Row::UpdateHz
+            Row::UpdateRate
+            | Row::UpdateHz
+            | Row::DrawRate
             | Row::DrawHz
+            | Row::MenuDrawRate
             | Row::MenuDrawHz
             | Row::ShowFps
             | Row::FpsCorner
@@ -1385,9 +1409,9 @@ impl Row {
             Row::ScalingDim => "settings-scaling-dim",
             Row::VideoDriver => "settings-layout-video-driver",
             Row::Renderer => "settings-layout-renderer",
-            Row::UpdateHz => "settings-frame-update-rate",
-            Row::DrawHz => "settings-frame-draw-rate",
-            Row::MenuDrawHz => "settings-frame-menu-draw-rate",
+            Row::UpdateRate | Row::UpdateHz => "settings-frame-update-rate",
+            Row::DrawRate | Row::DrawHz => "settings-frame-draw-rate",
+            Row::MenuDrawRate | Row::MenuDrawHz => "settings-frame-menu-draw-rate",
             Row::ShowFps => "settings-frame-show-fps",
             Row::FpsCorner => "settings-frame-fps-corner",
             Row::FpsScreens => "settings-frame-fps-screens",

@@ -17,9 +17,9 @@ use crate::theme::Theme;
 use crate::widgets::{
     BadgeKind, Button, ButtonAction, ButtonInput, ButtonKind, ButtonLayout, Dropdown,
     DropdownAction, DropdownInput, DropdownLayout, KeyBind, KeyBindAction, KeyBindInput,
-    KeyBindLayout, RateScale, Segmented, SegmentedAction, SegmentedInput, SegmentedLayout, Slider,
-    SliderAction, SliderInput, SliderLayout, TextField, TextFieldInput, TextFieldLayout, Toggle,
-    ToggleAction, ToggleInput, ToggleLayout,
+    KeyBindLayout, LIVE_VALUES, RateScale, Segmented, SegmentedAction, SegmentedInput,
+    SegmentedLayout, Slider, SliderAction, SliderInput, SliderLayout, TextField, TextFieldInput,
+    TextFieldLayout, Toggle, ToggleAction, ToggleInput, ToggleLayout,
 };
 use crate::widgets::{EditKey, Selection};
 use crate::widgets::{PICKER_ROWS, PickerFrame, PickerLayout, PickerTexts, SearchList};
@@ -43,13 +43,13 @@ pub use edit::EditMeasure;
 pub use layout::SettingsLayout;
 pub(crate) use layout::{DIALOG_CARD_GAP, DIALOG_CARD_PAD, DIALOG_GAP, STACKED_LINE};
 pub use model::{
-    AreaPreview, BUTTON_CELLS, CARD_TAIL_CELLS, Conflict, DESIGN_SECTION, FIELD_CELLS,
-    FIELD_HINT_CELLS, GROUP_HEAD_CELLS, GROUP_TAIL_CELLS, Grow, KeyRow, KeyValue, LINE_CELLS,
-    MAX_BUSY, MAX_ROWS, MAX_SECTIONS, MAX_UNTITLED, MouseKey, NAV_CELLS, NOTE_CELLS, PAGE_SECTION,
-    PLATE_CELLS, PREVIEW_LINES, RENAME_CELLS, RENAME_ERROR_CELLS, Rename, RowKind, RowSpec,
-    RowValue, RowWidget, SECTION_HEAD_CELLS, SEGMENT_BARE_CELLS, SKIN_ACTIONS_CELLS, SLIDER_CELLS,
-    SLIDER_HINT_CELLS, SOUNDS_SECTION, STRIP_CELLS, SettingsAction, SettingsInput, SkinAction,
-    SkinButtons, TABLET_SECTION, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS,
+    AreaPreview, BARE_SLIDER_SAVING, BUTTON_CELLS, CARD_TAIL_CELLS, Conflict, DESIGN_SECTION,
+    FIELD_CELLS, FIELD_HINT_CELLS, GROUP_HEAD_CELLS, GROUP_TAIL_CELLS, Grow, KeyRow, KeyValue,
+    LINE_CELLS, MAX_BUSY, MAX_ROWS, MAX_SECTIONS, MAX_UNTITLED, MouseKey, NAV_CELLS, NOTE_CELLS,
+    PAGE_SECTION, PLATE_CELLS, PREVIEW_LINES, RENAME_CELLS, RENAME_ERROR_CELLS, Rename, RowKind,
+    RowSpec, RowValue, RowWidget, SECTION_HEAD_CELLS, SEGMENT_BARE_CELLS, SKIN_ACTIONS_CELLS,
+    SLIDER_CELLS, SLIDER_HINT_CELLS, SOUNDS_SECTION, STRIP_CELLS, SettingsAction, SettingsInput,
+    SkinAction, SkinButtons, TABLET_SECTION, TILE_CELLS, TOGGLE_CELLS, TOGGLE_HINT_CELLS,
     TOGGLE_SHORT_HINT_CELLS, UNBIND_CELLS, WHEEL_CELLS, is_page_section, rename_cells, row_cells,
     row_cells_short, widget_of,
 };
@@ -93,6 +93,8 @@ pub struct SettingsSnapshot {
     pub short_hint: [bool; MAX_ROWS],
     /// Per row: the cells its wrapped texts add ([`SettingsScreen::set_grow`]).
     pub grow: [Grow; MAX_ROWS],
+    /// The numbers of the options that follow something outside the screen.
+    pub live: [u32; LIVE_VALUES],
     /// Per row: its value differs from the default; the draw side marks it.
     pub changed: [bool; MAX_ROWS],
     /// The row the reset button is shown on (the focused one, if it is changed), and the
@@ -243,6 +245,9 @@ pub struct SettingsScreen {
     /// Per dropdown row: the cells its box grows by for each option shown
     /// ([`SettingsScreen::set_option_grows`]); empty for none.
     option_grow: Vec<Arc<[u8]>>,
+    /// The numbers options with notes show that follow something outside the screen
+    /// ([`SettingsScreen::set_live_numbers`]).
+    live: [u32; LIVE_VALUES],
     changed: [bool; MAX_ROWS],
     /// The hold button that resets the focused changed row, and the row its hold began on.
     reset: Button,
@@ -417,6 +422,7 @@ impl SettingsScreen {
             grow_set: [Grow::default(); MAX_ROWS],
             grow: [Grow::default(); MAX_ROWS],
             option_grow: Vec::new(),
+            live: [0; LIVE_VALUES],
             listed: None,
             open_room: 0.0,
             changed: [false; MAX_ROWS],
@@ -633,6 +639,7 @@ impl SettingsScreen {
             hinted: self.hinted,
             short_hint: self.short_hint,
             grow: self.grow,
+            live: self.live,
             changed: self.changed,
             reset_row: self.reset_target(),
             reset_open: self.reset_open,
@@ -899,9 +906,10 @@ impl SettingsScreen {
                     ..set
                 },
                 RowWidget::Toggle(_) => set,
-                RowWidget::Slider(_) => Grow {
+                RowWidget::Slider(s) => Grow {
                     hint: if self.hinted[row] { set.hint } else { 0 },
                     tight: true,
+                    bare: s.is_bare(),
                     ..set
                 },
                 RowWidget::Key(key) if key.compact => Grow::default(),

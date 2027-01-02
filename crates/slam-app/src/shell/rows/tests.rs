@@ -76,7 +76,7 @@ fn pinnable_rows_have_a_popup_widget_and_the_others_do_not() {
         Row::Device,
         Row::Display,
         Row::Sensitivity,
-        Row::DrawHz,
+        Row::DrawRate,
         Row::ConfigureTablet,
         Row::LeftKey1,
         Row::Language,
@@ -1044,45 +1044,6 @@ fn a_selection_round_trips_through_the_options() {
 }
 
 #[test]
-fn the_rate_rows_are_sliders_and_take_custom_values_validated() {
-    let (rows, mut s) = rows();
-    let kind = |rows: &Rows, s: &Settings, row| rows.specs(s)[index(row)].kind;
-    let RowKind::Rate { scale, value } = kind(&rows, &s, Row::DrawHz) else {
-        panic!("the draw rate is a rate slider");
-    };
-    assert!(scale.unlimited);
-    assert_eq!(value, rate_value(s.frame.draw));
-    let RowKind::Rate { scale, .. } = kind(&rows, &s, Row::UpdateHz) else {
-        panic!("the update rate is a rate slider");
-    };
-    assert!(!scale.unlimited, "the update rate has no unlimited end");
-    // A custom value is taken as it is and shown again.
-    rows.apply(&mut s, index(Row::DrawHz), RowValue::Slider(750.0));
-    rows.apply(&mut s, index(Row::UpdateHz), RowValue::Slider(1500.0));
-    assert_eq!(s.frame.draw, DrawRate::Hz(750.0));
-    assert_eq!(s.frame.update_hz, 1500.0);
-    assert_eq!(
-        kind(&rows, &s, Row::DrawHz),
-        RowKind::Rate {
-            scale: DRAW_SCALE,
-            value: 750.0
-        }
-    );
-    // Out of the limiter's range is refused; 0 is unlimited for a frame rate only.
-    rows.apply(&mut s, index(Row::DrawHz), RowValue::Slider(9000.0));
-    rows.apply(&mut s, index(Row::UpdateHz), RowValue::Slider(0.0));
-    rows.apply(&mut s, index(Row::UpdateHz), RowValue::Slider(9000.0));
-    assert_eq!(s.frame.draw, DrawRate::Hz(750.0));
-    assert_eq!(s.frame.update_hz, 1500.0);
-    rows.apply(&mut s, index(Row::MenuDrawHz), RowValue::Slider(0.0));
-    assert_eq!(s.frame.menu_draw, DrawRate::Unlimited);
-    assert_eq!(
-        rows.default_value(index(Row::DrawHz)),
-        Some(RowValue::Slider(rate_value(Settings::default().frame.draw)))
-    );
-}
-
-#[test]
 fn a_value_that_is_not_a_preset_is_offered_in_order() {
     let mut s = Settings::default();
     s.audio.buffer_frames = 300;
@@ -1947,7 +1908,12 @@ fn labels_cover_every_row_and_option_in_both_languages() {
             .chain(
                 labels.rows[..Row::ALL.len()]
                     .iter()
-                    .flat_map(|r| [&r.label].into_iter().chain(&r.options)),
+                    .zip(Row::ALL)
+                    // A rate's slider has no name: the list over it names the rate.
+                    .flat_map(|(r, row)| {
+                        let name = rates::RateList::of_slider(row).is_none();
+                        name.then_some(&r.label).into_iter().chain(&r.options)
+                    }),
             );
         for text in texts {
             // An unknown key formats as itself.
@@ -1970,17 +1936,14 @@ fn labels_cover_every_row_and_option_in_both_languages() {
     localizer.set_language("en").unwrap();
     let labels = rows.labels(&localizer);
     let draw = &labels.rows[index(Row::DrawHz)];
-    assert_eq!(draw.zero_text, "Unlimited");
+    assert!(draw.label.is_empty(), "the list above names the rate");
     assert_eq!(draw.unit, " Hz");
     assert_eq!(draw.rate.error, "From 30 to 8000 Hz");
     assert_eq!(
         labels.rows[index(Row::UpdateHz)].rate.error,
         "From 250 to 8000 Hz"
     );
-    assert_eq!(
-        draw.rate.hints,
-        ["Enter", "apply", "Esc", "cancel", "0", "unlimited"]
-    );
+    assert_eq!(draw.rate.hints, ["Enter", "apply", "Esc", "cancel"]);
     assert_eq!(
         labels.rows[index(Row::UpdateHz)].rate.hints,
         ["Enter", "apply", "Esc", "cancel"]
@@ -1996,7 +1959,6 @@ fn labels_cover_every_row_and_option_in_both_languages() {
     localizer.set_language("ru").unwrap();
     let labels = rows.labels(&localizer);
     let draw = &labels.rows[index(Row::DrawHz)];
-    assert_eq!(draw.zero_text, "Без ограничения");
     assert_eq!(draw.unit, " Гц");
     assert_eq!(draw.rate.error, "От 30 до 8000 Гц");
 }
@@ -2093,9 +2055,9 @@ fn the_approved_hints_exist_in_both_languages() {
         Row::ScreenMode,
         Row::VideoDriver,
         Row::Renderer,
-        Row::UpdateHz,
-        Row::DrawHz,
-        Row::MenuDrawHz,
+        Row::UpdateRate,
+        Row::DrawRate,
+        Row::MenuDrawRate,
         Row::FpsMode,
         Row::PlayerLoader,
         Row::SongSelectInfoAutoWidth,

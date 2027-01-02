@@ -153,7 +153,6 @@ fn sliders_screen() -> (SettingsScreen, SettingsLayout) {
         floor: 1.0,
         notches: &[1000.0, 2000.0, 3000.0, 4000.0],
         labels: &[1000.0, 2000.0, 3000.0, 4000.0],
-        unlimited: false,
     };
     let mut rows = vec![spec(RowKind::Rate {
         scale: SCALE,

@@ -86,6 +86,12 @@ impl SettingsScreen {
         }
     }
 
+    /// The numbers shown by the options of dropdowns with notes that follow something
+    /// outside the screen ([`crate::widgets::NoteValue::Live`]). Does not allocate.
+    pub fn set_live_numbers(&mut self, numbers: [u32; LIVE_VALUES]) {
+        self.live = numbers;
+    }
+
     /// Tells how many cells each option of dropdown row `row` makes its box grow by when it is
     /// the one shown ([`view::measure_options`]): the box is as tall as the option it shows
     /// needs, not the longest one.

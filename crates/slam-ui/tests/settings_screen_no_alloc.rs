@@ -80,6 +80,7 @@ fn labels() -> SettingsLabels {
         subtitle: String::new(),
         picker: None,
         rate: Default::default(),
+        notes: Default::default(),
     };
     SettingsLabels {
         toolbar_icon_hint: String::new(),
@@ -790,6 +791,7 @@ fn new_dynamic_names_lay_out_without_allocating() {
         subtitle: String::new(),
         picker: None,
         rate: Default::default(),
+        notes: Default::default(),
     };
     let labels = SettingsLabels {
         toolbar_icon_hint: String::new(),

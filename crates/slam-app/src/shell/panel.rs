@@ -25,6 +25,7 @@ impl ShellState {
             return;
         };
         reset_all(editing);
+        self.rows.forget_custom_rates();
         // The filter row on the screen behind the panel takes the default choices too.
         let choice = editing.song_select.filter_choice();
         self.song_select.set_filter_choice(&choice);
@@ -350,6 +351,22 @@ impl ShellState {
     #[doc(hidden)]
     pub fn tablet_daemon_answered(&self) -> bool {
         self.otd.has_answer()
+    }
+
+    /// A single display of `refresh_mhz` thousandths of a hertz: for the screenshots,
+    /// which have no display thread. Call it before the panel opens.
+    #[doc(hidden)]
+    pub fn set_screenshot_refresh_rate(&mut self, refresh_mhz: u32) {
+        let mut lists = Box::new(crate::displays::DisplayLists {
+            displays: vec![crate::displays::SizeLists {
+                fullscreen: vec![None],
+                refresh_mhz,
+                ..Default::default()
+            }],
+            generation: 1,
+            ..Default::default()
+        });
+        self.rows.swap_displays(&mut lists);
     }
 
     /// Stops the tablet page from asking a daemon: for the screenshots.

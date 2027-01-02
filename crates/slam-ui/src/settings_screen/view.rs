@@ -561,15 +561,15 @@ impl SettingsView {
                             .collect(),
                     )),
                     RowKind::Toggle { .. } => RowView::Toggle(ToggleView::new(theme)),
-                    RowKind::Rate { scale, .. } => {
+                    RowKind::Rate { scale, .. } | RowKind::RateBare { scale, .. } => {
                         let view =
                             SliderView::new(Arc::clone(&registry), theme, 0, &row.unit).trimmed();
-                        let view = if row.zero_text.is_empty() {
-                            view
+                        let view = view.with_rate(&scale, &row.rate);
+                        RowView::Slider(if matches!(spec.kind, RowKind::RateBare { .. }) {
+                            view.bare()
                         } else {
-                            view.with_zero_text(&row.zero_text)
-                        };
-                        RowView::Slider(view.with_rate(&scale, &row.rate))
+                            view
+                        })
                     }
                     RowKind::Slider { step, .. } => {
                         let view = SliderView::new(
@@ -588,7 +588,8 @@ impl SettingsView {
                     // A value that does not fit wraps to a second line (ADR-0210).
                     RowKind::Dropdown { .. } => RowView::Dropdown({
                         let view = DropdownView::new(Arc::clone(&registry), theme, &row.options)
-                            .with_lines(MAX_WRAP_LINES);
+                            .with_lines(MAX_WRAP_LINES)
+                            .with_notes(Arc::clone(&registry), &row.notes);
                         match &row.picker {
                             Some(picker) => view.with_picker(Arc::clone(&registry), picker),
                             None => view,

@@ -99,14 +99,16 @@ fn the_frame_section_changes_the_draw_rates() {
     // Audio, offset, keys, layout, skin, frame rates.
     let tabs = [key(KEY_TAB); 5];
     s.tick(LATER, &tabs, &mut snap);
-    // Update rate, gameplay rate: the arrows change a rate by one hertz.
-    s.tick(LATER, &[key(KEY_DOWN), key(KEY_RIGHT)], &mut snap);
+    // The gameplay rate's list: on to no limit and "Custom", which brings the slider under
+    // it, where the arrows change the rate by one hertz. Then the menu's list, one back.
+    s.tick(LATER, &[key(KEY_RIGHT), key(KEY_RIGHT)], &mut snap);
+    s.tick(LATER, &[key(KEY_DOWN), key(KEY_LEFT)], &mut snap);
     s.tick(LATER, &[key(KEY_DOWN), key(KEY_LEFT)], &mut snap);
     assert_eq!(s.settings().frame.draw, Settings::default().frame.draw);
     s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     let frame = &s.settings().frame;
-    assert_eq!(frame.draw, DrawRate::Hz(1001.0));
-    assert_eq!(frame.menu_draw, DrawRate::Hz(999.0));
+    assert_eq!(frame.draw, DrawRate::Hz(999.0));
+    assert_eq!(frame.menu_draw, DrawRate::Refresh(8));
     assert_eq!(frame.update_hz, 1000.0);
 }
 
@@ -187,11 +189,11 @@ fn a_shell_started_with_settings_shows_their_custom_rates_on_the_sliders() {
     settings.frame.update_hz = 1500.0;
     let s = state().with_settings(settings);
     let specs = s.rows().specs(s.settings());
-    let RowKind::Rate { value, .. } = specs[Row::MenuDrawHz as usize].kind else {
+    let RowKind::RateBare { value, .. } = specs[Row::MenuDrawHz as usize].kind else {
         panic!("a rate slider");
     };
     assert_eq!(value, 75.0);
-    let RowKind::Rate { value, .. } = specs[Row::UpdateHz as usize].kind else {
+    let RowKind::RateBare { value, .. } = specs[Row::UpdateHz as usize].kind else {
         panic!("a rate slider");
     };
     assert_eq!(value, 1500.0);
@@ -478,16 +480,17 @@ fn an_update_rate_edit_reaches_the_engine_before_the_screen_closes() {
     shell.update_rate = AppliedUpdateRate::new(control.clone(), 1000.0);
     let mut snap = ShellSnapshot::default();
     opened(&mut shell.state, &mut snap);
-    // Audio, offset, keys, layout, skin, frame rates; the update rate is the first row.
+    // Audio, offset, keys, layout, skin, frame rates; the update rate is the third list.
     let tabs = [key(KEY_TAB); 5];
     shell.state.tick(LATER, &tabs, &mut snap);
-    shell.state.tick(LATER, &[key(KEY_RIGHT)], &mut snap);
+    let to_update_rate = [key(KEY_DOWN), key(KEY_DOWN), key(KEY_RIGHT)];
+    shell.state.tick(LATER, &to_update_rate, &mut snap);
     // At once, with the screen open (ADR-0230), and still after it closes.
     shell.apply_settings(LATER);
-    assert_eq!(control.hz(), 1001.0);
+    assert_eq!(control.hz(), 2000.0);
     shell.state.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     shell.apply_settings(LATER);
-    assert_eq!(control.hz(), 1001.0);
+    assert_eq!(control.hz(), 2000.0);
 }
 
 #[test]

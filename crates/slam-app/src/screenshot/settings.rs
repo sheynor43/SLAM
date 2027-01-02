@@ -55,8 +55,6 @@ const FRAME_NS: u64 = 50_000_000;
 
 /// Where the pointer rests for the `hover-toggle` frame, in window points.
 const HOVER_AT: (f32, f32) = (440.0, 790.0);
-/// Where the update rate's help mark is on the Frame rates frame.
-const HELP_AT: (f32, f32) = (243.0, 326.0);
 
 /// Whether the frame `name` is asked for: `SLAM_SHOTS` holds comma-separated prefixes of the
 /// names, all frames without it. The states are walked through in full either way; only the
@@ -162,6 +160,60 @@ fn shadows(
         format!("dropdown-open-{tag}"),
         shoot_frame(device, gpu, &mut scene, size)?,
     ));
+    Ok(frames)
+}
+
+/// The frame rate section at menu scale `ui`: closed on multiples of a 144 Hz display, a
+/// list open, and "Custom" with its slider.
+fn frame_rates(
+    device: &mut Gl,
+    gpu: &mut Gpu,
+    size: Extent,
+    language: &str,
+    ui: f32,
+) -> Result<Vec<(String, Frame)>, String> {
+    const STATES: [&str; 3] = ["closed", "open", "custom"];
+    let name = |state: &str| format!("frame-rates-{state}-{language}-{ui:.1}");
+    if !STATES.iter().any(|state| wanted(&name(state))) {
+        return Ok(Vec::new());
+    }
+    let theme = Theme::new(ColourScheme::default(), ui);
+    let (mut scene, mut driver) = build_in(device, theme, size, language)?;
+    let mut snapshot = std::mem::take(&mut scene.snapshot);
+    driver.press(&[KEY_DOWN, KEY_ENTER], &mut snapshot);
+    driver.settle(&mut snapshot);
+    // The gameplay rate on 8 times and the menu's on 2 times the refresh rate: the third
+    // item of one list and the first of the other, counted from the default 1000.
+    driver.focus_row(Row::DrawRate, &mut snapshot)?;
+    driver.press(&[KEY_LEFT], &mut snapshot);
+    driver.focus_row(Row::MenuDrawRate, &mut snapshot)?;
+    driver.press(&[KEY_LEFT; 3], &mut snapshot);
+    driver.focus_row(Row::DrawRate, &mut snapshot)?;
+    let mut frames = Vec::new();
+    let mut shoot = |state: &str,
+                     driver: &mut Driver,
+                     snapshot: &mut ShellSnapshot,
+                     scene: &mut Scene|
+     -> Result<(), String> {
+        driver.settle(snapshot);
+        scene.clock = scene.clock.max(driver.now);
+        scene.snapshot = std::mem::take(snapshot);
+        let frame = shoot_frame(device, gpu, scene, size);
+        *snapshot = std::mem::take(&mut scene.snapshot);
+        frames.push((name(state), frame?));
+        Ok(())
+    };
+    shoot("closed", &mut driver, &mut snapshot, &mut scene)?;
+    driver.press(&[KEY_ENTER, KEY_UP], &mut snapshot);
+    shoot("open", &mut driver, &mut snapshot, &mut scene)?;
+    // Down to the last item, "Custom", and a number of its own on the slider.
+    driver.press(&[KEY_DOWN; 8], &mut snapshot);
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    driver.focus_row(Row::DrawHz, &mut snapshot)?;
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    driver.tick(&[typed("750")?], &mut snapshot);
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    shoot("custom", &mut driver, &mut snapshot, &mut scene)?;
     Ok(frames)
 }
 
@@ -464,6 +516,18 @@ fn draw_on(
             Err(e) => {
                 gpu.destroy(device);
                 return Err(format!("audio-0.8: {e}"));
+            }
+        }
+    }
+    // The frame rate lists (ADR-0321) in two languages at two menu scales.
+    if let Ok(frames) = &mut frames {
+        for (language, ui) in [("en", 1.0), ("en", 0.8), ("ru", 1.0), ("ru", 0.8)] {
+            match frame_rates(device, &mut gpu, size, language, ui) {
+                Ok(more) => frames.extend(more),
+                Err(e) => {
+                    gpu.destroy(device);
+                    return Err(format!("frame-rates {language} {ui}: {e}"));
+                }
             }
         }
     }
@@ -2317,6 +2381,7 @@ fn build_in(
         .with_preview_link(link)
         .with_fonts(Arc::clone(&registry));
     shell.disable_tablet_daemon();
+    shell.set_screenshot_refresh_rate(144_000);
     shell.set_localizer(Arc::clone(&localizer));
     // The output's rate, for the latency line under the buffer size.
     shell.set_audio_rate(48_000);
@@ -2662,15 +2727,34 @@ fn states(
     driver.tab_to(9, &mut snapshot)?;
     shoot("feedback", driver, &mut snapshot, scene, device, gpu)?;
 
-    // The frame rates: sliders on a log scale with notches, a typed number, one out of range,
-    // and the unlimited end.
-    driver.focus_row(Row::UpdateHz, &mut snapshot)?;
+    // The frame rates: the lists, then "Custom" with its slider, a typed number and one out
+    // of range.
+    driver.focus_row(Row::UpdateRate, &mut snapshot)?;
     shoot("rates", driver, &mut snapshot, scene, device, gpu)?;
     // The pointer on the help mark of the update rate: its popup.
-    driver.tick(&[mouse(HELP_AT.0, HELP_AT.1)], &mut snapshot);
+    let at = {
+        let screen = driver.screen()?;
+        let row = Row::UpdateRate as usize;
+        let layout = slam_ui::settings_screen::panel::panel_layout(
+            size.width as f32,
+            size.height as f32,
+            &scene.theme,
+        )
+        .scrolled(screen.shown_scroll());
+        scene
+            .settings
+            .help_mark(&layout, row, screen.slot(row), screen.grow(row))
+            .map(|r| r.centre())
+            .ok_or("the update rate has no help mark")?
+    };
+    driver.tick(&[mouse(at[0], at[1])], &mut snapshot);
     shoot("help-popup", driver, &mut snapshot, scene, device, gpu)?;
     driver.tick(&[mouse(0.0, 0.0)], &mut snapshot);
-    // The ends of the linear scale: the minimum, 4000 Hz, the top rate and unlimited.
+    // "Custom" is the last item: the list stops there.
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    driver.press(&[KEY_DOWN; 8], &mut snapshot);
+    driver.press(&[KEY_ENTER, KEY_DOWN], &mut snapshot);
+    // The ends of the linear scale: the minimum, 4000 Hz and the top rate.
     driver.press(&[KEY_LEFT; 3], &mut snapshot);
     shoot("rates-min", driver, &mut snapshot, scene, device, gpu)?;
     driver.press(&[KEY_RIGHT; 4], &mut snapshot);
@@ -2678,30 +2762,24 @@ fn states(
     driver.press(&[KEY_RIGHT; 4], &mut snapshot);
     shoot("rates-max", driver, &mut snapshot, scene, device, gpu)?;
     driver.press(&[KEY_LEFT; 7], &mut snapshot);
-    driver.focus_row(Row::DrawHz, &mut snapshot)?;
-    driver.press(&[KEY_RIGHT; 30], &mut snapshot);
-    shoot("rates-inf", driver, &mut snapshot, scene, device, gpu)?;
-    driver.press(&[KEY_LEFT; 30], &mut snapshot);
-    driver.press(&[KEY_RIGHT; 1], &mut snapshot);
-    driver.focus_row(Row::UpdateHz, &mut snapshot)?;
     driver.press(&[KEY_ENTER], &mut snapshot);
     driver.tick(&[typed("9000")?], &mut snapshot);
     driver.press(&[KEY_ENTER], &mut snapshot);
     shoot("rates-error", driver, &mut snapshot, scene, device, gpu)?;
     driver.press(&[KEY_ESCAPE], &mut snapshot);
+    driver.focus_row(Row::DrawRate, &mut snapshot)?;
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    driver.press(&[KEY_DOWN; 8], &mut snapshot);
+    driver.press(&[KEY_ENTER], &mut snapshot);
     driver.focus_row(Row::DrawHz, &mut snapshot)?;
     driver.press(&[KEY_ENTER], &mut snapshot);
     driver.tick(&[typed("750")?], &mut snapshot);
     shoot("rates-typing", driver, &mut snapshot, scene, device, gpu)?;
     driver.press(&[KEY_ENTER], &mut snapshot);
-    driver.press(&[KEY_ENTER], &mut snapshot);
-    driver.tick(&[typed("0")?], &mut snapshot);
-    driver.press(&[KEY_ENTER], &mut snapshot);
-    shoot("rates-unlimited", driver, &mut snapshot, scene, device, gpu)?;
 
-    // A dropdown near the end of its section: its list opens downward and the panel scrolls
-    // to show it whole, over the rows behind it.
-    driver.focus_row(Row::MenuDrawHz, &mut snapshot)?;
+    // A list near the end of its section: it opens downward and the panel scrolls to show it
+    // whole, over the rows behind it.
+    driver.focus_row(Row::MenuDrawRate, &mut snapshot)?;
     driver.press(&[KEY_ENTER], &mut snapshot);
     shoot("dropdown-open", driver, &mut snapshot, scene, device, gpu)?;
     driver.press(&[KEY_ESCAPE], &mut snapshot);

@@ -4,7 +4,7 @@
 use super::*;
 
 /// Most rows; more are ignored.
-pub const MAX_ROWS: usize = 438;
+pub const MAX_ROWS: usize = 441;
 
 /// Most sections; rows of later ones go into the last.
 pub const MAX_SECTIONS: usize = 14;
@@ -92,6 +92,9 @@ pub const SLIDER_CELLS: u16 = 8;
 /// Cells of a slider row with its note under the track.
 pub const SLIDER_HINT_CELLS: u16 = 10;
 
+/// Cells a slider row without its name is shorter than [`SLIDER_CELLS`].
+pub const BARE_SLIDER_SAVING: u16 = 3;
+
 /// Cells of a segmented control with no name above it.
 pub const SEGMENT_BARE_CELLS: u16 = 6;
 
@@ -139,6 +142,7 @@ pub fn row_cells_short(widget: &RowWidget, hinted: bool, short: bool) -> u16 {
         RowWidget::Key(key) if key.compact => TOGGLE_CELLS,
         RowWidget::Status(_) => NOTE_CELLS,
         RowWidget::Segmented(s) if s.is_bare() => SEGMENT_BARE_CELLS,
+        RowWidget::Slider(s) if s.is_bare() => SLIDER_CELLS - BARE_SLIDER_SAVING,
         RowWidget::Slider(_) if !hinted => SLIDER_CELLS,
         RowWidget::Slider(_) => SLIDER_HINT_CELLS,
         RowWidget::Slots(s) => s.cells(),
@@ -172,6 +176,11 @@ pub struct Grow {
     /// The row is a slider's with its tight spacing ([`SLIDER_CELLS`]): set by the screen,
     /// never by the application.
     pub tight: bool,
+    /// A tight row without its name ([`RowKind::RateBare`]): set by the screen.
+    pub bare: bool,
+    /// The lines of a dropdown's options with notes (ADR-0321), all zero for a plain
+    /// list: measured with the other texts.
+    pub notes: crate::widgets::NoteLines,
 }
 
 /// Cells one more line of wrapped text takes.
@@ -396,6 +405,12 @@ pub enum RowKind {
     Segmented {
         options: usize,
         selected: usize,
+    },
+    /// A [`RowKind::Rate`] without a name above it: it belongs to the row over it. Its
+    /// text is only what the search looks in.
+    RateBare {
+        scale: RateScale,
+        value: f64,
     },
     /// A [`RowKind::Segmented`] without a name above it: the card's title says it.
     SegmentedBare {
@@ -750,6 +765,7 @@ pub fn widget_of(kind: RowKind) -> RowWidget {
             value,
         } => RowWidget::Slider(Slider::new(min, max, step, value)),
         RowKind::Rate { scale, value } => RowWidget::Slider(Slider::rate(scale, value)),
+        RowKind::RateBare { scale, value } => RowWidget::Slider(Slider::rate(scale, value).bare()),
         RowKind::Dropdown { options, selected } => {
             RowWidget::Dropdown(Dropdown::new(options, selected))
         }
