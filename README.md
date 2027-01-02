@@ -63,10 +63,12 @@
 - **Low latency**: separate input, update, draw and audio threads; frame limiter and 1000 Hz+ updates.
 - **Two rule profiles**: lazer's by default, stable's as an experiment.
 - **Your stuff as is**: stable `Songs`, `.osz`/`.olz`, stable and lazer skins; plays are saved as `.osr` replays.
-- **SLAM's own interface**: screens that flow into each other, 13 colour schemes, mod presets, a player with playlists, sounds you can change.
+- **All of lazer's osu!standard mods**, with their settings and your own presets.
+- **SLAM's own interface**: screens that flow into each other, 13 colour schemes, a player with playlists, sounds you can change.
 - **Your own look**: skin builder, HUD layouts with an editor, a default skin of SLAM's own.
 - **Practice**: loops, speed, metronome.
-- **Detailed results**: timing, health, performance and every miss with a preview.
+- **Detailed results**: timing, health, performance and every miss with a preview; the screen can be rearranged in an editor.
+- **Three languages**: English, Russian and Simplified Chinese.
 - **OpenTabletDriver settings** right in the game; Linux and Windows.
 
 > SLAM is an independent project and is not affiliated with ppy Pty Ltd. "osu!" is a trademark of ppy.
