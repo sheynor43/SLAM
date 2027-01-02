@@ -2381,7 +2381,7 @@ fn build_in(
         .with_preview_link(link)
         .with_fonts(Arc::clone(&registry));
     shell.disable_tablet_daemon();
-    shell.set_screenshot_refresh_rate(144_000);
+    shell.set_screenshot_refresh_rate(144.0);
     shell.set_localizer(Arc::clone(&localizer));
     // The output's rate, for the latency line under the buffer size.
     shell.set_audio_rate(48_000);

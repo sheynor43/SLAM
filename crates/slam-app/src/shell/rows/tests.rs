@@ -126,7 +126,6 @@ fn sizes(fullscreen: &[[u16; 2]], windowed: &[[u16; 2]]) -> crate::displays::Siz
         custom_windowed: false,
         bounds: [0, 0, 1920, 1080],
         usable: [0, 0, 1920, 1080],
-        refresh_mhz: 144_000,
     }
 }
 

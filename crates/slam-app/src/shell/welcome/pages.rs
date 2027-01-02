@@ -496,9 +496,7 @@ impl ShellState {
             enabled: true,
         };
         let rate = |id: Id, name: &str| {
-            let hz = rate_row(id).map_or(0.0, |row| {
-                rate_of(row, settings, self.rows.refresh_hz(settings))
-            });
+            let hz = rate_row(id).map_or(0.0, |row| rate_of(row, settings, self.rows.refresh_hz()));
             let text = if hz <= 0.0 {
                 words.of("settings-rate-infinity")
             } else {

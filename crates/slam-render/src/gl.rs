@@ -26,7 +26,14 @@ pub trait GlSurface: Send {
     /// Address of a GL function, or null. Requires the context to be current.
     fn get_proc_address(&self, name: &CStr) -> *const c_void;
 
-    /// Presents the back buffer. Must not wait for vertical sync.
+    /// Shows frames with vertical sync or without; off on a new surface. Returns whether
+    /// [`GlSurface::swap_buffers`] waits for the display now. Requires the context to be
+    /// current.
+    fn set_vertical_sync(&mut self, _on: bool) -> Result<bool, String> {
+        Ok(false)
+    }
+
+    /// Presents the back buffer.
     fn swap_buffers(&mut self) -> Result<(), String>;
 
     /// Current drawable size in pixels. Must be cheap and must not allocate.
@@ -168,6 +175,8 @@ pub struct GlDevice<S: GlSurface> {
     vertex_array: glow::VertexArray,
     /// The part of the window drawn into ([`Device::set_surface_area`]).
     area: Option<ScissorRect>,
+    /// Swaps wait for the display.
+    swap_waits: bool,
     state: State,
 }
 
@@ -230,6 +239,7 @@ impl<S: GlSurface> GlDevice<S> {
             limits,
             vertex_array,
             area: None,
+            swap_waits: false,
             state: State {
                 target: None,
                 programs: None,
@@ -1137,8 +1147,23 @@ impl<S: GlSurface> crate::hal::Device for GlDevice<S> {
         Ok(())
     }
 
+    fn set_vertical_sync(&mut self, on: bool) -> Result<(), DeviceError> {
+        self.swap_waits = self
+            .surface
+            .set_vertical_sync(on)
+            .map_err(DeviceError::Surface)?;
+        Ok(())
+    }
+
     fn present(&mut self) -> Result<(), DeviceError> {
-        self.surface.swap_buffers().map_err(DeviceError::Surface)
+        self.surface.swap_buffers().map_err(DeviceError::Surface)?;
+        // Ported from osu-framework 2026.1222.0: osu.Framework/Platform/GameHost.cs (`Swap`)
+        // The driver would queue frames ahead of the display otherwise.
+        if self.swap_waits {
+            // SAFETY: the context is current on this thread.
+            unsafe { self.gl.finish() };
+        }
+        Ok(())
     }
 }
 

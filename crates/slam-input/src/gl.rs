@@ -411,6 +411,10 @@ pub struct GlContext {
     bound: *mut SDL_Window,
     /// The last frame reached `bound`.
     presented: bool,
+    /// Swaps wait for vertical sync.
+    synced: bool,
+    /// The window is a Wayland one: the compositor never shows a torn frame.
+    wayland: bool,
     /// The thread the context is current on, if any.
     current_on: Option<ThreadId>,
     priority: PriorityOutcome,
@@ -466,6 +470,8 @@ impl GlContext {
                 cover: None,
                 bound: window,
                 presented: false,
+                synced: false,
+                wayland: crate::window::video_driver() == "wayland",
                 current_on: None,
                 priority,
             })
@@ -518,6 +524,10 @@ impl GlContext {
             // current on this thread, as the caller promises.
             if unsafe { SDL_GL_MakeCurrent(target, self.context) } {
                 self.bound = target;
+                // The interval belongs to the surface, not to the context.
+                if let Err(e) = self.set_vertical_sync(self.synced) {
+                    tracing::warn!("vertical sync on another surface: {e}");
+                }
             } else {
                 // Tried again with the next frame (ADR-0105).
                 tracing::warn!("moving the GL context to another surface: {}", sdl_error());
@@ -597,7 +607,25 @@ impl GlContext {
         }
     }
 
-    /// Presents the back buffer. Swap interval is 0, so it does not wait for vsync.
+    /// Shows frames with vertical sync or without; off at first. Returns whether
+    /// [`GlContext::swap`] waits for the display now. The context must be current on the
+    /// calling thread.
+    ///
+    /// [`GlContext::swap`] then waits for the display, but on Wayland: there no frame tears
+    /// and none queues without the wait, which takes a whole refresh (ADR-0322).
+    pub fn set_vertical_sync(&mut self, on: bool) -> Result<bool, String> {
+        if self.wayland {
+            return Ok(false);
+        }
+        // SAFETY: the context is current on this thread, as the caller promises.
+        if !unsafe { SDL_GL_SetSwapInterval(i32::from(on)) } {
+            return Err(sdl_error());
+        }
+        self.synced = on;
+        Ok(on)
+    }
+
+    /// Presents the back buffer.
     pub fn swap(&mut self) -> Result<(), String> {
         // SAFETY: the window is valid and the context is current on this thread.
         self.presented = unsafe { SDL_GL_SwapWindow(self.bound) };
@@ -811,6 +839,8 @@ mod tests {
             cover: None,
             bound: std::ptr::null_mut(),
             presented: false,
+            synced: false,
+            wayland: false,
             current_on: Some(other),
             priority: PriorityOutcome::Unsupported,
         });

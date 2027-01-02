@@ -316,6 +316,8 @@ pub struct ShellState {
     songs: Option<SongsLink>,
     /// New display lists for the settings screen (ADR-0072); `None` in tests.
     displays: Option<ListsLink>,
+    /// The refresh rate of the display the window is on.
+    window_refresh: slam_input::WindowRefresh,
     /// The `.osu` files of the song select's list, by set and difficulty.
     files: Arc<SongFiles>,
     /// The lists before the first publication, kept so that replacing them frees nothing
@@ -679,6 +681,7 @@ impl ShellState {
             song_select,
             songs: None,
             displays: None,
+            window_refresh: slam_input::WindowRefresh::default(),
             files: Arc::clone(&empty.1),
             songs_folder: Arc::clone(&empty.2),
             _empty: empty,

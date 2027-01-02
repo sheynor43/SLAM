@@ -236,6 +236,8 @@ pub struct Rows {
     output_device: OutputDevice,
     /// The rates whose list the player put on "Custom", a bit each; not saved (ADR-0321).
     custom_rates: Cell<u8>,
+    /// The refresh rate of the display the window is on, 0 when not known.
+    refresh_hz: f64,
 }
 
 /// The output that is open: the key its offset is saved under and the name to show.
@@ -283,6 +285,7 @@ impl Rows {
             option_grows: Vec::new(),
             output_device: OutputDevice::default(),
             custom_rates: Cell::new(0),
+            refresh_hz: 0.0,
         }
     }
 
@@ -566,7 +569,7 @@ impl Rows {
     /// Does not allocate.
     pub fn refresh(&self, screen: &mut SettingsScreen, settings: &Settings) {
         screen.set_hotkey_hints(settings.general.show_hotkey_hints);
-        screen.set_live_numbers(self.item_numbers(settings));
+        screen.set_live_numbers(self.item_numbers());
         let high_precision = settings.input.high_precision_mouse;
         let mode = settings.window.mode;
         for (i, row) in Row::ALL.iter().enumerate() {

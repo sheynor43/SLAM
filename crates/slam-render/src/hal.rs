@@ -800,7 +800,13 @@ pub trait Device {
     /// (out-of-range values are undefined behaviour on the GPU).
     fn draw_indexed(&mut self, indices: Range<u32>) -> Result<(), DrawError>;
 
-    /// Shows the frame without waiting for vertical sync.
+    /// Whether [`Device::present`] shows frames with vertical sync, never torn and in order;
+    /// off on a new device. Call between frames. A device without a window takes either.
+    fn set_vertical_sync(&mut self, _on: bool) -> Result<(), DeviceError> {
+        Ok(())
+    }
+
+    /// Shows the frame. Without vertical sync it does not wait for the display.
     fn present(&mut self) -> Result<(), DeviceError>;
 }
 

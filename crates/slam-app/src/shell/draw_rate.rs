@@ -169,4 +169,23 @@ mod tests {
             Some(LimiterMode::Hz(slam_engine::limiter::MAX_HZ))
         );
     }
+
+    #[test]
+    fn vrr_in_play_and_a_number_in_the_menus_switch_the_sync_with_the_rate() {
+        let mut f = frame(0.0, 240.0);
+        f.draw = DrawRate::Vrr;
+        let mut switch = DrawRateSwitch::new(LimiterMode::Hz(240.0));
+        let synced = |refresh| DrawRate::Vrr.to_limiter(refresh);
+        assert_eq!(switch.next(true, false, &f, 75.0), Some(synced(75.0)));
+        assert_eq!(switch.next(true, false, &f, 75.0), None);
+        assert_eq!(switch.next(true, false, &f, 180.0), Some(synced(180.0)));
+        assert_eq!(
+            switch.next(false, false, &f, 180.0),
+            Some(LimiterMode::Hz(240.0))
+        );
+        // The open panel leaves a synced rate under 60 alone: a higher one would fill the
+        // display's queue.
+        f.menu_draw = DrawRate::Vrr;
+        assert_eq!(switch.next(false, true, &f, 60.0), Some(synced(60.0)));
+    }
 }

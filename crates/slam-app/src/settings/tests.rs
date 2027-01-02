@@ -447,12 +447,32 @@ fn draw_rate_forms() {
 }
 
 #[test]
+fn vrr_stays_a_little_under_the_refresh_rate() {
+    for (refresh, hz) in [
+        (74.973, 72.973),
+        (180.0, 177.3),
+        (360.0, 354.6),
+        (30.0, 28.0),
+        (0.0, 58.0),
+    ] {
+        let LimiterMode::Synced(vrr) = DrawRate::Vrr.to_limiter(refresh) else {
+            panic!("frames are shown with vertical sync");
+        };
+        assert!((vrr - hz).abs() < 1e-6, "{refresh} Hz gives {vrr}");
+    }
+    for name in ["vrr", "VRR"] {
+        let file = file::from_toml_str(&format!("[frame]\ndraw = \"{name}\"\n"));
+        assert_eq!(file.settings.frame.draw, DrawRate::Vrr);
+    }
+}
+
+#[test]
 fn a_multiple_of_the_refresh_rate_persists() {
     let dir = temp_dir("refresh-rates");
     let path = dir.join("slam.toml");
     let mut s = Settings::default();
     s.frame.draw = DrawRate::Refresh(4);
-    s.frame.menu_draw = DrawRate::Refresh(2);
+    s.frame.menu_draw = DrawRate::Vrr;
     file::save(&path, &s).unwrap();
     let loaded = file::load(&path);
     assert_eq!(loaded.status, LoadStatus::Ok, "{:?}", loaded.warnings);

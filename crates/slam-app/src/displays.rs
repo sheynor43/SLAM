@@ -35,8 +35,6 @@ pub struct SizeLists {
     /// windowed size into (ADR-0073).
     pub bounds: [i32; 4],
     pub usable: [i32; 4],
-    /// The display's refresh rate in thousandths of a hertz, 0 when not known.
-    pub refresh_mhz: u32,
 }
 
 impl SizeLists {
@@ -207,7 +205,6 @@ pub fn size_lists(display: &Display, windowed_size: [u16; 2]) -> SizeLists {
         custom_windowed,
         bounds: display.bounds,
         usable: display.usable,
-        refresh_mhz: display.refresh_mhz,
     }
 }
 

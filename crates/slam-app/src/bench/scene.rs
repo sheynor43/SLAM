@@ -123,6 +123,13 @@ impl<B: Backend> Draw<()> for Scene<B> {
         });
     }
 
+    fn set_vertical_sync(&mut self, on: bool) {
+        let r = self.resources.as_mut().expect("started");
+        if let Err(e) = r.device.set_vertical_sync(on) {
+            tracing::warn!("vertical sync cannot be set to {on}: {e}");
+        }
+    }
+
     fn frame(&mut self, info: &FrameInfo, _: &()) {
         let r = self.resources.as_mut().expect("started");
         let size = r.device.begin_frame(Color::rgb(0.05, 0.05, 0.08));

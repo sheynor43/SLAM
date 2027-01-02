@@ -1,7 +1,6 @@
 use slam_ui::settings_screen::{RowValue, RowWidget, SettingsScreen};
 
 use super::*;
-use crate::displays::{DisplayLists, SizeLists};
 
 const LISTS: [(Row, Row); 3] = [
     (Row::DrawRate, Row::DrawHz),
@@ -9,25 +8,10 @@ const LISTS: [(Row, Row); 3] = [
     (Row::UpdateRate, Row::UpdateHz),
 ];
 
-fn lists(refresh_mhz: u32) -> Box<DisplayLists> {
-    Box::new(DisplayLists {
-        displays: vec![SizeLists {
-            fullscreen: vec![None],
-            windowed: vec![[1280, 720]],
-            custom_windowed: false,
-            bounds: [0, 0, 1920, 1080],
-            usable: [0, 0, 1920, 1080],
-            refresh_mhz,
-        }],
-        generation: 1,
-        ..DisplayLists::default()
-    })
-}
-
 fn rows() -> (Rows, Settings) {
     let settings = Settings::default();
     let mut rows = Rows::new(&settings);
-    rows.swap_displays(&mut lists(144_000));
+    rows.set_refresh_hz(144.0);
     (rows, settings)
 }
 
@@ -83,6 +67,7 @@ fn every_item_writes_its_rate() {
         DrawRate::Refresh(8),
         DrawRate::Hz(1000.0),
         DrawRate::Unlimited,
+        DrawRate::Vrr,
     ];
     for (i, rate) in draw.into_iter().enumerate() {
         for row in [Row::DrawRate, Row::MenuDrawRate] {
@@ -123,7 +108,7 @@ fn a_number_the_list_does_not_have_opens_as_custom() {
     s.frame.update_hz = 1500.0;
     let screen = screen(&rows, &s);
     for ((list, row), (custom, value)) in
-        LISTS.into_iter().zip([(5, 750.0), (5, 97.0), (4, 1500.0)])
+        LISTS.into_iter().zip([(6, 750.0), (6, 97.0), (4, 1500.0)])
     {
         assert_eq!(selected(&screen, list), custom);
         assert_eq!(slider(&screen, row), Some(value));
@@ -136,7 +121,13 @@ fn custom_picked_on_a_listed_value_shows_the_slider_and_stays_over_listed_values
     let mut screen = screen(&rows, &s);
     let custom = RateList::Draw.custom();
     // A multiple becomes its number on this display; no limit becomes 1000.
-    for (item, hz) in [(0, 288.0), (2, 1152.0), (3, 1000.0), (4, 1000.0)] {
+    for (item, hz) in [
+        (0, 288.0),
+        (2, 1152.0),
+        (3, 1000.0),
+        (4, 1000.0),
+        (5, 142.0),
+    ] {
         apply(
             &rows,
             &mut s,
@@ -220,7 +211,7 @@ fn reset_goes_back_to_the_1000_item() {
         &mut s,
         &mut screen,
         Row::DrawRate,
-        RowValue::Choice(5),
+        RowValue::Choice(RateList::Draw.custom()),
     );
     rows.forget_custom_rates();
     rows.refresh(&mut screen, &s);
@@ -232,10 +223,11 @@ fn the_numbers_of_the_multiples_follow_the_display() {
     let (mut rows, mut s) = rows();
     s.frame.draw = DrawRate::Refresh(8);
     let mut screen = screen(&rows, &s);
-    assert_eq!(screen.snapshot().live[..4], [288, 576, 1152, 0]);
-    rows.swap_displays(&mut lists(60_000));
+    assert_eq!(screen.snapshot().live[..6], [288, 576, 1152, 0, 0, 142]);
+    assert!(rows.set_refresh_hz(60.0));
+    assert!(!rows.set_refresh_hz(60.0));
     rows.refresh(&mut screen, &s);
-    assert_eq!(screen.snapshot().live[..4], [120, 240, 480, 0]);
+    assert_eq!(screen.snapshot().live[..6], [120, 240, 480, 0, 0, 58]);
     assert_eq!(selected(&screen, Row::DrawRate), 2);
 }
 
@@ -254,13 +246,14 @@ fn the_lists_have_their_texts_and_their_sliders_are_found_with_them() {
             "8× refresh rate",
             "1000 FPS",
             "Unlimited",
+            "VSync (VRR)",
             "Custom…"
         ]
     );
     assert_eq!(draw.notes.items.len(), draw.options.len());
     assert_eq!(draw.notes.unit, " FPS");
-    assert_eq!(draw.notes.items[5].note, "Any number from 30 to 8000");
-    assert_eq!(draw.notes.items[5].closed, "Custom");
+    assert_eq!(draw.notes.items[6].note, "Any number from 30 to 8000");
+    assert_eq!(draw.notes.items[6].closed, "Custom");
     let update = &labels.rows[Row::UpdateRate as usize];
     assert_eq!(
         update.options,

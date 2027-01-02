@@ -353,20 +353,10 @@ impl ShellState {
         self.otd.has_answer()
     }
 
-    /// A single display of `refresh_mhz` thousandths of a hertz: for the screenshots,
-    /// which have no display thread. Call it before the panel opens.
+    /// A display of `hz`: for the screenshots, which have no window.
     #[doc(hidden)]
-    pub fn set_screenshot_refresh_rate(&mut self, refresh_mhz: u32) {
-        let mut lists = Box::new(crate::displays::DisplayLists {
-            displays: vec![crate::displays::SizeLists {
-                fullscreen: vec![None],
-                refresh_mhz,
-                ..Default::default()
-            }],
-            generation: 1,
-            ..Default::default()
-        });
-        self.rows.swap_displays(&mut lists);
+    pub fn set_screenshot_refresh_rate(&mut self, hz: f32) {
+        self.window_refresh = slam_input::WindowRefresh::fixed(hz);
     }
 
     /// Stops the tablet page from asking a daemon: for the screenshots.
@@ -424,7 +414,20 @@ impl ShellState {
 
     /// The refresh rate of the display the window is on, 0 when not known.
     pub(super) fn refresh_hz(&self) -> f64 {
-        self.rows.refresh_hz(self.live_settings())
+        self.rows.refresh_hz()
+    }
+
+    /// Takes the refresh rate of the display the window is on, and shows the rates it makes
+    /// on the open settings panel. Does not allocate.
+    pub(super) fn follow_refresh_rate(&mut self) {
+        if self.rows.set_refresh_hz(self.window_refresh.hz())
+            && let Some(panel) = &mut self.panel
+        {
+            self.rows.refresh(
+                &mut panel.screen,
+                self.editing.as_ref().unwrap_or(&self.settings),
+            );
+        }
     }
 
     /// Takes the newest display lists, if any, and shows them on the open settings panel.

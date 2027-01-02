@@ -49,6 +49,7 @@ const DRAW_ITEMS: &[DrawItem] = &[
     draw_item(DrawRate::Refresh(REFRESH_MULTIPLES[2]), "settings-frame-rate-times", "settings-frame-rate-note-8x", Number::Display),
     draw_item(DrawRate::Hz(1000.0), "settings-frame-rate-fps", "settings-frame-rate-note-1000", Number::InName),
     draw_item(DrawRate::Unlimited, "settings-option-unlimited", "settings-frame-rate-note-unlimited", Number::Infinity),
+    draw_item(DrawRate::Vrr, "settings-frame-rate-vrr", "settings-frame-rate-note-vrr", Number::Display),
 ];
 
 /// The update rates of the list with their notes; "Custom" follows them.
@@ -134,8 +135,8 @@ impl Rows {
             .unwrap_or_else(|| rate.custom())
     }
 
-    /// Puts item `index` of the list of `rate` into `settings`. "Custom" turns a multiple of
-    /// the refresh rate or no limit into a fixed rate and keeps a number.
+    /// Puts item `index` of the list of `rate` into `settings`. "Custom" turns a rate that
+    /// follows the display or no limit into a fixed rate and keeps a number.
     pub(super) fn choose_rate(&self, rate: RateList, settings: &mut Settings, index: usize) {
         if index > rate.custom() {
             return;
@@ -144,7 +145,7 @@ impl Rows {
         let bits = self.custom_rates.get() & !rate.bit();
         self.custom_rates
             .set(bits | if custom { rate.bit() } else { 0 });
-        let refresh = self.refresh_hz(settings);
+        let refresh = self.refresh_hz();
         if rate == RateList::Update {
             if let Some((hz, _)) = UPDATE_ITEMS.get(index) {
                 settings.frame.update_hz = *hz;
@@ -159,7 +160,7 @@ impl Rows {
             *value = item.rate;
         } else {
             *value = match *value {
-                DrawRate::Refresh(_) => DrawRate::Hz(value.hz(refresh).round()),
+                DrawRate::Refresh(_) | DrawRate::Vrr => DrawRate::Hz(value.hz(refresh).round()),
                 DrawRate::Unlimited => DrawRate::Hz(1000.0),
                 fixed => fixed,
             };
@@ -187,8 +188,8 @@ impl Rows {
     }
 
     /// The numbers of the frame rate items on the display shown, by item.
-    pub(super) fn item_numbers(&self, settings: &Settings) -> [u32; LIVE_VALUES] {
-        let refresh = self.refresh_hz(settings);
+    pub(super) fn item_numbers(&self) -> [u32; LIVE_VALUES] {
+        let refresh = self.refresh_hz();
         let mut numbers = [0; LIVE_VALUES];
         for (number, item) in numbers.iter_mut().zip(DRAW_ITEMS) {
             if item.number == Number::Display {
@@ -201,8 +202,8 @@ impl Rows {
     /// The value of the slider of `rate`, hertz.
     pub(super) fn rate_hz(&self, rate: RateList, settings: &Settings) -> f64 {
         match rate {
-            RateList::Draw => settings.frame.draw.hz(self.refresh_hz(settings)),
-            RateList::MenuDraw => settings.frame.menu_draw.hz(self.refresh_hz(settings)),
+            RateList::Draw => settings.frame.draw.hz(self.refresh_hz()),
+            RateList::MenuDraw => settings.frame.menu_draw.hz(self.refresh_hz()),
             RateList::Update => settings.frame.update_hz,
         }
     }
@@ -227,7 +228,7 @@ pub(super) fn item_names(localizer: &Localizer, rate: RateList) -> Vec<String> {
             .map(|item| match item.rate {
                 DrawRate::Refresh(times) => named(item.name, i64::from(times), 0),
                 DrawRate::Hz(hz) => named(item.name, 0, hz as i64),
-                DrawRate::Unlimited => text(item.name),
+                DrawRate::Unlimited | DrawRate::Vrr => text(item.name),
             })
             .collect(),
     };

@@ -370,7 +370,7 @@ impl DrawRateControl {
 
     /// Requests a new draw rate. Does not allocate or block.
     pub fn set_mode(&self, mode: LimiterMode) -> Result<(), InvalidRate> {
-        if let LimiterMode::Hz(hz) = mode
+        if let Some(hz) = mode.hz()
             && !is_valid_hz(hz)
         {
             return Err(InvalidRate);
@@ -391,19 +391,24 @@ impl Default for DrawRateControl {
     }
 }
 
-/// `Unlimited` is 0; a rate is its `f64` bits, never 0 since the rate is positive.
+/// `Unlimited` is 0; a rate is its `f64` bits, never 0 since the rate is positive, with the
+/// sign set when it is synced.
 fn encode_mode(mode: LimiterMode) -> u64 {
     match mode {
         LimiterMode::Unlimited => 0,
         LimiterMode::Hz(hz) => hz.to_bits(),
+        LimiterMode::Synced(hz) => (-hz).to_bits(),
     }
 }
 
 fn decode_mode(bits: u64) -> LimiterMode {
+    let hz = f64::from_bits(bits);
     if bits == 0 {
         LimiterMode::Unlimited
+    } else if hz < 0.0 {
+        LimiterMode::Synced(-hz)
     } else {
-        LimiterMode::Hz(f64::from_bits(bits))
+        LimiterMode::Hz(hz)
     }
 }
 

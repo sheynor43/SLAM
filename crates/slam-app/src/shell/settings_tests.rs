@@ -99,15 +99,16 @@ fn the_frame_section_changes_the_draw_rates() {
     // Audio, offset, keys, layout, skin, frame rates.
     let tabs = [key(KEY_TAB); 5];
     s.tick(LATER, &tabs, &mut snap);
-    // The gameplay rate's list: on to no limit and "Custom", which brings the slider under
+    // The gameplay rate's list: on to no limit, VRR and "Custom", which brings the slider under
     // it, where the arrows change the rate by one hertz. Then the menu's list, one back.
-    s.tick(LATER, &[key(KEY_RIGHT), key(KEY_RIGHT)], &mut snap);
+    s.tick(LATER, &[key(KEY_RIGHT); 3], &mut snap);
     s.tick(LATER, &[key(KEY_DOWN), key(KEY_LEFT)], &mut snap);
     s.tick(LATER, &[key(KEY_DOWN), key(KEY_LEFT)], &mut snap);
     assert_eq!(s.settings().frame.draw, Settings::default().frame.draw);
     s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     let frame = &s.settings().frame;
-    assert_eq!(frame.draw, DrawRate::Hz(999.0));
+    // "Custom" starts from VRR's 58 on a display that does not tell its rate.
+    assert_eq!(frame.draw, DrawRate::Hz(57.0));
     assert_eq!(frame.menu_draw, DrawRate::Refresh(8));
     assert_eq!(frame.update_hz, 1000.0);
 }
@@ -1126,7 +1127,6 @@ fn display_lists_reach_an_open_settings_screen_and_go_back() {
         bounds: [0, 0, 1920, 1080],
         usable: [0, 0, 1920, 1080],
         modes: vec![[1920, 1080], [1280, 720]],
-        refresh_mhz: 144_000,
     };
     sender
         .send(slam_input::Displays {

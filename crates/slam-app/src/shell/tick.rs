@@ -185,6 +185,7 @@ impl ShellState {
         self.tick_skin_manage(now_ns);
         self.receive_screenshots(now_ns);
         self.receive_displays();
+        self.follow_refresh_rate();
         self.receive_otd(now_ns);
         self.receive_updates(now_ns);
         let navigated = self.handle(events, now_ns);

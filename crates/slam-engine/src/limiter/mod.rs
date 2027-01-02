@@ -78,6 +78,25 @@ pub enum LimiterMode {
     Unlimited,
     /// Fixed rate in frames per second, `MIN_HZ <= hz <= MAX_HZ`.
     Hz(f64),
+    /// The same, each frame shown with vertical sync (ADR-0322). For a rate a little under a
+    /// variable refresh rate display's own: the display follows the limiter, nothing tears
+    /// and no frame waits in the queue.
+    Synced(f64),
+}
+
+impl LimiterMode {
+    /// The rate, `None` for unlimited.
+    pub fn hz(self) -> Option<f64> {
+        match self {
+            LimiterMode::Unlimited => None,
+            LimiterMode::Hz(hz) | LimiterMode::Synced(hz) => Some(hz),
+        }
+    }
+
+    /// Whether frames are shown with vertical sync.
+    pub fn is_synced(self) -> bool {
+        matches!(self, LimiterMode::Synced(_))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -142,10 +161,10 @@ impl<T: Timer> FrameLimiter<T> {
 
     /// Changes the mode. The schedule restarts on the next `wait`.
     pub fn set_mode(&mut self, mode: LimiterMode) -> Result<(), InvalidRate> {
-        self.period_ns = match mode {
-            LimiterMode::Unlimited => 0.0,
-            LimiterMode::Hz(hz) if is_valid_hz(hz) => NS_PER_SEC / hz,
-            LimiterMode::Hz(_) => return Err(InvalidRate),
+        self.period_ns = match mode.hz() {
+            None => 0.0,
+            Some(hz) if is_valid_hz(hz) => NS_PER_SEC / hz,
+            Some(_) => return Err(InvalidRate),
         };
         self.mode = mode;
         self.started = false;
