@@ -4,7 +4,7 @@
 
 ### What's new in 0.2.1
 **Languages**
-- SLAM speaks Simplified Chinese: the interface, the installer, the guide and the documents. Thanks to [realdubi906w](https://github.com/realdubi906w) for the translation.
+- SLAM speaks Simplified Chinese: the interface, the installer, the guide and the documents. Thanks to [realdubi906w](https://github.com/realdubi906w) for the translation. The newest texts, mostly in the frame rate settings, are still in English there.
 - Chinese and Japanese song titles are shown properly. To see titles and artists in the original language, turn on **Settings → Layout → Song info in original language**.
 - Want SLAM in your language? There is a [guide for translators](https://github.com/sheynor43/SLAM/blob/main/docs/TRANSLATING.md).
 
@@ -98,7 +98,7 @@ The quickest way is **Settings → Feedback**: it opens a form with the version 
 
 ### Что нового в 0.2.1
 **Языки**
-- SLAM переведён на упрощённый китайский: интерфейс, установщик, гайд и документы. Спасибо [realdubi906w](https://github.com/realdubi906w) за перевод.
+- SLAM переведён на упрощённый китайский: интерфейс, установщик, гайд и документы. Спасибо [realdubi906w](https://github.com/realdubi906w) за перевод. Самые новые тексты, в основном в настройках частоты кадров, там пока на английском.
 - Китайские и японские названия песен показываются правильно. Чтобы видеть названия и исполнителей на языке оригинала, включите **Настройки → Экран → Данные песни на языке оригинала**.
 - Хотите SLAM на своём языке? Есть [руководство для переводчиков](https://github.com/sheynor43/SLAM/blob/main/docs/TRANSLATING.md) (на английском).
 
