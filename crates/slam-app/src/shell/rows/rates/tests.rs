@@ -28,13 +28,13 @@ fn selected(screen: &SettingsScreen, row: Row) -> usize {
     }
 }
 
-fn slider(screen: &SettingsScreen, row: Row) -> Option<f64> {
+fn field(screen: &SettingsScreen, row: Row) -> Option<f64> {
     if screen.snapshot().hidden[row as usize] {
         return None;
     }
     match screen.widget(row as usize) {
-        Some(RowWidget::Slider(slider)) => Some(slider.value()),
-        other => panic!("{row:?} is a slider, not {other:?}"),
+        Some(RowWidget::Numbers(field)) => Some(f64::from(field.values[0])),
+        other => panic!("{row:?} is a number field, not {other:?}"),
     }
 }
 
@@ -51,9 +51,9 @@ fn apply(
 }
 
 #[test]
-fn each_list_stands_over_its_slider() {
-    for (list, slider) in LISTS {
-        assert_eq!(list as usize + 1, slider as usize);
+fn each_list_stands_over_its_field() {
+    for (list, field) in LISTS {
+        assert_eq!(list as usize + 1, field as usize);
     }
 }
 
@@ -75,8 +75,8 @@ fn every_item_writes_its_rate() {
             assert_eq!(selected(&screen, row), i);
         }
         assert_eq!((s.frame.draw, s.frame.menu_draw), (rate, rate));
-        assert_eq!(slider(&screen, Row::DrawHz), None);
-        assert_eq!(slider(&screen, Row::MenuDrawHz), None);
+        assert_eq!(field(&screen, Row::DrawHz), None);
+        assert_eq!(field(&screen, Row::MenuDrawHz), None);
     }
     for (i, hz) in [1000.0, 2000.0, 4000.0, 8000.0].into_iter().enumerate() {
         apply(
@@ -87,7 +87,7 @@ fn every_item_writes_its_rate() {
             RowValue::Choice(i),
         );
         assert_eq!(s.frame.update_hz, hz);
-        assert_eq!(slider(&screen, Row::UpdateHz), None);
+        assert_eq!(field(&screen, Row::UpdateHz), None);
     }
     let before = s.clone();
     apply(
@@ -111,12 +111,12 @@ fn a_number_the_list_does_not_have_opens_as_custom() {
         LISTS.into_iter().zip([(6, 750.0), (6, 97.0), (4, 1500.0)])
     {
         assert_eq!(selected(&screen, list), custom);
-        assert_eq!(slider(&screen, row), Some(value));
+        assert_eq!(field(&screen, row), Some(value));
     }
 }
 
 #[test]
-fn custom_picked_on_a_listed_value_shows_the_slider_and_stays_over_listed_values() {
+fn custom_picked_on_a_listed_value_shows_the_field_and_stays_over_listed_values() {
     let (rows, mut s) = rows();
     let mut screen = screen(&rows, &s);
     let custom = RateList::Draw.custom();
@@ -135,7 +135,7 @@ fn custom_picked_on_a_listed_value_shows_the_slider_and_stays_over_listed_values
             Row::DrawRate,
             RowValue::Choice(item),
         );
-        assert_eq!(slider(&screen, Row::DrawHz), None);
+        assert_eq!(field(&screen, Row::DrawHz), None);
         apply(
             &rows,
             &mut s,
@@ -145,9 +145,9 @@ fn custom_picked_on_a_listed_value_shows_the_slider_and_stays_over_listed_values
         );
         assert_eq!(s.frame.draw, DrawRate::Hz(hz));
         assert_eq!(selected(&screen, Row::DrawRate), custom);
-        assert_eq!(slider(&screen, Row::DrawHz), Some(hz));
+        assert_eq!(field(&screen, Row::DrawHz), Some(hz));
     }
-    // The slider goes across 1000 and onto it without hiding.
+    // The field takes 1000 and numbers around it without hiding.
     for hz in [990.0, 1000.0, 1010.0, 1000.0] {
         apply(
             &rows,
@@ -173,7 +173,7 @@ fn custom_picked_on_a_listed_value_shows_the_slider_and_stays_over_listed_values
         selected(&screen, Row::UpdateRate),
         RateList::Update.custom()
     );
-    assert_eq!(slider(&screen, Row::UpdateHz), Some(2000.0));
+    assert_eq!(field(&screen, Row::UpdateHz), Some(2000.0));
     // A pick of the list ends it.
     apply(
         &rows,
@@ -183,7 +183,22 @@ fn custom_picked_on_a_listed_value_shows_the_slider_and_stays_over_listed_values
         RowValue::Choice(1),
     );
     assert_eq!(selected(&screen, Row::UpdateRate), 1);
-    assert_eq!(slider(&screen, Row::UpdateHz), None);
+    assert_eq!(field(&screen, Row::UpdateHz), None);
+}
+
+#[test]
+fn only_custom_has_a_field_for_the_caret() {
+    let (rows, _) = rows();
+    for (list, field) in LISTS {
+        let custom = RateList::of_list(list).unwrap().custom();
+        let chosen = |i| rows.custom_field(list as usize, RowValue::Choice(i));
+        assert_eq!(chosen(custom), Some(field as usize));
+        assert_eq!(chosen(0), None);
+    }
+    assert_eq!(
+        rows.custom_field(Row::DrawHz as usize, RowValue::Choice(6)),
+        None
+    );
 }
 
 #[test]
@@ -197,12 +212,12 @@ fn reset_goes_back_to_the_1000_item() {
         // Picked on the default value: the value is the same, the row is changed.
         apply(&rows, &mut s, &mut screen, list, RowValue::Choice(custom));
         assert!(rows.is_changed(i, &s));
-        assert!(slider(&screen, row).is_some());
+        assert!(field(&screen, row).is_some());
         assert!(!rows.is_changed(row as usize, &s), "the list resets it");
         rows.reset(&mut s, i).unwrap();
         rows.refresh(&mut screen, &s);
         assert!(!rows.is_changed(i, &s));
-        assert_eq!(slider(&screen, row), None);
+        assert_eq!(field(&screen, row), None);
     }
     assert_eq!(s.frame, Settings::default().frame);
     // "Reset all" forgets the picks with the values.
@@ -215,7 +230,7 @@ fn reset_goes_back_to_the_1000_item() {
     );
     rows.forget_custom_rates();
     rows.refresh(&mut screen, &s);
-    assert_eq!(slider(&screen, Row::DrawHz), None);
+    assert_eq!(field(&screen, Row::DrawHz), None);
 }
 
 #[test]
@@ -232,7 +247,7 @@ fn the_numbers_of_the_multiples_follow_the_display() {
 }
 
 #[test]
-fn the_lists_have_their_texts_and_their_sliders_are_found_with_them() {
+fn the_lists_have_their_texts_and_their_fields_are_found_with_them() {
     let (rows, _) = rows();
     let localizer = Localizer::builtin().unwrap();
     localizer.set_language("en").unwrap();

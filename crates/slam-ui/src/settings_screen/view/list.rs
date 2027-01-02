@@ -964,7 +964,7 @@ impl SettingsView {
                 self.hint_shown(snapshot, i),
                 snapshot.short_hint[i],
             ) + snapshot.grow[i].total()
-                + rate_extra(snapshot, i);
+                + extra_cells(snapshot, i);
             let (dy, alpha) = wave(ranks[card_n.min(MAX_ROWS - 1)].into());
             card_n += 1;
             // A card of results that are all new arrives with them.
@@ -1104,7 +1104,7 @@ impl SettingsView {
             let renaming = snapshot.rename.is_some_and(|r| r.row == i);
             let cells = view_cells(&self.views[i], hinted, snapshot.short_hint[i])
                 + grow.total()
-                + rate_extra(snapshot, i)
+                + extra_cells(snapshot, i)
                 + if renaming {
                     rename_cells(snapshot.rename_error.is_some())
                 } else {
@@ -1516,6 +1516,20 @@ impl SettingsView {
                         shapes, text, glyphs, slider, &bounds, opacity, white, now_ns,
                     );
                 }
+                (RowView::Field(view), RowWidget::Numbers(field)) => {
+                    let bounds = layout.entry_field(slot);
+                    let [x, y] = snapshot.pointer;
+                    let at = FieldPose {
+                        bounds,
+                        below: layout.entry_line(slot),
+                        scale,
+                        hover: bounds.contains(x, y) && layout.in_content(x, y),
+                        focused,
+                        opacity: widget_opacity,
+                    };
+                    let hints = snapshot.hotkey_hints;
+                    view.push(shapes, text, glyphs, &theme, field, hints, &at, white);
+                }
                 (RowView::Dropdown(_), RowWidget::Dropdown(_))
                     if snapshot.rename.is_some_and(|r| r.row == i) =>
                 {
@@ -1726,7 +1740,7 @@ impl SettingsView {
                 self.hint_shown(snapshot, i),
                 snapshot.short_hint[i],
             ) + snapshot.grow[i].total()
-                + rate_extra(snapshot, i);
+                + extra_cells(snapshot, i);
             let card = layout.card(first, slot, cells);
             let seen = card.y + card.height > content.y && card.y < content.y + content.height;
             groups[count.min(MAX_ROWS - 1)] = (first as u16, seen);
@@ -1753,7 +1767,7 @@ impl SettingsView {
         let bare = |i: usize| {
             i < snapshot.len
                 && !snapshot.hidden[i]
-                && matches!(self.views.get(i), Some(RowView::Slider(view)) if view.is_bare())
+                && matches!(self.views.get(i), Some(RowView::Field(_)))
         };
         if row > 0 && bare(row) {
             (row - 1, row)
@@ -1771,7 +1785,7 @@ impl SettingsView {
                 let hinted = self.hint_shown(snapshot, i);
                 view_cells(&self.views[i], hinted, snapshot.short_hint[i])
                     + snapshot.grow[i].total()
-                    + rate_extra(snapshot, i)
+                    + extra_cells(snapshot, i)
             })
             .sum()
     }

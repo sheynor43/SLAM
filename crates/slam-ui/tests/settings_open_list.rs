@@ -172,7 +172,7 @@ fn an_open_list_is_a_layer_over_the_rows_whose_texts_stay_under_it() {
         external: false,
         subtitle: String::new(),
         picker: None,
-        rate: Default::default(),
+        field: Default::default(),
         notes: Default::default(),
     };
     let with_rows = |rows: Vec<RowLabels>| SettingsLabels {

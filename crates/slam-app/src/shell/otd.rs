@@ -478,7 +478,7 @@ pub fn labels(localizer: &Localizer) -> impl Iterator<Item = RowLabels> + '_ {
             centred: matches!(row, OtdRow::Download | OtdRow::Refresh),
             external: matches!(row, OtdRow::Download),
             picker: None,
-            rate: Default::default(),
+            field: Default::default(),
             notes: Default::default(),
         }
     })

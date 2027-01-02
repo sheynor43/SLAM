@@ -23,9 +23,8 @@ pub struct RowLabels {
     pub trim_zeros: bool,
     /// A slider shows this instead of its value at zero; empty shows the number.
     pub zero_text: String,
-    /// A rate slider's lines: the unlimited mark, the hint while typing, the range error and
-    /// the note at the unlimited end.
-    pub rate: crate::widgets::RateTexts,
+    /// A number field's lines while it is typed into ([`crate::settings_screen::RowKind::Field`]).
+    pub field: super::FieldTexts,
     /// A note on the row, shown while [`SettingsScreen::set_hint`] says so: in the room of
     /// a slider (which is then not drawn), beside a toggle. Lines are split by `\n`, at
     /// most [`MAX_HINT_LINES`]; each must fit the widget column on one line.
@@ -97,9 +96,7 @@ pub(super) fn view_cells(view: &RowView, hinted: bool, short: bool) -> u16 {
         RowView::Tile(_) => TILE_CELLS,
         RowView::Tablet(t) => t.cells,
         RowView::Segmented(v) if v.is_bare() => crate::settings_screen::SEGMENT_BARE_CELLS,
-        RowView::Slider(v) if v.is_bare() => {
-            crate::settings_screen::SLIDER_CELLS - crate::settings_screen::BARE_SLIDER_SAVING
-        }
+        RowView::Field(_) => crate::settings_screen::FIELD_ROW_CELLS,
         RowView::Slider(_) if !hinted => crate::settings_screen::SLIDER_CELLS,
         RowView::Slider(_) => crate::settings_screen::SLIDER_HINT_CELLS,
         RowView::Toggle(_) if hinted && short => TOGGLE_SHORT_HINT_CELLS,
@@ -146,6 +143,7 @@ pub(super) fn value_key(widget: &RowWidget) -> u64 {
         RowWidget::Slider(slider) => slider.value().to_bits(),
         RowWidget::Dropdown(dropdown) => dropdown.selected() as u64,
         RowWidget::Segmented(segmented) => segmented.selected() as u64,
+        RowWidget::Numbers(n) if n.is_field() => u64::from(n.values[0].to_bits()),
         _ => 0,
     }
 }
@@ -253,6 +251,13 @@ pub fn measure_rows(
                 let extra = (line.layout.height() - f32::from(NOTE_CELLS) * layout.cell()).max(0.0);
                 return Grow {
                     label: (extra / layout.cell().max(f32::EPSILON)).ceil() as u8,
+                    ..Grow::default()
+                };
+            }
+            if matches!(spec.kind, RowKind::Field { .. }) {
+                let lines = lines_of(&mut type_setter, &row.field.error, note, inner, 3);
+                return Grow {
+                    hint: (lines.saturating_sub(1) as u8) * LINE_CELLS,
                     ..Grow::default()
                 };
             }

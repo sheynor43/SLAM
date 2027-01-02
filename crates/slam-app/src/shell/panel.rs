@@ -638,7 +638,7 @@ impl ShellState {
             _ => {}
         }
         let layout = self.settings_layout.shifted(shift);
-        // Shift with an arrow steps a rate slider by one hertz.
+        // Shift with an arrow steps a slider by its step.
         let fine = self.modifiers & 12 != 0;
         let action = settings_input(input)
             .map(|input| match input {
@@ -710,6 +710,10 @@ impl ShellState {
                         screen.set_value(row, value);
                     }
                     self.rows.refresh(screen, editing);
+                    // "Custom" puts the caret into its field.
+                    if !reset && let Some(field) = self.rows.custom_field(row, value) {
+                        screen.begin_field(field);
+                    }
                     if row == rows::skin_row() {
                         let skin = editing.skin.name.clone();
                         self.list_presets_for(skin);

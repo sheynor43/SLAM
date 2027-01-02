@@ -164,7 +164,7 @@ fn shadows(
 }
 
 /// The frame rate section at menu scale `ui`: closed on multiples of a 144 Hz display, a
-/// list open, and "Custom" with its slider.
+/// list open, and "Custom" with its number field: typed into, applied and refused.
 fn frame_rates(
     device: &mut Gl,
     gpu: &mut Gpu,
@@ -172,7 +172,7 @@ fn frame_rates(
     language: &str,
     ui: f32,
 ) -> Result<Vec<(String, Frame)>, String> {
-    const STATES: [&str; 3] = ["closed", "open", "custom"];
+    const STATES: [&str; 5] = ["closed", "open", "typing", "custom", "error"];
     let name = |state: &str| format!("frame-rates-{state}-{language}-{ui:.1}");
     if !STATES.iter().any(|state| wanted(&name(state))) {
         return Ok(Vec::new());
@@ -206,14 +206,17 @@ fn frame_rates(
     shoot("closed", &mut driver, &mut snapshot, &mut scene)?;
     driver.press(&[KEY_ENTER, KEY_UP], &mut snapshot);
     shoot("open", &mut driver, &mut snapshot, &mut scene)?;
-    // Down to the last item, "Custom", and a number of its own on the slider.
+    // Down to the last item, "Custom": the caret is in the field, its number selected.
     driver.press(&[KEY_DOWN; 8], &mut snapshot);
     driver.press(&[KEY_ENTER], &mut snapshot);
-    driver.focus_row(Row::DrawHz, &mut snapshot)?;
-    driver.press(&[KEY_ENTER], &mut snapshot);
+    shoot("typing", &mut driver, &mut snapshot, &mut scene)?;
     driver.tick(&[typed("750")?], &mut snapshot);
     driver.press(&[KEY_ENTER], &mut snapshot);
     shoot("custom", &mut driver, &mut snapshot, &mut scene)?;
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    driver.tick(&[typed("9000")?], &mut snapshot);
+    driver.press(&[KEY_ENTER], &mut snapshot);
+    shoot("error", &mut driver, &mut snapshot, &mut scene)?;
     Ok(frames)
 }
 
@@ -2727,8 +2730,8 @@ fn states(
     driver.tab_to(9, &mut snapshot)?;
     shoot("feedback", driver, &mut snapshot, scene, device, gpu)?;
 
-    // The frame rates: the lists, then "Custom" with its slider, a typed number and one out
-    // of range.
+    // The frame rates: the lists, then "Custom" with its number field, typed into, and a
+    // number out of range.
     driver.focus_row(Row::UpdateRate, &mut snapshot)?;
     shoot("rates", driver, &mut snapshot, scene, device, gpu)?;
     // The pointer on the help mark of the update rate: its popup.
@@ -2750,32 +2753,16 @@ fn states(
     driver.tick(&[mouse(at[0], at[1])], &mut snapshot);
     shoot("help-popup", driver, &mut snapshot, scene, device, gpu)?;
     driver.tick(&[mouse(0.0, 0.0)], &mut snapshot);
-    // "Custom" is the last item: the list stops there.
+    // "Custom" is the last item: the list stops there, and the caret goes into the field.
     driver.press(&[KEY_ENTER], &mut snapshot);
     driver.press(&[KEY_DOWN; 8], &mut snapshot);
-    driver.press(&[KEY_ENTER, KEY_DOWN], &mut snapshot);
-    // The ends of the linear scale: the minimum, 4000 Hz and the top rate.
-    driver.press(&[KEY_LEFT; 3], &mut snapshot);
-    shoot("rates-min", driver, &mut snapshot, scene, device, gpu)?;
-    driver.press(&[KEY_RIGHT; 4], &mut snapshot);
-    shoot("rates-mid", driver, &mut snapshot, scene, device, gpu)?;
-    driver.press(&[KEY_RIGHT; 4], &mut snapshot);
-    shoot("rates-max", driver, &mut snapshot, scene, device, gpu)?;
-    driver.press(&[KEY_LEFT; 7], &mut snapshot);
     driver.press(&[KEY_ENTER], &mut snapshot);
+    shoot("rates-typing", driver, &mut snapshot, scene, device, gpu)?;
     driver.tick(&[typed("9000")?], &mut snapshot);
     driver.press(&[KEY_ENTER], &mut snapshot);
     shoot("rates-error", driver, &mut snapshot, scene, device, gpu)?;
     driver.press(&[KEY_ESCAPE], &mut snapshot);
-    driver.focus_row(Row::DrawRate, &mut snapshot)?;
-    driver.press(&[KEY_ENTER], &mut snapshot);
-    driver.press(&[KEY_DOWN; 8], &mut snapshot);
-    driver.press(&[KEY_ENTER], &mut snapshot);
-    driver.focus_row(Row::DrawHz, &mut snapshot)?;
-    driver.press(&[KEY_ENTER], &mut snapshot);
-    driver.tick(&[typed("750")?], &mut snapshot);
-    shoot("rates-typing", driver, &mut snapshot, scene, device, gpu)?;
-    driver.press(&[KEY_ENTER], &mut snapshot);
+    shoot("rates-custom", driver, &mut snapshot, scene, device, gpu)?;
 
     // A list near the end of its section: it opens downward and the panel scrolls to show it
     // whole, over the rows behind it.

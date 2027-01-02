@@ -605,12 +605,6 @@ impl SettingsLayout {
             };
         }
         let inner = self.inner(slot, FIELD_CELLS);
-        if grow.bare {
-            return Rect {
-                height: 0.0,
-                ..inner
-            };
-        }
         if grow.tight {
             return Rect {
                 // The name is nearer its own track (3.25 cells) than the track above it.
@@ -688,9 +682,8 @@ impl SettingsLayout {
         if grow.tight {
             // A slider: the track's box is as high as the value's chip needs, close under
             // the name.
-            let top = if grow.bare { 0.25 } else { 3.25 };
             return Rect {
-                y: inner.y + (top + f32::from(grow.label)) * self.cell,
+                y: inner.y + (3.25 + f32::from(grow.label)) * self.cell,
                 height: 4.0 * self.cell,
                 ..inner
             };

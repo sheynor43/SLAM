@@ -2,6 +2,7 @@
 
 use super::rates::RateList;
 use super::*;
+use crate::settings::MIN_UPDATE_HZ;
 
 /// The frame rate a slider's `value` is: 0 is unlimited, a rate out of the limiter's range is
 /// refused.
@@ -458,7 +459,7 @@ impl Rows {
             }
             (Row::UpdateHz, RowValue::Slider(hz)) => {
                 self.hold_custom(RateList::Update, settings);
-                if UPDATE_SCALE.accepts(hz.round()) {
+                if (MIN_UPDATE_HZ..=slam_engine::limiter::MAX_HZ).contains(&hz.round()) {
                     settings.frame.update_hz = hz.round();
                 }
             }

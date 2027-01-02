@@ -17,30 +17,6 @@ pub(super) const UI_SCALE_STEP_PERCENT: f64 = 5.0;
 
 pub(super) const BUFFER_PRESETS: [u32; 6] = [64, 128, 256, 512, 1024, 2048];
 
-/// The rate sliders' notches and labels: every 1000 Hz (ADR-0210); the low rates are typed
-/// or reached with Shift.
-pub(super) const RATE_NOTCHES: [f64; 8] = [
-    1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0, 7000.0, 8000.0,
-];
-
-/// The gameplay and menu frame rate sliders' scale: linear to 8000 Hz.
-pub(crate) const DRAW_SCALE: RateScale = RateScale {
-    min: crate::settings::MIN_FRAME_HZ,
-    max: slam_engine::limiter::MAX_HZ,
-    floor: 60.0,
-    notches: &RATE_NOTCHES,
-    labels: &RATE_NOTCHES,
-};
-
-/// The update rate slider's scale.
-pub(crate) const UPDATE_SCALE: RateScale = RateScale {
-    min: crate::settings::MIN_UPDATE_HZ,
-    max: slam_engine::limiter::MAX_HZ,
-    floor: 1000.0,
-    notches: &RATE_NOTCHES,
-    labels: &RATE_NOTCHES,
-};
-
 impl Rows {
     /// The kind of `row`: a choice of two to four options whose lists never change is shown
     /// as a segmented control (ADR-0210), any other as a dropdown.
@@ -512,18 +488,9 @@ impl Rows {
             Row::DrawRate => self.rate_list(RateList::Draw, s),
             Row::MenuDrawRate => self.rate_list(RateList::MenuDraw, s),
             Row::UpdateRate => self.rate_list(RateList::Update, s),
-            Row::UpdateHz => RowKind::RateBare {
-                scale: UPDATE_SCALE,
-                value: s.frame.update_hz,
-            },
-            Row::DrawHz => RowKind::RateBare {
-                scale: DRAW_SCALE,
-                value: self.rate_hz(RateList::Draw, s),
-            },
-            Row::MenuDrawHz => RowKind::RateBare {
-                scale: DRAW_SCALE,
-                value: self.rate_hz(RateList::MenuDraw, s),
-            },
+            Row::DrawHz => self.rate_field(RateList::Draw, s),
+            Row::MenuDrawHz => self.rate_field(RateList::MenuDraw, s),
+            Row::UpdateHz => self.rate_field(RateList::Update, s),
             Row::ShowFps => RowKind::Toggle {
                 value: s.frame.show_fps,
             },

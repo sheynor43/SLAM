@@ -11,7 +11,8 @@
 
 use super::area_edit::{self, AreaEdit, Handle};
 use super::{
-    AreaPreview, RowValue, RowWidget, SettingsAction, SettingsInput, SettingsLayout, SettingsScreen,
+    AreaPreview, FIELD_LINE_CELLS, FIELD_ROW_CELLS, RowValue, RowWidget, SettingsAction,
+    SettingsInput, SettingsLayout, SettingsScreen,
 };
 use crate::menu::Rect;
 use crate::widgets::{
@@ -272,6 +273,25 @@ pub struct NumberGrid {
     pub values: [f32; MAX_NUMBERS],
     pub focus: u8,
     edit: Option<(u8, ValueEdit)>,
+    /// A field across the card of one whole number in this range ([`NumberGrid::field`]);
+    /// `None` for a grid.
+    range: Option<(u16, u16)>,
+    /// The number typed into the field is out of its range.
+    invalid: bool,
+}
+
+/// The most digits typed into a field.
+const FIELD_DIGITS: usize = 4;
+
+/// Puts `new` in place of `edit` if a field takes its text: digits only, no more than
+/// [`FIELD_DIGITS`].
+fn keep_digits(edit: &mut ValueEdit, new: ValueEdit) -> bool {
+    let text = new.as_str();
+    let takes = text.len() <= FIELD_DIGITS && text.bytes().all(|b| b.is_ascii_digit());
+    if takes {
+        *edit = new;
+    }
+    takes
 }
 
 impl NumberGrid {
@@ -282,11 +302,86 @@ impl NumberGrid {
             values: [0.0; MAX_NUMBERS],
             focus: 0,
             edit: None,
+            range: None,
+            invalid: false,
+        }
+    }
+
+    /// A field across the card showing `value`, which takes whole numbers from `min` to
+    /// `max`.
+    pub fn field(min: u16, max: u16, value: u16) -> NumberGrid {
+        let mut grid = NumberGrid::new(1, 0);
+        grid.range = Some((min, max));
+        grid.values[0] = f32::from(value);
+        grid
+    }
+
+    /// Whether this is a field across the card, not a grid.
+    pub fn is_field(&self) -> bool {
+        self.range.is_some()
+    }
+
+    /// Whether the number typed into the field was refused.
+    pub fn is_invalid(&self) -> bool {
+        self.invalid
+    }
+
+    /// The cells the field takes under its box: for the key hints (`hints` while they show)
+    /// or the error while a number is typed.
+    pub fn extra_cells(&self, hints: bool) -> u16 {
+        let shows = self.range.is_some() && self.edit.is_some() && (hints || self.invalid);
+        if shows { FIELD_LINE_CELLS } else { 0 }
+    }
+
+    /// Drops the text being typed: the number stands as it was.
+    pub(super) fn cancel(&mut self) {
+        self.edit = None;
+        self.invalid = false;
+    }
+
+    /// Applies the number typed, if any: the value to report. A field keeps a text that is
+    /// no number of its range and says so; a grid drops one that is no number.
+    fn commit(&mut self) -> Option<(u8, f64)> {
+        let (field, edit) = self.edit?;
+        let value = edit.parse();
+        if let Some((min, max)) = self.range {
+            let fits = value.filter(|v| (f64::from(min)..=f64::from(max)).contains(v));
+            let Some(value) = fits else {
+                self.invalid = true;
+                return None;
+            };
+            self.cancel();
+            // The same number is no change.
+            if value as f32 == self.values[0] {
+                return None;
+            }
+            self.values[0] = value as f32;
+            return Some((field, value));
+        }
+        self.edit = None;
+        let value = value?;
+        self.values[usize::from(field)] = value as f32;
+        Some((field, value))
+    }
+
+    /// What the screen tells the application when [`NumberGrid::commit`] gave `value`.
+    fn action(&self, row: usize, (field, value): (u8, f64)) -> SettingsAction {
+        if self.range.is_some() {
+            SettingsAction::Changed {
+                row,
+                value: RowValue::Slider(value),
+            }
+        } else {
+            SettingsAction::Number { row, field, value }
         }
     }
 
     pub fn cells(&self) -> u16 {
-        number_cells(self.count)
+        if self.range.is_some() {
+            FIELD_ROW_CELLS
+        } else {
+            number_cells(self.count)
+        }
     }
 
     /// The field being typed into and its text.
@@ -303,10 +398,21 @@ impl NumberGrid {
 
     /// Pastes `text` into the number being typed. Returns whether it changed.
     pub fn paste(&mut self, text: &str) -> bool {
-        self.edit.as_mut().is_some_and(|(_, e)| e.paste(text))
+        let field = self.range.is_some();
+        let Some((_, edit)) = self.edit.as_mut() else {
+            return false;
+        };
+        if !field {
+            return edit.paste(text);
+        }
+        let mut new = *edit;
+        let pasted = new.paste(text) && keep_digits(edit, new);
+        self.invalid &= !pasted;
+        pasted
     }
 
-    fn begin(&mut self, field: u8) {
+    pub(super) fn begin(&mut self, field: u8) {
+        self.invalid = false;
         self.focus = field;
         self.edit = Some((
             field,
@@ -330,6 +436,26 @@ pub struct FilterHead {
 }
 
 impl SettingsLayout {
+    /// The box of the number field alone in the row at `slot`: as high as a dropdown's.
+    pub fn entry_field(&self, slot: usize) -> Rect {
+        let inner = self.inner(slot, FIELD_ROW_CELLS);
+        Rect {
+            y: inner.y + 0.25 * self.cell,
+            height: (self.theme.widget_height * self.scale).min(5.0 * self.cell),
+            ..inner
+        }
+    }
+
+    /// The room under [`SettingsLayout::entry_field`] for its hints or error.
+    pub fn entry_line(&self, slot: usize) -> Rect {
+        let field = self.entry_field(slot);
+        Rect {
+            y: field.y + field.height + 0.5 * self.cell,
+            height: f32::from(FIELD_LINE_CELLS) * self.cell,
+            ..field
+        }
+    }
+
     /// The buttons of the row of buttons at `slot`.
     pub fn slot_buttons(&self, slot: usize, row: &SlotRow) -> [Rect; MAX_SLOTS] {
         let inner = self.inner(slot, row.cells());
@@ -730,6 +856,11 @@ impl SettingsScreen {
         matches!(&self.widgets[row], RowWidget::Numbers(n) if n.edit.is_some())
     }
 
+    /// Whether a number is being typed into the field of row `row`.
+    pub(super) fn field_editing(&self, row: usize) -> bool {
+        matches!(&self.widgets[row], RowWidget::Numbers(n) if n.is_field() && n.edit.is_some())
+    }
+
     /// Whether `row` is a row of the tablet page that the pointer drags.
     pub(super) fn area_dragging(&self) -> Option<usize> {
         (0..self.len).find(|r| matches!(&self.widgets[*r], RowWidget::Area(e) if e.is_dragging()))
@@ -934,37 +1065,28 @@ impl SettingsScreen {
         let RowWidget::Numbers(n) = &mut self.widgets[row] else {
             return None;
         };
-        let commit = |n: &mut NumberGrid| {
-            let (field, edit) = n.edit.take()?;
-            let value = edit.parse()?;
-            n.values[usize::from(field)] = value as f32;
-            Some(SettingsAction::Number { row, field, value })
-        };
         if let Some((_, edit)) = &mut n.edit {
-            return match input {
-                SettingsInput::Type(c) => {
-                    edit.type_char(c);
-                    None
-                }
-                SettingsInput::Erase => {
-                    edit.erase();
-                    None
-                }
-                SettingsInput::EraseWord => {
-                    edit.erase_all();
-                    None
-                }
+            let mut new = *edit;
+            let changed = match input {
+                SettingsInput::Type(c) => new.type_char(c),
+                SettingsInput::Erase => new.erase(),
+                SettingsInput::EraseWord => new.erase_all(),
+                SettingsInput::Edit(key) => new.edit(key),
                 SettingsInput::Back => {
-                    n.edit = None;
-                    None
+                    n.cancel();
+                    return None;
                 }
-                SettingsInput::Edit(key) => {
-                    edit.edit(key);
-                    None
-                }
-                SettingsInput::Activate => commit(n),
-                _ => None,
+                SettingsInput::Activate => return n.commit().map(|done| n.action(row, done)),
+                _ => return None,
             };
+            // A changed text is not yet refused.
+            let changed = changed && new.as_str() != edit.as_str();
+            if n.range.is_none() {
+                *edit = new;
+            } else if keep_digits(edit, new) && changed {
+                n.invalid = false;
+            }
+            return None;
         }
         match input {
             SettingsInput::Left => {
@@ -980,8 +1102,15 @@ impl SettingsScreen {
                 None
             }
             SettingsInput::PointerPress { x, y } => {
-                let hit = (0..usize::from(n.count))
-                    .find(|i| layout.number_field(slot, n.count, *i).contains(x, y));
+                let field = n.range.is_some();
+                let hit = (0..usize::from(n.count)).find(|i| {
+                    let rect = if field {
+                        layout.entry_field(slot)
+                    } else {
+                        layout.number_field(slot, n.count, *i)
+                    };
+                    rect.contains(x, y)
+                });
                 if let Some(i) = hit {
                     n.begin(i as u8);
                 }
@@ -996,10 +1125,7 @@ impl SettingsScreen {
         let RowWidget::Numbers(n) = &mut self.widgets[row] else {
             return None;
         };
-        let (field, edit) = n.edit.take()?;
-        let value = edit.parse()?;
-        n.values[usize::from(field)] = value as f32;
-        Some(SettingsAction::Number { row, field, value })
+        n.commit().map(|done| n.action(row, done))
     }
 
     /// Whether the press at `p` is on the number field being typed into on grid `row`.
@@ -1013,9 +1139,13 @@ impl SettingsScreen {
             return false;
         };
         n.edit.is_some_and(|(i, _)| {
-            layout
-                .number_field(self.slot(row), n.count, usize::from(i))
-                .contains(p[0], p[1])
+            let slot = self.slot(row);
+            let rect = if n.is_field() {
+                layout.entry_field(slot)
+            } else {
+                layout.number_field(slot, n.count, usize::from(i))
+            };
+            rect.contains(p[0], p[1])
         })
     }
 }

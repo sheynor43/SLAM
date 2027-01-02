@@ -99,16 +99,16 @@ fn the_frame_section_changes_the_draw_rates() {
     // Audio, offset, keys, layout, skin, frame rates.
     let tabs = [key(KEY_TAB); 5];
     s.tick(LATER, &tabs, &mut snap);
-    // The gameplay rate's list: on to no limit, VRR and "Custom", which brings the slider under
-    // it, where the arrows change the rate by one hertz. Then the menu's list, one back.
+    // The gameplay rate's list: on to no limit, VRR and "Custom", which puts the caret into
+    // the field under it. A number typed over the selected one applies on Enter. Then the
+    // menu's list, one back.
     s.tick(LATER, &[key(KEY_RIGHT); 3], &mut snap);
-    s.tick(LATER, &[key(KEY_DOWN), key(KEY_LEFT)], &mut snap);
+    s.tick(LATER, &[text("750"), key(KEY_ENTER)], &mut snap);
     s.tick(LATER, &[key(KEY_DOWN), key(KEY_LEFT)], &mut snap);
     assert_eq!(s.settings().frame.draw, Settings::default().frame.draw);
     s.tick(LATER, &[key(KEY_ESCAPE)], &mut snap);
     let frame = &s.settings().frame;
-    // "Custom" starts from VRR's 58 on a display that does not tell its rate.
-    assert_eq!(frame.draw, DrawRate::Hz(57.0));
+    assert_eq!(frame.draw, DrawRate::Hz(750.0));
     assert_eq!(frame.menu_draw, DrawRate::Refresh(8));
     assert_eq!(frame.update_hz, 1000.0);
 }
@@ -184,20 +184,20 @@ fn gameplay_is_visible_while_a_play_is_on_a_layer() {
 }
 
 #[test]
-fn a_shell_started_with_settings_shows_their_custom_rates_on_the_sliders() {
+fn a_shell_started_with_settings_shows_their_custom_rates_in_the_fields() {
     let mut settings = Settings::default();
     settings.frame.menu_draw = DrawRate::Hz(75.0);
     settings.frame.update_hz = 1500.0;
     let s = state().with_settings(settings);
     let specs = s.rows().specs(s.settings());
-    let RowKind::RateBare { value, .. } = specs[Row::MenuDrawHz as usize].kind else {
-        panic!("a rate slider");
+    let RowKind::Field { value, .. } = specs[Row::MenuDrawHz as usize].kind else {
+        panic!("a number field");
     };
-    assert_eq!(value, 75.0);
-    let RowKind::RateBare { value, .. } = specs[Row::UpdateHz as usize].kind else {
-        panic!("a rate slider");
+    assert_eq!(value, 75);
+    let RowKind::Field { value, .. } = specs[Row::UpdateHz as usize].kind else {
+        panic!("a number field");
     };
-    assert_eq!(value, 1500.0);
+    assert_eq!(value, 1500);
 }
 
 use crate::settings::DrawRate;

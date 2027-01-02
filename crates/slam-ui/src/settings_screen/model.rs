@@ -92,8 +92,11 @@ pub const SLIDER_CELLS: u16 = 8;
 /// Cells of a slider row with its note under the track.
 pub const SLIDER_HINT_CELLS: u16 = 10;
 
-/// Cells a slider row without its name is shorter than [`SLIDER_CELLS`].
-pub const BARE_SLIDER_SAVING: u16 = 3;
+/// Cells of a row that is a number field alone, and of the line under it (its key hints or
+/// what is wrong with the number).
+pub const FIELD_ROW_CELLS: u16 = 6;
+
+pub const FIELD_LINE_CELLS: u16 = 3;
 
 /// Cells of a segmented control with no name above it.
 pub const SEGMENT_BARE_CELLS: u16 = 6;
@@ -142,7 +145,6 @@ pub fn row_cells_short(widget: &RowWidget, hinted: bool, short: bool) -> u16 {
         RowWidget::Key(key) if key.compact => TOGGLE_CELLS,
         RowWidget::Status(_) => NOTE_CELLS,
         RowWidget::Segmented(s) if s.is_bare() => SEGMENT_BARE_CELLS,
-        RowWidget::Slider(s) if s.is_bare() => SLIDER_CELLS - BARE_SLIDER_SAVING,
         RowWidget::Slider(_) if !hinted => SLIDER_CELLS,
         RowWidget::Slider(_) => SLIDER_HINT_CELLS,
         RowWidget::Slots(s) => s.cells(),
@@ -176,8 +178,6 @@ pub struct Grow {
     /// The row is a slider's with its tight spacing ([`SLIDER_CELLS`]): set by the screen,
     /// never by the application.
     pub tight: bool,
-    /// A tight row without its name ([`RowKind::RateBare`]): set by the screen.
-    pub bare: bool,
     /// The lines of a dropdown's options with notes (ADR-0321), all zero for a plain
     /// list: measured with the other texts.
     pub notes: crate::widgets::NoteLines,
@@ -390,11 +390,12 @@ pub enum RowKind {
         step: f64,
         value: f64,
     },
-    /// A frame-rate slider: a log scale with notches, 0 the unlimited end where the scale has
-    /// one ([`RateScale`]). Gives [`RowValue::Slider`] in hertz.
-    Rate {
-        scale: RateScale,
-        value: f64,
+    /// A whole number typed into a field across the card, without a name above it: it
+    /// belongs to the row over it (ADR-0321). Gives [`RowValue::Slider`].
+    Field {
+        min: u16,
+        max: u16,
+        value: u16,
     },
     Dropdown {
         options: usize,
@@ -405,12 +406,6 @@ pub enum RowKind {
     Segmented {
         options: usize,
         selected: usize,
-    },
-    /// A [`RowKind::Rate`] without a name above it: it belongs to the row over it. Its
-    /// text is only what the search looks in.
-    RateBare {
-        scale: RateScale,
-        value: f64,
     },
     /// A [`RowKind::Segmented`] without a name above it: the card's title says it.
     SegmentedBare {
@@ -563,8 +558,8 @@ pub enum SettingsInput {
     /// Decrease a slider, or step a closed dropdown back.
     Left,
     Right,
-    /// [`SettingsInput::Left`] and `Right` with Shift: a rate slider steps by one hertz instead
-    /// of to the next notch; anything else takes them as the plain arrows.
+    /// [`SettingsInput::Left`] and `Right` with Shift: a slider steps by its own step;
+    /// anything else takes them as the plain arrows.
     FineLeft,
     FineRight,
     /// Flip a toggle, open a dropdown or choose its highlighted option.
@@ -583,11 +578,11 @@ pub enum SettingsInput {
         y: f32,
     },
     /// Wheel: positive `lines` scroll an open dropdown list towards its end, else the rows;
-    /// over a rate slider they step it (up raises it).
+    /// over the active slider they step it (up raises it).
     Scroll {
         lines: f32,
     },
-    /// [`SettingsInput::Scroll`] with Shift held: a rate slider steps by one hertz.
+    /// [`SettingsInput::Scroll`] with Shift held: the active slider steps by its own step.
     FineScroll {
         lines: f32,
     },
@@ -764,8 +759,9 @@ pub fn widget_of(kind: RowKind) -> RowWidget {
             step,
             value,
         } => RowWidget::Slider(Slider::new(min, max, step, value)),
-        RowKind::Rate { scale, value } => RowWidget::Slider(Slider::rate(scale, value)),
-        RowKind::RateBare { scale, value } => RowWidget::Slider(Slider::rate(scale, value).bare()),
+        RowKind::Field { min, max, value } => {
+            RowWidget::Numbers(NumberGrid::field(min, max, value))
+        }
         RowKind::Dropdown { options, selected } => {
             RowWidget::Dropdown(Dropdown::new(options, selected))
         }

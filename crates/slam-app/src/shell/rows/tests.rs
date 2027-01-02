@@ -998,7 +998,7 @@ fn apply_maps_values_back_to_the_settings() {
     assert!(!s.gameplay.disable_win_key);
     rows.apply(&mut s, index(Row::ShowFps), RowValue::Toggle(true));
     assert!(s.frame.show_fps);
-    // The rate sliders give hertz; 0 is unlimited.
+    // The rate fields give hertz; the welcome window's slider gives 0 for unlimited.
     rows.apply(&mut s, index(Row::MenuDrawHz), RowValue::Slider(0.0));
     rows.apply(&mut s, index(Row::DrawHz), RowValue::Slider(60.0));
     assert_eq!(s.frame.menu_draw, DrawRate::Unlimited);
@@ -1908,9 +1908,9 @@ fn labels_cover_every_row_and_option_in_both_languages() {
                 labels.rows[..Row::ALL.len()]
                     .iter()
                     .zip(Row::ALL)
-                    // A rate's slider has no name: the list over it names the rate.
+                    // A rate's field has no name: the list over it names the rate.
                     .flat_map(|(r, row)| {
-                        let name = rates::RateList::of_slider(row).is_none();
+                        let name = rates::RateList::of_field(row).is_none();
                         name.then_some(&r.label).into_iter().chain(&r.options)
                     }),
             );
@@ -1936,15 +1936,15 @@ fn labels_cover_every_row_and_option_in_both_languages() {
     let labels = rows.labels(&localizer);
     let draw = &labels.rows[index(Row::DrawHz)];
     assert!(draw.label.is_empty(), "the list above names the rate");
-    assert_eq!(draw.unit, " Hz");
-    assert_eq!(draw.rate.error, "From 30 to 8000 Hz");
+    assert_eq!(draw.unit, " FPS");
+    assert_eq!(draw.field.error, "From 30 to 8000 FPS");
     assert_eq!(
-        labels.rows[index(Row::UpdateHz)].rate.error,
+        labels.rows[index(Row::UpdateHz)].field.error,
         "From 250 to 8000 Hz"
     );
-    assert_eq!(draw.rate.hints, ["Enter", "apply", "Esc", "cancel"]);
+    assert_eq!(draw.field.hints, ["Enter", "apply", "Esc", "cancel"]);
     assert_eq!(
-        labels.rows[index(Row::UpdateHz)].rate.hints,
+        labels.rows[index(Row::UpdateHz)].field.hints,
         ["Enter", "apply", "Esc", "cancel"]
     );
     assert_eq!(labels.rows[index(Row::GlobalOffset)].unit, " ms");
@@ -1958,8 +1958,8 @@ fn labels_cover_every_row_and_option_in_both_languages() {
     localizer.set_language("ru").unwrap();
     let labels = rows.labels(&localizer);
     let draw = &labels.rows[index(Row::DrawHz)];
-    assert_eq!(draw.unit, " Гц");
-    assert_eq!(draw.rate.error, "От 30 до 8000 Гц");
+    assert_eq!(draw.unit, " FPS");
+    assert_eq!(draw.field.error, "От 30 до 8000 FPS");
 }
 
 #[test]

@@ -1890,7 +1890,6 @@ impl PlayerLoaderView {
                         .slider(0, crate::settings_screen::Grow::default());
                     self.offset_slider.push_themed(
                         shapes, text, glyphs, slider, &bounds, alpha, white, now_ns, &row_theme,
-                        false,
                     );
                     continue;
                 }

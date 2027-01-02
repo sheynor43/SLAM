@@ -1,5 +1,5 @@
-//! The frame and update rates: a list of rates each, with a slider under it while the rate is
-//! the player's own number (ADR-0321).
+//! The frame and update rates: a list of rates each, with a number field under it while the
+//! rate is the player's own (ADR-0321).
 
 use slam_ui::widgets::{LIVE_VALUES, MAX_NOTED, NoteValue, OptionNote, OptionNotes};
 
@@ -82,8 +82,8 @@ impl RateList {
         }
     }
 
-    /// The rate whose slider `row` is.
-    pub(super) fn of_slider(row: Row) -> Option<RateList> {
+    /// The rate whose number field `row` is.
+    pub(super) fn of_field(row: Row) -> Option<RateList> {
         match row {
             Row::DrawHz => Some(RateList::Draw),
             Row::MenuDrawHz => Some(RateList::MenuDraw),
@@ -118,6 +118,14 @@ impl RateList {
             RateList::Update => UPDATE_ITEMS
                 .iter()
                 .position(|(hz, _)| *hz == frame.update_hz),
+        }
+    }
+
+    /// The least number the field of this rate takes; the most is the limiter's.
+    pub(super) fn min_hz(self) -> f64 {
+        match self {
+            RateList::Update => MIN_UPDATE_HZ,
+            _ => MIN_FRAME_HZ,
         }
     }
 
@@ -167,7 +175,7 @@ impl Rows {
         }
     }
 
-    /// Keeps "Custom" chosen while its slider moves over a value the list has.
+    /// Keeps "Custom" chosen when its field is given a value the list has.
     pub(super) fn hold_custom(&self, rate: RateList, settings: &Settings) {
         if self.selected_rate(rate, settings) == rate.custom() {
             self.custom_rates.set(self.custom_rates.get() | rate.bit());
@@ -199,7 +207,26 @@ impl Rows {
         numbers
     }
 
-    /// The value of the slider of `rate`, hertz.
+    /// The control of the number field of `rate`.
+    pub(super) fn rate_field(&self, rate: RateList, settings: &Settings) -> RowKind {
+        let (min, max) = (rate.min_hz(), slam_engine::limiter::MAX_HZ);
+        // A rate without a number (no limit) has no field shown.
+        let value = self.rate_hz(rate, settings).round().clamp(min, max);
+        RowKind::Field {
+            min: min as u16,
+            max: max as u16,
+            value: value as u16,
+        }
+    }
+
+    /// The field "Custom" shows when `value` was chosen on row `row`: where the caret goes.
+    pub(in crate::shell) fn custom_field(&self, row: usize, value: RowValue) -> Option<usize> {
+        let list = RateList::of_list(*Row::ALL.get(row)?)?;
+        // The field stands under its list.
+        (value == RowValue::Choice(list.custom())).then_some(row + 1)
+    }
+
+    /// The rate `rate`, hertz.
     pub(super) fn rate_hz(&self, rate: RateList, settings: &Settings) -> f64 {
         match rate {
             RateList::Draw => settings.frame.draw.hz(self.refresh_hz()),
@@ -244,12 +271,8 @@ pub(super) fn item_notes(localizer: &Localizer, rate: RateList) -> OptionNotes {
         value,
         closed: String::new(),
     };
-    let min = match rate {
-        RateList::Update => MIN_UPDATE_HZ,
-        _ => MIN_FRAME_HZ,
-    };
     let mut args = FluentArgs::new();
-    args.set("min", min as i64);
+    args.set("min", rate.min_hz() as i64);
     args.set("max", slam_engine::limiter::MAX_HZ as i64);
     let custom = OptionNote {
         note: localizer

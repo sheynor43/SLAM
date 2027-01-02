@@ -57,8 +57,8 @@ impl Rows {
         };
         Row::ALL
             .iter()
-            // A rate's slider is found with its list.
-            .map(|row| RateList::of_slider(*row).map_or(*row, RateList::list_row))
+            // A rate's number field is found with its list.
+            .map(|row| RateList::of_field(*row).map_or(*row, RateList::list_row))
             .map(|row| match row.hint_key() {
                 // A strip and a status line are not found: they name nothing to change.
                 _ if matches!(row, Row::SkinPreview | Row::UpdatesVersion) => Box::from(""),
@@ -315,7 +315,8 @@ impl Rows {
                     Row::Sensitivity | Row::CursorSize | Row::MenuCursorSize => {
                         text("settings-unit-times")
                     }
-                    Row::UpdateHz | Row::DrawHz | Row::MenuDrawHz => text("settings-unit-hz"),
+                    Row::UpdateHz => text("settings-unit-hz"),
+                    Row::DrawHz | Row::MenuDrawHz => text("settings-unit-fps"),
                     _ => String::new(),
                 };
                 let button = match row {
@@ -349,19 +350,18 @@ impl Rows {
                     Row::PositionalHitsoundsLevel => text("settings-option-disabled"),
                     _ => String::new(),
                 };
-                let rate = match RateList::of_slider(*row) {
+                let field = match RateList::of_field(*row) {
                     Some(list) => {
                         let mut range = FluentArgs::new();
-                        range.set(
-                            "min",
-                            if list == RateList::Update {
-                                crate::settings::MIN_UPDATE_HZ
-                            } else {
-                                crate::settings::MIN_FRAME_HZ
-                            } as i64,
-                        );
+                        range.set("min", list.min_hz() as i64);
                         range.set("max", slam_engine::limiter::MAX_HZ as i64);
-                        slam_ui::widgets::RateTexts {
+                        let unit = if list == RateList::Update {
+                            "settings-unit-hz"
+                        } else {
+                            "settings-unit-fps"
+                        };
+                        range.set("unit", text(unit));
+                        slam_ui::settings_screen::FieldTexts {
                             hints: [
                                 "settings-skin-rename-key-save",
                                 "settings-rate-apply",
@@ -397,7 +397,7 @@ impl Rows {
                     let mut args = FluentArgs::new();
                     args.set("version", env!("CARGO_PKG_VERSION"));
                     localizer.format(row.label_key(), Some(&args)).into_owned()
-                } else if RateList::of_slider(*row).is_some() {
+                } else if RateList::of_field(*row).is_some() {
                     // The list above names the rate.
                     String::new()
                 } else {
@@ -434,7 +434,7 @@ impl Rows {
                         Row::Sensitivity | Row::CursorSize | Row::MenuCursorSize | Row::Gamma
                     ),
                     zero_text,
-                    rate,
+                    field,
                     hint,
                     // The status line takes the state's text (ADR-0185).
                     dynamic_label: matches!(

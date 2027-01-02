@@ -22,91 +22,6 @@ use slam_render::Color;
 /// How many steps a coarse change moves.
 pub const COARSE_STEPS: f64 = 10.0;
 
-/// How near (as a share of the track) a dragged knob has to be to a notch to snap to it.
-pub const SNAP_SHARE: f64 = 0.012;
-
-/// A rate slider's scale (ADR-0210, the frame rates): linear from `min` to `max` hertz, with
-/// a notch (and a label) at every 1000 Hz.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RateScale {
-    pub min: f64,
-    pub max: f64,
-    /// The lowest rate the arrows, the wheel and a drag reach: below it only typing and
-    /// Shift-stepping go (down to `min`).
-    pub floor: f64,
-    /// The notches, ascending, inside `min..=max`; the knob snaps to them and the arrows step
-    /// between them.
-    pub notches: &'static [f64],
-    /// The rates named under the track.
-    pub labels: &'static [f64],
-}
-
-impl RateScale {
-    /// The share of the track (0 to 1) of `value` hertz.
-    pub fn fraction_of(&self, value: f64) -> f64 {
-        let v = value.clamp(self.min, self.max);
-        (v - self.min) / (self.max - self.min)
-    }
-
-    /// The value at the share `t` of the track: snapped to a notch when near one, else a
-    /// whole number of hertz.
-    pub fn value_at(&self, t: f64) -> f64 {
-        let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
-        let near = self
-            .notches
-            .iter()
-            .copied()
-            .map(|stop| (stop, (self.fraction_of(stop) - t).abs()))
-            .filter(|(_, d)| *d <= SNAP_SHARE)
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((stop, _)) = near {
-            return stop;
-        }
-        (self.min + t * (self.max - self.min))
-            .round()
-            .clamp(self.floor, self.max)
-    }
-
-    /// The stops the arrows and the wheel step between: the floor and the notches above it.
-    fn stops(&self) -> impl Iterator<Item = f64> + '_ {
-        std::iter::once(self.floor).chain(self.notches.iter().copied().filter(|n| *n > self.floor))
-    }
-
-    /// The stop after (`up`) or before `value`.
-    pub fn step_notch(&self, value: f64, up: bool) -> f64 {
-        if up {
-            self.stops().find(|n| *n > value).unwrap_or(self.max)
-        } else {
-            if value <= self.floor {
-                // At or below the floor the arrows stay: only Shift and typing go lower.
-                return value;
-            }
-            self.stops()
-                .filter(|n| *n < value)
-                .last()
-                .unwrap_or(self.floor)
-        }
-    }
-
-    /// `value` as the scale takes it: a whole number in range.
-    pub fn clean(&self, value: f64) -> f64 {
-        if value.is_nan() {
-            return self.min;
-        }
-        value.round().clamp(self.min, self.max)
-    }
-
-    /// Whether `typed` is a rate the scale takes: a whole number in range.
-    pub fn accepts(&self, typed: f64) -> bool {
-        typed.fract() == 0.0 && typed >= self.min && typed <= self.max
-    }
-}
-
-/// Cells under a rate slider's track for the rates named there.
-pub const RATE_TICK_CELLS: u16 = 3;
-/// Cells under it for the line of hint, error or note.
-pub const RATE_LINE_CELLS: u16 = 3;
-
 /// What a slider understands.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SliderInput {
@@ -118,7 +33,7 @@ pub enum SliderInput {
     DecreaseCoarse,
     /// [`COARSE_STEPS`] steps up.
     IncreaseCoarse,
-    /// Exactly one unit down: 1 (1 Hz on a rate slider, 0.01 where the slider's own step is
+    /// Exactly one unit down: 1 (0.01 where the slider's own step is
     /// a fraction), whatever the slider's step or notches are. The arrows and the wheel of an
     /// active slider.
     DecreaseUnit,
@@ -249,11 +164,6 @@ pub struct Slider {
     focused: bool,
     /// The fill's fraction easing to a value set by the keyboard (see [`Slider::input_at`]).
     fill: Towards,
-    /// A rate slider's scale: the track is logarithmic with notches.
-    rate: Option<RateScale>,
-    bare: bool,
-    /// The typed value was out of range and is not applied; the text stays to be fixed.
-    invalid: bool,
 }
 
 /// The largest magnitude a free slider takes from typing.
@@ -283,56 +193,10 @@ impl Slider {
             free: false,
             focused: false,
             fill: Towards::default(),
-            rate: None,
-            invalid: false,
-            bare: false,
         };
         slider.value = slider.snap(value);
         slider.fill = Towards::rest(slider.fraction(), 0);
         slider
-    }
-
-    /// A rate slider on `scale` at `value`. Typed
-    /// values are checked against the scale and not applied when they are out of it.
-    pub fn rate(scale: RateScale, value: f64) -> Slider {
-        let mut slider = Slider::new(scale.min, scale.max, 1.0, scale.min);
-        slider.rate = Some(scale);
-        slider.value = scale.clean(value);
-        slider.fill = Towards::rest(slider.fraction(), 0);
-        slider
-    }
-
-    /// The scale of a rate slider.
-    pub fn rate_scale(&self) -> Option<&RateScale> {
-        self.rate.as_ref()
-    }
-
-    /// The typed value is out of range and was not applied.
-    pub fn is_invalid(&self) -> bool {
-        self.invalid
-    }
-
-    /// The cells a rate slider takes below its track: the rates named there, and a line while
-    /// typing. 0 for any other slider.
-    pub fn rate_extra_cells(&self) -> u16 {
-        match &self.rate {
-            None => 0,
-            Some(_) => {
-                let line = self.edit.is_some();
-                RATE_TICK_CELLS + if line { RATE_LINE_CELLS } else { 0 }
-            }
-        }
-    }
-
-    /// The slider without a name above it.
-    pub fn bare(mut self) -> Slider {
-        self.bare = true;
-        self
-    }
-
-    /// Whether the slider has no name above it.
-    pub fn is_bare(&self) -> bool {
-        self.bare
     }
 
     pub fn is_focused(&self) -> bool {
@@ -425,9 +289,6 @@ impl Slider {
 
     /// The value as a fraction of the range, `0.0..=1.0`.
     pub fn fraction(&self) -> f32 {
-        if let Some(scale) = &self.rate {
-            return scale.fraction_of(self.value) as f32;
-        }
         if self.max > self.min {
             (((self.value - self.min) / (self.max - self.min)) as f32).clamp(0.0, 1.0)
         } else {
@@ -454,9 +315,6 @@ impl Slider {
         if value.is_nan() {
             return self.value;
         }
-        if let Some(scale) = &self.rate {
-            return scale.clean(value);
-        }
         let clamped = value.clamp(self.min, self.max);
         let steps = ((clamped - self.min) / self.step).round();
         (self.min + steps * self.step).clamp(self.min, self.max)
@@ -478,9 +336,6 @@ impl Slider {
         } else {
             0.0
         };
-        if let Some(scale) = self.rate {
-            return self.change(scale.value_at(t));
-        }
         self.change(self.min + t * (self.max - self.min))
     }
 
@@ -514,25 +369,19 @@ impl Slider {
     /// Pastes `text` into the value being typed (what is no part of a number is left out).
     /// Returns whether the text changed.
     pub fn paste_edit(&mut self, text: &str) -> bool {
-        let done = self.edit.as_mut().is_some_and(|e| e.paste(text));
-        if done {
-            self.invalid = false;
-        }
-        done
+        self.edit.as_mut().is_some_and(|e| e.paste(text))
     }
 
     /// Starts typing the value, showing the current one (the first key replaces it).
     pub fn begin_edit(&mut self) {
         self.dragging = false;
         self.grab = None;
-        self.invalid = false;
         self.edit = Some(ValueEdit::of_value(self.value, self.decimals()));
     }
 
     /// Ends the typing, dropping the text.
     pub fn cancel_edit(&mut self) {
         self.edit = None;
-        self.invalid = false;
     }
 
     /// Ends the typing and takes the number typed, clamped to the range and snapped to the
@@ -540,16 +389,6 @@ impl Slider {
     pub fn commit_edit(&mut self) -> Option<SliderAction> {
         let edit = self.edit.take()?;
         let typed = edit.parse()?;
-        if let Some(scale) = self.rate {
-            if !scale.accepts(typed) {
-                // Out of range: not applied, the text stays to be fixed.
-                self.edit = Some(edit);
-                self.invalid = true;
-                return None;
-            }
-            self.invalid = false;
-            return self.change(typed);
-        }
         if self.free {
             let typed = typed.clamp(-FREE_BOUND, FREE_BOUND);
             if typed == self.value {
@@ -567,7 +406,6 @@ impl Slider {
         let before = self.value;
         let typed = self.edit.as_ref().and_then(ValueEdit::parse);
         self.edit = None;
-        self.invalid = false;
         if let Some(typed) = typed.filter(|v| (self.min..=self.max).contains(v)) {
             self.set(typed);
         }
@@ -588,27 +426,22 @@ impl Slider {
             match input {
                 SliderInput::Type(c) => {
                     edit.type_char(c);
-                    self.invalid = false;
                     return None;
                 }
                 SliderInput::Erase => {
                     edit.erase();
-                    self.invalid = false;
                     return None;
                 }
                 SliderInput::EraseWord => {
                     edit.erase_all();
-                    self.invalid = false;
                     return None;
                 }
                 SliderInput::Back => {
                     self.edit = None;
-                    self.invalid = false;
                     return None;
                 }
                 SliderInput::Edit(key) => {
                     edit.edit(key);
-                    self.invalid = false;
                     return None;
                 }
                 SliderInput::Activate => return self.commit_edit(),
@@ -647,20 +480,8 @@ impl Slider {
             | SliderInput::Edit(_)
             | SliderInput::EditStep { .. }
             | SliderInput::Back => None,
-            // A rate slider's arrows go from notch to notch, Shift by one hertz.
-            SliderInput::Decrease | SliderInput::Increase if self.rate.is_some() => {
-                let scale = self.rate?;
-                self.change(scale.step_notch(self.value, matches!(input, SliderInput::Increase)))
-            }
-            SliderInput::DecreaseCoarse | SliderInput::IncreaseCoarse if self.rate.is_some() => {
-                let up = matches!(input, SliderInput::IncreaseCoarse);
-                self.change(self.value + if up { 1.0 } else { -1.0 })
-            }
             SliderInput::DecreaseUnit | SliderInput::IncreaseUnit => {
                 let up = matches!(input, SliderInput::IncreaseUnit);
-                if self.rate.is_some() {
-                    return self.change(self.value + if up { 1.0 } else { -1.0 });
-                }
                 let unit = if self.step < 1.0 { 0.01 } else { 1.0 };
                 let target = (self.value + if up { unit } else { -unit }).clamp(self.min, self.max);
                 // The value is exact to a hundredth: no float dust, no snapping to the step.
@@ -710,24 +531,6 @@ impl Slider {
 /// meets a glyph that was not asked for.
 const VALUE_CHARS: &str = "0123456789.-";
 
-/// The localised texts of a rate slider's lines.
-#[derive(Clone, Debug, Default)]
-pub struct RateTexts {
-    /// While typing, the key hints: a key and what it does, over and over ("Enter", "apply",
-    /// "Esc", "cancel").
-    pub hints: Vec<String>,
-    /// An out-of-range number: "From 1 to 8000 Hz".
-    pub error: String,
-}
-
-/// A rate slider's extra texts, laid out.
-struct RateLines {
-    labels: Vec<(f64, Line)>,
-    hint_keys: Vec<Line>,
-    hint_texts: Vec<Line>,
-    error: Line,
-}
-
 /// The draw side of [`Slider`]. The value text is formatted into a reserved buffer with a
 /// fixed number of decimals and laid out again only when the value changes.
 pub struct SliderView {
@@ -762,9 +565,6 @@ pub struct SliderView {
     /// second, smoothed): a dragged knob stretches along its motion (ADR-0249).
     last_fill: Option<(f32, u64)>,
     speed: f32,
-    /// The rates named under a rate slider's track and its lines.
-    rate: Option<RateLines>,
-    bare: bool,
 }
 
 impl std::fmt::Debug for SliderView {
@@ -774,9 +574,6 @@ impl std::fmt::Debug for SliderView {
             .finish_non_exhaustive()
     }
 }
-
-/// The least room between two rates named under the track.
-const RATE_LABEL_GAP: f32 = 12.0;
 
 impl SliderView {
     /// Goes on with the motion of the view this one takes the place of.
@@ -821,57 +618,15 @@ impl SliderView {
             speed: 0.0,
             was_dragging: false,
             released_ns: None,
-            rate: None,
-            bare: false,
             theme,
         };
         view.lay_out_charset();
         view
     }
 
-    /// Makes the view a rate slider's: the rates of `scale`'s labels under the track, and the
-    /// lines of `texts` under them. Lays the texts out: call it off the hot paths.
     /// Shows the slider dimmed (`dim` 0 to 1) without making its knob see-through.
     pub fn set_dim(&mut self, dim: f32) {
         self.dim = dim.clamp(0.0, 1.0);
-    }
-
-    pub fn with_rate(mut self, scale: &RateScale, texts: &RateTexts) -> SliderView {
-        let labels = scale
-            .labels
-            .iter()
-            .map(|hz| (*hz, Line::new(&format!("{hz}"))))
-            .collect();
-        self.rate = Some(RateLines {
-            labels,
-            hint_keys: texts
-                .hints
-                .iter()
-                .step_by(2)
-                .map(|t| Line::new(t))
-                .collect(),
-            hint_texts: texts
-                .hints
-                .iter()
-                .skip(1)
-                .step_by(2)
-                .map(|t| Line::new(t))
-                .collect(),
-            error: Line::new(&texts.error),
-        });
-        self.lay_out_charset();
-        self
-    }
-
-    /// The view of a slider without a name above it ([`Slider::bare`]).
-    pub(crate) fn bare(mut self) -> SliderView {
-        self.bare = true;
-        self
-    }
-
-    /// Whether the slider has no name above it.
-    pub(crate) fn is_bare(&self) -> bool {
-        self.bare
     }
 
     /// Shows the value without trailing zeros (`1`, `1.5`, `2.25` for two decimals), as
@@ -901,20 +656,6 @@ impl SliderView {
     fn lay_out_charset(&mut self) {
         let face = self.theme.value_face(self.scale);
         self.type_setter.lay_out_face(&mut self.charset, face);
-        if let Some(rate) = &mut self.rate {
-            let note = self.theme.note_face(self.scale);
-            for (_, line) in &mut rate.labels {
-                self.type_setter.lay_out_face(line, note);
-            }
-            for line in rate
-                .hint_keys
-                .iter_mut()
-                .chain(&mut rate.hint_texts)
-                .chain([&mut rate.error])
-            {
-                self.type_setter.lay_out_face(line, note);
-            }
-        }
     }
 
     /// Asks `glyphs` for every glyph a value can show. Returns how many are not ready yet.
@@ -924,15 +665,6 @@ impl SliderView {
             .glyphs()
             .iter()
             .chain(self.value_line.layout.glyphs())
-            .chain(self.rate.iter().flat_map(|rate| {
-                rate.labels
-                    .iter()
-                    .map(|(_, l)| l)
-                    .chain(&rate.hint_keys)
-                    .chain(&rate.hint_texts)
-                    .chain([&rate.error])
-                    .flat_map(|l| l.layout.glyphs())
-            }))
             .filter(|g| matches!(glyphs.glyph(GlyphKey::of(g)), Glyph::Pending))
             .count()
     }
@@ -979,125 +711,6 @@ impl SliderView {
         &self.value_line
     }
 
-    /// A rate slider's rates under the track and the line under them.
-    #[allow(clippy::too_many_arguments)]
-    fn push_rate_lines(
-        &self,
-        shapes: &mut ShapeBatch,
-        text: &mut SpriteBatch,
-        glyphs: &mut GlyphCache,
-        slider: &Slider,
-        layout: &SliderLayout,
-        opacity: f32,
-        white: AtlasRegion,
-    ) {
-        let (Some(rate), Some(scale)) = (&self.rate, slider.rate_scale()) else {
-            return;
-        };
-        let theme = &self.theme;
-        let s = layout.scale;
-        let row = layout.bounds.y + layout.bounds.height + 3.0 * s;
-        // Right to left: a rate whose name would run into the one after it is left out.
-        let mut next_left = f32::INFINITY;
-        for (hz, line) in rate.labels.iter().rev() {
-            let w = line.layout.width();
-            let centre = layout.track.x + layout.track.width * scale.fraction_of(*hz) as f32;
-            let x = (centre - w / 2.0)
-                .clamp(layout.bounds.x, layout.bounds.x + layout.bounds.width - w);
-            if x + w + RATE_LABEL_GAP * s > next_left {
-                continue;
-            }
-            next_left = x;
-            let label_h = rate.labels.first().map_or(0.0, |(_, l)| l.layout.height());
-            let at = Rect {
-                x,
-                y: row + (label_h - line.layout.height()) / 2.0,
-                width: w,
-                height: line.layout.height(),
-            };
-            push_left(
-                text,
-                line,
-                &at,
-                0.0,
-                faded(theme.disabled_text, opacity),
-                glyphs,
-                theme,
-            );
-        }
-        let label_h = rate
-            .labels
-            .first()
-            .map_or(0.0, |(_, line)| line.layout.height());
-        let below = row + label_h + 6.0 * s;
-        if !slider.is_editing() {
-            return;
-        }
-        if slider.is_invalid() {
-            let at = Rect {
-                x: layout.bounds.x,
-                y: below,
-                width: layout.bounds.width,
-                height: rate.error.layout.height(),
-            };
-            push_left(
-                text,
-                &rate.error,
-                &at,
-                0.0,
-                faded(theme.error, opacity),
-                glyphs,
-                theme,
-            );
-        } else if theme.hotkey_hints {
-            // The keys on plates, as every hint row has them.
-            let small = theme.widget_pad * s / 2.0;
-            let mut x = layout.bounds.x;
-            for (key, what) in rate.hint_keys.iter().zip(&rate.hint_texts) {
-                let plate = Rect {
-                    x,
-                    y: below,
-                    width: key.layout.width() + 2.0 * small,
-                    height: key.layout.height() + small,
-                };
-                draw(
-                    shapes,
-                    white,
-                    &plate,
-                    faded(theme.bg[3], opacity),
-                    Look::Round,
-                    theme,
-                    s,
-                );
-                push_left(
-                    text,
-                    key,
-                    &plate,
-                    small,
-                    faded(theme.text, opacity),
-                    glyphs,
-                    theme,
-                );
-                x += plate.width + small;
-                let label = Rect {
-                    x,
-                    width: what.layout.width(),
-                    ..plate
-                };
-                push_left(
-                    text,
-                    what,
-                    &label,
-                    0.0,
-                    faded(theme.disabled_text, opacity),
-                    glyphs,
-                    theme,
-                );
-                x += label.width + theme.widget_pad * s;
-            }
-        }
-    }
-
     /// How lit the value chip is at `now_ns` after the knob was let go, 0 to 1 (see
     /// [`Theme::slider_chip_ms`]).
     pub(crate) fn chip_lit(&self, now_ns: u64) -> f32 {
@@ -1131,7 +744,7 @@ impl SliderView {
     ) {
         let theme = self.theme;
         self.push_themed(
-            shapes, text, glyphs, slider, layout, opacity, white, now_ns, &theme, true,
+            shapes, text, glyphs, slider, layout, opacity, white, now_ns, &theme,
         );
     }
 
@@ -1147,7 +760,6 @@ impl SliderView {
         white: AtlasRegion,
         now_ns: u64,
         theme: &Theme,
-        rate_captions: bool,
     ) {
         let text_scale = value_scale(layout.scale, theme, &self.theme);
         if text_scale != self.scale {
@@ -1164,29 +776,6 @@ impl SliderView {
         let groove = layout.groove();
         let track = faded(theme.bg[3], opacity);
         draw(shapes, white, &groove, track, Look::Pill, theme, s);
-        if let Some(scale) = slider.rate_scale() {
-            // The notches: thin marks across the track.
-            let tick_w = (1.5 * s).max(1.0);
-            let tick_h = layout.track.height * 2.6;
-            for &stop in scale.notches {
-                let x = layout.track.x + layout.track.width * scale.fraction_of(stop) as f32;
-                let tick = Rect {
-                    x: x - tick_w / 2.0,
-                    y: layout.track.y + (layout.track.height - tick_h) / 2.0,
-                    width: tick_w,
-                    height: tick_h,
-                };
-                draw(
-                    shapes,
-                    white,
-                    &tick,
-                    faded(theme.disabled_text, opacity * 0.55),
-                    Look::Plain,
-                    theme,
-                    s,
-                );
-            }
-        }
         let fraction = slider.fill_at(now_ns, Theme::ns(theme.control_slide_ms));
         let knob_x = layout.track.x + layout.track.width * fraction;
         let filled = Rect {
@@ -1294,14 +883,6 @@ impl SliderView {
         } else {
             theme.button_fill
         };
-        let chip_fill = if slider.is_invalid() {
-            Color::mix(chip_fill, theme.error, 0.45)
-        } else {
-            chip_fill
-        };
-        if rate_captions {
-            self.push_rate_lines(shapes, text, glyphs, slider, layout, opacity, white);
-        }
         let lit = self.chip_lit(now_ns);
         let pop = 1.0 + theme.slider_chip_pop * lit;
         let popped = Rect {
@@ -1447,187 +1028,5 @@ mod view_tests {
         let mut view = SliderView::new(registry, Theme::default(), 0, "").trimmed();
         assert_eq!(shown(&mut view, 100.0), "100");
         assert_eq!(shown(&mut view, 0.0), "0");
-    }
-}
-
-#[cfg(test)]
-mod rate_tests {
-    use super::*;
-
-    const NOTCHES: [f64; 8] = [
-        1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0, 7000.0, 8000.0,
-    ];
-    const DRAW: RateScale = RateScale {
-        min: 1.0,
-        max: 8000.0,
-        floor: 60.0,
-        notches: &NOTCHES,
-        labels: &NOTCHES,
-    };
-    const UPDATE: RateScale = RateScale {
-        min: 1.0,
-        max: 8000.0,
-        floor: 1000.0,
-        notches: &NOTCHES,
-        labels: &NOTCHES,
-    };
-
-    fn layout() -> SliderLayout {
-        SliderLayout::new(
-            Rect {
-                x: 0.0,
-                y: 0.0,
-                width: 600.0,
-                height: 40.0,
-            },
-            &Theme::default(),
-            1.0,
-        )
-    }
-
-    fn type_in(slider: &mut Slider, text: &str) -> Option<SliderAction> {
-        let l = layout();
-        slider.input(SliderInput::Activate, &l);
-        for c in text.chars() {
-            slider.input(SliderInput::Type(c), &l);
-        }
-        slider.input(SliderInput::Activate, &l)
-    }
-
-    #[test]
-    fn the_mapping_is_linear_to_the_top_rate() {
-        // A drag never goes below the floor (60): 1 and 7 are typed or Shift-stepped.
-        for hz in [60.0, 144.0, 700.0, 1000.0, 4500.0, 8000.0] {
-            let t = DRAW.fraction_of(hz);
-            // Off the notches the value comes back whole; on them, the notch.
-            assert_eq!(DRAW.value_at(t), hz, "{hz} at {t}");
-        }
-        assert_eq!(DRAW.fraction_of(1.0), 0.0);
-        assert_eq!(DRAW.value_at(0.0), 60.0);
-        assert_eq!(DRAW.fraction_of(8000.0), 1.0);
-        assert_eq!(DRAW.value_at(1.0), 8000.0);
-        // Equal steps of hertz are equal steps of the track.
-        let step = DRAW.fraction_of(2000.0) - DRAW.fraction_of(1000.0);
-        let next = DRAW.fraction_of(3000.0) - DRAW.fraction_of(2000.0);
-        assert!((step - next).abs() < 1e-9);
-        assert_eq!(UPDATE.value_at(1.0), 8000.0);
-        assert_eq!(UPDATE.value_at(0.0), 1000.0, "the update rate's floor");
-    }
-
-    #[test]
-    fn the_knob_snaps_to_a_thousand_when_near_and_is_free_between() {
-        let near = DRAW.fraction_of(3000.0) + SNAP_SHARE / 2.0;
-        assert_eq!(DRAW.value_at(near), 3000.0);
-        // Between two notches, away from both: a plain whole number of hertz.
-        let free = DRAW.value_at((DRAW.fraction_of(3000.0) + DRAW.fraction_of(4000.0)) / 2.0);
-        assert!(
-            free > 3000.0 && free < 4000.0 && free.fract() == 0.0,
-            "{free}"
-        );
-        // The low rates are free, too: near the start nothing snaps.
-        let low = DRAW.value_at(DRAW.fraction_of(144.0));
-        assert_eq!(low, 144.0);
-    }
-
-    #[test]
-    fn the_arrows_step_by_a_thousand_and_shift_by_one_hertz() {
-        let l = layout();
-        let mut s = Slider::rate(DRAW, 144.0);
-        // From between notches, the next notch.
-        s.input(SliderInput::Increase, &l);
-        assert_eq!(s.value(), 1000.0);
-        s.input(SliderInput::Increase, &l);
-        assert_eq!(s.value(), 2000.0);
-        s.input(SliderInput::Decrease, &l);
-        assert_eq!(s.value(), 1000.0);
-        s.input(SliderInput::IncreaseCoarse, &l);
-        assert_eq!(s.value(), 1001.0);
-        s.input(SliderInput::Decrease, &l);
-        assert_eq!(s.value(), 1000.0);
-        s.input(SliderInput::DecreaseCoarse, &l);
-        assert_eq!(s.value(), 999.0);
-        s.input(SliderInput::Increase, &l);
-        assert_eq!(s.value(), 1000.0);
-        // Below the first notch the floor is the stop, and the arrows stay there.
-        s.input(SliderInput::Decrease, &l);
-        assert_eq!(s.value(), 60.0);
-        assert!(s.input(SliderInput::Decrease, &l).is_none());
-        // Shift goes below it; a drag to the far left stops at the floor.
-        s.input(SliderInput::DecreaseCoarse, &l);
-        assert_eq!(s.value(), 59.0);
-        s.input(SliderInput::PointerPress { x: 0.0, y: 20.0 }, &l);
-        assert_eq!(s.value(), 60.0);
-        s.input(SliderInput::PointerRelease, &l);
-        // The top rate is the end.
-        let mut update = Slider::rate(UPDATE, 8000.0);
-        assert!(update.input(SliderInput::Increase, &l).is_none());
-        update.input(SliderInput::Decrease, &l);
-        assert_eq!(update.value(), 7000.0);
-        // 1000 is the coarse minimum of the update rate.
-        let mut low = Slider::rate(UPDATE, 1000.0);
-        assert!(low.input(SliderInput::Decrease, &l).is_none());
-        assert_eq!(low.value(), 1000.0);
-    }
-
-    #[test]
-    fn typed_values_are_applied_in_range_and_kept_for_fixing_out_of_it() {
-        let mut s = Slider::rate(DRAW, 240.0);
-        assert_eq!(type_in(&mut s, "750"), Some(SliderAction::Changed(750.0)));
-        assert!(!s.is_editing() && !s.is_invalid());
-        // There is no 0.
-        assert_eq!(type_in(&mut s, "0"), None);
-        assert!(s.is_invalid());
-        s.input(SliderInput::Back, &layout());
-        // Out of range: not applied, the text stays and the slider says so.
-        assert_eq!(type_in(&mut s, "9000"), None);
-        assert!(s.is_editing() && s.is_invalid());
-        assert_eq!(s.value(), 750.0);
-        // Typing again clears the complaint; Escape drops the edit.
-        s.input(SliderInput::Erase, &layout());
-        assert!(!s.is_invalid());
-        s.input(SliderInput::Back, &layout());
-        assert!(!s.is_editing());
-        // The update rate has no 0.
-        let mut update = Slider::rate(UPDATE, 1000.0);
-        assert_eq!(type_in(&mut update, "0"), None);
-        assert!(update.is_invalid());
-        update.input(SliderInput::Back, &layout());
-        assert_eq!(update.value(), 1000.0);
-        assert_eq!(
-            type_in(&mut update, "8000"),
-            Some(SliderAction::Changed(8000.0))
-        );
-    }
-
-    #[test]
-    fn a_rate_row_is_taller_while_typing() {
-        let mut s = Slider::rate(DRAW, 240.0);
-        let base = s.rate_extra_cells();
-        assert_eq!(base, RATE_TICK_CELLS);
-        s.input(SliderInput::Activate, &layout());
-        assert_eq!(s.rate_extra_cells(), base + RATE_LINE_CELLS);
-        s.input(SliderInput::Back, &layout());
-        assert_eq!(Slider::new(0.0, 1.0, 0.1, 0.5).rate_extra_cells(), 0);
-    }
-
-    #[test]
-    fn the_knob_at_either_end_stays_inside_the_rows_box() {
-        let theme = Theme::default();
-        for scale in [0.8, 1.0, 1.7] {
-            let bounds = Rect {
-                x: 20.0,
-                y: 0.0,
-                width: 500.0,
-                height: 40.0,
-            };
-            let l = SliderLayout::new(bounds, &theme, scale);
-            let half = theme.widget_knob_width * scale / 2.0;
-            // The knob's centre is on the track's ends: its edge is on the line's own end,
-            // which shows nothing past it, and in the row's box.
-            assert!((l.track.x - half - bounds.x).abs() < 1e-3, "{scale}");
-            assert_eq!(l.groove().x, bounds.x);
-            assert!(l.track.x + l.track.width + half <= l.hit.x + l.hit.width + 1e-3);
-            assert!(l.hit.x + l.hit.width <= l.value.x);
-        }
     }
 }

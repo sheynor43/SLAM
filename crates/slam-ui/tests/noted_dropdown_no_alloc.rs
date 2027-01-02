@@ -1,4 +1,4 @@
-//! A dropdown with notes and the slider without a name under it (ADR-0321): the screen
+//! A dropdown with notes and the number field under it (ADR-0321): the screen
 //! places them as they are drawn, the numbers follow the screen's, and a steady frame does
 //! not allocate.
 
@@ -14,12 +14,13 @@ use slam_testkit::assert_no_alloc;
 use slam_text::{FontRegistry, GlyphAtlasConfig, glyph_atlas};
 use slam_ui::screen::Pose;
 use slam_ui::settings_screen::{
-    BARE_SLIDER_SAVING, RowKind, RowLabels, RowSpec, RowValue, SLIDER_CELLS, SettingsAction,
-    SettingsInput, SettingsLabels, SettingsLayout, SettingsScreen, SettingsView, measure_options,
-    measure_rows,
+    FIELD_LINE_CELLS, FIELD_ROW_CELLS, FieldTexts, RowKind, RowLabels, RowSpec, RowValue,
+    SettingsAction, SettingsInput, SettingsLabels, SettingsLayout, SettingsScreen, SettingsView,
+    measure_options, measure_rows,
 };
 use slam_ui::theme::Theme;
-use slam_ui::widgets::{NoteValue, OptionNote, OptionNotes, RateScale};
+use slam_ui::widgets::EditKey;
+use slam_ui::widgets::{NoteValue, OptionNote, OptionNotes};
 
 slam_testkit::install_counting_allocator!();
 
@@ -27,14 +28,6 @@ fn next_now() -> u64 {
     static NOW: AtomicU64 = AtomicU64::new(1_000_000_000);
     NOW.fetch_add(20_000_000, Ordering::Relaxed)
 }
-
-const SCALE: RateScale = RateScale {
-    min: 30.0,
-    max: 8000.0,
-    floor: 60.0,
-    notches: &[1000.0, 4000.0, 8000.0],
-    labels: &[1000.0, 4000.0, 8000.0],
-};
 
 #[test]
 fn a_list_with_notes_is_hit_where_it_is_and_drawn_without_allocating() {
@@ -58,9 +51,10 @@ fn a_list_with_notes_is_hit_where_it_is_and_drawn_without_allocating() {
             options: 3,
             selected: 0,
         }),
-        row(RowKind::RateBare {
-            scale: SCALE,
-            value: 750.0,
+        row(RowKind::Field {
+            min: 30,
+            max: 8000,
+            value: 750,
         }),
     ];
     let item = |note: &str, value| OptionNote {
@@ -88,7 +82,11 @@ fn a_list_with_notes_is_hit_where_it_is_and_drawn_without_allocating() {
                 ..RowLabels::default()
             },
             RowLabels {
-                unit: " Hz".into(),
+                unit: " FPS".into(),
+                field: FieldTexts {
+                    hints: vec!["Enter".into(), "apply".into()],
+                    error: "From 30 to 8000 FPS".into(),
+                },
                 ..RowLabels::default()
             },
         ],
@@ -102,14 +100,13 @@ fn a_list_with_notes_is_hit_where_it_is_and_drawn_without_allocating() {
         screen.set_grow(row, grow);
         screen.set_option_grows(row, options);
     }
+    screen.set_hotkey_hints(true);
     screen.set_live_numbers([288, 576, 1152, 0, 0, 0, 0, 0]);
     assert_eq!(screen.cells(0), {
         let grow = screen.snapshot().grow[0];
         slam_ui::settings_screen::FIELD_CELLS + grow.total()
     });
-    // The slider's row is shorter by the name it does not have, plus its scale's names.
-    assert!(screen.cells(1) < SLIDER_CELLS + 3);
-    assert!(screen.cells(1) >= SLIDER_CELLS - BARE_SLIDER_SAVING);
+    assert_eq!(screen.cells(1), FIELD_ROW_CELLS);
 
     // The second option, clicked where the layout puts it.
     let boxed = layout.dropdown_at_g(screen.slot(0), 3, screen.snapshot().grow[0]);
@@ -171,6 +168,25 @@ fn a_list_with_notes_is_hit_where_it_is_and_drawn_without_allocating() {
         );
     };
     let mut flow = |screen: &mut SettingsScreen, glyphs: &mut _| {
+        // Typed into the field: a number out of range, one in it, and back.
+        screen.begin_field(1);
+        assert_eq!(screen.cells(1), FIELD_ROW_CELLS + FIELD_LINE_CELLS);
+        for (text, end) in [
+            ("9000", SettingsInput::Activate),
+            ("750", SettingsInput::Back),
+        ] {
+            screen.input(SettingsInput::Edit(EditKey::SelectAll), &layout);
+            for c in text.chars() {
+                screen.input(SettingsInput::Type(c), &layout);
+                frame(screen, glyphs);
+            }
+            screen.input(end, &layout);
+            for _ in 0..4 {
+                frame(screen, glyphs);
+            }
+        }
+        assert_eq!(screen.editing_row(), None);
+        screen.input(SettingsInput::Up, &layout);
         // Opened, walked to the end, closed; the display changes meanwhile.
         screen.input(SettingsInput::Activate, &layout);
         for _ in 0..16 {

@@ -79,7 +79,7 @@ fn labels() -> SettingsLabels {
         external: false,
         subtitle: String::new(),
         picker: None,
-        rate: Default::default(),
+        field: Default::default(),
         notes: Default::default(),
     };
     SettingsLabels {
@@ -790,7 +790,7 @@ fn new_dynamic_names_lay_out_without_allocating() {
         external: false,
         subtitle: String::new(),
         picker: None,
-        rate: Default::default(),
+        field: Default::default(),
         notes: Default::default(),
     };
     let labels = SettingsLabels {

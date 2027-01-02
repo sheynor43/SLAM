@@ -1,5 +1,5 @@
 //! The open lists' height cap in lazer units, the inner scroll that keeps the focus in view,
-//! the panel's scroll that shows the capped list and no more, and the rate sliders' wheel
+//! the panel's scroll that shows the capped list and no more, and the sliders' wheel
 //! (ADR-0210).
 
 use super::*;
@@ -144,18 +144,12 @@ fn the_panel_scrolls_only_as_much_as_the_capped_list_needs() {
     assert!(list.height < uncapped.list().height);
 }
 
-/// A list of sliders under a window that holds only some of them; the first is a rate.
+/// A list of sliders under a window that holds only some of them; the first has a wide range.
 fn sliders_screen() -> (SettingsScreen, SettingsLayout) {
-    use crate::widgets::RateScale;
-    const SCALE: RateScale = RateScale {
+    let mut rows = vec![spec(RowKind::Slider {
         min: 1.0,
         max: 8000.0,
-        floor: 1.0,
-        notches: &[1000.0, 2000.0, 3000.0, 4000.0],
-        labels: &[1000.0, 2000.0, 3000.0, 4000.0],
-    };
-    let mut rows = vec![spec(RowKind::Rate {
-        scale: SCALE,
+        step: 1.0,
         value: 1000.0,
     })];
     rows.push(spec(RowKind::Slider {
@@ -220,7 +214,7 @@ fn the_wheel_over_an_inactive_slider_scrolls_the_panel() {
 #[test]
 fn a_clicked_slider_is_active_and_the_wheel_changes_it_by_one_unit() {
     let (mut s, l) = sliders_screen();
-    // A rate: one hertz; with Shift a notch.
+    // A slider of whole numbers changes by one, with Shift by its step.
     click_slider(&mut s, &l, 0);
     assert_eq!(s.active_slider(), Some(0));
     let scroll = s.scroll();
@@ -233,7 +227,7 @@ fn a_clicked_slider_is_active_and_the_wheel_changes_it_by_one_unit() {
     s.input(SettingsInput::Scroll { lines: 1.0 }, &l);
     assert_eq!(value_of(&s, 0), 999.0);
     s.input(SettingsInput::FineScroll { lines: -1.0 }, &l);
-    assert_eq!(value_of(&s, 0), 1000.0, "Shift: to the next notch");
+    assert_eq!(value_of(&s, 0), 1000.0, "Shift: one step");
     assert_eq!(s.scroll(), scroll, "the list did not scroll");
     // A slider whose step is 5 changes by 1; one whose values are fractions by 0.01.
     click_slider(&mut s, &l, 1);
@@ -259,12 +253,12 @@ fn the_arrows_step_a_slider_by_one_unit_whatever_its_marks() {
     let (mut s, l) = sliders_screen();
     // Keyboard focus is enough.
     s.input(SettingsInput::Right, &l);
-    assert_eq!(value_of(&s, 0), 1001.0, "a rate: one hertz");
+    assert_eq!(value_of(&s, 0), 1001.0, "one unit");
     s.input(SettingsInput::Left, &l);
     s.input(SettingsInput::Left, &l);
     assert_eq!(value_of(&s, 0), 999.0);
     s.input(SettingsInput::FineRight, &l);
-    assert_eq!(value_of(&s, 0), 1000.0, "Shift: the notch");
+    assert_eq!(value_of(&s, 0), 1000.0, "Shift: one step");
     s.input(SettingsInput::Down, &l);
     s.input(SettingsInput::Right, &l);
     assert_eq!(value_of(&s, 1), 51.0);

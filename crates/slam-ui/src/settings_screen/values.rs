@@ -233,6 +233,7 @@ impl SettingsScreen {
                     &KeyBindLayout::new(Rect::default(), 1.0),
                 );
             }
+            RowWidget::Numbers(n) if n.is_field() => n.cancel(),
             RowWidget::Slider(s) => {
                 // Release emits nothing, so neither does hiding.
                 s.input(SliderInput::PointerRelease, &layout_none());
@@ -470,6 +471,13 @@ impl SettingsScreen {
     /// Shows `value` in slider row `row`, changed from outside the screen (the volume
     /// overlay, ADR-0145), unless the slider is being dragged. Anything else is left alone.
     pub fn set_slider(&mut self, row: usize, value: f64) {
+        if let Some(RowWidget::Numbers(n)) = self.widgets[..self.len].get_mut(row)
+            && n.is_field()
+            // A number being typed stays.
+            && n.edit().is_none()
+        {
+            n.values[0] = value as f32;
+        }
         if let Some(RowWidget::Slider(s)) = self.widgets[..self.len].get_mut(row)
             && !s.is_dragging()
         {

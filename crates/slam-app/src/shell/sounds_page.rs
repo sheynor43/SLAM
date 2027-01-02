@@ -240,7 +240,7 @@ pub fn labels(localizer: &Localizer) -> impl Iterator<Item = RowLabels> + '_ {
             centred: false,
             external: false,
             picker: None,
-            rate: Default::default(),
+            field: Default::default(),
             notes: Default::default(),
         }
     })

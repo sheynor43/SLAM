@@ -630,7 +630,7 @@ impl Row {
             // The two share a label.
             Row::FullscreenSize => return "layout-resolution-fullscreen",
             Row::WindowedSize => return "layout-resolution-windowed",
-            // A rate's slider shares its list's label.
+            // A rate's number field shares its list's label.
             Row::DrawHz => return "frame-draw-rate-custom",
             Row::MenuDrawHz => return "frame-menu-draw-rate-custom",
             Row::UpdateHz => return "frame-update-rate-custom",
@@ -653,7 +653,7 @@ impl Row {
             Row::Renderer => RENDERER_ROW,
             Row::DisableWinKey => WIN_KEY_ROW,
             Row::MenuCursorSpin
-            // The list is pinned; its slider only shows under it.
+            // The list is pinned; its number field only shows under it.
             | Row::DrawHz
             | Row::MenuDrawHz
             | Row::UpdateHz

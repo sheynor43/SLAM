@@ -23,8 +23,8 @@ use slam_ui::theme::Theme;
 use slam_ui::theme::{Animations, ColourScheme, UI_SCALE_RANGE};
 use slam_ui::toolbar::{PinnedStyle, ToolbarPlayer, ToolbarStyle, ToolbarVisibility};
 use slam_ui::volume::OverlayStyle;
+use slam_ui::widgets::DropdownView;
 use slam_ui::widgets::{ButtonIcon, MAX_SEGMENTS};
-use slam_ui::widgets::{DropdownView, RateScale};
 
 use super::keybinds;
 use crate::displays::{DisplayLists, DisplayViews};
@@ -47,7 +47,6 @@ mod rates;
 mod row;
 
 pub use apply::round_for_save;
-pub(crate) use kinds::UPDATE_SCALE;
 pub use labels::latency_text;
 pub use option_keys::results_layout_key;
 pub use options::{
@@ -354,9 +353,7 @@ impl Rows {
         }
         match self.kind(row, &self.defaults) {
             RowKind::Toggle { value } => Some(RowValue::Toggle(value)),
-            RowKind::Slider { value, .. } | RowKind::Rate { value, .. } => {
-                Some(RowValue::Slider(value))
-            }
+            RowKind::Slider { value, .. } => Some(RowValue::Slider(value)),
             RowKind::Dropdown { selected, .. } | RowKind::Segmented { selected, .. } => {
                 Some(RowValue::Choice(selected))
             }
@@ -506,7 +503,6 @@ impl Rows {
             }
             RowKind::Toggle { .. }
             | RowKind::Slider { .. }
-            | RowKind::Rate { .. }
             | RowKind::Dropdown { options: 1.., .. }
             | RowKind::Segmented { .. }
             | RowKind::SegmentedBare { .. } => slam_ui::settings_screen::widget_of(kind),
@@ -674,16 +670,16 @@ impl Rows {
                         }
                     }
                 }
-                // The slider shows under its list while that is on "Custom".
+                // The field shows under its list while that is on "Custom".
                 Row::DrawHz | Row::MenuDrawHz | Row::UpdateHz => {
-                    if let Some(rate) = rates::RateList::of_slider(*row) {
+                    if let Some(rate) = rates::RateList::of_field(*row) {
                         let custom = self.selected_rate(rate, settings) == rate.custom();
                         let hz = self.rate_hz(rate, settings);
                         if custom
-                            && let Some(RowWidget::Slider(slider)) = screen.widget(i)
-                            && (slider.value() - hz).abs() >= 0.5
+                            && let Some(RowWidget::Numbers(field)) = screen.widget(i)
+                            && (f64::from(field.values[0]) - hz).abs() >= 0.5
                         {
-                            screen.set_value(i, RowValue::Slider(hz));
+                            screen.set_value(i, RowValue::Slider(hz.round()));
                         }
                         screen.set_hidden(i, !custom);
                     }
