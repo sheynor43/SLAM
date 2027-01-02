@@ -1066,7 +1066,7 @@ pub struct ModMock {
     pub menu_width: f32,
     pub menu_pad: f32,
     pub menu_row: f32,
-    /// The settings under a tile: padding (sides, top, bottom), a number row's and a
+    /// The settings of a mod: padding (sides, top, bottom), a number row's and a
     /// one-line row's height, the label's size, the toggle's size.
     pub setting_pad_x: f32,
     pub setting_pad_top: f32,
@@ -1075,6 +1075,11 @@ pub struct ModMock {
     pub setting_line_height: f32,
     pub setting_font: f32,
     pub setting_toggle: [f32; 2],
+    /// The window of a mod's settings beside its tile: its width, the gap to the tile and the
+    /// side of its arrow (ADR-0323).
+    pub popup_width: f32,
+    pub popup_gap: f32,
+    pub popup_arrow: f32,
     /// The bottom row: height, the buttons' padding, gap and font, the key badges' font.
     pub bar_height: f32,
     pub bar_pad: f32,
@@ -1174,6 +1179,9 @@ impl ModMock {
         setting_line_height: units(45.0),
         setting_font: units(17.0),
         setting_toggle: [units(50.0), units(27.5)],
+        popup_width: units(480.0),
+        popup_gap: units(18.0),
+        popup_arrow: units(18.0),
         bar_height: units(52.0),
         bar_pad: units(22.0),
         bar_gap: units(12.0),
@@ -1407,6 +1415,8 @@ pub struct Theme {
     /// Fill over the screen under the mod select panel: the song list stays seen under it,
     /// as in lazer (ADR-0152).
     pub mod_backdrop_fill: Color,
+    /// Fill over the mod panel under the open settings of a mod (ADR-0323).
+    pub mod_settings_dim: Color,
     /// A column of the mod select panel: its plate, the height of its header in the
     /// column's colour (lazer's 42) and the padding around its tiles (lazer's 7) (ADR-0152).
     pub mod_column_fill: Color,
@@ -2111,7 +2121,7 @@ pub struct Theme {
     /// The line of key hints fades in over this when what it says changes.
     pub key_hints_fade_ms: f32,
     /// The mod panel's motion: the effect chips' numbers counting to new values and their
-    /// pulse, and the settings under a tile opening and closing.
+    /// pulse, and the settings of a mod opening, closing and gliding to another tile.
     pub mod_effect_ms: f32,
     pub mod_effect_pulse_ms: f32,
     pub mod_settings_ms: f32,
@@ -2504,6 +2514,12 @@ impl Theme {
             // Harder, scores more: red; easier: green, as lazer's.
             mod_multiplier_up: error,
             mod_multiplier_down: success,
+            mod_settings_dim: Color {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.4,
+            },
             mod_backdrop_fill: Color {
                 r: 0.0,
                 g: 0.0,

@@ -276,120 +276,30 @@ impl ChipShapes {
     }
 }
 
-/// The settings under a tile opening and closing: their height grows and shrinks and their
-/// rows fade, and the column's scroll that the closing moves follows (ADR-0242). One tile's
-/// settings may still close while another's open.
+/// The pages scrolling to the page shown (ADR-0300).
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Accordion {
-    open: Option<(usize, usize)>,
-    height: Towards,
-    fade: Towards,
-    closing: Option<(usize, usize)>,
-    closing_height: Towards,
-    closing_fade: Towards,
-    scroll: [Towards; MAX_COLUMNS + 1],
-    /// The pages scrolling to the page shown (ADR-0300).
+pub(super) struct PageGlide {
     page: Towards,
-    since_ns: u64,
     started: bool,
 }
 
-impl Accordion {
-    /// The flow as drawn at `now_ns`: the target `flow` with the settings part of the way.
-    /// `snap` jumps there. Does not allocate.
+impl PageGlide {
+    /// The flow as drawn at `now_ns`: the target `flow` with its page part of the way. `snap`
+    /// jumps there. Does not allocate.
     pub fn flow(&mut self, now_ns: u64, flow: &Flow, snap: bool, theme: &Theme) -> Flow {
-        let fade_ns = Theme::ns(theme.mod_settings_ms);
-        let move_ns = match theme.animations {
-            Animations::Full => fade_ns,
-            Animations::Reduced | Animations::Off => 1,
-        };
-        let ease = ease_in_out_cubic;
-        let target = flow.settings.map(|(c, i, h)| ((c, i), h));
-        let fresh = snap || !self.started;
-        if fresh {
-            self.open = target.map(|t| t.0);
-            self.height = Towards::rest(target.map_or(0.0, |t| t.1), now_ns);
-            self.fade = Towards::rest(1.0, now_ns);
-            self.closing = None;
-            self.since_ns = 0;
-        } else if target.map(|t| t.0) != self.open {
-            let shown = self.height.at(now_ns, move_ns, ease);
-            let lit = self.fade.at(now_ns, fade_ns, ease);
-            let next = target.map(|t| t.0);
-            // Back to the tile that is still closing: it opens from where it is.
-            let (from, lit_from) = if next.is_some() && next == self.closing {
-                (
-                    self.closing_height.at(now_ns, move_ns, ease),
-                    self.closing_fade.at(now_ns, fade_ns, ease),
-                )
-            } else {
-                (0.0, 0.0)
-            };
-            if let Some(open) = self.open {
-                self.closing = Some(open);
-                self.closing_height = Towards::rest(shown, now_ns);
-                self.closing_height.aim(0.0, now_ns, move_ns, ease);
-                self.closing_fade = Towards::rest(lit, now_ns);
-                self.closing_fade.aim(0.0, now_ns, fade_ns, ease);
-            } else if next == self.closing {
-                self.closing = None;
-            }
-            self.open = next;
-            self.height = Towards::rest(from, now_ns);
-            self.height
-                .aim(target.map_or(0.0, |t| t.1), now_ns, move_ns, ease);
-            self.fade = Towards::rest(lit_from, now_ns);
-            self.fade.aim(1.0, now_ns, fade_ns, ease);
-            self.since_ns = now_ns;
-        } else if let Some((_, h)) = target {
-            self.height.aim(h, now_ns, move_ns, ease);
-        }
-        let moving = !fresh && now_ns.saturating_sub(self.since_ns) < move_ns && self.since_ns > 0;
-        let mut out = *flow;
         let page_ns = match theme.animations {
             Animations::Full => Theme::ns(theme.mod_page_ms),
             Animations::Reduced | Animations::Off => 1,
         };
-        if fresh {
+        if snap || !self.started {
             self.page = Towards::rest(flow.page, now_ns);
         } else {
-            self.page.aim(flow.page, now_ns, page_ns, ease);
-        }
-        out.page = self.page.at(now_ns, page_ns, ease);
-        for (i, scroll) in self.scroll.iter_mut().enumerate() {
-            let to = flow.scroll[i];
-            if moving {
-                scroll.aim(to, now_ns, move_ns, ease);
-                out.scroll[i] = scroll.at(now_ns, move_ns, ease);
-            } else {
-                *scroll = Towards::rest(to, now_ns);
-            }
-        }
-        out.settings = self
-            .open
-            .map(|(c, i)| (c, i, self.height.at(now_ns, move_ns, ease)));
-        out.closing = None;
-        if let Some((c, i)) = self.closing {
-            let left = self.closing_height.at(now_ns, move_ns, ease);
-            if left > 0.0 {
-                out.closing = Some((c, i, left));
-            } else {
-                self.closing = None;
-            }
+            self.page.aim(flow.page, now_ns, page_ns, ease_in_out_cubic);
         }
         self.started = !snap;
-        out
-    }
-
-    /// How much the rows under `tile` show, 0 to 1.
-    pub fn fade(&self, tile: (usize, usize), now_ns: u64, theme: &Theme) -> f32 {
-        let fade_ns = Theme::ns(theme.mod_settings_ms);
-        if self.open == Some(tile) {
-            self.fade.at(now_ns, fade_ns, ease_in_out_cubic)
-        } else if self.closing == Some(tile) {
-            self.closing_fade.at(now_ns, fade_ns, ease_in_out_cubic)
-        } else {
-            0.0
+        Flow {
+            page: self.page.at(now_ns, page_ns, ease_in_out_cubic),
+            ..*flow
         }
     }
 }
@@ -716,58 +626,6 @@ mod tests {
                 mode == Animations::Reduced
             );
         }
-    }
-
-    fn with_settings(tile: Option<(usize, usize)>) -> Flow {
-        Flow {
-            settings: tile.map(|(c, i)| (c, i, 100.0)),
-            ..Flow::default()
-        }
-    }
-
-    #[test]
-    fn the_settings_grow_shrink_and_swap_without_jumping() {
-        let theme = Theme::default();
-        let d = Theme::ns(theme.mod_settings_ms);
-        let mut a = Accordion::default();
-        a.flow(0, &with_settings(None), false, &theme);
-        let start = a.flow(MS, &with_settings(Some((0, 1))), false, &theme);
-        assert_eq!(start.settings, Some((0, 1, 0.0)));
-        let mid = a.flow(MS + d / 2, &with_settings(Some((0, 1))), false, &theme);
-        let grown = mid.settings.unwrap().2;
-        assert!(grown > 40.0 && grown < 60.0, "{grown}");
-        assert!(a.fade((0, 1), MS + d / 2, &theme) < 1.0);
-        // Another tile's open while this one's are still growing: both move.
-        let swap = a.flow(MS + d / 2, &with_settings(Some((2, 0))), false, &theme);
-        assert_eq!(swap.closing, Some((0, 1, grown)));
-        assert_eq!(swap.settings, Some((2, 0, 0.0)));
-        let done = a.flow(2 * d, &with_settings(Some((2, 0))), false, &theme);
-        assert_eq!((done.settings, done.closing), (Some((2, 0, 100.0)), None));
-        // Closing shrinks, and the scroll the closing clamps follows.
-        let mut before = with_settings(Some((2, 0)));
-        before.scroll[2] = 80.0;
-        a.flow(3 * d, &before, false, &theme);
-        a.flow(3 * d + MS, &with_settings(None), false, &theme);
-        let closing = a.flow(3 * d + d / 2, &with_settings(None), false, &theme);
-        assert!(closing.closing.is_some_and(|c| c.2 > 0.0 && c.2 < 100.0));
-        assert!(closing.scroll[2] > 0.0 && closing.scroll[2] < 80.0);
-        let end = a.flow(5 * d, &with_settings(None), false, &theme);
-        assert_eq!(
-            (end.settings, end.closing, end.scroll[2]),
-            (None, None, 0.0)
-        );
-    }
-
-    #[test]
-    fn reduced_settings_stand_at_once_and_only_fade() {
-        let theme = Theme::default().with_animations(Animations::Reduced, 1.0);
-        let mut a = Accordion::default();
-        a.flow(0, &with_settings(None), false, &theme);
-        a.flow(MS, &with_settings(Some((0, 0))), false, &theme);
-        let flow = a.flow(2 * MS, &with_settings(Some((0, 0))), false, &theme);
-        assert_eq!(flow.settings, Some((0, 0, 100.0)));
-        let fade = a.fade((0, 0), 2 * MS, &theme);
-        assert!(fade > 0.0 && fade < 1.0, "{fade}");
     }
 
     #[test]

@@ -6,6 +6,8 @@
 //! follow the state (the query, the effect, the reasons, the presets, the settings' values)
 //! again only when what they show changes, so a steady frame allocates nothing.
 
+mod popup;
+
 use std::cell::Cell;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -13,14 +15,14 @@ use std::sync::Arc;
 use slam_render::Color;
 use slam_render::sprite::Affine;
 
-use super::mod_anim::{Accordion, Button, CHIP_COUNT, ChipShapes, EffectRoll, ModPanelAnim};
+use super::mod_anim::{Button, CHIP_COUNT, ChipShapes, EffectRoll, ModPanelAnim, PageGlide};
 use slam_text::FontRegistry;
 
 use super::mod_select::{
-    COLUMN_KINDS, Flow, MAX_COLUMN_MODS, MAX_COLUMNS, MAX_PRESETS, MAX_SETTING_ROWS, ModEffect,
-    ModHover, ModSelectLayout, ModSelectSnapshot, PRESETS_COLUMN, PresetEntry, SEARCH_ICON,
-    SettingRowKind, TileBlockers, TileFlags, TileMeasure, TileMultipliers, column_kind,
-    has_hotkey_column, page_of, push_multiplier,
+    COLUMN_KINDS, MAX_COLUMN_MODS, MAX_COLUMNS, MAX_PRESETS, MAX_SETTING_ROWS, ModEffect, ModHover,
+    ModSelectLayout, ModSelectSnapshot, PRESETS_COLUMN, PresetEntry, SEARCH_ICON, SettingRowKind,
+    TileBlockers, TileFlags, TileMeasure, TileMultipliers, column_kind, has_hotkey_column, page_of,
+    push_multiplier,
 };
 use super::mod_tip::{Tip, TipPlace};
 use super::{ModColumns, SearchQuery};
@@ -190,10 +192,13 @@ pub(super) struct ModPanelView {
     changed: [bool; CHIP_COUNT],
     roll: EffectRoll,
     chips: ChipShapes,
-    accordion: Accordion,
+    pages: PageGlide,
+    settings: popup::SettingsPopup,
     /// The panel's top as drawn, below its highest place, and its way there.
     lift: Towards,
     lifted: Option<f32>,
+    /// The same while the panel closes too.
+    drop: f32,
     tip: Tip,
     /// By [`column_kind`].
     column_titles: [Line; COLUMN_KINDS],
@@ -311,9 +316,11 @@ impl ModPanelView {
             changed: [false; CHIP_COUNT],
             roll: EffectRoll::default(),
             chips: ChipShapes::default(),
-            accordion: Accordion::default(),
+            pages: PageGlide::default(),
+            settings: popup::SettingsPopup::default(),
             lift: Towards::default(),
             lifted: None,
+            drop: 0.0,
             tip: Tip::default(),
             column_titles: std::array::from_fn(|i| line(&labels.mod_column_titles[i])),
             presets_title: line(&panel.presets),
@@ -794,12 +801,12 @@ impl ModPanelView {
             !snapshot.open,
             theme,
         );
-        // Drawn with the settings part of the way open or closed.
+        // Drawn with the pages part of the way.
         let flow = self
-            .accordion
+            .pages
             .flow(now_ns, &snapshot.flow, !snapshot.open, theme);
         let drawn = ModSelectSnapshot { flow, ..*snapshot };
-        // The panel's top goes to where the content needs it, as the settings grow.
+        // The panel's top goes to where the content needs it, as the save form grows.
         let to = layout.lift(&snapshot.flow);
         let ns = Theme::ns(theme.mod_settings_ms);
         if self.lifted.is_none() || !snapshot.open || theme.animations != Animations::Full {
@@ -810,6 +817,10 @@ impl ModPanelView {
         let dy = self.lift.at(now_ns, ns, ease_in_out_cubic);
         self.lifted = snapshot.open.then_some(dy);
         let layout = layout.lifted(dy).with_page(drawn.flow.page);
+        self.drop = dy;
+        let place = layout.settings_place(&drawn.flow);
+        let tile = drawn.flow.settings.map(|(c, i, _)| (c, i));
+        self.settings.update(now_ns, tile.zip(place), theme);
         self.tip.update(now_ns, &drawn, theme);
         let place = self
             .tip
@@ -825,7 +836,8 @@ impl ModPanelView {
         // Opened again, the values stand: they do not count up from the last beatmap's.
         self.roll = EffectRoll::default();
         self.chips = ChipShapes::default();
-        self.accordion = Accordion::default();
+        self.pages = PageGlide::default();
+        self.settings = popup::SettingsPopup::default();
         self.lifted = None;
         self.tip = Tip::default();
     }
@@ -900,9 +912,7 @@ impl ModPanelView {
             // The blocks of the page shown rise in; the other page's take the same steps.
             slot += 1;
             let from = (p.mark)();
-            self.draw_column(
-                p, snapshot, layout, theme, column, slot, dim, dimmer, now_ns,
-            );
+            self.draw_column(p, snapshot, layout, theme, column, slot, dim, dimmer);
             if away > 0.0 {
                 (p.clip)(from, window.y, window.y + window.height);
             }
@@ -1665,9 +1675,7 @@ impl ModPanelView {
         slot: usize,
         dim: Color,
         dimmer: Color,
-        now_ns: u64,
     ) {
-        let m = &theme.mod_mock;
         let s = layout.scale;
         let flow = &snapshot.flow;
         let dy = 0.0;
@@ -1681,201 +1689,24 @@ impl ModPanelView {
         let mut block = slot;
         let clip = down(layout.column_clip(column));
         let from = (p.mark)();
-        // The tile whose settings' rows the snapshot holds: open, or just closed.
-        let rows_of = snapshot.customise.tile;
         for index in 0..layout.count(column) {
             let Some(tile) = layout.tile_rect(column, index, flow).map(down) else {
                 continue;
             };
             if tile.y > clip.y + clip.height || tile.y + tile.height < clip.y {
-                // Out of the column's view; the settings under it may still show.
-                if flow_under(flow, column, index) <= 0.0 {
-                    continue;
-                }
+                continue;
             }
-            let on = snapshot.active[column] >> index & 1 != 0;
-            let blocked = snapshot.flow.blocked[column] >> index & 1 != 0;
-            let hovered = matches!(snapshot.hover, ModHover::Tile(c, i) | ModHover::Gear(c, i) if (c, i) == (column, index));
-            let configurable = snapshot.configurable[column] >> index & 1 != 0;
-            let settings = layout.under_rect(column, index, flow).map(down);
-            // An incompatible tile that is off is dimmed whole (ADR-0242).
-            let faded_by = if blocked && !on { 0.38 } else { 1.0 };
             let base = p.layer.get();
-            p.layer.set(base * faded_by);
-            let tile_from = (p.mark)();
-            // The colours follow the eased amounts: lit by the pointer, on (ADR-0242).
-            let feel = self.anim.tile(column, index);
-            let lit = self.anim.on(column, index);
-            let _ = hovered;
-            // `mix(a, b, t)` is `t` of `a`.
-            let idle = mix(theme.bg[3], theme.bg[2], feel.hover);
-            let fill = mix(mix(tint, theme.bg[2], 0.24), idle, lit);
-            // The tile and its open settings are one plate; an active one is edged in its
-            // column's colour.
-            let plate = match settings {
-                Some(area) => Rect {
-                    height: tile.height + area.height,
-                    ..tile
-                },
-                None => tile,
-            };
-            let edge = EDGE * s;
-            if lit > 0.0 {
-                p.layer.set(base * faded_by * lit);
-                (p.rect)(&plate, tint, Look::Radius(m.tile_radius));
-                p.layer.set(base * faded_by);
-            }
-            let inside = |r: Rect| Rect {
-                x: r.x + edge * lit,
-                y: r.y + edge * lit,
-                width: (r.width - 2.0 * edge * lit).max(0.0),
-                height: (r.height - 2.0 * edge * lit).max(0.0),
-            };
-            match settings {
-                Some(area) => {
-                    let under = mix(tint, theme.bg[1], 0.1);
-                    (p.rect)(&inside(plate), under, Look::Radius(m.tile_radius - 1.0));
-                    (p.rect)(
-                        &inside(Rect {
-                            height: tile.height + m.tile_radius * s,
-                            ..tile
-                        }),
-                        fill,
-                        Look::Radius(m.tile_radius - 1.0),
-                    );
-                    // The tile's lower corners go under the settings' plate.
-                    (p.rect)(
-                        &inside(Rect {
-                            y: area.y,
-                            height: (area.height - m.tile_radius * s).max(0.0),
-                            ..area
-                        }),
-                        under,
-                        Look::Plain,
-                    );
-                }
-                None => (p.rect)(&inside(tile), fill, Look::Radius(m.tile_radius - 1.0)),
-            }
-            // The acronym square.
-            let square = layout.square_rect(&tile);
-            let acronym = &self.acronyms[column][index];
-            (p.rect)(
-                &square,
-                crate::mod_sign::plate(theme, column),
-                Look::Radius(m.tile_square_radius),
+            let tile_from = self.draw_tile(
+                p,
+                snapshot,
+                layout,
+                theme,
+                (column, index),
+                &tile,
+                dim,
+                dimmer,
             );
-            (p.text)(
-                acronym,
-                square.x + (square.width - acronym.layout.width()) / 2.0,
-                square.y + square.height / 2.0,
-                tint,
-            );
-            // The name over a few words, then the hotkey, the multiplier and the gear.
-            let centre = tile.y + tile.height / 2.0;
-            let text_x = square.x + square.width + m.tile_text_gap * s;
-            let name = &self.names[column][index];
-            let under = if blocked && !on {
-                &self.blocks[column][index]
-            } else {
-                &self.shorts[column][index]
-            };
-            // A name on two lines takes the room of both.
-            if under.text.is_empty() || name.layout.lines().len() > 1 {
-                (p.text)(name, text_x, centre, theme.text);
-            } else {
-                let half = (name.layout.height() + under.layout.height()) / 2.0;
-                let name_y = centre - half + name.layout.height() / 2.0;
-                let under_y = centre + half - under.layout.height() / 2.0;
-                (p.text)(name, text_x, name_y, theme.text);
-                (p.text)(under, text_x, under_y, mix(theme.text, dim, 0.6 * lit));
-            }
-            let multiplier = &self.multipliers[column][index];
-            let gear = layout.gear_rect(&tile);
-            let right = gear.x - 2.0 * s;
-            (p.text)(
-                multiplier,
-                right - multiplier.layout.width(),
-                centre,
-                mix(theme.text, dim, lit),
-            );
-            let hotkey = &self.hotkeys[column][index];
-            if theme.hotkey_hints && !hotkey.text.is_empty() {
-                let width = m.tile_key_width * s;
-                let height = width;
-                let area = Rect {
-                    x: right - m.tile_multiplier_width * s - m.tile_pad_x * s - width,
-                    y: centre - height / 2.0,
-                    width,
-                    height,
-                };
-                let border = mix(faded(tint, 0.6), theme.bg[4], lit);
-                (p.rect)(&area, border, Look::Radius(4.0 * (768.0 / 1080.0)));
-                let line = 1.0 * s * (768.0 / 1080.0);
-                (p.rect)(
-                    &Rect {
-                        x: area.x + line,
-                        y: area.y + line,
-                        width: area.width - 2.0 * line,
-                        height: area.height - 2.0 * line,
-                    },
-                    fill,
-                    Look::Radius(3.0 * (768.0 / 1080.0)),
-                );
-                (p.text)(
-                    hotkey,
-                    area.x + (area.width - hotkey.layout.width()) / 2.0,
-                    centre,
-                    mix(theme.text, dimmer, lit),
-                );
-            }
-            if configurable {
-                let glow = if flow
-                    .settings
-                    .is_some_and(|(c, i, _)| (c, i) == (column, index))
-                {
-                    1.0
-                } else {
-                    self.anim.gear(column, index)
-                };
-                if glow > 0.0 {
-                    let base_layer = p.layer.get();
-                    p.layer.set(base_layer * glow);
-                    (p.rect)(&gear, theme.bg[4], Look::Radius(m.tile_square_radius));
-                    p.layer.set(base_layer);
-                }
-                let icon = gear.width * 0.62;
-                (p.icon)(
-                    &Rect {
-                        x: gear.x + (gear.width - icon) / 2.0,
-                        y: gear.y + (gear.height - icon) / 2.0,
-                        width: icon,
-                        height: icon,
-                    },
-                    mix(theme.text, faded(theme.text, 0.42), glow),
-                    Icon::Gear,
-                );
-            }
-            // A press and a toggle give the tile a little pop; not with its settings open.
-            let scale = self.anim.tile_scale(column, index);
-            if settings.is_none() && (scale - 1.0).abs() > 1.0e-4 {
-                let [cx, cy] = tile.centre();
-                (p.transform)(
-                    tile_from,
-                    &Affine::about([cx, cy], scale, 0.0, [0.0, 0.0]),
-                    1.0,
-                );
-            }
-            if let Some(area) = settings
-                && rows_of == (column, index)
-            {
-                let rows_from = (p.mark)();
-                let lit = self.accordion.fade(rows_of, now_ns, theme);
-                let base_layer = p.layer.get();
-                p.layer.set(base_layer * lit);
-                self.draw_settings(p, snapshot, layout, theme, area, tint, dim);
-                p.layer.set(base_layer);
-                (p.clip)(rows_from, area.y, area.y + area.height);
-            }
             block += 1;
             self.rise_in(p, tile_from, block, theme, s);
             p.layer.set(base);
@@ -1883,151 +1714,162 @@ impl ModPanelView {
         (p.clip)(from, clip.y, clip.y + clip.height);
     }
 
+    /// Draws one tile; returns where its shapes and texts start. The layer is as it was after.
     #[allow(clippy::too_many_arguments)]
-    fn draw_settings(
+    fn draw_tile(
         &self,
         p: &mut Painter<'_>,
         snapshot: &ModSelectSnapshot,
         layout: &ModSelectLayout,
         theme: &Theme,
-        area: Rect,
-        tint: Color,
+        (column, index): (usize, usize),
+        tile: &Rect,
         dim: Color,
-    ) {
-        let custom = &snapshot.customise;
-        let settings =
-            super::mod_select::CustomisationLayout::new(area, &theme.mod_mock, layout.scale);
-        let rows = custom.rows();
-        for (index, row) in rows.iter().enumerate() {
-            if row.is_header() {
-                continue;
-            }
-            let rect = settings.row_rect(rows, index);
-            if index == custom.selected || custom.hover == Some(index) {
-                let pad = 6.0 * layout.scale * (768.0 / 1080.0);
-                (p.rect)(
-                    &Rect {
-                        x: rect.x - pad,
-                        width: rect.width + 2.0 * pad,
-                        ..rect
-                    },
-                    faded(
-                        theme.text,
-                        if index == custom.selected {
-                            0.06
-                        } else {
-                            0.035
-                        },
-                    ),
-                    Look::Radius(6.0 * (768.0 / 1080.0)),
-                );
-            }
-            let number = matches!(row.kind, SettingRowKind::Number { .. });
-            let label = settings.label_rect(&rect, number);
-            if let Some(text) = self.setting_text(row.label) {
-                (p.text)(text, label.x, label.y + label.height / 2.0, theme.text);
-            }
-            match row.kind {
-                SettingRowKind::Header => {}
-                SettingRowKind::Number {
-                    value,
-                    min,
-                    max,
-                    unset,
-                    ..
-                } => {
-                    let slider = settings.slider(&rect);
-                    let fraction = if max > min {
-                        ((value - min) / (max - min)).clamp(0.0, 1.0) as f32
-                    } else {
-                        0.0
-                    };
-                    let value_line = &self.value_slots[index].line;
-                    (p.text)(
-                        value_line,
-                        slider.value.x + slider.value.width - value_line.layout.width(),
-                        slider.value.y + slider.value.height / 2.0,
-                        if unset { dim } else { theme.text },
-                    );
-                    (p.rect)(&slider.track, theme.bg[3], Look::Pill);
-                    let filled = Rect {
-                        width: slider.track.width * fraction,
-                        ..slider.track
-                    };
-                    (p.rect)(
-                        &filled,
-                        if unset { faded(tint, 0.5) } else { tint },
-                        Look::Pill,
-                    );
-                    let knob = settings.knob();
-                    let centre = [
-                        filled.x + filled.width,
-                        slider.track.y + slider.track.height / 2.0,
-                    ];
-                    let halo = knob * 1.6;
-                    (p.rect)(
-                        &Rect {
-                            x: centre[0] - halo / 2.0,
-                            y: centre[1] - halo / 2.0,
-                            width: halo,
-                            height: halo,
-                        },
-                        faded(tint, 0.3),
-                        Look::Pill,
-                    );
-                    (p.rect)(
-                        &Rect {
-                            x: centre[0] - knob / 2.0,
-                            y: centre[1] - knob / 2.0,
-                            width: knob,
-                            height: knob,
-                        },
-                        theme.text,
-                        Look::Pill,
-                    );
-                }
-                SettingRowKind::Toggle { value } => {
-                    let toggle = settings.toggle(&rect);
-                    (p.rect)(
-                        &toggle.track,
-                        if value { tint } else { theme.bg[3] },
-                        Look::Pill,
-                    );
-                    let pad = toggle.track.height * 0.18;
-                    let size = toggle.track.height - 2.0 * pad;
-                    let travel = toggle.track.width - 2.0 * pad - size;
-                    (p.rect)(
-                        &Rect {
-                            x: toggle.track.x + pad + if value { travel } else { 0.0 },
-                            y: toggle.track.y + pad,
-                            width: size,
-                            height: size,
-                        },
-                        if value { theme.text } else { dim },
-                        Look::Pill,
-                    );
-                }
-                SettingRowKind::Choice {
-                    index: chosen,
-                    count,
-                    values,
-                } => {
-                    let control = settings.choice(&rect);
-                    (p.rect)(&control, theme.bg[3], Look::Radius(7.0 * (768.0 / 1080.0)));
-                    let name = chosen
-                        .filter(|&i| i < count.min(values.len()))
-                        .and_then(|i| self.setting_text(values[i]));
-                    if let Some(name) = name {
-                        (p.text)(
-                            name,
-                            control.x + (control.width - name.layout.width()) / 2.0,
-                            control.y + control.height / 2.0,
-                            theme.text,
-                        );
-                    }
-                }
-            }
+        dimmer: Color,
+    ) -> (usize, usize) {
+        let m = &theme.mod_mock;
+        let s = layout.scale;
+        let flow = &snapshot.flow;
+        let tint = theme.mod_column_tints[column_kind(column)];
+        let on = snapshot.active[column] >> index & 1 != 0;
+        let blocked = snapshot.flow.blocked[column] >> index & 1 != 0;
+        let configurable = snapshot.configurable[column] >> index & 1 != 0;
+        // An incompatible tile that is off is dimmed whole (ADR-0242).
+        let faded_by = if blocked && !on { 0.38 } else { 1.0 };
+        let base = p.layer.get();
+        p.layer.set(base * faded_by);
+        let tile_from = (p.mark)();
+        // The colours follow the eased amounts: lit by the pointer, on (ADR-0242).
+        let feel = self.anim.tile(column, index);
+        let lit = self.anim.on(column, index);
+        // `mix(a, b, t)` is `t` of `a`.
+        let idle = mix(theme.bg[3], theme.bg[2], feel.hover);
+        let fill = mix(mix(tint, theme.bg[2], 0.24), idle, lit);
+        // An active tile is edged in its column's colour.
+        let edge = EDGE * s;
+        if lit > 0.0 {
+            p.layer.set(base * faded_by * lit);
+            (p.rect)(tile, tint, Look::Radius(m.tile_radius));
+            p.layer.set(base * faded_by);
         }
+        let inside = |r: Rect| Rect {
+            x: r.x + edge * lit,
+            y: r.y + edge * lit,
+            width: (r.width - 2.0 * edge * lit).max(0.0),
+            height: (r.height - 2.0 * edge * lit).max(0.0),
+        };
+        (p.rect)(&inside(*tile), fill, Look::Radius(m.tile_radius - 1.0));
+        // The acronym square.
+        let square = layout.square_rect(tile);
+        let acronym = &self.acronyms[column][index];
+        (p.rect)(
+            &square,
+            crate::mod_sign::plate(theme, column),
+            Look::Radius(m.tile_square_radius),
+        );
+        (p.text)(
+            acronym,
+            square.x + (square.width - acronym.layout.width()) / 2.0,
+            square.y + square.height / 2.0,
+            tint,
+        );
+        // The name over a few words, then the hotkey, the multiplier and the gear.
+        let centre = tile.y + tile.height / 2.0;
+        let text_x = square.x + square.width + m.tile_text_gap * s;
+        let name = &self.names[column][index];
+        let under = if blocked && !on {
+            &self.blocks[column][index]
+        } else {
+            &self.shorts[column][index]
+        };
+        // A name on two lines takes the room of both.
+        if under.text.is_empty() || name.layout.lines().len() > 1 {
+            (p.text)(name, text_x, centre, theme.text);
+        } else {
+            let half = (name.layout.height() + under.layout.height()) / 2.0;
+            let name_y = centre - half + name.layout.height() / 2.0;
+            let under_y = centre + half - under.layout.height() / 2.0;
+            (p.text)(name, text_x, name_y, theme.text);
+            (p.text)(under, text_x, under_y, mix(theme.text, dim, 0.6 * lit));
+        }
+        let multiplier = &self.multipliers[column][index];
+        let gear = layout.gear_rect(tile);
+        let right = gear.x - 2.0 * s;
+        (p.text)(
+            multiplier,
+            right - multiplier.layout.width(),
+            centre,
+            mix(theme.text, dim, lit),
+        );
+        let hotkey = &self.hotkeys[column][index];
+        if theme.hotkey_hints && !hotkey.text.is_empty() {
+            let width = m.tile_key_width * s;
+            let height = width;
+            let area = Rect {
+                x: right - m.tile_multiplier_width * s - m.tile_pad_x * s - width,
+                y: centre - height / 2.0,
+                width,
+                height,
+            };
+            let border = mix(faded(tint, 0.6), theme.bg[4], lit);
+            (p.rect)(&area, border, Look::Radius(4.0 * (768.0 / 1080.0)));
+            let line = 1.0 * s * (768.0 / 1080.0);
+            (p.rect)(
+                &Rect {
+                    x: area.x + line,
+                    y: area.y + line,
+                    width: area.width - 2.0 * line,
+                    height: area.height - 2.0 * line,
+                },
+                fill,
+                Look::Radius(3.0 * (768.0 / 1080.0)),
+            );
+            (p.text)(
+                hotkey,
+                area.x + (area.width - hotkey.layout.width()) / 2.0,
+                centre,
+                mix(theme.text, dimmer, lit),
+            );
+        }
+        if configurable {
+            let glow = if flow
+                .settings
+                .is_some_and(|(c, i, _)| (c, i) == (column, index))
+            {
+                1.0
+            } else {
+                self.anim.gear(column, index)
+            };
+            if glow > 0.0 {
+                let base_layer = p.layer.get();
+                p.layer.set(base_layer * glow);
+                (p.rect)(&gear, theme.bg[4], Look::Radius(m.tile_square_radius));
+                p.layer.set(base_layer);
+            }
+            let icon = gear.width * 0.62;
+            (p.icon)(
+                &Rect {
+                    x: gear.x + (gear.width - icon) / 2.0,
+                    y: gear.y + (gear.height - icon) / 2.0,
+                    width: icon,
+                    height: icon,
+                },
+                mix(theme.text, faded(theme.text, 0.42), glow),
+                Icon::Gear,
+            );
+        }
+        // A press and a toggle give the tile a little pop.
+        let scale = self.anim.tile_scale(column, index);
+        if (scale - 1.0).abs() > 1.0e-4 {
+            let [cx, cy] = tile.centre();
+            (p.transform)(
+                tile_from,
+                &Affine::about([cx, cy], scale, 0.0, [0.0, 0.0]),
+                1.0,
+            );
+        }
+        p.layer.set(base);
+        tile_from
     }
 
     fn draw_bar(&self, p: &mut Painter<'_>, layout: &ModSelectLayout, theme: &Theme, dim: Color) {
@@ -2293,16 +2135,6 @@ const TIP_DESC_LINES: u32 = 8;
 /// edge is, mockup units.
 const HEADER_INSET: f32 = 4.0 * (768.0 / 1080.0);
 const EDGE: f32 = 1.5 * (768.0 / 1080.0);
-
-/// The height of the settings open or closing under a tile of the drawn flow.
-fn flow_under(flow: &Flow, column: usize, index: usize) -> f32 {
-    [flow.settings, flow.closing]
-        .into_iter()
-        .flatten()
-        .filter(|&(c, i, _)| (c, i) == (column, index))
-        .map(|(_, _, height)| height)
-        .sum()
-}
 
 /// How wide the bar at the left edge of a selected tile or preset is, in mockup units.
 const BAR: f32 = 4.0 * (768.0 / 1080.0);

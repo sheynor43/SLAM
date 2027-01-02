@@ -1,4 +1,4 @@
-//! The settings of one mod, opened under its tile like an accordion (ADR-0242; the rows and
+//! The settings of one mod, opened in a window beside its tile (ADR-0323; the rows and
 //! the keys are ADR-0057's). The application gives the rows of that mod and writes back what
 //! the player changes, resolving a row index to a setting itself; the panel knows nothing of
 //! mods.

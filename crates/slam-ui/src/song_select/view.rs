@@ -2601,11 +2601,22 @@ impl SongSelectView {
                 panel_back,
                 now_ns,
             );
-            // A tile's tooltip or a preset's menu over the panel, in a layer of its own
-            // (ADR-0242).
-            if snapshot.mods.menu.is_some() || self.mod_panel.has_tooltip(now_ns, theme) {
+            // A mod's settings, a tile's tooltip or a preset's menu over the panel, in a layer
+            // of their own (ADR-0242, ADR-0323).
+            if snapshot.mods.menu.is_some()
+                || self.mod_panel.has_tooltip(now_ns, theme)
+                || self.mod_panel.has_settings(now_ns, theme)
+            {
                 let (shapes, texts) = (painter.mark)();
                 popup_split = Some((shapes as u32, texts as u32));
+                self.mod_panel.draw_settings_layer(
+                    &mut painter,
+                    &snapshot.mods,
+                    &layout.mods,
+                    theme,
+                    panel_back,
+                    now_ns,
+                );
                 self.mod_panel.draw_tooltip(
                     &mut painter,
                     &snapshot.mods,
