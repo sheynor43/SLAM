@@ -39,6 +39,38 @@ pub(in crate::welcome) enum Align {
 }
 
 impl Pen {
+    /// Both layouts give the mark a square slot. Flags keep their 4:3 aspect and colours.
+    pub(super) fn choice_mark(&mut self, item: &Choice, [left, centre]: [f32; 2]) {
+        let (side, radius, icon_size, text_size) = if self.installer {
+            (38.0, 10.0, 19.0, 14.0)
+        } else {
+            (42.0, 11.0, 20.0, 16.0)
+        };
+        let (plate, ink) = if self.installer && item.selected {
+            (Ink::Primary, Ink::OnPrimary)
+        } else {
+            (Ink::Bg(2), Ink::Text)
+        };
+        let at = [left + side / 2.0, centre];
+        let square = [left, centre - side / 2.0, side, side];
+        match &item.mark {
+            Mark::None => {}
+            Mark::Flag(flag) => {
+                let height = side * 0.75;
+                let rect = self.rect([left, centre - height / 2.0, side, height]);
+                self.put(Piece::Flag { rect, flag: *flag });
+            }
+            Mark::Icon(icon) => {
+                self.plate(square, radius, plate, None);
+                self.icon(*icon, at, icon_size, ink);
+            }
+            Mark::Text(text) => {
+                self.plate(square, radius, plate, None);
+                self.label(text, (text_size, CAPS), at, Align::Middle, ink);
+            }
+        }
+    }
+
     pub(in crate::welcome) fn put(&mut self, piece: Piece) {
         self.parts.push(Part {
             piece,

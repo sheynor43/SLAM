@@ -59,4 +59,5 @@ pub mod songs;
 pub mod stars;
 pub mod thumbnails;
 pub mod tour;
+mod ui_atlas;
 pub mod update;

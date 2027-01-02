@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use slam_input::FolderPick;
-use slam_ui::i18n::Localizer;
+use slam_ui::i18n::{BUILTIN_LANGUAGES, Localizer};
 use slam_ui::welcome::{Id, WelcomeEvent};
 
 use super::data::Size;
@@ -15,19 +15,18 @@ use crate::legal;
 
 mod pages;
 
-pub(crate) const RUSSIAN: Id = 1;
-pub(crate) const ENGLISH: Id = 2;
 pub(crate) const CHOOSE: Id = 3;
 pub(crate) const USUAL: Id = 4;
 pub(crate) const MENU: Id = 5;
 pub(crate) const DESKTOP: Id = 6;
 pub(crate) const COMMAND: Id = 7;
 pub(crate) const GPU: Id = 8;
-pub(crate) const SIMPLIFIED_CHINESE: Id = 9;
 pub(crate) const KEEP: Id = 10;
 pub(crate) const DELETE: Id = 11;
 /// The first of the [`Choice`]s.
 pub(crate) const CHOICES: Id = 20;
+/// First language control, in the order of BUILTIN_LANGUAGES.
+const LANGUAGES: Id = 32;
 
 /// What to do with the installed copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,36 +98,6 @@ pub struct Setup {
     changed: bool,
 }
 
-/// The language of the player's system, of those the game speaks.
-fn system_language() -> &'static str {
-    if system_is_russian() { "ru" } else { "en" }
-}
-
-/// Whether the system speaks Russian: its locale variables.
-#[cfg(not(windows))]
-fn system_is_russian() -> bool {
-    let set = ["LC_ALL", "LC_MESSAGES", "LANG"]
-        .iter()
-        .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()));
-    set.is_some_and(|value| legal::is_russian(&value))
-}
-
-/// Whether the system speaks Russian: the language of Windows' own interface, which `LANG`
-/// does not tell there.
-#[cfg(windows)]
-fn system_is_russian() -> bool {
-    // SAFETY: no arguments; reads the user's setting.
-    let language = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
-    is_russian_language_id(language)
-}
-
-/// Whether a Windows language id is Russian, whatever the country (its low ten bits).
-#[cfg(any(windows, test))]
-pub(super) fn is_russian_language_id(id: u16) -> bool {
-    const LANG_RUSSIAN: u16 = 0x19;
-    id & 0x3ff == LANG_RUSSIAN
-}
-
 /// The game's folder within the one the player picked: itself when it is empty, has the game
 /// or its name, else one of its own in it.
 fn place_in(picked: &Path) -> PathBuf {
@@ -150,12 +119,10 @@ impl Setup {
             .settings
             .general
             .language;
-        let language = match saved {
-            Some(saved) if legal::is_russian(&saved) => "ru",
-            Some(saved) if saved == "zh-CN" => "zh-CN",
-            Some(_) => "en",
-            None => system_language(),
-        };
+        let language = BUILTIN_LANGUAGES
+            .iter()
+            .find(|l| Some(l.langid) == saved.as_deref())
+            .map_or_else(crate::i18n::system_language, |l| l.langid);
         let installed = super::installed(&env.usual.config).into_iter().next();
         #[cfg(target_os = "linux")]
         let (cards, has_desktop) = (
@@ -387,9 +354,11 @@ impl Setup {
 
     fn pressed(&mut self, id: Id) -> Option<Request> {
         match id {
-            RUSSIAN => self.language = "ru",
-            ENGLISH => self.language = "en",
-            SIMPLIFIED_CHINESE => self.language = "zh-CN",
+            LANGUAGES.. => {
+                if let Some(language) = BUILTIN_LANGUAGES.get(usize::from(id - LANGUAGES)) {
+                    self.language = language.langid;
+                }
+            }
             CHOOSE => {
                 let start = self.folder.ancestors().find(|path| path.is_dir());
                 return Some(Request::PickFolder(

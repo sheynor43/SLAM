@@ -166,22 +166,13 @@ pub(super) fn page(setup: &Setup, localizer: &Localizer) -> Page {
 fn language(setup: &Setup, words: &Words<'_>, page: &mut Page) {
     page.title = words.of("setup-title");
     page.lead = words.of("setup-language-lead");
-    let one = |id, mark: &str, name: &str| {
-        item(
-            id,
-            Mark::Text(mark.to_uppercase()),
-            words.of(&format!("setup-language-{name}")),
-            words.of(&format!("setup-language-{name}-note")),
-            setup.language == name,
-        )
-    };
     page.blocks = vec![
         Block::Caption(words.of("setup-language"), Badge::None),
-        Block::Options(vec![
-            one(RUSSIAN, "ru", "ru"),
-            one(ENGLISH, "en", "en"),
-            one(SIMPLIFIED_CHINESE, "zh", "zh-CN"),
-        ]),
+        Block::Options(crate::i18n::language_choices(
+            words.localizer,
+            setup.language,
+            LANGUAGES,
+        )),
     ];
     page.back.clear();
 }

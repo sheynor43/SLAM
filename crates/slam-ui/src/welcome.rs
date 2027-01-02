@@ -22,7 +22,7 @@ mod view;
 pub use compose::WelcomeContent;
 pub use parts::{Action, Frame, PathField, PathState, Progress, Stage, Status, Tone};
 pub use scenes::Scene;
-pub use view::{MAX_WELCOME_GLYPHS, MAX_WELCOME_SHAPES, Pictures, WelcomeView};
+pub use view::{Flags, MAX_WELCOME_GLYPHS, MAX_WELCOME_SHAPES, Pictures, WelcomeView};
 
 /// The steps of the welcome window.
 pub const STEPS: usize = 9;
@@ -34,6 +34,14 @@ pub const MAX_BLOCKS: usize = 12;
 /// The application's name of a control.
 pub type Id = u16;
 
+/// Language illustrations, independent of the player's location.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flag {
+    Gb,
+    Ru,
+    Cn,
+}
+
 /// What stands left of a choice's texts.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Mark {
@@ -41,6 +49,7 @@ pub enum Mark {
     None,
     Text(String),
     Icon(Icon),
+    Flag(Flag),
 }
 
 /// A small word at the right: something found, or not there yet.

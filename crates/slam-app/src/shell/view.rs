@@ -54,6 +54,7 @@ pub(super) struct Resources<D: Device> {
     /// Draws outlined MSDF glyphs (ADR-0114).
     outline_renderer: SpriteRenderer<D>,
     pub(super) white: AtlasRegion,
+    pub(super) flags: slam_ui::welcome::Flags,
     /// The logo's images (ADR-0186); `None` if they failed to load.
     pub(super) logo: Option<slam_ui::menu::LogoArt>,
     /// The menus' backgrounds blurred, up to two while one fades into another (ADR-0123).
@@ -279,15 +280,8 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             SpriteRenderer::with_shader(&mut device, DEFAULT_SLOTS, &shaders::MSDF_OUTLINE)
                 .expect("outline renderer");
         let mut textures = Textures::with_capacity(MAX_TEXTURES);
-        let mut atlas = Atlas::new(Extent::new(64, 64), TextureFormat::Rgba8);
-        let white = atlas
-            .add(
-                &mut device,
-                &mut textures,
-                Extent::new(8, 8),
-                &[255; 8 * 8 * 4],
-            )
-            .expect("white square");
+        let (white, flags) =
+            crate::ui_atlas::upload(&mut device, &mut textures).expect("white square");
         let logo = crate::logo_art::upload(&mut device, &mut textures).map(|(_, art)| art);
         // Glyphs are made before the first frame: a glyph takes several frames to appear.
         let deadline = Instant::now() + GLYPH_WARM_TIMEOUT;
@@ -311,6 +305,7 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
             text_renderer,
             outline_renderer,
             white,
+            flags,
             logo,
             blurs,
             blur_failed: None,
@@ -1969,18 +1964,20 @@ impl<B: render::Backend> Draw<ShellSnapshot> for View<B> {
         }
         // The welcome window is over all of them.
         if let Some(welcome) = &snapshot.welcome {
-            slam_ui::welcome::WelcomeView::new(self.theme).push(
-                &mut self.shapes,
-                &mut self.text,
-                &mut self.glyphs,
-                &welcome.frame,
-                &welcome.content,
-                welcome.leaving.as_deref(),
-                welcome.swapped.as_deref(),
-                r.logo.as_ref(),
-                &|scene, close| self.guide.region(&welcome.pictures, scene, close),
-                r.white,
-            );
+            slam_ui::welcome::WelcomeView::new(self.theme)
+                .with_flags(r.flags)
+                .push(
+                    &mut self.shapes,
+                    &mut self.text,
+                    &mut self.glyphs,
+                    &welcome.frame,
+                    &welcome.content,
+                    welcome.leaving.as_deref(),
+                    welcome.swapped.as_deref(),
+                    r.logo.as_ref(),
+                    &|scene, close| self.guide.region(&welcome.pictures, scene, close),
+                    r.white,
+                );
             ends[layers] = (self.shapes.len() as u32, self.text.len() as u32, false);
             layers += 1;
         }

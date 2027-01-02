@@ -27,17 +27,14 @@ The steps use Simplified Chinese (`zh-CN`) as the example. For another language,
        files: builtin_files!("zh-CN": "common.ftl"),
    },
    ```
-   This is the only code change. The language then appears in the settings and in the welcome window.
+   This is the only code change. The language then appears in the settings, the welcome window and the installer.
 4. **Name the language** in its own words, near the top of your file:
    ```ftl
    settings-language-name = 简体中文
    ```
-5. **Add it to the welcome window.** The welcome window lists every language with a line under it. Add these two messages to **every** language file (`en`, `ru` and yours), next to `welcome-language-ru-note`. They are written in your language in all files, because a player picks the language they can read:
-   ```ftl
-   welcome-language-zh-CN = 简体中文
-   welcome-language-zh-CN-note = 菜单和提示使用简体中文
-   ```
-6. **Translate** the rest of `locales/zh-CN/common.ftl`.
+   All three language pickers read this name directly from your file. The welcome window and installer use a globe for languages without a flag in `crates/slam-app/src/i18n.rs`.
+
+5. **Translate** the rest of `locales/zh-CN/common.ftl`.
 
 ## Fluent in five rules
 
@@ -142,7 +139,7 @@ If it prints characters, choose another word where that is natural, or name the 
 
 ## Sending your work
 
-- **One pull request per language.** It contains `locales/<tag>/common.ftl`, the entry in `crates/slam-ui/src/i18n/mod.rs`, and the two welcome-window messages in the `en` and `ru` files.
+- **One pull request per language.** It contains `locales/<tag>/common.ftl` and the entry in `crates/slam-ui/src/i18n/mod.rs`.
 - **Partial translations.** While messages are missing, the localization check in CI fails. Open the pull request as a **draft** and mark it ready once the check is clean, or ask in the pull request if you would like a partial translation merged earlier.
 - **Keeping up.** SLAM is in active development and new texts are added in English. After your language is merged, start each update from the latest `main`; the localization check lists the new messages as `missing key`. One pull request per update is fine.
 - **Questions.** Ask in your pull request or in an [issue](https://github.com/sheynor43/SLAM/issues). English is fine.

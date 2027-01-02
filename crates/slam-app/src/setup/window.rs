@@ -14,11 +14,11 @@ use slam_input::{
     FolderDialog, FolderPick, FreeSizeHandle, InputEvent, InputKind, InputWindow, MouseButton,
     PriorityRequest, QuitHandle, TickMapper, WindowScale, event_ring, sdl_ticks_ns,
 };
-use slam_render::atlas::{Atlas, AtlasRegion};
+use slam_render::atlas::AtlasRegion;
 use slam_render::shape::{SHAPE_LAYOUT, ShapeBatch};
 use slam_render::sprite::{DEFAULT_SLOTS, Projection, SpriteBatch, SpriteRenderer};
 use slam_render::textures::Textures;
-use slam_render::{Device, Extent, TextureFormat, shaders};
+use slam_render::{Device, shaders};
 use slam_text::{FontRegistry, GlyphAtlasConfig, GlyphCache, glyph_atlas};
 use slam_ui::i18n::Localizer;
 use slam_ui::menu::LogoArt;
@@ -408,6 +408,7 @@ struct Resources<D: Device> {
     shapes: SpriteRenderer<D>,
     text: SpriteRenderer<D>,
     white: AtlasRegion,
+    flags: slam_ui::welcome::Flags,
     logo: Option<LogoArt>,
 }
 
@@ -443,15 +444,8 @@ impl<B: Backend> Draw<Shown> for View<B> {
         let text = SpriteRenderer::with_shader(&mut device, DEFAULT_SLOTS, &shaders::MSDF)
             .expect("text renderer");
         let mut textures = Textures::with_capacity(16);
-        let mut atlas = Atlas::new(Extent::new(64, 64), TextureFormat::Rgba8);
-        let white = atlas
-            .add(
-                &mut device,
-                &mut textures,
-                Extent::new(8, 8),
-                &[255; 8 * 8 * 4],
-            )
-            .expect("white square");
+        let (white, flags) =
+            crate::ui_atlas::upload(&mut device, &mut textures).expect("white square");
         let logo = crate::logo_art::upload(&mut device, &mut textures).map(|(_, art)| art);
         self.resources = Some(Resources {
             device,
@@ -459,6 +453,7 @@ impl<B: Backend> Draw<Shown> for View<B> {
             shapes,
             text,
             white,
+            flags,
             logo,
         });
     }
@@ -474,7 +469,7 @@ impl<B: Backend> Draw<Shown> for View<B> {
         self.shapes.clear();
         self.text.clear();
         if let Some(content) = &shown.content {
-            WelcomeView::new(self.theme).push(
+            WelcomeView::new(self.theme).with_flags(r.flags).push(
                 &mut self.shapes,
                 &mut self.text,
                 &mut self.glyphs,

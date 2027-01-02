@@ -2,7 +2,7 @@
 
 use slam_osu::replay::Actions;
 use slam_text::Icon;
-use slam_ui::i18n::{BUILTIN_LANGUAGES, FluentArgs, Localizer};
+use slam_ui::i18n::{FluentArgs, Localizer};
 use slam_ui::theme::{Animations, ColourScheme};
 use slam_ui::welcome::{
     Action, Badge, Block, Choice, Fact, Feature, Frame, Id, Mark, Page, STEPS, Scene, Setting,
@@ -192,22 +192,7 @@ impl ShellState {
     fn language_blocks(&self, words: &Words) -> Vec<Block> {
         let chosen = self.live_settings().general.language.as_deref();
         let chosen = chosen.unwrap_or(slam_ui::i18n::FALLBACK_LANGUAGE);
-        let languages = BUILTIN_LANGUAGES
-            .iter()
-            .enumerate()
-            .map(|(i, language)| {
-                let tag = language.langid;
-                Choice {
-                    id: LANGUAGE + i as Id,
-                    mark: Mark::Text(tag.to_uppercase()),
-                    title: words.of(&format!("welcome-language-{tag}")),
-                    note: words.of(&format!("welcome-language-{tag}-note")),
-                    badge: Badge::None,
-                    selected: tag == chosen,
-                    enabled: true,
-                }
-            })
-            .collect();
+        let languages = crate::i18n::language_choices(words.0, chosen, LANGUAGE);
         let sets = self.song_select.list().sets.len();
         let known = !self.songs_folder.is_empty();
         let place = if known {

@@ -144,7 +144,16 @@ fn an_install_ends_with_the_game_its_answers_and_its_place_known() {
 fn simplified_chinese_is_selectable_and_remembered() {
     let (_temp, env) = env("zh-cn");
     let mut setup = start(&env);
-    setup.event(WelcomeEvent::Control(SIMPLIFIED_CHINESE));
+    let localizer = Localizer::builtin().unwrap();
+    let page = setup.page(&localizer);
+    let Block::Options(options) = &page.blocks[1] else {
+        panic!("language choices")
+    };
+    let chinese = options
+        .iter()
+        .find(|item| item.title == "简体中文")
+        .unwrap();
+    setup.event(WelcomeEvent::Control(chinese.id));
     assert_eq!(setup.language, "zh-CN");
     let file = env.usual.config.join(crate::settings::FILE_NAME);
     crate::settings::saver::write_setup_answers(&file, setup.language, legal::VERSION).unwrap();
@@ -464,13 +473,4 @@ fn a_game_that_cannot_be_removed_keeps_its_shortcuts() {
         }
     }
     mode(0o755);
-}
-
-#[test]
-fn windows_language_ids_are_russian_whatever_the_country() {
-    // ru-RU, ru-MD, en-US, uk-UA.
-    assert!(is_russian_language_id(0x0419));
-    assert!(is_russian_language_id(0x0819));
-    assert!(!is_russian_language_id(0x0409));
-    assert!(!is_russian_language_id(0x0422));
 }

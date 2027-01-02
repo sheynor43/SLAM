@@ -7,7 +7,7 @@ use slam_render::sprite::SpriteBatch;
 use slam_text::GlyphCache;
 
 use super::compose::{Ink, Piece, WelcomeContent};
-use super::{Camera, Frame, Hit, Scene, Swapped, WHOLE, WelcomeFrame};
+use super::{Camera, Flag, Frame, Hit, Scene, Swapped, WHOLE, WelcomeFrame};
 use crate::menu::Rect;
 use crate::menu::view::{LogoArt, push_whole};
 use crate::text::{push_icon, push_text};
@@ -39,8 +39,17 @@ const PULSE_NS: u64 = 1_800_000_000;
 /// The game's screens that are loaded: a scene's, or the one to see it from near.
 pub type Pictures<'a> = &'a dyn Fn(Scene, bool) -> Option<AtlasRegion>;
 
+/// Flag regions in the UI atlas. The language name stands alone if an image failed to load.
+#[derive(Clone, Copy, Default)]
+pub struct Flags {
+    pub gb: Option<AtlasRegion>,
+    pub ru: Option<AtlasRegion>,
+    pub cn: Option<AtlasRegion>,
+}
+
 pub struct WelcomeView {
     theme: Theme,
+    flags: Flags,
 }
 
 /// Where a part is drawn and how opaque.
@@ -52,7 +61,15 @@ struct Place {
 
 impl WelcomeView {
     pub fn new(theme: Theme) -> WelcomeView {
-        WelcomeView { theme }
+        WelcomeView {
+            theme,
+            flags: Flags::default(),
+        }
+    }
+
+    pub fn with_flags(mut self, flags: Flags) -> Self {
+        self.flags = flags;
+        self
     }
 
     /// Records `content` as `frame` has it, over `leaving`, the page before; `swapped` is the
@@ -437,6 +454,26 @@ impl Pens<'_> {
                 rect.y += pitch * self.control(content, control, live);
                 self.plate(&rect, radius, faded(theme.primary, 0.13 * alpha));
                 self.outline(&rect, radius, 2.0 * unit, ink(Ink::Primary));
+            }
+            Piece::Flag { rect, flag } => {
+                let image = match flag {
+                    Flag::Gb => view.flags.gb,
+                    Flag::Ru => view.flags.ru,
+                    Flag::Cn => view.flags.cn,
+                };
+                if let Some(image) = image {
+                    let rect = moved(rect, shift);
+                    self.shapes.push_shape(&Shape {
+                        radius: rect.height * 0.15,
+                        ..Shape::new(
+                            image.texture,
+                            image.uv,
+                            [rect.x, rect.y],
+                            [rect.width, rect.height],
+                            faded(Color::WHITE, alpha),
+                        )
+                    });
+                }
             }
             Piece::Paint {
                 rect,

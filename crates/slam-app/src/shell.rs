@@ -33,7 +33,7 @@ use slam_play::menu_overlay::MenuCues;
 use slam_play::{
     Bindings, LiveInput, Offsets, PlaySession, PlaySnapshot, PlayState, PlayfieldLayout,
 };
-use slam_render::atlas::{Atlas, AtlasRegion};
+use slam_render::atlas::AtlasRegion;
 use slam_render::blur::Blur;
 use slam_render::shape::{SHAPE_LAYOUT, ShapeBatch};
 use slam_render::sprite::{Affine, DEFAULT_SLOTS, Projection, SpriteBatch, SpriteRenderer};

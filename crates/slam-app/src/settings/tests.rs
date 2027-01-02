@@ -175,7 +175,22 @@ fn load_or_create_writes_defaults_only_when_missing() {
     let loaded = file::load_or_create(&path);
     assert_eq!(loaded.status, LoadStatus::Missing);
     assert!(path.exists());
-    assert_eq!(file::load(&path).status, LoadStatus::Ok);
+    let saved = file::load(&path);
+    assert_eq!(saved.status, LoadStatus::Ok);
+    let system = crate::i18n::system_language();
+    assert_eq!(saved.settings.general.language.as_deref(), Some(system));
+    let chosen = if system == "ru" { "zh-CN" } else { "ru" };
+    let mut settings = saved.settings;
+    settings.general.language = Some(chosen.to_owned());
+    file::save(&path, &settings).unwrap();
+    assert_eq!(
+        file::load_or_create(&path)
+            .settings
+            .general
+            .language
+            .as_deref(),
+        Some(chosen)
+    );
 }
 
 #[test]

@@ -169,6 +169,65 @@ fn click(welcome: &mut Welcome, hit: Hit) -> Option<WelcomeEvent> {
 }
 
 #[test]
+fn language_flags_and_single_line_names_fit_both_frames() {
+    let languages = [
+        (Flag::Gb, "English"),
+        (Flag::Ru, "Русский"),
+        (Flag::Cn, "简体中文"),
+    ];
+    for (frame, width, height) in [
+        (Frame::Welcome, 1920.0, 1080.0),
+        (Frame::Welcome, 640.0, 480.0),
+        (Frame::Installer, 920.0, 580.0),
+    ] {
+        let mut page = page(0);
+        page.frame = frame;
+        let items = languages
+            .iter()
+            .enumerate()
+            .map(|(i, &(flag, name))| Choice {
+                id: i as Id,
+                mark: Mark::Flag(flag),
+                title: name.into(),
+                enabled: true,
+                ..Choice::default()
+            })
+            .collect();
+        page.blocks = vec![match frame {
+            Frame::Welcome => Block::Choices(items),
+            Frame::Installer => Block::Options(items),
+        }];
+        let content = laid(&page, width, height);
+        for (i, (flag, name)) in languages.into_iter().enumerate() {
+            let card = content.area_of(Hit::Control(i as Id)).unwrap();
+            let image = content
+                .parts
+                .iter()
+                .find_map(|part| match part.piece {
+                    compose::Piece::Flag { rect, flag: f } if f == flag => Some(rect),
+                    _ => None,
+                })
+                .unwrap();
+            let (x, layout) = content
+                .parts
+                .iter()
+                .find_map(|part| match part.piece {
+                    compose::Piece::Text { line, at, .. } if content.lines[line].text == name => {
+                        Some((at[0], &content.lines[line].layout))
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(layout.lines().len(), 1);
+            assert!((image.width / image.height - 4.0 / 3.0).abs() < 0.001);
+            assert!((image.centre()[1] - card.centre()[1]).abs() < 0.01);
+            assert!(card.x < image.x && image.x + image.width < x);
+            assert!(x + layout.width() < card.x + card.width);
+        }
+    }
+}
+
+#[test]
 fn it_stays_inside_windows_of_any_shape() {
     for (width, height) in [
         (1920.0, 1080.0),
